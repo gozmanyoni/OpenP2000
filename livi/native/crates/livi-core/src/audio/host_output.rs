@@ -104,8 +104,29 @@ async fn mutter_displays() -> Vec<Display> {
     }
 }
 
+/// Whether to ask the desktop (GNOME Mutter) for its monitors. `LIVI_HOST_DISPLAYS=0` turns
+/// the query off, `=1` forces it. Otherwise it is skipped only when LIVI runs without its own
+/// compositor (`LIVI_NO_COMPOSITOR=1`) and no display server is named (`WAYLAND_DISPLAY`,
+/// `DISPLAY`): then there is no desktop to answer, and the query would only wait for its
+/// timeout on a session bus that has no Mutter (an embedded unit).
+fn asks_desktop(var: impl Fn(&str) -> Option<String>) -> bool {
+    match var("LIVI_HOST_DISPLAYS").as_deref() {
+        Some("0") => return false,
+        Some("1") => return true,
+        _ => {}
+    }
+    let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
+    !(var("LIVI_NO_COMPOSITOR").as_deref() == Some("1")
+        && !set("WAYLAND_DISPLAY")
+        && !set("DISPLAY"))
+}
+
 pub async fn prepare(hub: &Hub) {
     if !cfg!(target_os = "linux") {
+        return;
+    }
+    if !asks_desktop(|name| std::env::var(name).ok()) {
+        println!("[display] no compositor and no display server, the desktop is not asked");
         return;
     }
     #[cfg(feature = "mutter")]
@@ -157,4 +178,40 @@ mod tests {
         assert_eq!(displays[0].current, None);
         assert!(mutter_displays_in(&[]).is_empty());
     }
+
+    #[test]
+    fn the_desktop_is_asked_unless_there_is_none() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert!(asks_desktop(env(&[])));
+        assert!(asks_desktop(env(&[("WAYLAND_DISPLAY", "wayland-0")])));
+        assert!(!asks_desktop(env(&[("LIVI_NO_COMPOSITOR", "1")])));
+        assert!(!asks_desktop(env(&[
+            ("LIVI_NO_COMPOSITOR", "1"),
+            ("DISPLAY", "")
+        ])));
+        assert!(asks_desktop(env(&[
+            ("LIVI_NO_COMPOSITOR", "1"),
+            ("WAYLAND_DISPLAY", "wayland-0")
+        ])));
+        assert!(asks_desktop(env(&[
+            ("LIVI_NO_COMPOSITOR", "1"),
+            ("DISPLAY", ":0")
+        ])));
+        assert!(asks_desktop(env(&[
+            ("LIVI_NO_COMPOSITOR", "1"),
+            ("LIVI_HOST_DISPLAYS", "1")
+        ])));
+        assert!(!asks_desktop(env(&[
+            ("WAYLAND_DISPLAY", "wayland-0"),
+            ("LIVI_HOST_DISPLAYS", "0")
+        ])));
+    }
+
 }

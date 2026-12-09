@@ -53,6 +53,57 @@ pub(crate) fn source_device_property() -> &'static str {
     }
 }
 
+/// Extra `opusenc` properties from `LIVI_UPLINK_OPUS_ARGS`, e.g. "complexity=3"
+/// for slow single-core hosts (the encoder defaults to complexity 10).
+fn opus_encoder_args() -> String {
+    let extra = std::env::var("LIVI_UPLINK_OPUS_ARGS").unwrap_or_default();
+    let extra = extra.trim();
+    if extra.is_empty() || extra.contains('!') {
+        String::new()
+    } else {
+        format!(" {extra}")
+    }
+}
+
+/// The microphone front end between the source and the converter, from
+/// `LIVI_UPLINK_MIC_CHANNEL` and `LIVI_UPLINK_MIC_GAIN` (both unset: nothing
+/// is added, as before). A capture device that carries the microphone on one
+/// channel of a stereo pair (the P2000's `ark_adc`: left only, right silent)
+/// is halved by the plain stereo-to-mono average; `left` or `right` takes
+/// that channel alone at full level. `GAIN` is a linear factor for the
+/// `volume` element (0.1 to 16).
+fn mic_front(channels: u8, channel: Option<&str>, gain: Option<&str>) -> String {
+    let mut front = String::new();
+    if channels == 1 {
+        let pick = match channel.map(str::trim) {
+            Some("left") => Some("1.0, 0.0"),
+            Some("right") => Some("0.0, 1.0"),
+            _ => None,
+        };
+        if let Some(row) = pick {
+            front.push_str(&format!(
+                "audio/x-raw,channels=2 ! audioconvert mix-matrix=\"<<(float){}>>\" ! ",
+                row.replace(", ", ", (float)")
+            ));
+        }
+    }
+    if let Some(g) = gain
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|g| (0.1..=16.0).contains(g))
+    {
+        front.push_str(&format!("volume volume={g} ! "));
+    }
+    front
+}
+
+fn mic_front_from_env(channels: u8) -> String {
+    mic_front(
+        channels,
+        std::env::var("LIVI_UPLINK_MIC_CHANNEL").ok().as_deref(),
+        std::env::var("LIVI_UPLINK_MIC_GAIN").ok().as_deref(),
+    )
+}
+
 const fn source_element() -> &'static str {
     if cfg!(target_vendor = "apple") {
         "osxaudiosrc"
@@ -72,17 +123,22 @@ pub fn pipeline_desc(cfg: &UplinkConfig) -> String {
     let channels = cfg.channels;
     match cfg.codec {
         UplinkCodec::Opus => format!(
-            "{source} ! audioconvert ! audioresample ! \
+            "{source} ! {front}audioconvert ! {resample} ! \
              audio/x-raw,rate={rate},channels={channels} ! \
-             opusenc bitrate={bitrate} frame-size={frame} ! rtpopuspay ! \
+             opusenc bitrate={bitrate} frame-size={frame}{extra} ! rtpopuspay ! \
              appsink name=out sync=false",
             bitrate = cfg.bitrate,
             frame = cfg.frame_ms,
+            extra = opus_encoder_args(),
+            front = mic_front_from_env(channels),
+            resample = super::resampler_from_env(),
         ),
         UplinkCodec::Pcm => format!(
-            "{source} ! audioconvert ! audioresample ! \
+            "{source} ! {front}audioconvert ! {resample} ! \
              audio/x-raw,format=S16LE,layout=interleaved,rate={rate},channels={channels} ! \
-             appsink name=out sync=false"
+             appsink name=out sync=false",
+            front = mic_front_from_env(channels),
+            resample = super::resampler_from_env(),
         ),
     }
 }
@@ -199,9 +255,11 @@ impl Drop for Uplink {
 pub fn capture_desc(sample_rate: u32, channels: u8) -> String {
     let source = format!("{} name={SOURCE_NAME}", source_element());
     format!(
-        "{source} ! audioconvert ! audioresample ! \
+        "{source} ! {front}audioconvert ! {resample} ! \
          audio/x-raw,format=S16LE,layout=interleaved,rate={sample_rate},channels={channels} ! \
-         appsink name=out sync=false"
+         appsink name=out sync=false",
+        front = mic_front_from_env(channels),
+        resample = super::resampler_from_env(),
     )
 }
 
@@ -379,6 +437,25 @@ mod tests {
     #[test]
     fn capture_desc_never_carries_the_device_string() {
         desc_carries_no_device(&capture_desc(48_000, 1));
+    }
+
+    #[test]
+    fn the_microphone_front_end_is_off_unless_asked_for() {
+        assert_eq!(mic_front(1, None, None), "");
+        assert_eq!(mic_front(1, Some("both"), Some("x")), "");
+        assert!(!mic_front(1, None, Some("0.01")).contains("volume"));
+        assert!(!mic_front(1, None, Some("99")).contains("volume"));
+    }
+
+    #[test]
+    fn the_left_channel_alone_and_a_gain() {
+        let front = mic_front(1, Some("left"), Some("2.0"));
+        assert!(front.starts_with("audio/x-raw,channels=2 ! audioconvert mix-matrix="), "{front}");
+        assert!(front.contains("<<(float)1.0, (float)0.0>>"), "{front}");
+        assert!(front.ends_with("volume volume=2 ! "), "{front}");
+        assert!(mic_front(1, Some("right"), None).contains("<<(float)0.0, (float)1.0>>"));
+        // a stereo uplink keeps both channels
+        assert_eq!(mic_front(2, Some("left"), None), "");
     }
 
     #[test]

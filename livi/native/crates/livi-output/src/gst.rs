@@ -169,6 +169,43 @@ impl Outside for Gst {
             codec_data: cfg.codec_data.clone(),
         })?;
         player.start();
+        // With the first media stream of a run, build the low-latency
+        // outputs ahead (CarPlay's 24 kHz Opus speech stream for Siri; with
+        // LIVI_AUDIO_PREWARM_OPUS_RATES also others, e.g. 16000 for calls):
+        // on a slow host their start is longer than the head of the first
+        // reply. One after the other, on a thread of their own.
+        // LIVI_AUDIO_PREWARM=0 turns this off.
+        static PREWARM: std::sync::Once = std::sync::Once::new();
+        if cfg.realtime != Some(true)
+            && !cfg.paced
+            && cfg.codec == livi_audio::stream::Codec::AacLc
+            && !std::env::var("LIVI_AUDIO_PREWARM").is_ok_and(|v| v.trim() == "0")
+        {
+            let rates = livi_audio::player::prewarm_opus_rates(
+                std::env::var("LIVI_AUDIO_PREWARM_OPUS_RATES")
+                    .ok()
+                    .as_deref(),
+            );
+            let device = cfg.device.clone();
+            PREWARM.call_once(|| {
+                std::thread::spawn(move || {
+                    for clock_rate in rates {
+                        livi_audio::player::prewarm(&AudioPipeline {
+                            codec: livi_audio::stream::Codec::Opus,
+                            payload_type: 100,
+                            clock_rate,
+                            channels: 1,
+                            latency_ms: 80,
+                            realtime: true,
+                            paced: false,
+                            device: device.clone(),
+                            label: "Opus".into(),
+                            codec_data: Vec::new(),
+                        });
+                    }
+                });
+            });
+        }
         Some(player)
     }
 

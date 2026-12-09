@@ -11,25 +11,45 @@ impl<M: Media> Conn<M> {
         };
         a.origin = Some((first_sample, Instant::now()));
         let profile = a.profile.clone();
-        let mut mic_on = None;
-        if a.mic.is_none()
-            && let Some((key, req)) = a.mic_plan.clone()
-        {
-            let (rate, channels) = (req.sample_rate, req.channels);
-            a.mic = Some(self.ctx.media.open_mic(key, req));
-            mic_on = Some((rate, channels));
-        }
         self.emit(StackEvent::AudioActive {
             profile,
             active: true,
         });
-        if let Some((rate, channels)) = mic_on {
-            self.emit(StackEvent::MicActive {
-                active: true,
-                rate,
-                channels,
-            });
+        self.open_planned_mic(stream);
+    }
+
+    /// Opens the microphone a stream planned at SETUP. A call waits here (the
+    /// caller asks again on its timer) while its echo canceller starts.
+    pub(super) fn open_planned_mic(&mut self, stream: u32) {
+        self.mic_waiting = None;
+        let Some(a) = self.audio.iter_mut().find(|a| a.host_stream == stream) else {
+            return;
+        };
+        if a.mic.is_some() {
+            return;
         }
+        let Some((key, mut req)) = a.mic_plan.clone() else {
+            return;
+        };
+        if a.profile.kind == AudioKind::Call
+            && let Some(call_mic) = self.call_mic.as_mut()
+        {
+            match call_mic.state() {
+                call_mic::CallMicState::Starting => {
+                    self.mic_waiting = Some(stream);
+                    return;
+                }
+                call_mic::CallMicState::Ready(device) => req.device = device,
+                call_mic::CallMicState::Unavailable => {}
+            }
+        }
+        let (rate, channels) = (req.sample_rate, req.channels);
+        a.mic = Some(self.ctx.media.open_mic(key, req));
+        self.emit(StackEvent::MicActive {
+            active: true,
+            rate,
+            channels,
+        });
     }
 
     pub(super) fn build_feedback(&self) -> Response {

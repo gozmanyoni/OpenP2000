@@ -703,13 +703,51 @@ fn log_file(path: &std::path::Path) -> Option<std::fs::File> {
     std::fs::File::create(path).ok()
 }
 
+/// OpenP2000: `LIVI_GST_CODECS`, the decoders as JSON, for example
+/// `{"h264":{"hw":true,"sw":true},"h265":{"hw":false,"sw":false}}`, as the P2000 image sets
+/// it. Read when `LIVI_CODECS` (the same list in the probe's own line format) is unset; then
+/// [`probe_codecs`] answers with it and starts no probe process (a GStreamer start with a
+/// full plugin scan, which can take seconds on a slow CPU). Codecs left out count as absent.
+/// Anything unreadable falls back to the probe.
+pub const CODECS_ENV: &str = "LIVI_GST_CODECS";
+
+fn fixed_codecs(var: Option<&str>) -> Option<livi_output_proto::Probe> {
+    let text = var?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(text) else {
+        eprintln!("[core] {CODECS_ENV} is not a JSON object, probing instead");
+        return None;
+    };
+    let words: Vec<String> = map
+        .iter()
+        .map(|(name, kinds)| {
+            let has = |kind: &str| kinds[kind].as_bool() == Some(true);
+            let kinds = match (has("hw"), has("sw")) {
+                (true, true) => "hw+sw",
+                (true, false) => "hw",
+                (false, true) => "sw",
+                (false, false) => "-",
+            };
+            format!("{name}={kinds}")
+        })
+        .collect();
+    words
+        .join(" ")
+        .parse()
+        .inspect_err(|e| eprintln!("[core] {CODECS_ENV}: {e}, probing instead"))
+        .ok()
+}
+
 pub fn board_codecs() -> Option<livi_output_proto::Probe> {
-    let line = std::env::var("LIVI_CODECS").ok()?;
+    let Ok(line) = std::env::var("LIVI_CODECS") else {
+        return fixed_codecs(std::env::var(CODECS_ENV).ok().as_deref());
+    };
     line.parse()
         .inspect_err(|e| eprintln!("[core] LIVI_CODECS unreadable: {e}"))
         .ok()
 }
-
 pub async fn probe_codecs(launch: &Launch) -> Option<livi_output_proto::Probe> {
     if let Some(codecs) = board_codecs() {
         return Some(codecs);
@@ -784,6 +822,20 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn fixed_codecs_take_the_place_of_the_probe() {
+        use livi_output_proto::VideoCodec;
+        let set = r#"{"h264":{"hw":true,"sw":true},"h265":{"hw":false,"sw":false}}"#;
+        let fixed = fixed_codecs(Some(set)).unwrap();
+        assert!(fixed.get(VideoCodec::H264).hw && fixed.get(VideoCodec::H264).sw);
+        assert!(!fixed.get(VideoCodec::H265).hw && !fixed.get(VideoCodec::H265).sw);
+        assert!(!fixed.get(VideoCodec::Vp9).hw);
+        assert!(fixed_codecs(None).is_none());
+        assert!(fixed_codecs(Some("  ")).is_none());
+        assert!(fixed_codecs(Some("h264")).is_none());
+        assert!(fixed_codecs(Some("[1]")).is_none());
     }
 
     fn host(dir: &TempDir) -> Output {

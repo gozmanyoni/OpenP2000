@@ -4,16 +4,19 @@
 
 //! One CarPlay audio stream from its RTP packets to the sink.
 
+mod fade;
 pub mod uplink;
 
+use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_audio as gst_audio;
-use gstreamer_controller as gst_controller;
-use gstreamer_controller::prelude::*;
 use livi_output_proto::audio::audio_sink;
 
-use crate::stream::{Codec, RTP_HEADER_LEN, aac_raw_caps, alac_caps, reframe_aac, rtp_caps};
+use crate::stream::{
+    Codec, OPUS_RTP_CLOCK_RATE, RTP_HEADER_LEN, aac_raw_caps, alac_caps, opus_timestamp_scale,
+    reframe_aac, rtp_caps, scale_rtp_timestamp,
+};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -32,62 +35,68 @@ pub struct Config {
     pub codec_data: Vec<u8>,
 }
 
-fn decoder_chain(codec: Codec) -> Option<&'static str> {
+/// The AAC decoder of the platform: `faad` on Linux (and for DAB units
+/// everywhere), FFmpeg's elsewhere.
+const fn default_aac_decoder(codec: Codec) -> &'static str {
+    if cfg!(target_os = "linux") || matches!(codec, Codec::AacRaw) {
+        "faad"
+    } else {
+        "avdec_aac"
+    }
+}
+
+/// `LIVI_AUDIO_AAC_DECODER` names another AAC decoder element, e.g.
+/// "avdec_aac" where gst-libav is installed: FFmpeg's decoder has NEON code,
+/// libfaad is plain C. A name that is not an installed element is ignored.
+fn aac_decoder(wanted: Option<&str>, installed: impl Fn(&str) -> bool) -> Option<String> {
+    let name = wanted?.trim();
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if plain && installed(name) {
+        return Some(name.to_owned());
+    }
+    eprintln!("[cp_audio] LIVI_AUDIO_AAC_DECODER={name}: no such element, keeping the default");
+    None
+}
+
+fn aac_decoder_from_env() -> Option<String> {
+    let wanted = std::env::var("LIVI_AUDIO_AAC_DECODER").ok();
+    aac_decoder(wanted.as_deref(), |name| {
+        ensure_init();
+        gst::ElementFactory::find(name).is_some()
+    })
+}
+
+fn decoder_chain(codec: Codec, aac: Option<&str>) -> Option<String> {
+    let aac = aac.unwrap_or(default_aac_decoder(codec));
     match codec {
         Codec::Pcm | Codec::PcmLe | Codec::Pcm24 => None,
-        Codec::Opus => Some("rtpjitterbuffer latency={latency} ! rtpopusdepay ! opusdec"),
-        Codec::AacRaw => Some("aacparse ! faad"),
-        Codec::Alac | Codec::Alac24 => Some("avdec_alac"),
+        Codec::Opus => Some("rtpjitterbuffer latency={latency} ! rtpopusdepay ! opusdec".into()),
+        Codec::AacRaw => Some(format!("aacparse ! {aac}")),
+        Codec::Alac | Codec::Alac24 => Some("avdec_alac".into()),
         Codec::AacEld => Some(
             "rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! \
-             audio/mpeg,rate={rate},channels=2 ! avdec_aac",
+             audio/mpeg,rate={rate},channels=2 ! avdec_aac"
+                .into(),
         ),
-        #[cfg(target_os = "linux")]
-        Codec::AacLc => Some("rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! aacparse ! faad"),
-        #[cfg(not(target_os = "linux"))]
-        Codec::AacLc => {
-            Some("rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! aacparse ! avdec_aac")
-        }
+        Codec::AacLc => Some(format!(
+            "rtpjitterbuffer latency={{latency}} ! rtpmp4gdepay ! aacparse ! {aac}"
+        )),
     }
 }
 
 const JITTER_MIN_MS: u32 = 100;
-const RESERVE_MS: usize = 80;
-const DRAINED: Duration = Duration::from_millis(200);
 
-fn reserve(cfg: &Config) -> Vec<u8> {
-    if cfg.codec != Codec::PcmLe || cfg.realtime || cfg.paced {
-        return Vec::new();
-    }
-    let frames = cfg.clock_rate as usize * RESERVE_MS / 1000;
-    vec![0; frames * cfg.channels as usize * 2]
-}
-
-fn jitter_ms(cfg: &Config) -> u32 {
-    if cfg.realtime {
-        cfg.latency_ms / 2
-    } else {
-        cfg.latency_ms.max(JITTER_MIN_MS)
-    }
-}
-
-fn has_jitter_buffer(codec: Codec) -> bool {
-    decoder_chain(codec).is_some_and(|chain| chain.starts_with("rtpjitterbuffer"))
-}
-
-fn queue_ms(cfg: &Config) -> u32 {
-    if cfg.realtime && has_jitter_buffer(cfg.codec) {
-        cfg.latency_ms - jitter_ms(cfg)
-    } else {
-        cfg.latency_ms
-    }
+fn jitter_ms(latency_ms: u32) -> u32 {
+    latency_ms.max(JITTER_MIN_MS)
 }
 
 fn target_ms(cfg: &Config) -> Option<u32> {
     if cfg.realtime || cfg.paced {
         return Some(cfg.latency_ms);
     }
-    has_jitter_buffer(cfg.codec).then(|| jitter_ms(cfg))
+    decoder_chain(cfg.codec, None)
+        .is_some_and(|chain| chain.starts_with("rtpjitterbuffer"))
+        .then(|| jitter_ms(cfg.latency_ms))
 }
 
 const SINK_NAME: &str = "audio-sink";
@@ -179,35 +188,188 @@ fn nudge(buffer: gst::Buffer, step: i32) -> gst::Buffer {
     out
 }
 
+/// A low-latency stream that comes through the RTP jitter buffer (Siri and
+/// other Opus speech). Its sink syncs on the timestamps itself instead of the
+/// media chain's `clocksync ! sink sync=false`: with `sync=false` the sink
+/// writes each buffer right after the previous one, and once it has run dry
+/// (the decoder fell behind for a moment) that position is in the past for
+/// the audio server, which drops what is written there (PulseAudio and
+/// pipewire-pulse keep playing through an underrun because the sink asks for
+/// prebuf=0). A starved low-latency stream then goes silent rather than
+/// choppy. With `sync=true` the base sink realigns to the clock after a gap
+/// and every buffer that arrives is played.
+fn syncs_in_sink(cfg: &Config) -> bool {
+    cfg.realtime && matches!(cfg.codec, Codec::Opus | Codec::AacLc)
+}
+
 fn sink_chain(cfg: &Config) -> String {
     let (element, _device_property) = audio_sink();
-    if cfg.realtime || cfg.paced {
-        format!("{element} name={SINK_NAME} sync=false buffer-time=30000 latency-time=10000")
+    if cfg.realtime {
+        // Extra sink properties for the low-latency streams (Siri, calls), for
+        // hosts whose audio server quantum is larger than the sink's default
+        // 10 ms segments, e.g. "buffer-time=120000 latency-time=45000".
+        // Later properties win, so this can also override `sync`.
+        let extra = std::env::var("LIVI_AUDIO_REALTIME_SINK_ARGS").unwrap_or_default();
+        let sync = syncs_in_sink(cfg);
+        format!("{element} name={SINK_NAME} sync={sync} {extra}")
+            .trim_end()
+            .to_string()
+    } else if cfg.paced {
+        format!("{element} name={SINK_NAME} sync=false buffer-time=40000 latency-time=10000")
     } else {
         format!("{element} name={SINK_NAME} sync=false buffer-time=300000 latency-time=30000")
     }
 }
 
+/// Jitter buffer depth. `LIVI_AUDIO_REALTIME_LATENCY_MS` overrides it for the
+/// low-latency streams (a diagnostic knob; the negotiated value is the default).
+fn jitter_latency_ms(cfg: &Config) -> u32 {
+    let negotiated = cfg.latency_ms.max(100);
+    if !cfg.realtime {
+        return negotiated;
+    }
+    std::env::var("LIVI_AUDIO_REALTIME_LATENCY_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(negotiated)
+}
+
+/// Rate the sender counts the RTP timestamps of an Opus stream at. The SETUP
+/// code passes it as `clock_rate`; `LIVI_OPUS_RTP_CLOCK_RATE` overrides it
+/// for diagnosis (48000 restores the behaviour of treating every stream as
+/// 48 kHz-stamped).
+fn opus_sender_clock_rate(cfg: &Config) -> u32 {
+    std::env::var("LIVI_OPUS_RTP_CLOCK_RATE")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|r| *r > 0)
+        .unwrap_or(cfg.clock_rate)
+}
+
+/// What the chain hands the sink unless `LIVI_AUDIO_SINK_CAPS` says otherwise.
+const SINK_CAPS: &str = "audio/x-raw,format=S16LE,rate=48000,channels=2";
+
+/// The output shape. The default is one fixed shape, so `audioconvert` and
+/// `audioresample` bring every stream to it in this process.
+/// `LIVI_AUDIO_SINK_CAPS` replaces it, e.g. "audio/x-raw" to pass each stream
+/// on in the decoder's own format, rate and channel count and leave the
+/// conversion to the audio server (PulseAudio and pipewire-pulse take any of
+/// them). A value that is not raw audio caps is ignored.
+fn sink_caps(wanted: Option<&str>) -> String {
+    wanted
+        .map(str::trim)
+        .filter(|v| v.starts_with("audio/x-raw") && !v.contains(['!', ' ']))
+        .unwrap_or(SINK_CAPS)
+        .to_owned()
+}
+
+/// `audioresample`, with `quality=N` (0 to 10; the element's default is 4)
+/// when `LIVI_AUDIO_RESAMPLE_QUALITY` names one. On a host without a
+/// vectorised resampler the default costs several times what 1 does.
+pub(crate) fn resampler(quality: Option<&str>) -> String {
+    match quality
+        .and_then(|v| v.trim().parse::<u8>().ok())
+        .filter(|q| *q <= 10)
+    {
+        Some(quality) => format!("audioresample quality={quality}"),
+        None => "audioresample".to_owned(),
+    }
+}
+
+/// `rtpopusdepay` takes an Opus stream for stereo unless its caps say
+/// otherwise, and the decoder then writes a mono stream into two channels.
+/// Where the output shape leaves the channel count open, a mono stream is
+/// declared as one, so it stays mono up to the audio server.
+fn opus_stays_mono(cfg: &Config, sink_caps: &str) -> bool {
+    cfg.codec == Codec::Opus && cfg.channels == 1 && !sink_caps.contains("channels=")
+}
+
+fn sink_caps_from_env() -> String {
+    sink_caps(std::env::var("LIVI_AUDIO_SINK_CAPS").ok().as_deref())
+}
+
+pub(crate) fn resampler_from_env() -> String {
+    resampler(std::env::var("LIVI_AUDIO_RESAMPLE_QUALITY").ok().as_deref())
+}
+
 pub fn pipeline_desc(cfg: &Config) -> String {
-    let head = match decoder_chain(cfg.codec) {
+    desc_with(
+        cfg,
+        &sink_caps_from_env(),
+        &resampler_from_env(),
+        aac_decoder_from_env().as_deref(),
+    )
+}
+
+/// Upper bound of the audio a low-latency stream may hold back before the
+/// sink, from `LIVI_AUDIO_REALTIME_MAX_DELAY_MS` (unset: no bound, as
+/// before). Neither the sink nor the queue before it ever drops audio that
+/// is late, so once the chain has fallen behind (a busy CPU, a slow sink
+/// start) a call or a Siri reply stays that much behind to its end. With a
+/// bound the output queue keeps only the newest `ms` and the jitter buffer
+/// never holds more than its latency: the oldest audio is dropped instead.
+fn realtime_max_delay_ms(cfg: &Config, wanted: Option<&str>) -> Option<u32> {
+    if !cfg.realtime {
+        return None;
+    }
+    wanted
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|ms| *ms > 0)
+}
+
+fn desc_with(cfg: &Config, caps: &str, resample: &str, aac: Option<&str>) -> String {
+    let bound = realtime_max_delay_ms(
+        cfg,
+        std::env::var("LIVI_AUDIO_REALTIME_MAX_DELAY_MS")
+            .ok()
+            .as_deref(),
+    );
+    desc_bounded(cfg, caps, resample, aac, bound)
+}
+
+fn desc_bounded(
+    cfg: &Config,
+    caps: &str,
+    resample: &str,
+    aac: Option<&str>,
+    bound: Option<u32>,
+) -> String {
+    let head = match decoder_chain(cfg.codec, aac) {
         Some(chain) => {
-            format!(
-                "{} ! ",
-                chain
-                    .replace("{latency}", &jitter_ms(cfg).to_string())
-                    .replace("{rate}", &cfg.clock_rate.to_string())
-            )
+            let chain = chain
+                .replace("{latency}", &jitter_latency_ms(cfg).to_string())
+                .replace("{rate}", &cfg.clock_rate.to_string());
+            let chain = match bound {
+                Some(_) => chain.replacen(
+                    "rtpjitterbuffer ",
+                    "rtpjitterbuffer drop-on-latency=true ",
+                    1,
+                ),
+                None => chain,
+            };
+            format!("{chain} ! ")
         }
         None => String::new(),
     };
-
+    let queue = match bound {
+        Some(ms) => format!(
+            "queue name=out max-size-buffers=0 max-size-bytes=0 max-size-time={} leaky=downstream",
+            u64::from(ms) * 1_000_000
+        ),
+        None => "queue name=out".to_owned(),
+    };
+    let pace = if syncs_in_sink(cfg) {
+        String::new()
+    } else {
+        format!("clocksync sync={} ! ", !cfg.paced)
+    };
     format!(
         "appsrc name=src is-live=true format=time do-timestamp={stamp} ! \
-         {head}audioconvert name=decoded ! clocksync sync={sync} ! volume name=vol ! \
-         audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! \
-         queue name=out ! {sink}",
+         {head}audioconvert name=decoded ! {pace}volume name=vol ! \
+         audioconvert ! {resample} ! {caps} ! \
+         {queue} ! {sink}",
         stamp = cfg.codec != Codec::AacRaw,
-        sync = !cfg.paced,
         sink = sink_chain(cfg),
     )
 }
@@ -242,8 +404,7 @@ struct VizAcc {
 pub struct Player {
     pipeline: gst::Pipeline,
     appsrc: gst_app::AppSrc,
-    volume: gst::Element,
-    level: gst_controller::InterpolationControlSource,
+    fader: Arc<fade::Fader>,
     visualizer_enabled: Arc<AtomicBool>,
     visualizer: Arc<Mutex<VizAcc>>,
     codec: Codec,
@@ -251,11 +412,229 @@ pub struct Player {
     units: Mutex<UnitClock>,
     newest: Arc<AtomicU64>,
     played: Arc<AtomicU64>,
-    first_ramp: Mutex<Option<(f64, u64)>>,
     target_ms: Option<u32>,
     eq: Arc<Mutex<Option<livi_base::eq::Filter>>>,
     quiet: Option<Arc<Mutex<Quiet>>>,
-    reserve: Vec<u8>,
+    /// Opus only: factor bringing the sender's RTP timestamps to 48 kHz.
+    timestamp_scale: u32,
+    pushed: AtomicU64,
+    label: String,
+    /// Set for an output that is kept running after its stream ends, for the
+    /// next stream of the same shape (see `warm_key`).
+    warm_key: Option<String>,
+    /// Opus only: keeps the RTP sequence numbers and timestamps of successive
+    /// streams on one warm output in one continuous series.
+    series: Arc<Mutex<RtpSeries>>,
+}
+
+/// A CarPlay phone starts every stream at the same sequence number and RTP
+/// timestamp. Fed unchanged into a jitter buffer that already played the
+/// previous stream, the new packets look like late duplicates and are dropped.
+/// So a reused output shifts the next stream to continue after the last one,
+/// with the timestamp advanced by the time that passed in between.
+#[derive(Default)]
+struct RtpSeries {
+    last: Option<(u16, u32, std::time::Instant)>,
+    rebase: bool,
+    seq_add: u16,
+    ts_add: u32,
+}
+
+impl RtpSeries {
+    fn apply(&mut self, rtp: &mut [u8], now: std::time::Instant) {
+        if rtp.len() < RTP_HEADER_LEN {
+            return;
+        }
+        let seq = u16::from_be_bytes([rtp[2], rtp[3]]);
+        let ts = u32::from_be_bytes([rtp[4], rtp[5], rtp[6], rtp[7]]);
+        if std::mem::take(&mut self.rebase)
+            && let Some((last_seq, last_ts, at)) = self.last
+        {
+            let gap = now.saturating_duration_since(at).as_micros() as u64;
+            let ticks = (gap * u64::from(OPUS_RTP_CLOCK_RATE) / 1_000_000) as u32;
+            self.seq_add = last_seq.wrapping_add(1).wrapping_sub(seq);
+            self.ts_add = last_ts.wrapping_add(ticks).wrapping_sub(ts);
+        }
+        let (seq, ts) = (seq.wrapping_add(self.seq_add), ts.wrapping_add(self.ts_add));
+        rtp[2..4].copy_from_slice(&seq.to_be_bytes());
+        rtp[4..8].copy_from_slice(&ts.to_be_bytes());
+        self.last = Some((seq, ts, now));
+    }
+}
+
+/// Outputs kept running between streams. Building one costs a connection to
+/// the audio server, a format probe stream and the real stream; on a slow
+/// single-core host that is seconds, longer than the head of a Siri reply
+/// (and the whole of its start chime), which then arrives late and is lost.
+static WARM: Mutex<Vec<Player>> = Mutex::new(Vec::new());
+const WARM_MAX: usize = 2;
+
+/// Identity of an output that can serve another stream unchanged: a
+/// low-latency Opus stream (Siri, calls) with the same pipeline, caps and
+/// device. `LIVI_AUDIO_WARM_REALTIME=0` turns the reuse off.
+fn warm_key(cfg: &Config, desc: &str) -> Option<String> {
+    if !(cfg.realtime && cfg.codec == Codec::Opus) {
+        return None;
+    }
+    if std::env::var("LIVI_AUDIO_WARM_REALTIME").is_ok_and(|v| v.trim() == "0") {
+        return None;
+    }
+    Some(format!(
+        "{desc}|{}|{}|{}|{}|{:?}",
+        cfg.payload_type,
+        opus_sender_clock_rate(cfg),
+        cfg.channels,
+        cfg.latency_ms,
+        cfg.device
+    ))
+}
+
+/// Builds the low-latency output of `cfg` ahead of its first stream and parks
+/// it: a few packets of Opus silence make the sink open its stream, which is
+/// the slow part. Blocks for a few seconds; call it from a thread of its own.
+/// Does nothing when `cfg` is not a shape that is kept warm, when one is
+/// parked, or when the pool is full: parking one more would stop an output a
+/// stream has already used.
+pub fn prewarm(cfg: &Config) {
+    ensure_init();
+    let Some(key) = warm_key(cfg, &pipeline_desc(cfg)) else {
+        return;
+    };
+    if WARM
+        .lock()
+        .is_ok_and(|w| !room_to_prewarm(w.iter().map(|p| p.warm_key.as_deref()), &key))
+    {
+        return;
+    }
+    let Some(player) = Player::new(cfg) else {
+        return;
+    };
+    player.start();
+    // One 20 ms frame of Opus silence (CELT fullband, mono).
+    const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
+    let step = opus_sender_clock_rate(cfg) / 50;
+    for n in 0..25u32 {
+        let mut rtp = vec![0x80, cfg.payload_type & 0x7f];
+        rtp.extend_from_slice(&(n as u16).to_be_bytes());
+        rtp.extend_from_slice(&(n * step).to_be_bytes());
+        rtp.extend_from_slice(&[0, 0, 0, 1]);
+        rtp.extend_from_slice(&SILENCE);
+        player.push_rtp(&rtp);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Leave the sink time to come up before a stream can take the output.
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    eprintln!("[cp_audio:{}] low-latency output prewarmed", cfg.label);
+}
+
+/// Whether an output with `key` may be built ahead, given what is parked.
+fn room_to_prewarm<'a>(parked: impl Iterator<Item = Option<&'a str>>, key: &str) -> bool {
+    let mut count = 0;
+    for parked_key in parked {
+        if parked_key == Some(key) {
+            return false;
+        }
+        count += 1;
+    }
+    count < WARM_MAX
+}
+
+/// The low-latency Opus shapes to build ahead (`prewarm`), as the rates the
+/// phone encodes at: CarPlay's Siri stream is 24 kHz, a telephony stream
+/// 16 kHz. `LIVI_AUDIO_PREWARM_OPUS_RATES` lists them ("24000,16000"); unset
+/// it is the speech stream alone. At most as many as the pool holds.
+pub fn prewarm_opus_rates(wanted: Option<&str>) -> Vec<u32> {
+    let mut rates = Vec::new();
+    for rate in wanted.unwrap_or("24000").split(',') {
+        if let Ok(rate) = rate.trim().parse::<u32>()
+            && opus_timestamp_scale(rate) * rate == OPUS_RTP_CLOCK_RATE
+            && !rates.contains(&rate)
+            && rates.len() < WARM_MAX
+        {
+            rates.push(rate);
+        }
+    }
+    rates
+}
+
+/// Real-time priority for the streaming threads of a low-latency stream, from
+/// `LIVI_AUDIO_REALTIME_THREAD_PRIO` (1 to 99, `SCHED_FIFO`; unset: the
+/// threads keep the process's policy, as before). On a single core the
+/// decode chain otherwise competes with video, the UI and logging at normal
+/// priority and falls behind real time while the network receive thread
+/// (`SCHED_FIFO` 10) and the audio server (PipeWire's data loops) keep
+/// going. Keep it below both, e.g. 5. Every thread waits on input or on the
+/// sink, so a fixed priority cannot spin.
+fn realtime_thread_prio(cfg: &Config, wanted: Option<&str>) -> Option<i32> {
+    if !cfg.realtime {
+        return None;
+    }
+    wanted
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .filter(|p| (1..=99).contains(p))
+}
+
+/// Gives the calling thread `SCHED_FIFO` at `prio`; false where not allowed.
+fn raise_current_thread(prio: i32) -> bool {
+    let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+    param.sched_priority = prio;
+    // SAFETY: plain call on the calling thread with an initialised parameter.
+    unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param) == 0 }
+}
+
+/// Whether a parked output is flushed before it takes the next stream.
+/// `LIVI_AUDIO_WARM_FLUSH=0` hands it over as it is.
+///
+/// While an output is parked its sink keeps the clock calibration of the
+/// stream before. The audio server's clock drifts from the pipeline clock in
+/// that time (on a slow host it lost several seconds in a minute), and
+/// `audiobasesink` corrects such a skew by a 32nd per buffer, so the first
+/// seconds of the next stream are mapped to ring positions the server has
+/// already played and are lost. A flush drops what is still queued anywhere
+/// in the chain, resets the jitter buffer, clears the server's buffer and
+/// makes the sink take the whole skew in one step on the next buffer.
+fn flush_on_reuse(wanted: Option<&str>) -> bool {
+    !wanted.is_some_and(|v| v.trim() == "0")
+}
+
+/// Whether a parked output waits paused, `LIVI_AUDIO_WARM_PARK=paused`
+/// (unset: it keeps playing silence, as before). Paused, its sink corks the
+/// server stream: the stream leaves the audio graph, costs nothing between
+/// streams, does not pin the graph's period to its own latency and collects
+/// no xruns (each one sets a running stream's server clock back by a whole
+/// period). The stream itself stays open, so taking the output is still
+/// only an uncork. Where nothing else plays, the server may suspend the
+/// device in between, and the next stream then waits for it to resume.
+fn park_paused(wanted: Option<&str>) -> bool {
+    wanted.is_some_and(|v| v.trim().eq_ignore_ascii_case("paused"))
+}
+
+/// Whether the streaming threads of every output get the real-time priority of
+/// `realtime::promote` when `LIVI_AUDIO_REALTIME_THREAD_PRIO` names none.
+/// `LIVI_AUDIO_PROMOTE_THREADS=0` keeps them at normal priority: on a
+/// single-core host the media decode chain at `SCHED_FIFO` competes with
+/// video and the UI.
+fn promotes_threads(wanted: Option<&str>) -> bool {
+    !wanted.is_some_and(|v| v.trim() == "0")
+}
+
+/// Whether the negotiated caps on `pad` are interleaved S16LE stereo.
+fn pad_is_s16_stereo(pad: &gst::Pad) -> bool {
+    pad.current_caps()
+        .and_then(|caps| gst_audio::AudioInfo::from_caps(&caps).ok())
+        .is_some_and(|info| {
+            info.format() == gst_audio::AudioFormat::S16le
+                && info.channels() == 2
+                && info.layout() == gst_audio::AudioLayout::Interleaved
+        })
+}
+
+fn take_warm(key: &str) -> Option<Player> {
+    let mut warm = WARM.lock().ok()?;
+    let at = warm
+        .iter()
+        .position(|p| p.warm_key.as_deref() == Some(key))?;
+    Some(warm.remove(at))
 }
 
 #[derive(Default)]
@@ -268,10 +647,6 @@ impl Quiet {
     fn fed(&mut self, now: Instant) -> bool {
         self.last = Some(now);
         std::mem::take(&mut self.paused)
-    }
-
-    fn drained(&self, now: Instant) -> bool {
-        self.last.is_none_or(|t| now.duration_since(t) >= DRAINED)
     }
 
     fn pause_due(&mut self, now: Instant) -> bool {
@@ -311,6 +686,31 @@ impl Player {
         ensure_init();
 
         let desc = pipeline_desc(cfg);
+        let warm_key = warm_key(cfg, &desc);
+        if let Some(mut player) = warm_key.as_deref().and_then(take_warm) {
+            let flush = flush_on_reuse(std::env::var("LIVI_AUDIO_WARM_FLUSH").ok().as_deref());
+            eprintln!(
+                "[cp_audio:{}] warm output reused{}",
+                cfg.label,
+                if flush { ", flushed" } else { "" }
+            );
+            player.label = cfg.label.clone();
+            if flush {
+                player.flush();
+            }
+            // Parked paused: playing again before the first packet arrives.
+            player.start();
+            if let Ok(mut series) = player.series.lock() {
+                series.rebase = true;
+            }
+            return Some(player);
+        }
+        if warm_key.is_some() {
+            eprintln!(
+                "[cp_audio:{}] cold low-latency output (payload {}, {} Hz, {} ch, {} ms)",
+                cfg.label, cfg.payload_type, cfg.clock_rate, cfg.channels, cfg.latency_ms
+            );
+        }
         let pipeline = match gst::parse::launch(&desc) {
             Ok(p) => p.downcast::<gst::Pipeline>().ok()?,
             Err(e) => {
@@ -339,21 +739,58 @@ impl Player {
             .by_name("src")?
             .downcast::<gst_app::AppSrc>()
             .ok()?;
+        // A CarPlay phone stamps Opus RTP at the stream's own rate (480 ticks
+        // per 20 ms packet for 24 kHz), while rtpopusdepay only takes the 48 kHz
+        // Opus RTP clock. Telling the jitter buffer 48 kHz for 24 kHz stamps
+        // halves its idea of packet time: it resyncs every few packets and the
+        // output runs seconds late. So the timestamps are rescaled on push.
+        let timestamp_scale = if cfg.codec == Codec::Opus {
+            let rate = opus_sender_clock_rate(cfg);
+            let scale = opus_timestamp_scale(rate);
+            eprintln!(
+                "[cp_audio:{}] Opus RTP stamped at {rate} Hz, timestamps x{scale}",
+                cfg.label
+            );
+            scale
+        } else {
+            1
+        };
         let caps = match cfg.codec {
             Codec::AacRaw => aac_raw_caps(&cfg.codec_data, cfg.clock_rate, cfg.channels),
             Codec::Alac => alac_caps(cfg.clock_rate, cfg.channels, 16),
             Codec::Alac24 => alac_caps(cfg.clock_rate, cfg.channels, 24),
+            Codec::Opus => rtp_caps(
+                cfg.codec,
+                cfg.payload_type,
+                OPUS_RTP_CLOCK_RATE,
+                cfg.channels,
+            ),
             _ => rtp_caps(cfg.codec, cfg.payload_type, cfg.clock_rate, cfg.channels),
+        };
+        let caps = if opus_stays_mono(cfg, &sink_caps_from_env()) {
+            format!("{caps},sprop-stereo=(string)0")
+        } else {
+            caps
         };
         let caps = gst::Caps::from_str(&caps).ok()?;
         appsrc.set_caps(Some(&caps));
 
         let volume = pipeline.by_name("vol")?;
-        let level = gst_controller::InterpolationControlSource::new();
-        level.set_mode(gst_controller::InterpolationMode::Linear);
-        let binding = gst_controller::DirectControlBinding::new_absolute(&volume, "volume", &level);
-        volume.add_control_binding(&binding).ok()?;
-        volume.set_control_binding_disabled("volume", true);
+        // Ramps (`set_volume` with a duration) attach a controller for their
+        // length only; see `fade`.
+        let fader = Arc::new(fade::Fader::new(&volume, "volume"));
+        if let Some(sink_pad) = volume.static_pad("sink") {
+            // Weak: the fader holds the element, which holds this probe.
+            let fader = Arc::downgrade(&fader);
+            sink_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if let Some(buffer) = info.buffer()
+                    && let Some(fader) = fader.upgrade()
+                {
+                    fader.before_buffer(buffer.pts());
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
 
         let visualizer_enabled = Arc::new(AtomicBool::new(false));
         let visualizer: Arc<Mutex<VizAcc>> = Default::default();
@@ -407,11 +844,15 @@ impl Player {
         }
 
         let newest = Arc::new(AtomicU64::new(0));
+        // OpenP2000: a stream that syncs in its sink, or an output shape other than the
+        // fixed S16LE stereo the servo counts frames in, is not rate-nudged.
         if (cfg.realtime || cfg.paced)
+            && !syncs_in_sink(cfg)
+            && sink_caps_from_env() == SINK_CAPS
             && let Some(queue) = pipeline.by_name("out")
             && let Some(pad) = queue.static_pad("src")
         {
-            let target_ms = f64::from(queue_ms(cfg));
+            let target_ms = f64::from(cfg.latency_ms);
             if cfg.realtime {
                 let start_ms = target_ms + SERVO_START_EXTRA_MS;
                 queue.set_property("min-threshold-time", (start_ms * 1e6) as u64);
@@ -471,11 +912,14 @@ impl Player {
         let eq: Arc<Mutex<Option<livi_base::eq::Filter>>> = Default::default();
         if let Some(pad) = pipeline.by_name("out").and_then(|q| q.static_pad("sink")) {
             let eq = eq.clone();
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
                 let Ok(mut filter) = eq.lock() else {
                     return gst::PadProbeReturn::Ok;
                 };
+                // OpenP2000: with `LIVI_AUDIO_SINK_CAPS` left open the stream may not be
+                // S16LE stereo here; the filter only reads that.
                 if let Some(filter) = filter.as_mut()
+                    && pad_is_s16_stereo(pad)
                     && let Some(gst::PadProbeData::Buffer(buffer)) = info.data.as_mut()
                     && let Ok(mut map) = buffer.make_mut().map_writable()
                 {
@@ -487,18 +931,38 @@ impl Player {
 
         if let Some(bus) = pipeline.bus() {
             let label = cfg.label.clone();
+            let prio = realtime_thread_prio(
+                cfg,
+                std::env::var("LIVI_AUDIO_REALTIME_THREAD_PRIO")
+                    .ok()
+                    .as_deref(),
+            );
+            let refused = AtomicBool::new(false);
+            let promote = promotes_threads(std::env::var("LIVI_AUDIO_PROMOTE_THREADS").ok().as_deref());
             bus.set_sync_handler(move |_, msg| {
-                if let gst::MessageView::StreamStatus(s) = msg.view()
-                    && s.get().0 == gst::StreamStatusType::Enter
-                {
-                    crate::realtime::promote(&label);
-                }
-                if let gst::MessageView::Error(e) = msg.view() {
-                    eprintln!(
+                match msg.view() {
+                    gst::MessageView::Error(e) => eprintln!(
                         "[cp_audio:{label}] {} | {}",
                         e.error(),
                         e.debug().unwrap_or_default()
-                    );
+                    ),
+                    // Posted synchronously from the new streaming thread.
+                    gst::MessageView::StreamStatus(status)
+                        if status.get().0 == gst::StreamStatusType::Enter =>
+                    {
+                        if let Some(prio) = prio {
+                            if !raise_current_thread(prio)
+                                && !refused.swap(true, Ordering::Relaxed)
+                            {
+                                eprintln!(
+                                    "[cp_audio:{label}] SCHED_FIFO {prio} refused, normal priority"
+                                );
+                            }
+                        } else if promote {
+                            crate::realtime::promote(&label);
+                        }
+                    }
+                    _ => {}
                 }
                 gst::BusSyncReply::Drop
             });
@@ -509,8 +973,7 @@ impl Player {
         Some(Self {
             pipeline,
             appsrc,
-            volume,
-            level,
+            fader,
             visualizer_enabled,
             visualizer,
             codec: cfg.codec,
@@ -526,11 +989,14 @@ impl Player {
             }),
             newest,
             played,
-            first_ramp: Mutex::new(None),
             target_ms: target_ms(cfg),
             eq,
             quiet,
-            reserve: reserve(cfg),
+            timestamp_scale,
+            pushed: AtomicU64::new(0),
+            label: cfg.label.clone(),
+            warm_key,
+            series: Default::default(),
         })
     }
 
@@ -566,15 +1032,34 @@ impl Player {
         let _ = self.pipeline.set_state(gst::State::Null);
     }
 
+    /// Drops everything queued between the source and the sink (a flush with
+    /// the running time kept): the sink resynchronises on the next buffer.
+    pub fn flush(&self) {
+        let src = self.appsrc.upcast_ref::<gst::Element>();
+        src.send_event(gst::event::FlushStart::new());
+        src.send_event(gst::event::FlushStop::new(false));
+    }
+
     pub fn push_rtp(&self, rtp: &[u8]) -> bool {
         self.handed_in(None);
         let packet = match self.codec {
             Codec::AacLc | Codec::AacEld => reframe_aac(rtp, self.payload_type),
-            Codec::Opus | Codec::AacRaw => rtp.to_vec(),
+            Codec::Opus => {
+                let mut packet = rtp.to_vec();
+                scale_rtp_timestamp(&mut packet, self.timestamp_scale);
+                if self.warm_key.is_some()
+                    && let Ok(mut series) = self.series.lock()
+                {
+                    series.apply(&mut packet, std::time::Instant::now());
+                }
+                packet
+            }
+            Codec::AacRaw => rtp.to_vec(),
             Codec::Pcm | Codec::PcmLe | Codec::Pcm24 | Codec::Alac | Codec::Alac24 => {
                 rtp[RTP_HEADER_LEN.min(rtp.len())..].to_vec()
             }
         };
+        self.pushed.fetch_add(1, Ordering::Relaxed);
         self.appsrc
             .push_buffer(gst::Buffer::from_slice(packet))
             .is_ok()
@@ -583,16 +1068,9 @@ impl Player {
     pub fn push_samples(&self, samples: &[u8]) -> bool {
         if let Some(quiet) = &self.quiet
             && let Ok(mut q) = quiet.lock()
+            && q.fed(Instant::now())
         {
-            let now = Instant::now();
-            let drained = q.drained(now);
-            if q.fed(now) {
-                let _ = self.pipeline.set_state(gst::State::Playing);
-            }
-            if drained && !self.reserve.is_empty() {
-                let silence = gst::Buffer::from_slice(self.reserve.clone());
-                let _ = self.appsrc.push_buffer(silence);
-            }
+            let _ = self.pipeline.set_state(gst::State::Playing);
         }
         let mut buffer = gst::Buffer::from_slice(samples.to_vec());
         if self.codec == Codec::AacRaw
@@ -619,38 +1097,18 @@ impl Player {
 
     fn handed_in(&self, end: Option<gst::ClockTime>) {
         if let Some(end) = end.or_else(|| self.pipeline.current_running_time()) {
-            let first = self.newest.fetch_max(end.nseconds(), Ordering::Relaxed) == 0;
-            let ramp = first.then(|| self.first_ramp.lock().ok()?.take()).flatten();
-            if let Some((level, ms)) = ramp {
-                self.set_volume(level, ms);
-            }
+            self.newest.fetch_max(end.nseconds(), Ordering::Relaxed);
         }
     }
 
     pub fn set_volume(&self, level: f64, ms: u64) {
         let target = level.clamp(0.0, 10.0);
-        if let Ok(mut ramp) = self.first_ramp.lock() {
-            let silent = self.newest.load(Ordering::Relaxed) == 0;
-            *ramp = (ms > 0 && silent).then_some((target, ms));
-            if ramp.is_some() {
-                return;
-            }
-        }
         let now = self.pipeline.current_running_time();
 
-        if ms == 0 || now.is_none() {
-            self.volume.set_control_binding_disabled("volume", true);
-            self.volume.set_property("volume", target);
-            return;
+        match now {
+            Some(now) if ms > 0 => self.fader.ramp(now, target, ms),
+            _ => self.fader.set(target),
         }
-
-        let now = now.unwrap();
-        let from = self.volume.property::<f64>("volume");
-        self.level.unset_all();
-        self.level.set(now, from);
-        self.level
-            .set(now + gst::ClockTime::from_mseconds(ms), target);
-        self.volume.set_control_binding_disabled("volume", false);
     }
 
     pub fn set_eq(&self, profile: Option<&livi_base::eq::Profile>) {
@@ -743,6 +1201,56 @@ fn writes_through(sink: &gst::Element) -> bool {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        let pushed = self.pushed.load(Ordering::Relaxed);
+        if pushed > 0 {
+            eprintln!("[cp_audio:{}] {pushed} RTP packets pushed", self.label);
+        }
+        if let Some(key) = self.warm_key.take() {
+            // The handles are reference counted: the parked player keeps the
+            // same running pipeline.
+            let parked = Player {
+                pipeline: self.pipeline.clone(),
+                appsrc: self.appsrc.clone(),
+                fader: self.fader.clone(),
+                visualizer_enabled: self.visualizer_enabled.clone(),
+                visualizer: self.visualizer.clone(),
+                codec: self.codec,
+                payload_type: self.payload_type,
+                units: Mutex::new(UnitClock {
+                    next: None,
+                    frame: self.units.lock().map(|u| u.frame).unwrap_or_default(),
+                    headroom: self
+                        .units
+                        .lock()
+                        .map_or(UNIT_HEADROOM, |u| u.headroom),
+                }),
+                newest: self.newest.clone(),
+                played: self.played.clone(),
+                target_ms: self.target_ms,
+                eq: self.eq.clone(),
+                quiet: self.quiet.clone(),
+                timestamp_scale: self.timestamp_scale,
+                pushed: AtomicU64::new(0),
+                label: std::mem::take(&mut self.label),
+                warm_key: Some(key),
+                series: self.series.clone(),
+            };
+            if park_paused(std::env::var("LIVI_AUDIO_WARM_PARK").ok().as_deref()) {
+                let _ = parked.pipeline.set_state(gst::State::Paused);
+            }
+            let mut evicted = match WARM.lock() {
+                Ok(mut warm) => {
+                    warm.push(parked);
+                    (warm.len() > WARM_MAX).then(|| warm.remove(0))
+                }
+                Err(_) => None,
+            };
+            // Outside the lock, and no longer warm, so its drop stops it.
+            if let Some(old) = evicted.as_mut() {
+                old.warm_key = None;
+            }
+            return;
+        }
         let _ = self.pipeline.set_state(gst::State::Null);
     }
 }
@@ -808,25 +1316,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_plain_pcm_feed_starts_with_a_reserve() {
-        let plain = cfg(Codec::PcmLe, false);
-        let bytes = plain.clock_rate as usize * plain.channels as usize * 2;
-        assert_eq!(reserve(&plain).len(), bytes * RESERVE_MS / 1000);
-        assert!(reserve(&cfg(Codec::PcmLe, true)).is_empty());
-        assert!(reserve(&cfg(Codec::AacLc, false)).is_empty());
-    }
-
-    #[test]
-    fn a_feed_is_drained_at_the_start_and_after_a_break() {
-        let t = Instant::now();
-        let mut q = Quiet::default();
-        assert!(q.drained(t));
-        q.fed(t);
-        assert!(!q.drained(t + Duration::from_millis(40)));
-        assert!(q.drained(t + DRAINED));
-    }
-
-    #[test]
     fn a_quiet_feed_pauses_once_and_the_next_samples_resume_it() {
         let t = Instant::now();
         let mut q = Quiet::default();
@@ -844,14 +1333,243 @@ mod tests {
     }
 
     #[test]
+    fn the_output_shape_and_the_resampler_quality_are_fixed_unless_set() {
+        assert_eq!(sink_caps(None), SINK_CAPS);
+        assert_eq!(sink_caps(Some(" audio/x-raw ")), "audio/x-raw");
+        assert_eq!(sink_caps(Some("fakesink ! audio/x-raw")), SINK_CAPS);
+        assert_eq!(sink_caps(Some("audio/x-raw ! fakesink")), SINK_CAPS);
+        assert_eq!(resampler(None), "audioresample");
+        assert_eq!(resampler(Some("1")), "audioresample quality=1");
+        assert_eq!(resampler(Some("11")), "audioresample");
+        assert_eq!(resampler(Some("1 ! fakesink")), "audioresample");
+
+        let media = cfg(Codec::AacLc, false);
+        let native = desc_with(&media, "audio/x-raw", "audioresample quality=1", None);
+        assert!(
+            native.contains("audioresample quality=1 ! audio/x-raw ! queue"),
+            "{native}"
+        );
+        // A mono Opus stream is declared mono only where nothing downstream
+        // asks for two channels (the converter would then widen it again).
+        let mut speech = cfg(Codec::Opus, true);
+        assert!(!opus_stays_mono(&speech, "audio/x-raw"), "two channels");
+        speech.channels = 1;
+        assert!(opus_stays_mono(&speech, "audio/x-raw"));
+        assert!(opus_stays_mono(&speech, "audio/x-raw,format=S16LE"));
+        assert!(!opus_stays_mono(&speech, SINK_CAPS));
+        let mut media = cfg(Codec::AacLc, false);
+        media.channels = 1;
+        assert!(!opus_stays_mono(&media, "audio/x-raw"));
+
+        // A parked output is only reused by a stream built the same way.
+        let speech = cfg(Codec::Opus, true);
+        assert_ne!(
+            warm_key(
+                &speech,
+                &desc_with(&speech, "audio/x-raw", "audioresample", None)
+            ),
+            warm_key(&speech, &pipeline_desc(&speech))
+        );
+    }
+
+    #[test]
+    fn another_aac_decoder_is_used_only_when_it_is_installed() {
+        let have = |name: &str| name == "avdec_aac";
+        assert_eq!(aac_decoder(None, have), None);
+        assert_eq!(
+            aac_decoder(Some(" avdec_aac "), have).as_deref(),
+            Some("avdec_aac")
+        );
+        assert_eq!(aac_decoder(Some("fdkaacdec"), have), None);
+        assert_eq!(aac_decoder(Some("avdec_aac ! fakesink"), |_| true), None);
+        assert_eq!(aac_decoder(Some(""), |_| true), None);
+
+        for codec in [Codec::AacLc, Codec::AacRaw] {
+            let desc = desc_with(
+                &cfg(codec, false),
+                SINK_CAPS,
+                "audioresample",
+                Some("avdec_aac"),
+            );
+            assert!(
+                desc.contains("aacparse ! avdec_aac ! audioconvert"),
+                "{desc}"
+            );
+            assert!(!desc.contains("faad"), "{desc}");
+        }
+        let speech = desc_with(
+            &cfg(Codec::Opus, true),
+            SINK_CAPS,
+            "audioresample",
+            Some("avdec_aac"),
+        );
+        assert!(!speech.contains("avdec_aac"), "{speech}");
+    }
+
+    #[test]
     fn the_sink_is_fed_the_same_way_on_both_systems() {
         let buffered = sink_chain(&cfg(Codec::AacLc, false));
         assert!(buffered.contains("sync=false"), "{buffered}");
         assert!(buffered.contains("buffer-time=300000"), "{buffered}");
         assert!(buffered.contains("latency-time=30000"), "{buffered}");
         let realtime = sink_chain(&cfg(Codec::Opus, true));
-        assert!(realtime.contains("sync=false"), "{realtime}");
-        assert!(realtime.contains("buffer-time=30000"), "{realtime}");
+        assert!(realtime.contains("sync=true"), "{realtime}");
+        assert!(!realtime.contains("buffer-time"), "{realtime}");
+        let pcm_call = sink_chain(&cfg(Codec::Pcm, true));
+        assert!(pcm_call.contains("sync=false"), "{pcm_call}");
+    }
+
+    #[test]
+    fn a_realtime_rtp_stream_syncs_in_the_sink_and_media_keeps_clocksync() {
+        let speech = pipeline_desc(&cfg(Codec::Opus, true));
+        assert!(!speech.contains("clocksync"), "{speech}");
+        assert!(speech.contains("sync=true"), "{speech}");
+        let media = pipeline_desc(&cfg(Codec::AacLc, false));
+        assert!(media.contains("clocksync sync=true"), "{media}");
+        assert!(media.contains("sync=false buffer-time=300000"), "{media}");
+        let call = pipeline_desc(&cfg(Codec::Pcm, true));
+        assert!(call.contains("clocksync sync=true"), "{call}");
+    }
+
+    #[test]
+    fn only_a_realtime_opus_stream_is_kept_warm_and_its_shape_is_the_key() {
+        let speech = cfg(Codec::Opus, true);
+        let key = warm_key(&speech, &pipeline_desc(&speech)).expect("speech is kept warm");
+        let mut other = cfg(Codec::Opus, true);
+        other.clock_rate = speech.clock_rate / 2;
+        assert_ne!(warm_key(&other, &pipeline_desc(&other)), Some(key));
+        let media = cfg(Codec::AacLc, false);
+        assert_eq!(warm_key(&media, &pipeline_desc(&media)), None);
+        let music = cfg(Codec::Opus, false);
+        assert_eq!(warm_key(&music, &pipeline_desc(&music)), None);
+    }
+
+    #[test]
+    fn outputs_are_built_ahead_only_into_free_room_and_for_listed_rates() {
+        assert!(room_to_prewarm([].into_iter(), "call"));
+        assert!(room_to_prewarm([Some("speech")].into_iter(), "call"));
+        assert!(!room_to_prewarm([Some("call")].into_iter(), "call"));
+        let full = [Some("speech"), Some("other")];
+        assert_eq!(full.len(), WARM_MAX);
+        assert!(!room_to_prewarm(full.into_iter(), "call"));
+
+        assert_eq!(prewarm_opus_rates(None), [24000]);
+        assert_eq!(prewarm_opus_rates(Some("24000, 16000")), [24000, 16000]);
+        assert_eq!(prewarm_opus_rates(Some("16000,16000,44100,x")), [16000]);
+        assert_eq!(prewarm_opus_rates(Some("")), [] as [u32; 0]);
+        assert!(prewarm_opus_rates(Some("48000,24000,16000,12000,8000")).len() <= WARM_MAX);
+    }
+
+    #[test]
+    fn only_a_realtime_stream_gets_a_thread_priority_and_only_a_valid_one() {
+        let speech = cfg(Codec::Opus, true);
+        assert_eq!(realtime_thread_prio(&speech, None), None);
+        assert_eq!(realtime_thread_prio(&speech, Some(" 5 ")), Some(5));
+        assert_eq!(realtime_thread_prio(&speech, Some("0")), None);
+        assert_eq!(realtime_thread_prio(&speech, Some("100")), None);
+        assert_eq!(realtime_thread_prio(&speech, Some("-1")), None);
+        assert_eq!(realtime_thread_prio(&speech, Some("high")), None);
+        assert_eq!(
+            realtime_thread_prio(&cfg(Codec::AacLc, false), Some("5")),
+            None
+        );
+    }
+
+    #[test]
+    fn the_threads_are_promoted_unless_turned_off() {
+        assert!(promotes_threads(None));
+        assert!(promotes_threads(Some("1")));
+        assert!(!promotes_threads(Some(" 0 ")));
+    }
+
+    #[test]
+    fn an_output_is_parked_paused_only_when_asked() {
+        assert!(!park_paused(None));
+        assert!(!park_paused(Some("")));
+        assert!(!park_paused(Some("playing")));
+        assert!(park_paused(Some("paused")));
+        assert!(park_paused(Some(" Paused ")));
+    }
+
+    #[test]
+    fn a_reused_output_is_flushed_unless_turned_off() {
+        assert!(flush_on_reuse(None));
+        assert!(flush_on_reuse(Some("1")));
+        assert!(flush_on_reuse(Some("")));
+        assert!(!flush_on_reuse(Some("0")));
+        assert!(!flush_on_reuse(Some(" 0 ")));
+    }
+
+    #[test]
+    fn a_reused_output_continues_the_sequence_and_moves_the_time_on() {
+        let packet = |seq: u16, ts: u32| {
+            let mut p = vec![0x80, 96, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0xaa];
+            p[2..4].copy_from_slice(&seq.to_be_bytes());
+            p[4..8].copy_from_slice(&ts.to_be_bytes());
+            p
+        };
+        let read = |p: &[u8]| {
+            (
+                u16::from_be_bytes([p[2], p[3]]),
+                u32::from_be_bytes([p[4], p[5], p[6], p[7]]),
+            )
+        };
+        let t0 = std::time::Instant::now();
+        let mut series = RtpSeries::default();
+        let mut a = packet(100, 5000);
+        series.apply(&mut a, t0);
+        let mut b = packet(101, 5960);
+        series.apply(&mut b, t0);
+        assert_eq!((read(&a), read(&b)), ((100, 5000), (101, 5960)));
+
+        // The next stream starts where the first did, two seconds later.
+        series.rebase = true;
+        let later = t0 + std::time::Duration::from_secs(2);
+        let mut c = packet(100, 5000);
+        series.apply(&mut c, later);
+        let mut d = packet(101, 5960);
+        series.apply(&mut d, later);
+        assert_eq!(read(&c), (102, 5960 + 2 * OPUS_RTP_CLOCK_RATE));
+        assert_eq!(read(&d), (103, 5960 + 2 * OPUS_RTP_CLOCK_RATE + 960));
+    }
+
+    #[test]
+    fn a_bounded_realtime_stream_drops_its_oldest_audio_instead_of_lagging() {
+        let speech = cfg(Codec::Opus, true);
+        assert_eq!(realtime_max_delay_ms(&speech, None), None);
+        assert_eq!(realtime_max_delay_ms(&speech, Some("0")), None);
+        assert_eq!(realtime_max_delay_ms(&speech, Some("x")), None);
+        assert_eq!(realtime_max_delay_ms(&speech, Some(" 80 ")), Some(80));
+        let media = cfg(Codec::AacLc, false);
+        assert_eq!(realtime_max_delay_ms(&media, Some("80")), None);
+
+        let unbounded = desc_bounded(&speech, SINK_CAPS, "audioresample", None, None);
+        assert!(unbounded.contains("! queue name=out ! "), "{unbounded}");
+        assert!(!unbounded.contains("leaky"), "{unbounded}");
+        assert!(!unbounded.contains("drop-on-latency"), "{unbounded}");
+
+        let bounded = desc_bounded(&speech, SINK_CAPS, "audioresample", None, Some(80));
+        assert!(
+            bounded.contains(
+                "queue name=out max-size-buffers=0 max-size-bytes=0 max-size-time=80000000 leaky=downstream ! "
+            ),
+            "{bounded}"
+        );
+        assert!(
+            bounded.contains("rtpjitterbuffer drop-on-latency=true latency="),
+            "{bounded}"
+        );
+        assert_eq!(bounded.matches(" ! ").count(), bounded.matches('!').count());
+        // A PCM call has no jitter buffer; only its queue is bounded.
+        let pcm = desc_bounded(
+            &cfg(Codec::Pcm, true),
+            SINK_CAPS,
+            "audioresample",
+            None,
+            Some(80),
+        );
+        assert!(pcm.contains("leaky=downstream"), "{pcm}");
+        assert!(!pcm.contains("rtpjitterbuffer"), "{pcm}");
     }
 
     #[test]
@@ -889,18 +1607,6 @@ mod tests {
         assert!(pipeline_desc(&c).contains("rtpjitterbuffer latency=100"));
     }
 
-    #[test]
-    fn a_realtime_stream_holds_its_latency_only_once() {
-        let mut call = cfg(Codec::Opus, true);
-        call.latency_ms = 80;
-        assert!(pipeline_desc(&call).contains("rtpjitterbuffer latency=40"));
-        assert_eq!(queue_ms(&call), 40);
-        assert_eq!(target_ms(&call), Some(80));
-        let mut pcm = cfg(Codec::Pcm, true);
-        pcm.latency_ms = 80;
-        assert_eq!(queue_ms(&pcm), 80);
-    }
-
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_paced_stream_is_not_held_back_again() {
@@ -908,7 +1614,7 @@ mod tests {
         paced.paced = true;
         let desc = pipeline_desc(&paced);
         assert!(desc.contains("clocksync sync=false"), "{desc}");
-        assert!(desc.contains("buffer-time=30000"), "{desc}");
+        assert!(desc.contains("buffer-time=40000"), "{desc}");
         let music = pipeline_desc(&cfg(Codec::AacRaw, false));
         assert!(music.contains("clocksync sync=true"), "{music}");
     }
@@ -928,12 +1634,18 @@ mod tests {
     }
 
     #[test]
-    fn a_realtime_sink_gets_a_short_ring_and_no_audio_is_thrown_away() {
+    fn a_realtime_sink_keeps_its_own_ring_and_no_audio_is_thrown_away() {
+        // OpenP2000: upstream gives the low-latency sink a 40 ms ring; the fork
+        // keeps the sink's own ring, tuned per host with
+        // LIVI_AUDIO_REALTIME_SINK_ARGS (the ring the P2000 runs with).
         let music = pipeline_desc(&cfg(Codec::AacLc, false));
         assert!(music.contains("buffer-time=300000"));
         let realtime = pipeline_desc(&cfg(Codec::AacLc, true));
-        assert!(realtime.contains("buffer-time=30000"));
+        assert!(!realtime.contains("buffer-time=300000"));
         assert!(!realtime.contains("leaky"));
+        let mut paced = cfg(Codec::AacRaw, false);
+        paced.paced = true;
+        assert!(pipeline_desc(&paced).contains("buffer-time=40000"));
     }
 
     #[test]
@@ -994,6 +1706,23 @@ mod tests {
             dropped,
             [frame(0, 0), frame(133, -133), frame(267, -267)].concat()
         );
+    }
+
+    #[test]
+    fn opus_caps_always_name_the_48k_rtp_clock() {
+        let mut c = cfg(Codec::Opus, true);
+        c.clock_rate = 24000;
+        assert_eq!(opus_sender_clock_rate(&c), 24000);
+        assert_eq!(opus_timestamp_scale(opus_sender_clock_rate(&c)), 2);
+        assert!(
+            rtp_caps(c.codec, c.payload_type, OPUS_RTP_CLOCK_RATE, c.channels)
+                .contains("clock-rate=48000")
+        );
+    }
+
+    #[test]
+    fn a_music_stream_keeps_the_negotiated_jitter_depth() {
+        assert_eq!(jitter_latency_ms(&cfg(Codec::AacLc, false)), 1000);
     }
 
     #[test]

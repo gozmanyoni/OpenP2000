@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 livi-base.workspace = true
 livi-core-proto.workspace = true
 livi-output-proto.workspace = true

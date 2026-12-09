@@ -11,7 +11,8 @@ const STREAM_TYPE_MAIN_SCREEN: u64 = 110;
 const STREAM_TYPE_ALT_SCREEN: u64 = 111;
 const DISPLAY_FEATURE_KNOBS: u64 = 0x02;
 const DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH: u64 = 0x08;
-const PRIMARY_INPUT_KNOBS: u64 = 3;
+pub const PRIMARY_INPUT_TOUCH: u64 = 1;
+pub const PRIMARY_INPUT_KNOBS: u64 = 3;
 
 pub const MAIN_UUID: &str = "b7e6c5a0-1111-4000-8000-000000000001";
 pub const ALT_UUID: &str = "b7e6c5a0-2222-4000-8000-000000000002";
@@ -280,6 +281,10 @@ fn appearance(night: bool) -> Value {
     Value::Int(u64::from(night))
 }
 
+fn knob_only(d: &DisplayConfig, kind: u64) -> bool {
+    kind == STREAM_TYPE_MAIN_SCREEN && d.primary_input_device == Some(PRIMARY_INPUT_KNOBS as i64)
+}
+
 fn display(d: &DisplayConfig, kind: u64, uuid: &str, setting: u64) -> Value {
     let width_physical = d
         .width_physical_mm
@@ -298,7 +303,11 @@ fn display(d: &DisplayConfig, kind: u64, uuid: &str, setting: u64) -> Value {
         ("heightPhysical".to_string(), num(height_physical)),
         (
             "features".to_string(),
-            Value::Int(DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH | DISPLAY_FEATURE_KNOBS),
+            Value::Int(if knob_only(d, kind) {
+                DISPLAY_FEATURE_KNOBS
+            } else {
+                DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH | DISPLAY_FEATURE_KNOBS
+            }),
         ),
         (
             "primaryInputDevice".to_string(),
@@ -393,16 +402,19 @@ pub fn build(cfg: &InfoConfig) -> Value {
         ]),
     ));
     info.push(("displays".to_string(), Value::Array(displays)));
-    let mut hid_devices = vec![
-        hid::touch_device(
+    let mut hid_devices = Vec::new();
+    if !knob_only(&cfg.main, STREAM_TYPE_MAIN_SCREEN) {
+        hid_devices.push(hid::touch_device(
             hid_axis(cfg.main.width_pixels),
             hid_axis(cfg.main.height_pixels),
             &main_uuid,
-        ),
+        ));
+    }
+    hid_devices.extend([
         hid::knob_device(&main_uuid),
         hid::media_device(&main_uuid),
         hid::telephony_device(&main_uuid),
-    ];
+    ]);
     if cfg.theme_displays.is_some() && cfg.cluster.is_some() {
         hid_devices.push(hid::cluster_knob_device(&alt_uuid));
     }
@@ -499,7 +511,7 @@ pub fn add_display_panels(info: &mut Value, theme_displays: Option<&ThemeDisplay
         })
         .collect();
     let themed_cluster = theme_displays.is_some() && displays.iter().any(is_alt);
-    if !themed_cluster {
+    if !themed_cluster && displays.iter().any(is_alt) {
         let Some(sized) = displays.iter().find(|d| is_alt(d)).or(displays.first()) else {
             return;
         };
@@ -510,6 +522,9 @@ pub fn add_display_panels(info: &mut Value, theme_displays: Option<&ThemeDisplay
             true,
             true,
         ));
+    }
+    if panels.is_empty() {
+        return;
     }
     if let Value::Dict(entries) = info {
         entries.push(("displayPanels".to_string(), Value::Array(panels)));
@@ -699,12 +714,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn main_panel_stays_without_plugin_and_a_virtual_cluster_carries_one() {
+    fn without_a_cluster_display_no_virtual_cluster_panel_is_invented() {
         let mut info = build(&sample());
         assert!(info.get("displayPanels").is_none());
         add_display_panels(&mut info, None);
         let panels = info.get("displayPanels").and_then(Value::as_array).unwrap();
-        assert_eq!(panels.len(), 2);
+        assert_eq!(panels.len(), 1);
         let main = &panels[0];
         assert_eq!(
             main.get("uid").and_then(Value::as_str),
@@ -719,35 +734,63 @@ pub(crate) mod tests {
             .and_then(Value::as_array)
             .unwrap()[0];
         assert_eq!(stream.get("uuid").and_then(Value::as_str), Some(MAIN_UUID));
+        let text = format!("{panels:?}");
+        assert!(!text.contains(CLUSTER_UID) && !text.contains("showsInstruments"));
+    }
 
-        let cluster = &panels[1];
-        assert_eq!(
-            cluster.get("uid").and_then(Value::as_str),
-            Some(format!("{CLUSTER_UID}-panel").as_str())
-        );
-        assert_eq!(cluster.get("widthPixels"), Some(&Value::Int(1280)));
-        assert_eq!(
-            cluster.get("properties"),
-            Some(&Value::Array(vec![Value::String(
-                "showsInstruments".into()
-            )]))
-        );
-        assert_eq!(
-            cluster.get("initialVideoStreams"),
-            Some(&Value::Array(Vec::new()))
-        );
-        let plugins = cluster
-            .get("displayPlugins")
+    fn input_of(cfg: &InfoConfig) -> (Option<Value>, Option<Value>, Vec<String>) {
+        let info = build(cfg);
+        let main = &info.get("displays").and_then(Value::as_array).unwrap()[0];
+        let names = info
+            .get("hidDevices")
             .and_then(Value::as_array)
-            .unwrap();
+            .unwrap()
+            .iter()
+            .filter_map(|d| d.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        (
+            main.get("features").cloned(),
+            main.get("primaryInputDevice").cloned(),
+            names,
+        )
+    }
+
+    #[test]
+    fn a_knob_primary_display_declares_no_touchscreen() {
+        let mut cfg = sample();
+        cfg.main.primary_input_device = Some(PRIMARY_INPUT_KNOBS as i64);
+        let (features, primary, names) = input_of(&cfg);
+        assert_eq!(features, Some(Value::Int(DISPLAY_FEATURE_KNOBS)));
+        assert_eq!(primary, Some(Value::Int(3)));
+        assert_eq!(names, ["LIVI Knob", "LIVI Media", "LIVI Telephony"]);
+    }
+
+    #[test]
+    fn a_touch_primary_display_keeps_touch_and_the_knob() {
+        let mut cfg = sample();
+        cfg.main.primary_input_device = Some(PRIMARY_INPUT_TOUCH as i64);
+        let (features, primary, names) = input_of(&cfg);
+        assert_eq!(features, Some(Value::Int(0x0a)));
+        assert_eq!(primary, Some(Value::Int(1)));
         assert_eq!(
-            plugins[0].get("uid").and_then(Value::as_str),
-            Some(format!("{CLUSTER_UID}-plugin").as_str())
+            names,
+            [
+                "LIVI Touchscreen",
+                "LIVI Knob",
+                "LIVI Media",
+                "LIVI Telephony"
+            ]
         );
-        assert_eq!(
-            plugins[0].get("videoStreams"),
-            Some(&Value::Array(Vec::new()))
-        );
+    }
+
+    #[test]
+    fn the_cluster_display_keeps_touch_features_beside_a_knob_main_display() {
+        let mut cfg = sample();
+        cfg.main.primary_input_device = Some(PRIMARY_INPUT_KNOBS as i64);
+        cfg.cluster = Some(cfg.main.clone());
+        let info = build(&cfg);
+        let displays = info.get("displays").and_then(Value::as_array).unwrap();
+        assert_eq!(displays[1].get("features"), Some(&Value::Int(0x0a)));
     }
 
     #[test]
@@ -885,7 +928,7 @@ pub(crate) mod tests {
     fn a_display_without_uuid_or_sizes_still_yields_a_cluster() {
         let mut info = dict([(
             "displays",
-            Value::Array(vec![dict([("type", Value::Int(110))])]),
+            Value::Array(vec![dict([("type", Value::Int(111))])]),
         )]);
         add_display_panels(&mut info, None);
         let panels = info.get("displayPanels").and_then(Value::as_array).unwrap();

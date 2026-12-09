@@ -42,6 +42,7 @@ use crate::vehicle_state::{
 use crate::video_playback;
 use crate::video_proxy::ProxyOffer;
 
+mod call_mic;
 mod commands;
 mod control;
 mod data_streams;
@@ -368,6 +369,8 @@ struct Conn<M: Media> {
     phone_audio: bool,
     car_plays: bool,
     car_wants_audio: bool,
+    call_mic: Option<call_mic::CallMic>,
+    mic_waiting: Option<u32>,
     speech_active: bool,
     video_player: video_playback::Playback,
     video_muted: Arc<AtomicBool>,
@@ -642,6 +645,8 @@ pub async fn run<M: Media>(
         phone_audio: false,
         car_plays: false,
         car_wants_audio: false,
+        call_mic: call_mic::CallMic::from_env(),
+        mic_waiting: None,
         speech_active: false,
         video_player: video_playback::Playback::default(),
         video_muted: Arc::new(AtomicBool::new(false)),
@@ -674,6 +679,9 @@ pub async fn run<M: Media>(
                 conn.show_notice();
             }
             _ = silence.tick() => {
+                if let Some(stream) = conn.mic_waiting {
+                    conn.open_planned_mic(stream);
+                }
                 if conn.went_silent() {
                     println!(
                         "[cpStack] the phone has been silent for {} s, the session ends",

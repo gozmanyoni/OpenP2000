@@ -62,6 +62,14 @@ impl<M: Media> Conn<M> {
                 channels: 0,
             });
         }
+        if self.mic_waiting == Some(a.host_stream) {
+            self.mic_waiting = None;
+        }
+        if a.profile.kind == AudioKind::Call
+            && let Some(call_mic) = self.call_mic.as_mut()
+        {
+            call_mic.stop();
+        }
     }
 
     pub(super) fn teardown(&mut self) {

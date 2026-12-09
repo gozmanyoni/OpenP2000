@@ -293,7 +293,42 @@ async fn watch(hub: &Hub, gst: Option<&Path>, shared: &Shared) -> bool {
     true
 }
 
+#[derive(Debug, PartialEq)]
+enum Start {
+    Now,
+    After(Duration),
+    Never,
+}
+
+/// `LIVI_AUDIO_DEVICE_MONITOR=0` never starts the device monitor (the device lists stay
+/// empty); `LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=<seconds>` starts it that much later, so that
+/// its GStreamer start does not compete with a phone connecting at boot. Default: at once.
+fn start_of(monitor: Option<&str>, delay_s: Option<&str>) -> Start {
+    if monitor.is_some_and(|v| v.trim() == "0") {
+        return Start::Never;
+    }
+    match delay_s.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(s) if s > 0 => Start::After(Duration::from_secs(s)),
+        _ => Start::Now,
+    }
+}
+
 pub async fn follow(hub: Arc<Hub>, gst: Option<PathBuf>, shared: Shared) {
+    let var = |name: &str| std::env::var(name).ok();
+    match start_of(
+        var("LIVI_AUDIO_DEVICE_MONITOR").as_deref(),
+        var("LIVI_AUDIO_DEVICE_MONITOR_DELAY_S").as_deref(),
+    ) {
+        Start::Now => {}
+        Start::After(wait) => {
+            println!("[audio] {MONITOR} starts in {} s", wait.as_secs());
+            tokio::time::sleep(wait).await;
+        }
+        Start::Never => {
+            println!("[audio] {MONITOR} is off, the device lists stay empty");
+            return;
+        }
+    }
     refresh(&hub, gst.as_deref(), &shared).await;
     while watch(&hub, gst.as_deref(), &shared).await {
         tokio::time::sleep(RESTART_DELAY).await;
@@ -318,6 +353,18 @@ mod tests {
 
     fn ids(devices: &[AudioDevice]) -> Vec<&str> {
         devices.iter().map(|d| d.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_monitor_starts_at_once_later_or_never() {
+        assert_eq!(start_of(None, None), Start::Now);
+        assert_eq!(start_of(Some("1"), Some("0")), Start::Now);
+        assert_eq!(start_of(None, Some("x")), Start::Now);
+        assert_eq!(
+            start_of(None, Some(" 45 ")),
+            Start::After(Duration::from_secs(45))
+        );
+        assert_eq!(start_of(Some("0"), Some("45")), Start::Never);
     }
 
     #[test]

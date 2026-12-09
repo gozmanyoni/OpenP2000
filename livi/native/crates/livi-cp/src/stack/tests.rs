@@ -1583,3 +1583,48 @@ async fn stop_ends_the_session_quietly() {
     rig.cmds.send(StackCmd::Stop).unwrap();
     assert_eq!(rig.event().await, StackEvent::Closed { was_active: false });
 }
+
+#[tokio::test]
+async fn opus_speech_is_opened_at_the_rate_the_phone_stamps_its_rtp_with() {
+    let mut rig = Rig::new().await;
+    let secret = rig.secret;
+    rig.phone.verify(&secret, b"phone-1").await;
+    let session = dict([("timingPort", Value::Int(9))]);
+    rig.phone.plist("SETUP", "/s", &session).await;
+    for (id, format) in [(45, 0x2000_0000u64), (46, 0x4000_0000), (47, 0x1000_0000)] {
+        let speech = dict([
+            ("type", Value::Int(100)),
+            ("streamConnectionID", Value::Int(id)),
+            ("audioType", Value::String("speechRecognition".into())),
+            ("audioFormat", Value::Int(format)),
+            ("audioLatencyMs", Value::Int(80)),
+        ]);
+        rig.phone
+            .plist(
+                "SETUP",
+                "/s",
+                &dict([("streams", Value::Array(vec![speech]))]),
+            )
+            .await;
+    }
+
+    let opened: Vec<String> = rig
+        .media
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("open_audio Opus"))
+        .collect();
+    assert_eq!(opened.len(), 3, "{opened:?}");
+    assert!(
+        opened[0].starts_with("open_audio Opus 24000 1 80 true"),
+        "{opened:?}"
+    );
+    assert!(
+        opened[1].starts_with("open_audio Opus 48000 1 80 true"),
+        "{opened:?}"
+    );
+    assert!(
+        opened[2].starts_with("open_audio Opus 16000 1 80 true"),
+        "{opened:?}"
+    );
+}

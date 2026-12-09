@@ -250,6 +250,15 @@ impl<M: Media> Conn<M> {
         } else {
             AudioCodec::Pcm
         };
+        let opus_rate = if fmt & OPUS_48K != 0 {
+            48000
+        } else if fmt & OPUS_24K != 0 {
+            24000
+        } else if fmt & OPUS_16K != 0 {
+            16000
+        } else {
+            24000
+        };
         let (device, input_device) = {
             let cfg = self.ctx.config.borrow();
             (cfg.audio_device.clone(), cfg.audio_input_device.clone())
@@ -257,7 +266,10 @@ impl<M: Media> Conn<M> {
         let request = AudioRequest {
             codec,
             payload_type: kind as u8,
-            clock_rate: if is_opus { 48000 } else { sample_rate },
+            // The phone stamps Opus RTP at the stream's own rate (measured:
+            // 480 ticks per 20 ms packet for 0x20000000); the player brings
+            // the timestamps onto the 48 kHz Opus RTP clock.
+            clock_rate: if is_opus { opus_rate } else { sample_rate },
             channels,
             latency_ms: if latency_ms > 0 { latency_ms } else { 1000 },
             realtime: kind != STREAM_MAIN_HIGH_AUDIO,
@@ -277,15 +289,6 @@ impl<M: Media> Conn<M> {
             int(sd.get("dataPort"))
         } else {
             0
-        };
-        let opus_rate = if fmt & OPUS_48K != 0 {
-            48000
-        } else if fmt & OPUS_24K != 0 {
-            24000
-        } else if fmt & OPUS_16K != 0 {
-            16000
-        } else {
-            24000
         };
         let mic_rate = if is_opus { opus_rate } else { sample_rate };
         let mic_channels = if is_opus { 1 } else { channels };
@@ -321,6 +324,12 @@ impl<M: Media> Conn<M> {
                     },
                 )
             });
+        if profile.kind == AudioKind::Call
+            && mic_plan.is_some()
+            && let Some(call_mic) = self.call_mic.as_mut()
+        {
+            call_mic.start();
+        }
         println!(
             "[cpStack] SETUP audio (type {kind}, audioType={audio_type}, format=0x{fmt:x}, codec={codec:?}, audioLatencyMs={latency_ms}, dataPort={}, controlPort={}, id={id})",
             opened.data_port, opened.control_port

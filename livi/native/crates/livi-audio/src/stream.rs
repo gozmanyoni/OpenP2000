@@ -226,6 +226,31 @@ pub fn rtp_caps(codec: Codec, payload_type: u8, clock_rate: u32, channels: u8) -
     caps
 }
 
+/// RTP clock rate of Opus as GStreamer's `rtpopusdepay` (and RFC 7587)
+/// expects it, whatever rate the audio was encoded at.
+pub const OPUS_RTP_CLOCK_RATE: u32 = 48000;
+
+/// Factor that brings the RTP timestamps of an Opus stream counted at
+/// `clock_rate` (a CarPlay phone counts at the stream's own rate, e.g. 480
+/// ticks per 20 ms at 24 kHz) onto the 48 kHz Opus RTP clock. 1 when the
+/// rate is 48 kHz already or does not divide it.
+pub fn opus_timestamp_scale(clock_rate: u32) -> u32 {
+    match clock_rate {
+        8000 | 12000 | 16000 | 24000 => OPUS_RTP_CLOCK_RATE / clock_rate,
+        _ => 1,
+    }
+}
+
+/// Multiplies the RTP timestamp in place. Wrapping multiplication keeps the
+/// differences between packets exact across the 32-bit wrap.
+pub fn scale_rtp_timestamp(rtp: &mut [u8], factor: u32) {
+    if factor <= 1 || rtp.len() < RTP_HEADER_LEN {
+        return;
+    }
+    let ts = u32::from_be_bytes([rtp[4], rtp[5], rtp[6], rtp[7]]);
+    rtp[4..8].copy_from_slice(&ts.wrapping_mul(factor).to_be_bytes());
+}
+
 pub fn reframe_aac(rtp: &[u8], payload_type: u8) -> Vec<u8> {
     if rtp.len() < RTP_HEADER_LEN {
         return rtp.to_vec();
@@ -493,6 +518,45 @@ mod wire {
     #[test]
     fn a_packet_without_a_header_is_left_alone() {
         assert_eq!(reframe_aac(&[1, 2, 3], 96), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn opus_timestamps_counted_below_48k_are_brought_to_the_48k_clock() {
+        assert_eq!(opus_timestamp_scale(24000), 2);
+        assert_eq!(opus_timestamp_scale(16000), 3);
+        assert_eq!(opus_timestamp_scale(48000), 1);
+        assert_eq!(opus_timestamp_scale(44100), 1);
+        assert_eq!(opus_timestamp_scale(0), 1);
+    }
+
+    fn ts(rtp: &[u8]) -> u32 {
+        u32::from_be_bytes([rtp[4], rtp[5], rtp[6], rtp[7]])
+    }
+
+    #[test]
+    fn a_24k_packet_step_becomes_a_48k_step_across_the_wrap() {
+        let mut a = vec![0x80, 100, 0, 1];
+        a.extend_from_slice(&(u32::MAX - 239).to_be_bytes());
+        a.extend_from_slice(&[0, 0, 0, 1, 0xfc]);
+        let mut b = a.clone();
+        b[4..8].copy_from_slice(&(u32::MAX - 239).wrapping_add(480).to_be_bytes());
+
+        scale_rtp_timestamp(&mut a, 2);
+        scale_rtp_timestamp(&mut b, 2);
+
+        assert_eq!(ts(&b).wrapping_sub(ts(&a)), 960);
+        assert_eq!(&a[8..], &[0, 0, 0, 1, 0xfc]);
+    }
+
+    #[test]
+    fn scale_one_and_short_packets_are_untouched() {
+        let mut rtp = vec![0x80, 100, 0, 1, 0, 0, 1, 0, 9, 9, 9, 9];
+        let before = rtp.clone();
+        scale_rtp_timestamp(&mut rtp, 1);
+        assert_eq!(rtp, before);
+        let mut short = vec![1, 2, 3];
+        scale_rtp_timestamp(&mut short, 2);
+        assert_eq!(short, vec![1, 2, 3]);
     }
 }
 
