@@ -40,7 +40,7 @@ impl Projection {
             self.aa.send(AaCmd::ClusterActive(cluster_on));
         }
         if self.wants.main == Front::Projection && before != Front::Projection {
-            if self.attention.is_none() {
+            if self.attention.is_none() && self.config_seen.car_play_home_on_show {
                 self.to_active(Do::Home);
             }
             self.keyframe();
@@ -101,6 +101,18 @@ impl Projection {
             self.wants.main = Front::Livi;
         }
         self.publish();
+    }
+
+    pub(super) fn open_navigation(&mut self) {
+        // UI commands and the wants watch are independent channels. Record the
+        // same intent in both places so a delayed watch update cannot send Home
+        // after the maps request and replace the requested navigation screen.
+        self.attention = None;
+        self.wants.main = Front::Projection;
+        self.asked.main = Front::Projection;
+        self.publish();
+        self.keyframe();
+        self.open_app("maps:");
     }
 
     pub(super) fn keyframe(&self) {

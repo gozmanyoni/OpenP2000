@@ -138,23 +138,34 @@ fn host_launch(res: &Resources, user_data: &Path, ui: Option<&Ui>) -> Option<Lau
     }))
 }
 
-impl Services {
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
-        res: Resources,
-        paths: &Paths,
-        user_data: &Path,
-        hub: Arc<Hub>,
-        quit: Arc<Notify>,
-        mut asks: UiAsks,
-        publish: mpsc::UnboundedSender<serde_json::Value>,
-        settings: mpsc::UnboundedSender<serde_json::Value>,
-        resume_radio: Option<crate::radio::Band>,
-        resume_media: Option<livi_core_proto::state::NowPlaying>,
-        ui_path: watch::Receiver<String>,
-    ) -> Self {
-        let state = hub.watch();
-        let cfg = state.borrow().config.clone();
+/// OpenP2000: the CarPlay identity, the AirPlay listener and the helper process that needs
+/// both. Started by [`Services::start`], or earlier with [`Early::start`] when the helper
+/// should not wait for the rest of core's start (see [`helper_first`]).
+pub struct Early {
+    helper: Option<HelperSupervisor>,
+    identity: livi_cp::identity::Identity,
+    accessory: String,
+    airplay: Option<TcpListener>,
+    receiver: Option<crate::projection::airplay::Receiver>,
+    codecs: watch::Receiver<Option<Option<livi_output_proto::Probe>>>,
+    helper_restart: Arc<Notify>,
+}
+
+/// `LIVI_HELPER_FIRST=1`: start the helper (Bluetooth, Wi-Fi, CarPlay link) right after
+/// core listens, before the other start work, so that a phone can connect sooner. Off by
+/// default: then the helper starts with the other services, as before. Upstream holds the
+/// helper back until the media host has named its codecs, so that AirPlay is announced with
+/// the right features; that probe is a whole start of the media host, so a helper that goes
+/// first does not wait for it.
+pub fn helper_first(var: Option<String>) -> bool {
+    var.is_some_and(|v| v.trim() == "1")
+}
+
+impl Early {
+    pub fn start(res: &Resources, paths: &Paths, user_data: &Path, hub: &Hub) -> Self {
+        let cfg = hub.config();
+        let helper = res.helper.clone();
+        let first = helper_first(std::env::var("LIVI_HELPER_FIRST").ok());
         let identity = livi_cp::identity::load_or_create(&user_data.join("cp/identity.json"));
         let accessory = livi_cp::identity::accessory_id(
             &user_data.join("cp/accessory-id"),
@@ -162,7 +173,7 @@ impl Services {
             || crate::system::hwaddr::accessory_id(&cfg.wifi_interface),
         );
         #[cfg(target_os = "linux")]
-        if matches!(res.helper, Some(Helper::Process(_))) {
+        if matches!(helper, Some(Helper::Process(_))) {
             livi_netstack::client::at(paths.helper.netstack.clone());
         }
         let airplay = carplay_listener();
@@ -188,23 +199,25 @@ impl Services {
         let mirror_features = receiver
             .as_ref()
             .map(crate::projection::airplay::Receiver::features);
-        let codecs = probe_codecs(host_launch(&res, user_data, None), mirror_features.clone());
+        let codecs = probe_codecs(host_launch(res, user_data, None), mirror_features.clone());
         let mut probed = codecs.clone();
         let announced = mirror_features.clone();
         let helper_restart = Arc::new(Notify::new());
         let applied = hub.applied();
         let env_identity = identity.clone();
         let env_accessory = accessory.clone();
-        let helper = res.helper.clone().map(|helper| {
+        let helper = helper.map(|helper| {
             let helper = match helper {
                 Helper::Process(bin) => Helper::Process(helper::resolve_bin(&bin, user_data)),
                 other => other,
             };
             HelperSupervisor::start(Spec {
                 helper,
-                ready: Some(Box::pin(async move {
-                    let _ = probed.wait_for(Option::is_some).await;
-                })),
+                ready: (!first).then(|| {
+                    Box::pin(async move {
+                        let _ = probed.wait_for(Option::is_some).await;
+                    }) as _
+                }),
                 start: Box::new(move || {
                     let cfg = applied.borrow().clone();
                     let start =
@@ -235,6 +248,52 @@ impl Services {
         if helper.is_none() {
             println!("[core] running without the helper");
         }
+        Self {
+            helper,
+            identity,
+            accessory,
+            airplay,
+            receiver,
+            codecs,
+            helper_restart,
+        }
+    }
+
+    /// Stops the helper of an early start that core gives up before its services start.
+    pub async fn stop(self) {
+        if let Some(helper) = self.helper {
+            helper.stop().await;
+        }
+    }
+}
+
+impl Services {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        res: Resources,
+        paths: &Paths,
+        user_data: &Path,
+        hub: Arc<Hub>,
+        quit: Arc<Notify>,
+        mut asks: UiAsks,
+        publish: mpsc::UnboundedSender<serde_json::Value>,
+        settings: mpsc::UnboundedSender<serde_json::Value>,
+        resume_radio: Option<crate::radio::Band>,
+        resume_media: Option<livi_core_proto::state::NowPlaying>,
+        ui_path: watch::Receiver<String>,
+        early: Option<Early>,
+    ) -> Self {
+        let state = hub.watch();
+        let cfg = state.borrow().config.clone();
+        let Early {
+            helper,
+            identity,
+            accessory,
+            airplay,
+            receiver,
+            codecs,
+            helper_restart,
+        } = early.unwrap_or_else(|| Early::start(&res, paths, user_data, &hub));
 
         let ctrl_path = paths.runtime.join("compositor.ctrl");
         let compositor = match &res.compositor {
@@ -1217,6 +1276,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_helper_goes_first_only_when_asked() {
+        assert!(!helper_first(None));
+        assert!(!helper_first(Some(String::new())));
+        assert!(!helper_first(Some("0".into())));
+        assert!(helper_first(Some("1".into())));
+        assert!(helper_first(Some(" 1\n".into())));
+    }
+
+    #[tokio::test]
+    async fn an_early_start_keeps_the_identity_and_stops_cleanly() {
+        let dir = crate::files::config_file::tests::TempDir::new();
+        let livi = PerScreen {
+            main: Front::Livi,
+            cluster: Front::Livi,
+            aux: Front::Livi,
+        };
+        let hub = Hub::new(State {
+            front: livi,
+            sessions: Default::default(),
+            now_playing: Default::default(),
+            audio: None,
+            video_playback: None,
+            telemetry: Default::default(),
+            navigation: Default::default(),
+            system: Default::default(),
+            devices: Default::default(),
+            update: Default::default(),
+            cluster: Default::default(),
+            dab: Default::default(),
+            fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
+            interaction: None,
+            cameras: Vec::new(),
+            mfi: Default::default(),
+            config: defaults(),
+        });
+        let early = Early::start(
+            Some(Helper::Process(dir.0.join("no-such-helper"))),
+            &dir.0,
+            &hub,
+        );
+        assert!(dir.0.join("cp/identity.json").exists());
+        assert!(!early.accessory.is_empty());
+        let again = livi_cp::identity::load_or_create(&dir.0.join("cp/identity.json"));
+        assert_eq!(again.pairing_id, early.identity.pairing_id);
+        tokio::time::timeout(Duration::from_secs(5), early.stop())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

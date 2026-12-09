@@ -76,7 +76,10 @@ impl Resources {
             helper: env_path("LIVI_HELPER_BIN")
                 .map(Helper::Process)
                 .or(layout.helper),
+            // OpenP2000: installed systems name the output process with its old
+            // variable, `LIVI_GST_HOST_BIN`.
             output: env_path("LIVI_OUTPUT_BIN")
+                .or_else(|| env_path("LIVI_GST_HOST_BIN"))
                 .map(OutputBackend::Process)
                 .or(layout.output),
             compositor: env_path("LIVI_COMPOSITOR_BIN").or(layout.compositor),

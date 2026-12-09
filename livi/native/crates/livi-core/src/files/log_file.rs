@@ -73,6 +73,45 @@ fn stamp(now: &jiff::ZonedDateTime) -> String {
     )
 }
 
+/// `LIVI_LOG_UPTIME=1`: every stamped line also carries the time since boot
+/// (`[uptime 12.345]`), which keeps counting across a wall clock step (a phone or NTP
+/// setting the time) and lines up with the kernel log.
+fn with_uptime() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LIVI_LOG_UPTIME").is_ok_and(|v| v.trim() == "1"))
+}
+
+fn uptime() -> Option<Duration> {
+    #[cfg(target_os = "linux")]
+    let clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    let clock = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime only writes the timespec it is given.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
+        return None;
+    }
+    Some(Duration::new(
+        u64::try_from(ts.tv_sec).ok()?,
+        u32::try_from(ts.tv_nsec).ok()?,
+    ))
+}
+
+fn stamped(now: &jiff::ZonedDateTime, up: Option<Duration>, text: &str) -> String {
+    match up {
+        Some(up) => format!(
+            "[{}] [uptime {}.{:03}] {text}",
+            stamp(now),
+            up.as_secs(),
+            up.subsec_millis()
+        ),
+        None => format!("[{}] {text}", stamp(now)),
+    }
+}
+
 pub fn start(dir: &Path) {
     if TERMINAL.get().is_some() {
         return;
@@ -184,7 +223,8 @@ fn copy_lines(
         let text = String::from_utf8_lossy(&buf);
         let text = text.trim_end_matches('\n');
         let line = if stamp_it {
-            format!("[{}] {text}", stamp(&jiff::ZonedDateTime::now()))
+            let up = if with_uptime() { uptime() } else { None };
+            stamped(&jiff::ZonedDateTime::now(), up, text)
         } else {
             text.to_string()
         };
@@ -266,6 +306,22 @@ mod tests {
             false,
         );
         assert_eq!(read(&dir.0, 0), "[07:08:09.012] [window] up\n");
+    }
+
+    #[test]
+    fn the_uptime_column_follows_the_time() {
+        let at: jiff::ZonedDateTime = "2026-10-05T07:08:09.012+02:00[+02:00]".parse().unwrap();
+        assert_eq!(
+            stamped(&at, Some(Duration::from_millis(12_345)), "[core] up"),
+            "[07:08:09.012] [uptime 12.345] [core] up"
+        );
+        assert_eq!(
+            stamped(&at, Some(Duration::from_millis(7)), "x"),
+            "[07:08:09.012] [uptime 0.007] x"
+        );
+        assert_eq!(stamped(&at, None, "x"), "[07:08:09.012] x");
+        let (a, b) = (uptime().unwrap(), uptime().unwrap());
+        assert!(b >= a);
     }
 
     #[test]

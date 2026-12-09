@@ -11,11 +11,18 @@ use livi_core_proto::config::Config;
 pub use livi_core_proto::config::defaults;
 use livi_media::compositor::Panel;
 use livi_ui_model::settings::{mask, schema};
+use livi_core_proto::config::p2000_defaults;
 use serde_json::{Map, Value};
 
 pub const CAR_NAME_MAX: usize = 20;
 const WIFI_PASSWORD_LEN: std::ops::RangeInclusive<usize> = 8..=63;
 const OMIT_WHEN_EMPTY: [&str; 3] = ["carplayIcon120", "carplayIcon180", "carplayIcon256"];
+
+const P2000_PROFILE: bool = cfg!(feature = "p2000");
+
+fn profile_defaults(p2000: bool) -> Config {
+    if p2000 { p2000_defaults() } else { defaults() }
+}
 
 #[derive(Default)]
 pub struct HostFacts {
@@ -125,6 +132,10 @@ impl ConfigFile {
     }
 
     pub fn load(&self, host: &HostFacts) -> Config {
+        self.load_with(host, P2000_PROFILE)
+    }
+
+    fn load_with(&self, host: &HostFacts, p2000: bool) -> Config {
         let source = [&self.path, &self.backup].into_iter().find(|p| p.exists());
         let file = source
             .and_then(|p| read_json(p))
@@ -133,13 +144,14 @@ impl ConfigFile {
             println!("[core] config restored from the backup mirror");
         }
 
-        let mut defaults = defaults();
+        let mut defaults = profile_defaults(p2000);
         if file.get("carName").is_none()
             && let Some(name) = &host.car_name
         {
             defaults.car_name = name.clone();
         }
-        if file.get("projectionWidth").is_none()
+        if !p2000
+            && file.get("projectionWidth").is_none()
             && file.get("projectionHeight").is_none()
             && let Some(panel) = host.panel
         {
@@ -171,6 +183,12 @@ impl ConfigFile {
         let mut config = self.board.apply(merge(&named, &defaults));
         keep_known_hidden(&mut config);
         config.settle_night_modes(|_| false);
+        // A file written before the knob profile bound the wheel (or by a tool that leaves
+        // bindings out) keeps rotation as a sideways nudge; give the knob its wheel. Saved
+        // below with the rest of the corrections.
+        if p2000 && config.bind_knob_wheel() {
+            println!("[core] knob input: rotation bound to the CarPlay wheel (knobLeft/knobRight)");
+        }
         if !WIFI_PASSWORD_LEN.contains(&config.wifi_password.chars().count()) {
             match random_wifi_password() {
                 Some(password) => {
@@ -441,6 +459,7 @@ pub mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use livi_core_proto::config::AppearanceMode;
+    use livi_core_proto::config::{PrimaryInput, VideoCodecPolicy};
     use livi_core_proto::state::PerScreen;
     use serde_json::json;
 
@@ -499,7 +518,7 @@ pub mod tests {
                 wifi_password: defaults().wifi_password,
                 ..config.clone()
             },
-            defaults()
+            profile_defaults(P2000_PROFILE)
         );
         let live = written(&dir, "LIVI/config.json");
         assert_eq!(live, written(&dir, "backup/config.json"));
@@ -558,6 +577,115 @@ pub mod tests {
         }
     }
 
+    #[test]
+    fn the_p2000_profile_fills_what_the_file_leaves_out_and_keeps_what_it_sets() {
+        let dir = TempDir::new();
+        let host = HostFacts {
+            car_name: None,
+            panel: Some(Panel {
+                width_mm: 0,
+                height_mm: 0,
+                width_px: 1920,
+                height_px: 1200,
+            }),
+        };
+        let fresh = file_in(&dir).load_with(&host, true);
+        let fresh = Config {
+            wifi_password: String::new(),
+            ..fresh
+        };
+        assert_eq!(fresh, p2000_defaults(), "the panel does not override it");
+        assert_ne!(fresh, defaults());
+
+        let touch = TempDir::new();
+        fs::create_dir_all(touch.0.join("LIVI")).unwrap();
+        let file = json!({ "carPlayPrimaryInput": "touch", "projectionHeight": 720 });
+        fs::write(touch.0.join("LIVI/config.json"), file.to_string()).unwrap();
+        let config = file_in(&touch).load_with(&HostFacts::default(), true);
+        assert_eq!(config.car_play_primary_input, PrimaryInput::Touch);
+        assert_eq!(config.projection_height, 720);
+        assert_eq!(config.projection_width, 1280);
+        assert_eq!(config.projection_video_codec, VideoCodecPolicy::H264);
+
+        let plain = TempDir::new();
+        let plain = file_in(&plain).load_with(&HostFacts::default(), false);
+        assert_eq!(
+            Config {
+                wifi_password: String::new(),
+                ..plain
+            },
+            defaults()
+        );
+    }
+
+    #[test]
+    fn a_knob_file_with_an_unbound_wheel_gets_the_wheel_and_keeps_it() {
+        let wheel = |c: &Config| (c.bindings.knob_left.clone(), c.bindings.knob_right.clone());
+        let bound = ("BracketLeft".to_string(), "BracketRight".to_string());
+        let unbound = (String::new(), String::new());
+        let write = |dir: &TempDir, file: Value| {
+            fs::create_dir_all(dir.0.join("LIVI")).unwrap();
+            fs::write(dir.0.join("LIVI/config.json"), file.to_string()).unwrap();
+        };
+
+        // Written by the unit's config script: no bindings at all.
+        let script = TempDir::new();
+        write(&script, json!({ "carPlayPrimaryInput": "knob" }));
+        assert_eq!(
+            wheel(&file_in(&script).load_with(&HostFacts::default(), true)),
+            bound
+        );
+        assert_eq!(
+            written(&script, "LIVI/config.json")["bindings"]["knobLeft"],
+            "BracketLeft"
+        );
+
+        // Saved by an older core: the wheel present but empty.
+        let older = TempDir::new();
+        write(
+            &older,
+            json!({ "carPlayPrimaryInput": "knob",
+                    "bindings": { "knobLeft": "", "knobRight": "" } }),
+        );
+        assert_eq!(
+            wheel(&file_in(&older).load_with(&HostFacts::default(), true)),
+            bound
+        );
+
+        // Sideways nudges chosen on purpose stay.
+        let chosen = TempDir::new();
+        write(
+            &chosen,
+            json!({ "carPlayPrimaryInput": "knob",
+                    "bindings": { "knobLeft": "ArrowLeft", "knobRight": "ArrowRight" } }),
+        );
+        assert_eq!(
+            wheel(&file_in(&chosen).load_with(&HostFacts::default(), true)),
+            ("ArrowLeft".to_string(), "ArrowRight".to_string())
+        );
+
+        // Touch: an empty wheel stays empty (a touch file without bindings takes the
+        // profile's defaults, which only matter if such a car has a rotary control).
+        let touch = TempDir::new();
+        write(
+            &touch,
+            json!({ "carPlayPrimaryInput": "touch",
+                    "bindings": { "knobLeft": "", "knobRight": "" } }),
+        );
+        assert_eq!(
+            wheel(&file_in(&touch).load_with(&HostFacts::default(), true)),
+            unbound
+        );
+        // Builds without the profile are untouched.
+        let plain = TempDir::new();
+        write(&plain, json!({ "carPlayPrimaryInput": "knob" }));
+        assert_eq!(
+            wheel(&file_in(&plain).load_with(&HostFacts::default(), false)),
+            unbound
+        );
+    }
+
+    #[cfg(not(feature = "p2000"))]
     #[test]
     fn a_fresh_install_takes_the_host_name_and_the_panel() {
         let dir = TempDir::new();
@@ -618,7 +746,8 @@ pub mod tests {
             car_name: None,
             panel: Some(px_only(1080, 2400)),
         };
-        let config = file_in(&dir).load(&host);
+        // The desktop profile: the P2000 profile fixes the projection size.
+        let config = file_in(&dir).load_with(&host, false);
         assert_eq!(
             (config.projection_width, config.projection_height),
             (1920, 864)
@@ -706,6 +835,42 @@ pub mod tests {
     }
 
     #[test]
+    fn per_screen_display_modes_and_wireless_carplay_survive_save_and_reload() {
+        let dir = TempDir::new();
+        let file = file_in(&dir);
+        let fresh = file.load(&HostFacts::default());
+        let expected = apply_patch(
+            &fresh,
+            &json!({
+                "displayMode": {
+                    "main": "1600x600",
+                    "cluster": "1024x600",
+                    "aux": "1920x1080"
+                },
+                "wirelessCpEnabled": true
+            }),
+        )
+        .unwrap();
+        file.save(&expected).unwrap();
+
+        let loaded = file.load(&HostFacts::default());
+        assert_eq!(loaded, expected);
+        file.save(&loaded).unwrap();
+        let reloaded = file.load(&HostFacts::default());
+        assert_eq!(reloaded.display_mode, expected.display_mode);
+        assert!(reloaded.wireless_cp_enabled);
+        assert_eq!(reloaded, expected);
+
+        let live = written(&dir, "LIVI/config.json");
+        assert_eq!(live["displayMode"], for_file(&expected, &file.board)["displayMode"]);
+        assert_eq!(live["wirelessCpEnabled"], true);
+        assert_eq!(live, written(&dir, "backup/config.json"));
+    }
+
+    // Checks the stock defaults and the panel-size override, which the P2000
+    // profile replaces; that profile has its own test above.
+    #[cfg(not(feature = "p2000"))]
+    #[test]
     fn values_of_the_wrong_type_fall_back_one_by_one() {
         let dir = TempDir::new();
         let file = json!({
@@ -762,7 +927,7 @@ pub mod tests {
                 wifi_password: String::new(),
                 ..config
             },
-            defaults()
+            profile_defaults(P2000_PROFILE)
         );
 
         fs::write(

@@ -12,6 +12,7 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub struct HelperState {
     reconnect_targets: Mutex<Vec<(String, Option<String>)>>,
+    targets_changed: Notify,
     carkit: Mutex<Vec<SharedTag>>,
     links: Mutex<HashMap<String, usize>>,
     wireless: Mutex<HashMap<String, Arc<Notify>>>,
@@ -142,6 +143,13 @@ impl HelperState {
             .map(|(m, u)| (m.to_uppercase(), u))
             .collect();
         *self.reconnect_targets.lock().unwrap() = normalized;
+        self.targets_changed.notify_one();
+    }
+
+    /// Resolves once the reconnect targets were set since the last call (a setting made
+    /// before the call counts).
+    pub async fn targets_changed(&self) {
+        self.targets_changed.notified().await;
     }
 
     pub fn reconnect_targets(&self) -> Vec<(String, Option<String>)> {

@@ -367,6 +367,12 @@ fn adapter_switches(before: &Config, next: &Config) -> Vec<(Radio, bool)> {
     out
 }
 
+/// `LIVI_DONGLE=0`: core does not watch for a LIVI dongle (no 1.5 s status poll); the helper
+/// reads the same switch for its own dongle watcher. Anything else, or unset, keeps it.
+pub fn wanted(var: Option<String>) -> bool {
+    var.is_none_or(|v| v.trim() != "0")
+}
+
 pub async fn run(hub: Arc<Hub>, mut asks: DongleAsks) {
     let mut applied = hub.applied();
     let mut cfg = applied.borrow_and_update().clone();
@@ -416,6 +422,13 @@ pub async fn run(hub: Arc<Hub>, mut asks: DongleAsks) {
 mod tests {
     use super::*;
     use crate::files::config_file::defaults;
+
+    #[test]
+    fn only_zero_turns_the_dongle_watcher_off() {
+        assert!(wanted(None));
+        assert!(wanted(Some("1".into())));
+        assert!(!wanted(Some("0".into())));
+    }
 
     fn status(pairs: &[(&str, &str)]) -> Status {
         pairs

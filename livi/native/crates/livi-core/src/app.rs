@@ -22,6 +22,8 @@ pub fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    // One worker per CPU, or TOKIO_WORKER_THREADS (read by tokio itself, as no count is set
+    // here): a one-core machine gets a single worker unless that asks for more.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

@@ -45,8 +45,18 @@ pub struct Config {
     pub car_play_source_version: String,
     pub car_play_mfi_power_gpio: i32,
     pub car_play_mfi_files: String,
+    /// OpenP2000: upstream always offers HLS video playback; the P2000 profile
+    /// turns it off so the phone never starts the software URL player.
+    #[serde(default = "hls_video_default")]
+    pub car_play_hls_video: bool,
+    #[serde(default)]
+    pub car_play_primary_input: PrimaryInput,
     pub car_play_vehicle_climate: bool,
     pub car_play_dock_position: DockPosition,
+    /// Showing CarPlay from another screen sends the phone to its home screen first (LIVI's
+    /// desktop tab). Off: the session is shown as it is.
+    #[serde(default = "home_on_show_default")]
+    pub car_play_home_on_show: bool,
     pub car_play_cluster_content: ClusterContent,
     pub car_play_cluster_compass: bool,
     pub car_play_cluster_eta: bool,
@@ -65,6 +75,8 @@ pub struct Config {
     pub projection_width: u32,
     pub projection_height: u32,
     pub projection_fps: u32,
+    #[serde(default)]
+    pub projection_video_codec: VideoCodecPolicy,
     pub projection_dpi: u32,
     pub projection_view_area_top: u32,
     pub projection_view_area_bottom: u32,
@@ -264,6 +276,22 @@ impl AppearanceMode {
             AppearanceMode::Auto => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoCodecPolicy {
+    #[default]
+    Auto,
+    H264,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimaryInput {
+    #[default]
+    Touch,
+    Knob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -757,6 +785,14 @@ impl Default for Config {
     }
 }
 
+fn hls_video_default() -> bool {
+    true
+}
+
+fn home_on_show_default() -> bool {
+    true
+}
+
 pub fn defaults() -> Config {
     let off = PerScreen {
         main: false,
@@ -805,8 +841,11 @@ pub fn defaults() -> Config {
         car_play_source_version: "950.7.1".into(),
         car_play_mfi_power_gpio: -1,
         car_play_mfi_files: String::new(),
+        car_play_hls_video: true,
+        car_play_primary_input: PrimaryInput::Touch,
         car_play_vehicle_climate: false,
         car_play_dock_position: DockPosition::Bottom,
+        car_play_home_on_show: true,
         car_play_cluster_content: ClusterContent::Map,
         car_play_cluster_compass: true,
         car_play_cluster_eta: true,
@@ -823,6 +862,7 @@ pub fn defaults() -> Config {
         projection_width: 1280,
         projection_height: 720,
         projection_fps: 60,
+        projection_video_codec: VideoCodecPolicy::Auto,
         projection_dpi: 0,
         projection_view_area_top: 0,
         projection_view_area_bottom: 0,
@@ -851,7 +891,7 @@ pub fn defaults() -> Config {
         display_brightness: 1.0,
         display_brightness_auto: true,
         car_name: "LIVI".into(),
-        oem_name: "LIVI".into(),
+        oem_name: "OpenP2000".into(),
         hand: HandDriveType::Lhd,
         car_type: Some(CarType::Gasoline),
         ev_connector_types: Some(Vec::new()),
@@ -952,6 +992,61 @@ pub fn defaults() -> Config {
         dismissed_packages: Vec::new(),
         hidden_settings: Vec::new(),
         bindings: default_bindings(),
+    }
+}
+
+pub fn p2000_defaults() -> Config {
+    let mut c = defaults();
+    c.dashboard = PerScreen {
+        main: false,
+        cluster: false,
+        aux: false,
+    };
+    c.projection_width = 1280;
+    c.projection_height = 480;
+    c.car_play_hls_video = false;
+    c.projection_video_codec = VideoCodecPolicy::H264;
+    c.car_play_primary_input = PrimaryInput::Knob;
+    c.car_play_home_on_show = false;
+    c.bind_knob_wheel();
+    c
+}
+
+/// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
+/// `openp2000-keys --bind-rotation` sets. No default binding uses them.
+pub const KNOB_WHEEL_CODES: [&str; 2] = ["BracketLeft", "BracketRight"];
+
+impl Config {
+    /// With the knob as the car's main input, a controller's rotation belongs on the CarPlay
+    /// wheel (one HID wheel step per detent, which moves the phone's focus through every
+    /// element in turn). Without knobLeft/knobRight bound, key sources fall back to the
+    /// left/right binding, a sideways nudge that only reaches what lies in that direction.
+    /// Binds both to [`KNOB_WHEEL_CODES`] when both are empty and the codes are free.
+    /// Touch setups and any binding already set are left alone; to keep rotation as a
+    /// sideways nudge, bind knobLeft/knobRight to the left/right codes. Returns whether it
+    /// changed anything.
+    pub fn bind_knob_wheel(&mut self) -> bool {
+        let b = &self.bindings;
+        if self.car_play_primary_input != PrimaryInput::Knob
+            || !b.knob_left.is_empty()
+            || !b.knob_right.is_empty()
+        {
+            return false;
+        }
+        let taken = match serde_json::to_value(b) {
+            Ok(serde_json::Value::Object(map)) => map
+                .values()
+                .filter_map(serde_json::Value::as_str)
+                .any(|code| KNOB_WHEEL_CODES.contains(&code)),
+            _ => true,
+        };
+        if taken {
+            return false;
+        }
+        let [left, right] = KNOB_WHEEL_CODES;
+        self.bindings.knob_left = left.into();
+        self.bindings.knob_right = right.into();
+        true
     }
 }
 
@@ -1126,6 +1221,85 @@ mod tests {
         cfg.settle_night_modes(|k| k == APPEARANCE_MODE || k == "mainMapNightMode");
         assert_eq!(cfg.appearance_mode, AppearanceMode::Night, "the mode wins");
         assert_eq!(cfg.night_modes(), [true; 4]);
+    }
+
+    #[test]
+    fn the_new_keys_default_for_older_configs_and_read_their_names() {
+        let mut wire = serde_json::to_value(defaults()).unwrap();
+        let map = wire.as_object_mut().unwrap();
+        map.remove("carPlayPrimaryInput");
+        map.remove("projectionVideoCodec");
+        let old: Config = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(old.car_play_primary_input, PrimaryInput::Touch);
+        assert_eq!(old.projection_video_codec, VideoCodecPolicy::Auto);
+        wire["carPlayPrimaryInput"] = "knob".into();
+        wire["projectionVideoCodec"] = "h264".into();
+        let set: Config = serde_json::from_value(wire).unwrap();
+        assert_eq!(set.car_play_primary_input, PrimaryInput::Knob);
+        assert_eq!(set.projection_video_codec, VideoCodecPolicy::H264);
+    }
+
+    #[test]
+    fn the_p2000_profile_changes_only_its_own_keys() {
+        let (stock, p) = (defaults(), p2000_defaults());
+        assert_eq!(p.dashboard, PerScreen::default());
+        assert_eq!((p.projection_width, p.projection_height), (1280, 480));
+        assert_eq!(p.projection_fps, stock.projection_fps);
+        assert!(!p.car_play_hls_video);
+        assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
+        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
+        assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
+        let mut same = p.clone();
+        same.dashboard = stock.dashboard;
+        same.projection_height = 720;
+        same.car_play_hls_video = true;
+        same.projection_video_codec = VideoCodecPolicy::Auto;
+        same.car_play_primary_input = PrimaryInput::Touch;
+        same.car_play_home_on_show = true;
+        same.bindings.knob_left = String::new();
+        same.bindings.knob_right = String::new();
+        assert_eq!(same, stock);
+    }
+
+    #[test]
+    fn the_knob_profile_puts_rotation_on_the_carplay_wheel() {
+        let p = p2000_defaults();
+        assert_eq!(
+            [
+                p.bindings.knob_left.as_str(),
+                p.bindings.knob_right.as_str()
+            ],
+            KNOB_WHEEL_CODES
+        );
+        let stock = defaults();
+        assert!(stock.bindings.knob_left.is_empty() && stock.bindings.knob_right.is_empty());
+
+        // Touch: the wheel stays unbound.
+        let mut touch = defaults();
+        assert!(!touch.bind_knob_wheel());
+        assert_eq!(touch, stock);
+
+        // Knob with an empty wheel: bound once, then left alone.
+        let mut knob = defaults();
+        knob.car_play_primary_input = PrimaryInput::Knob;
+        assert!(knob.bind_knob_wheel());
+        assert_eq!(knob.bindings.knob_right, "BracketRight");
+        assert!(!knob.bind_knob_wheel());
+
+        // A wheel bound by the user (here: back to sideways nudges) is kept.
+        let mut nudge = defaults();
+        nudge.car_play_primary_input = PrimaryInput::Knob;
+        nudge.bindings.knob_left = "ArrowLeft".into();
+        nudge.bindings.knob_right = "ArrowRight".into();
+        assert!(!nudge.bind_knob_wheel());
+        assert_eq!(nudge.bindings.knob_left, "ArrowLeft");
+
+        // The codes already used for something else: nothing is shadowed.
+        let mut busy = defaults();
+        busy.car_play_primary_input = PrimaryInput::Knob;
+        busy.bindings.home = "BracketLeft".into();
+        assert!(!busy.bind_knob_wheel());
+        assert!(busy.bindings.knob_left.is_empty());
     }
 
     #[test]

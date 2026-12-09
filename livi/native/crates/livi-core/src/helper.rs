@@ -11,7 +11,6 @@ use std::{fs, io};
 use livi_core_proto::config::{CarType, Config};
 use livi_core_proto::helper::{HelperSettings, HelperStart, USER_DATA};
 use livi_cp::identity::Identity;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Notify, watch};
 
@@ -153,6 +152,18 @@ pub fn resolve_bin(bin: &Path, user_data: &Path) -> PathBuf {
     }
 }
 
+/// Whether the helper starts through `sudo -n -E`: only when it should run privileged and
+/// core is not root already (as on an image that runs core as root), so that such an image
+/// needs no sudo and saves its start.
+fn via_sudo(use_sudo: bool, euid: u32) -> bool {
+    use_sudo && euid != 0
+}
+
+fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() }
+}
+
 async fn stale_running() -> bool {
     let run = tokio::process::Command::new("pgrep")
         .args(["-f", STALE_PATTERN])
@@ -165,13 +176,23 @@ async fn stale_running() -> bool {
     )
 }
 
-async fn kill_stale() {
+async fn kill_stale(sudo: bool) {
     if !stale_running().await {
         return;
     }
     println!("[core] stopping a stale helper");
     for signal in ["-TERM", "-KILL"] {
-        crate::system::privileged::sudo(&["pkill", signal, "-f", STALE_PATTERN]).await;
+        if sudo {
+            crate::system::privileged::sudo(&["pkill", signal, "-f", STALE_PATTERN]).await;
+        } else {
+            let _ = tokio::process::Command::new("pkill")
+                .args([signal, "-f", STALE_PATTERN])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+        }
         for _ in 0..20 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if !stale_running().await {
@@ -221,8 +242,10 @@ impl HelperSupervisor {
     }
 }
 
+/// Starts the helper with its stdout and stderr on pipes that two threads copy into core's
+/// log (see [`forward`]).
 fn spawn(bin: &Path, spec: &Spec) -> io::Result<Child> {
-    let mut cmd = if spec.use_sudo {
+    let mut cmd = if via_sudo(spec.use_sudo, euid()) {
         let mut c = Command::new("sudo");
         c.arg("-n").arg("-E").arg(bin);
         c
@@ -232,35 +255,47 @@ fn spawn(bin: &Path, spec: &Spec) -> io::Result<Child> {
     if let Some(dir) = bin.parent() {
         cmd.current_dir(dir);
     }
-    crate::system::child::with_lifeline(&mut cmd)
+    let (out, out_w) = io::pipe()?;
+    let (err, err_w) = io::pipe()?;
+    let child = crate::system::child::with_lifeline(&mut cmd)
         .envs((spec.start)().to_env())
         .env(USER_DATA, &spec.user_data)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(out_w)
+        .stderr(err_w)
         .kill_on_drop(true)
-        .spawn()
+        .spawn()?;
+    // The write ends go with `cmd`, so the copies end when the helper (and anything it
+    // started with them) is gone.
+    drop(cmd);
+    forward(out, "helper-out", |line| println!("[helper] {line}"));
+    forward(err, "helper-err", |line| eprintln!("[helper!] {line}"));
+    Ok(child)
 }
 
-fn forward_lines(child: &mut Child) {
-    if let Some(out) = child.stdout.take() {
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if !line.is_empty() {
-                    println!("[helper] {line}");
-                }
-            }
-        });
+/// Copies the helper's lines on a thread of its own rather than a tokio task: with one tokio
+/// worker (a one-core machine) a task waits behind whatever core is busy with, and the
+/// helper's lines, the start of a CarPlay session among them, would show up late in the log.
+fn forward(from: io::PipeReader, name: &str, put: fn(&str)) {
+    let started = std::thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(64 * 1024)
+        .spawn(move || copy_lines(from, put));
+    if let Err(e) = started {
+        eprintln!("[core] the helper's {name} copy did not start: {e}");
     }
-    if let Some(err) = child.stderr.take() {
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(err).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if !line.is_empty() {
-                    eprintln!("[helper!] {line}");
-                }
-            }
-        });
+}
+
+/// Hands each non-empty line to `put`, without its line end; bytes that are not UTF-8 are
+/// replaced rather than ending the copy.
+fn copy_lines(from: impl io::Read, mut put: impl FnMut(&str)) {
+    use std::io::BufRead;
+    for line in io::BufReader::new(from).split(b'\n') {
+        let Ok(line) = line else { return };
+        let line = String::from_utf8_lossy(&line);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        if !line.is_empty() {
+            put(line);
+        }
     }
 }
 
@@ -304,7 +339,7 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
     let mut restarts = 0;
     loop {
         if cfg!(target_os = "linux") && spec.use_sudo {
-            kill_stale().await;
+            kill_stale(via_sudo(true, euid())).await;
         }
         if !bin.exists() {
             eprintln!("[core] {HELPER_BIN} not found at {}", bin.display());
@@ -318,7 +353,6 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
             }
         };
         let _lifeline = crate::system::child::hold_lifeline(&mut child);
-        forward_lines(&mut child);
         tokio::select! {
             status = child.wait() => println!("[core] helper exited: {status:?}"),
             _ = spec.restart.notified() => {
@@ -423,6 +457,50 @@ mod tests {
         after.car_type = before.car_type;
         after.wireless_aa_enabled = true;
         assert!(starts_differently(&before, &after));
+    }
+
+    #[test]
+    fn root_starts_the_helper_without_sudo() {
+        assert!(via_sudo(true, 1000));
+        assert!(!via_sudo(true, 0));
+        assert!(!via_sudo(false, 1000));
+        assert!(!via_sudo(false, 0));
+    }
+
+    #[tokio::test]
+    async fn no_stale_helper_is_found_without_one() {
+        if std::process::Command::new("pgrep")
+            .arg("-V")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        assert!(!stale_running().await);
+    }
+
+    #[test]
+    fn helper_lines_are_copied_without_line_ends_or_blanks() {
+        let mut got = Vec::new();
+        copy_lines(&b"one\r\n\ntwo \xff\nlast"[..], |line| {
+            got.push(line.to_string())
+        });
+        assert_eq!(got, ["one", "two \u{fffd}", "last"]);
+    }
+
+    #[tokio::test]
+    async fn the_copies_end_with_the_helper() {
+        let (out, out_w) = io::pipe().unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "echo hello"])
+            .stdout(out_w)
+            .spawn()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let copy = std::thread::spawn(move || copy_lines(out, |l| tx.send(l.to_string()).unwrap()));
+        child.wait().await.unwrap();
+        copy.join().unwrap();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["hello"]);
     }
 
     #[test]

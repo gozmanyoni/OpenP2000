@@ -209,6 +209,7 @@ impl Projection {
     pub(super) fn changed(&mut self) {
         let owner = self.active().map(|s| s.link);
         if owner != self.video_owner {
+            self.clusters.dispose();
             if let Some(old) = self.video_owner {
                 let heard = matches!(owner, Some(Link::Ap(_)));
                 self.tell(

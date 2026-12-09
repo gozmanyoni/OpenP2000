@@ -26,8 +26,18 @@ fn write_bt_roles(file: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// `LIVI_WIREPLUMBER_ROLES_SHIPPED=1`: the image already gives WirePlumber these Bluetooth
+/// roles (a system wireplumber.conf.d file read at its start), so core neither writes the
+/// per-user file nor restarts WirePlumber through systemd.
+fn roles_shipped(var: Option<String>) -> bool {
+    var.is_some_and(|v| v.trim() == "1")
+}
+
 pub fn prepare() {
     if !cfg!(target_os = "linux") {
+        return;
+    }
+    if roles_shipped(std::env::var("LIVI_WIREPLUMBER_ROLES_SHIPPED").ok()) {
         return;
     }
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
@@ -57,6 +67,13 @@ pub fn prepare() {
 mod tests {
     use super::*;
     use crate::files::config_file::tests::TempDir;
+
+    #[test]
+    fn shipped_roles_are_named_by_one() {
+        assert!(!roles_shipped(None));
+        assert!(!roles_shipped(Some("0".into())));
+        assert!(roles_shipped(Some("1".into())));
+    }
 
     #[test]
     fn the_roles_are_written_once() {

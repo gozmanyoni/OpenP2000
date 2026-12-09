@@ -11,14 +11,18 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use livi_aa_stack::config::{AaConfig, Addresses as AaAddresses, Codecs, ScreenWidths};
 use livi_core_proto::config::{
-    CarType, ClusterContent, ClusterOverlays, Config, DockPosition, HandDriveType,
+    CarType, ClusterContent, ClusterOverlays, Config, DockPosition, HandDriveType, PrimaryInput,
+    VideoCodecPolicy,
 };
 use livi_core_proto::icon::{
     DEFAULT_120 as ICON_120, DEFAULT_180 as ICON_180, DEFAULT_256 as ICON_256,
 };
 use livi_core_proto::state::{Screen, State};
 use livi_core_proto::theme::{DisplayKind, Theme};
-use livi_cp::info::{DisplayConfig, Icon, InfoConfig, Insets, ThemeDisplays, mm_at_dpi};
+use livi_cp::info::{
+    DisplayConfig, Icon, InfoConfig, Insets, PRIMARY_INPUT_KNOBS, PRIMARY_INPUT_TOUCH,
+    ThemeDisplays, mm_at_dpi,
+};
 use livi_cp::media::{AudioCodec, AudioRequest, AudioStream, Media, MicRequest, VideoStatus};
 use livi_cp::stack::StackConfig;
 use livi_cp::vehicle_state::{Engines, Rpm};
@@ -446,14 +450,17 @@ pub fn stack_config(
                 source.to_string()
             },
             hevc,
-            video_playback: true,
+            video_playback: cfg.car_play_hls_video,
             main: DisplayConfig {
                 width_pixels: main_w.into(),
                 height_pixels: main_h.into(),
                 width_physical_mm: main_mm.map(|m| m.0),
                 height_physical_mm: main_mm.map(|m| m.1),
                 fps: Some(main_fps(cfg).into()),
-                primary_input_device: Some(1),
+                primary_input_device: Some(match cfg.car_play_primary_input {
+                    PrimaryInput::Touch => PRIMARY_INPUT_TOUCH as i64,
+                    PrimaryInput::Knob => PRIMARY_INPUT_KNOBS as i64,
+                }),
                 view_area: insets(
                     cfg.projection_view_area_top,
                     cfg.projection_view_area_bottom,
@@ -562,6 +569,13 @@ fn cluster_url(cfg: &Config) -> String {
         },
         user(cfg.car_play_cluster_speed_limit)
     )
+}
+
+pub fn allowed_codecs(codecs: Codecs, policy: VideoCodecPolicy) -> Codecs {
+    match policy {
+        VideoCodecPolicy::Auto => codecs,
+        VideoCodecPolicy::H264 => Codecs::default(),
+    }
 }
 
 pub fn offers_hevc(probe: &Probe) -> bool {
@@ -789,7 +803,10 @@ impl ConfigSource {
             }
             known.clone()
         };
-        let codecs = *self.codecs.lock().unwrap_or_else(|e| e.into_inner());
+        let codecs = allowed_codecs(
+            *self.codecs.lock().unwrap_or_else(|e| e.into_inner()),
+            cfg.projection_video_codec,
+        );
         let mut next = stack_config(
             &cfg,
             &self.panels.borrow(),
@@ -798,7 +815,7 @@ impl ConfigSource {
             &addresses,
             &cluster,
         );
-        next.info.video_playback = self.url_video.load(Ordering::Relaxed);
+        next.info.video_playback = cfg.car_play_hls_video && self.url_video.load(Ordering::Relaxed);
         next.images = self.images.read();
         self.tx.send_if_modified(|cur| {
             let changed = *cur != next;
@@ -1167,6 +1184,103 @@ mod tests {
         assert!(!offers_hevc(&probe(true, false, true)));
         assert!(offers_hevc(&probe(false, false, true)));
         assert!(!offers_hevc(&Probe::default()));
+    }
+
+    #[test]
+    fn the_h264_policy_overrides_what_the_probe_found() {
+        let found = Codecs {
+            hevc: true,
+            vp9: true,
+            av1: true,
+        };
+        assert_eq!(allowed_codecs(found, VideoCodecPolicy::Auto), found);
+        assert_eq!(
+            allowed_codecs(found, VideoCodecPolicy::H264),
+            Codecs::default()
+        );
+        let probe = "h264=sw h265=sw vp9=hw".parse::<Probe>().unwrap();
+        assert!(offers_hevc(&probe), "the probe alone would offer it");
+        let probed = crate::projection::android_auto::codecs(&probe);
+        let hevc = |policy| {
+            let mut cfg = defaults();
+            cfg.projection_video_codec = policy;
+            let codecs = allowed_codecs(probed, cfg.projection_video_codec);
+            let sc = stack_config(
+                &cfg,
+                &HashMap::new(),
+                None,
+                codecs.hevc,
+                &addresses(),
+                &livi_theme(),
+            );
+            let info = livi_cp::info::build(&sc.info);
+            (sc.info.hevc, info.get("hevcInfo").is_some(), codecs.vp9)
+        };
+        assert_eq!(hevc(VideoCodecPolicy::Auto), (true, true, true));
+        assert_eq!(hevc(VideoCodecPolicy::H264), (false, false, false));
+    }
+
+    #[test]
+    fn the_primary_input_picks_what_the_phone_is_told() {
+        let told = |input| {
+            let mut cfg = defaults();
+            cfg.car_play_primary_input = input;
+            let sc = stack_config(
+                &cfg,
+                &HashMap::new(),
+                None,
+                false,
+                &addresses(),
+                &livi_theme(),
+            );
+            let info = livi_cp::info::build(&sc.info);
+            let names: Vec<String> = info
+                .get("hidDevices")
+                .and_then(|v| v.as_array())
+                .unwrap()
+                .iter()
+                .filter_map(|d| d.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                .collect();
+            (sc.info.main.primary_input_device, names)
+        };
+        let (primary, names) = told(PrimaryInput::Touch);
+        assert_eq!(primary, Some(1));
+        assert_eq!(names[0], "LIVI Touchscreen");
+        assert_eq!(names.len(), 4);
+        let (primary, names) = told(PrimaryInput::Knob);
+        assert_eq!(primary, Some(3));
+        assert!(!names.iter().any(|n| n == "LIVI Touchscreen"));
+        assert_eq!(names.len(), 3);
+    }
+
+    #[test]
+    fn the_p2000_profile_advertises_one_knob_driven_h264_display() {
+        let cfg = livi_core_proto::config::p2000_defaults();
+        assert!(!cluster_displayed(&cfg));
+        let sc = stack_config(
+            &cfg,
+            &HashMap::new(),
+            None,
+            false,
+            &addresses(),
+            &livi_theme(),
+        );
+        assert!(sc.info.cluster.is_none());
+        assert_eq!(sc.info.main.primary_input_device, Some(3));
+        assert_eq!(sc.info.main.fps, Some(i64::from(cfg.projection_fps)));
+        assert_eq!(cfg.projection_fps, 60);
+        assert_eq!(
+            (sc.info.main.width_pixels, sc.info.main.height_pixels),
+            (1280, 480)
+        );
+        assert!(!sc.info.video_playback);
+        let mut info = livi_cp::info::build(&sc.info);
+        livi_cp::info::add_display_panels(&mut info, sc.info.theme_displays.as_ref());
+        let panels = info
+            .get("displayPanels")
+            .and_then(|v| v.as_array())
+            .unwrap();
+        assert_eq!(panels.len(), 1);
     }
 
     #[test]

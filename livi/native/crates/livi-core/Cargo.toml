@@ -18,6 +18,7 @@ kuksa = ["dep:livi-kuksa"]
 net = ["dep:livi-web", "dep:reqwest", "dep:skrifa"]
 uart-module = []
 ab5301 = ["uart-module"]
+p2000 = []
 
 [dependencies]
 livi-base.workspace = true

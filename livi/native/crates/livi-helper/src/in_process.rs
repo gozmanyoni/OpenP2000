@@ -199,7 +199,9 @@ fn serve(start: HelperStart, host: Host) -> Held {
     let (bluez, bluez_later) = watch::channel(None);
     let bluez = Arc::new(bluez);
     let sco_sink = livi_helper_stack::sco::ScoSink::default();
-    let (aa_events, wired_phones) = crate::aa::serve(&host.sockets, sco_sink.clone(), true);
+    // OpenP2000: `LIVI_AA_USB=0` serves no Android Auto phone over USB (as LIVI did
+    // before the helper moved in process).
+    let (aa_events, wired_phones) = crate::aa::serve(&host.sockets, sco_sink.clone(), on_unless_zero("LIVI_AA_USB"));
     #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
     let (carplay, android_auto) = (
         start.settings.wireless_carplay,
@@ -497,8 +499,12 @@ fn serve(start: HelperStart, host: Host) -> Held {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         airplay,
     };
+    // OpenP2000: `LIVI_CP_WIRED=0` runs no wired CarPlay watcher (a USB scan every
+    // 2 s), as LIVI did before the helper moved in process.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    tokio::spawn(crate::wired::watch(wired));
+    if on_unless_zero("LIVI_CP_WIRED") {
+        tokio::spawn(crate::wired::watch(wired));
+    }
     #[cfg(target_os = "macos")]
     tokio::spawn(crate::wired::watch_usbmuxd(wired));
     #[cfg(target_os = "ios")]
@@ -698,4 +704,9 @@ fn serve_shared(
             eprintln!("[helper] shared socket ended: {e}");
         }
     });
+}
+
+/// Whether the switch `var` is on: anything but `0`, unset included.
+fn on_unless_zero(var: &str) -> bool {
+    std::env::var(var).map_or(true, |v| v.trim() != "0")
 }

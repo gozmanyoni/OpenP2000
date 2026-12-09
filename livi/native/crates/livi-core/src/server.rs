@@ -460,6 +460,10 @@ impl Core {
                 let _ = self.asks.commands.send(UiCommand::NextDevice);
                 Ok(())
             }
+            Action::OpenNavigation => {
+                let _ = self.asks.commands.send(UiCommand::OpenNavigation);
+                Ok(())
+            }
             Action::SelectClusterLayout { layout } => {
                 let _ = self
                     .asks
@@ -867,6 +871,14 @@ pub(crate) mod tests {
             asks.commands.recv().await,
             Some(UiCommand::Media(MediaControl::PlayPause))
         );
+    }
+
+    #[tokio::test]
+    async fn navigation_action_opens_maps_through_projection() {
+        let dir = TempDir::new();
+        let (core, _path, mut asks, _, _) = start_with_asks(&dir);
+        core.act(Action::OpenNavigation).await.unwrap();
+        assert_eq!(asks.commands.recv().await, Some(UiCommand::OpenNavigation));
     }
 
     #[test]

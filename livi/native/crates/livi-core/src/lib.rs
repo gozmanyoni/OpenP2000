@@ -183,8 +183,16 @@ pub async fn run(
     let listener = UnixListener::bind(&socket)
         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
     println!("[core] listening on {}", socket.display());
+    let mut early = services::helper_first(std::env::var("LIVI_HELPER_FIRST").ok()).then(|| {
+        println!("[core] starting the helper first");
+        services::Early::start(&res, paths, &user_data, &core.hub)
+    });
 
-    tokio::spawn(dongle::run(core.hub.clone(), dongle_asks));
+    if dongle::wanted(std::env::var("LIVI_DONGLE").ok()) {
+        tokio::spawn(dongle::run(core.hub.clone(), dongle_asks));
+    } else {
+        drop(dongle_asks);
+    }
     tokio::spawn(core.clone().save_on_apply());
     tokio::spawn(system::wifi_options::follow(core.clone()));
     let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -226,13 +234,17 @@ pub async fn run(
     #[cfg(feature = "uart-module")]
     uart_module::start();
     #[cfg(feature = "net")]
-    tokio::spawn(update::run(
-        core.clone(),
-        update_asks,
-        res.installer.clone(),
-    ));
-    #[cfg(all(any(target_os = "linux", target_os = "android"), feature = "net"))]
-    tokio::spawn(web::run(core.clone(), paths.helper.web.clone()));
+    if update::wanted(std::env::var("LIVI_UPDATE").ok()) {
+        tokio::spawn(update::run(
+            core.clone(),
+            update_asks,
+            res.installer.clone(),
+        ));
+        #[cfg(all(any(target_os = "linux", target_os = "android"), feature = "net"))]
+        tokio::spawn(web::run(core.clone(), paths.helper.web.clone()));
+    } else {
+        drop(update_asks);
+    }
     #[cfg(not(feature = "net"))]
     drop(update_asks);
     #[cfg(feature = "net")]
@@ -262,9 +274,15 @@ pub async fn run(
         });
     if let Some(privileged) = privileged {
         if system::udev_rule::ensure(&privileged).await {
+            if let Some(early) = early.take() {
+                early.stop().await;
+            }
             return Ok(Exit::Restart(None));
         }
         if system::kiosk_unit::ensure(&privileged).await {
+            if let Some(early) = early.take() {
+                early.stop().await;
+            }
             return Ok(Exit::Quit);
         }
         tokio::spawn(system::gvfs_guard::start(privileged.clone()));
@@ -304,6 +322,7 @@ pub async fn run(
         resume_radio,
         resume_media,
         core.ui_path.subscribe(),
+        early,
     );
 
     tokio::select! {

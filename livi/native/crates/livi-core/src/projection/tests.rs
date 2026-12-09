@@ -40,6 +40,85 @@ fn livi() -> PerScreen<Front> {
     }
 }
 
+#[tokio::test]
+async fn a_navigation_tile_tap_opens_maps_without_a_late_home_request() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.drain();
+    rig.p.open_navigation();
+    assert_eq!(rig.front(), Front::Projection);
+    assert_eq!(
+        rig.drain(),
+        [
+            stack(1, StackCmd::Keyframe),
+            stack(1, StackCmd::RequestUi("maps:".into())),
+        ]
+    );
+    rig.want(Front::Projection);
+    assert!(
+        rig.drain().is_empty(),
+        "a delayed wants update cannot override maps with Home"
+    );
+
+    // HostUiRequested can return to the native UI without changing the watch's
+    // last requested value. A second tap still brings navigation to the front.
+    rig.p.host_ui();
+    rig.drain();
+    rig.p.open_navigation();
+    assert_eq!(rig.front(), Front::Projection);
+    assert!(
+        rig.drain()
+            .contains(&stack(1, StackCmd::RequestUi("maps:".into())))
+    );
+}
+
+#[tokio::test]
+async fn showing_carplay_goes_home_only_when_asked_to() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.drain();
+    rig.want(Front::Projection);
+    assert_eq!(
+        rig.drain(),
+        [stack(1, home()), stack(1, StackCmd::Keyframe)]
+    );
+
+    rig.want(Front::Livi);
+    rig.settings(|c| c.car_play_home_on_show = false);
+    rig.drain();
+    rig.want(Front::Projection);
+    assert_eq!(rig.front(), Front::Projection);
+    assert_eq!(rig.drain(), [stack(1, StackCmd::Keyframe)]);
+
+    rig.p.open_navigation();
+    assert!(
+        rig.drain()
+            .contains(&stack(1, StackCmd::RequestUi("maps:".into())))
+    );
+}
+
+#[tokio::test]
+async fn navigation_still_opens_when_the_wants_watch_arrives_before_the_command() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.drain();
+    rig.want(Front::Projection);
+    assert_eq!(
+        rig.drain(),
+        [stack(1, home()), stack(1, StackCmd::Keyframe)]
+    );
+    rig.p.open_navigation();
+    assert_eq!(
+        rig.drain(),
+        [
+            stack(1, StackCmd::Keyframe),
+            stack(1, StackCmd::RequestUi("maps:".into()))
+        ]
+    );
+    rig.want(Front::Projection);
+    assert!(rig.drain().is_empty());
+}
+
 #[test]
 fn the_projection_start_page_shows_a_phone_before_the_ui_reports() {
     let mut cfg = defaults();

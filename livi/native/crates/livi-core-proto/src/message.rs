@@ -105,6 +105,7 @@ pub enum Action {
         accept: bool,
     },
     NextDevice,
+    OpenNavigation,
     SelectClusterLayout {
         layout: String,
     },

@@ -18,6 +18,78 @@ const FAST_ATTEMPTS: u32 = 15;
 const SLOW_INTERVAL: Duration = Duration::from_secs(30);
 const STALE: Duration = Duration::from_secs(10);
 
+/// `LIVI_BT_PAGE_AT_ONCE=1`: page the first reconnect target as soon as the adapter is up
+/// instead of one interval later, and while there is none, look again as soon as core names
+/// one. A look that could not page yet because BlueZ does not know the phone yet or the
+/// access point has no link-local address yet is repeated after a short wait (a bounded number
+/// of times) instead of a whole interval. The interval and the backoff between paging attempts
+/// stay as they are. Off by default. (OpenP2000.)
+fn pages_at_once(var: Option<String>) -> bool {
+    var.is_some_and(|v| v.trim() == "1")
+}
+
+/// The wait after a look that found the phone or the access point not ready yet.
+const QUICK_INTERVAL: Duration = Duration::from_millis(200);
+/// Quick looks in a row before the loop falls back to the interval (5 s of them).
+const QUICK_LOOKS: u32 = 25;
+
+/// Why a look did not page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotReady {
+    UnknownDevice,
+    NoLinkLocal,
+}
+
+/// How long the loop waits before its next look: one interval, except for the very first
+/// look with `at_once` and, with `at_once`, after a look that found something not ready yet.
+struct Pace {
+    at_once: bool,
+    first: bool,
+    soon: bool,
+    quick_left: u32,
+    told: Option<NotReady>,
+}
+
+impl Pace {
+    fn new(at_once: bool) -> Self {
+        Self {
+            at_once,
+            first: true,
+            soon: false,
+            quick_left: QUICK_LOOKS,
+            told: None,
+        }
+    }
+
+    fn wait(&mut self) -> Option<Duration> {
+        let first = std::mem::replace(&mut self.first, false);
+        let soon = std::mem::replace(&mut self.soon, false);
+        if !self.at_once {
+            return Some(FAST_INTERVAL);
+        }
+        if first {
+            return None;
+        }
+        if soon && self.quick_left > 0 {
+            self.quick_left -= 1;
+            return Some(QUICK_INTERVAL);
+        }
+        Some(FAST_INTERVAL)
+    }
+
+    /// A look stopped short of paging; returns true when that reason is new (worth a line).
+    fn not_ready(&mut self, why: NotReady) -> bool {
+        self.soon = true;
+        self.at_once && self.told.replace(why) != Some(why)
+    }
+
+    /// A look got past the checks: the quick looks are available again.
+    fn ready(&mut self) {
+        self.quick_left = QUICK_LOOKS;
+        self.told = None;
+    }
+}
+
 pub enum Link {
     Up,
     Down,
@@ -63,9 +135,21 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
     let mut attempts: HashMap<String, u32> = HashMap::new();
     let mut next_try: HashMap<String, Instant> = HashMap::new();
     let mut stale_since: HashMap<String, Instant> = HashMap::new();
+    let at_once = pages_at_once(std::env::var("LIVI_BT_PAGE_AT_ONCE").ok());
+    let mut pace = Pace::new(at_once);
+    let mut idle = false;
 
     while radio.alive() {
-        tokio::time::sleep(FAST_INTERVAL).await;
+        match pace.wait() {
+            Some(wait) if at_once && idle => {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = state.targets_changed() => {}
+                }
+            }
+            Some(wait) => tokio::time::sleep(wait).await,
+            None => {}
+        }
         let targets: Vec<_> = state
             .reconnect_targets()
             .into_iter()
@@ -75,6 +159,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         attempts.retain(|mac, _| listed(mac));
         next_try.retain(|mac, _| listed(mac));
         stale_since.retain(|mac, _| listed(mac));
+        idle = targets.is_empty();
         if targets.is_empty() {
             continue;
         }
@@ -89,8 +174,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
             continue;
         }
         match radio.link(mac).await {
-            Link::Unknown => continue,
+            Link::Unknown => {
+                if pace.not_ready(NotReady::UnknownDevice) {
+                    println!("[bt] reconnect: {mac} not known to BlueZ yet");
+                }
+                continue;
+            }
             Link::Up => {
+                pace.ready();
                 attempts.remove(mac);
                 next_try.remove(mac);
                 if radio.pairing(mac).await {
@@ -112,9 +203,16 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
             }
         }
 
-        if next_try.get(mac).is_some_and(|t| Instant::now() < *t) || !radio.ready() {
+        if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
             continue;
         }
+        if !radio.ready() {
+            if pace.not_ready(NotReady::NoLinkLocal) {
+                println!("[bt] reconnect: no link-local address on the access point yet");
+            }
+            continue;
+        }
+        pace.ready();
         match radio.page(mac, wake).await {
             None => continue,
             Some(true) => {
@@ -300,5 +398,79 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert_eq!(radio.cuts.load(Ordering::SeqCst), 1);
         running.abort();
+    }
+
+    #[test]
+    fn paging_at_once_is_asked_for_with_one() {
+        assert!(!pages_at_once(None));
+        assert!(!pages_at_once(Some("0".into())));
+        assert!(pages_at_once(Some("1".into())));
+    }
+
+    #[test]
+    fn only_the_first_look_skips_the_interval() {
+        let mut pace = Pace::new(true);
+        assert_eq!(pace.wait(), None);
+        assert_eq!(pace.wait(), Some(FAST_INTERVAL));
+        assert_eq!(pace.wait(), Some(FAST_INTERVAL));
+        let mut stock = Pace::new(false);
+        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
+        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
+    }
+
+    #[test]
+    fn a_look_that_was_not_ready_is_repeated_soon_a_bounded_number_of_times() {
+        let mut pace = Pace::new(true);
+        assert_eq!(pace.wait(), None);
+        assert!(
+            pace.not_ready(NotReady::NoLinkLocal),
+            "the first reason is told"
+        );
+        assert_eq!(pace.wait(), Some(QUICK_INTERVAL));
+        assert!(!pace.not_ready(NotReady::NoLinkLocal), "told once");
+        assert!(
+            pace.not_ready(NotReady::UnknownDevice),
+            "a new reason is told"
+        );
+        for _ in 1..QUICK_LOOKS {
+            assert_eq!(pace.wait(), Some(QUICK_INTERVAL));
+            pace.not_ready(NotReady::UnknownDevice);
+        }
+        assert_eq!(pace.wait(), Some(FAST_INTERVAL), "the quick looks run out");
+        pace.ready();
+        assert_eq!(
+            pace.wait(),
+            Some(FAST_INTERVAL),
+            "a ready look keeps the interval"
+        );
+        pace.not_ready(NotReady::NoLinkLocal);
+        assert_eq!(
+            pace.wait(),
+            Some(QUICK_INTERVAL),
+            "and gives the quick looks back"
+        );
+    }
+
+    #[test]
+    fn without_at_once_nothing_changes() {
+        let mut stock = Pace::new(false);
+        assert!(!stock.not_ready(NotReady::NoLinkLocal), "no extra lines");
+        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
+        stock.not_ready(NotReady::UnknownDevice);
+        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
+    }
+
+    #[tokio::test]
+    async fn new_targets_wake_a_waiting_loop() {
+        let state = HelperState::default();
+        state.set_reconnect_targets(vec![("aa:bb:cc:dd:ee:ff".into(), None)]);
+        tokio::time::timeout(Duration::from_secs(1), state.targets_changed())
+            .await
+            .expect("a setting made before the wait counts");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), state.targets_changed())
+                .await
+                .is_err()
+        );
     }
 }

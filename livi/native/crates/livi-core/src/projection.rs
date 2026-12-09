@@ -510,6 +510,7 @@ pub enum UiCommand {
     CameraFound(bool),
     OpenApp(String),
     PressKey(String),
+    OpenNavigation,
 }
 
 fn kept_cluster(cfg: &Config, theme: Theme) -> Cluster {
@@ -836,6 +837,7 @@ impl Projection {
                     UiCommand::CameraFound(found) => self.camera_found(found),
                     UiCommand::OpenApp(target) => self.open_app(&target),
                     UiCommand::PressKey(binding) => self.press_named(&binding),
+                    UiCommand::OpenNavigation => self.open_navigation(),
                 },
                 Some(input) = asks.input.recv() => self.input(input),
                 Some(done) = asks.goodbye.recv() => self.goodbye(done),

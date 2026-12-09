@@ -264,8 +264,26 @@ async fn settle(helper: &Path, core: &Core, started: &Config) -> Config {
     ran
 }
 
+/// `LIVI_WIFI_AP_EXTERNAL=1`: the access point is run outside LIVI (for example an image's own
+/// hostapd), so core neither installs, starts, restarts nor stops `livi-wifi-ap.service` and
+/// does not poll the helper for the running channel. The Wi-Fi settings then have to match
+/// what the external access point runs.
+fn external(var: Option<String>) -> bool {
+    var.is_some_and(|v| v.trim() == "1")
+}
+
+fn runs_external() -> bool {
+    external(std::env::var("LIVI_WIFI_AP_EXTERNAL").ok())
+}
+
 pub async fn follow(core: Arc<Core>, p: Privileged) {
     if !cfg!(target_os = "linux") {
+        return;
+    }
+    if runs_external() {
+        println!("[wifi-ap] the access point runs outside LIVI, not managed");
+        // Nothing here brings it up: paging and wireless CarPlay need not wait for it.
+        core.ap_ready().send_replace(true);
         return;
     }
     if !Path::new(&systemctl()).exists() {
@@ -387,7 +405,7 @@ async fn ended(ap: &mut Option<tokio::process::Child>) -> String {
 }
 
 pub async fn release_for_quit() {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(target_os = "linux") || runs_external() {
         return;
     }
     sudo(&[&systemctl(), "stop", SERVICE]).await;
@@ -435,6 +453,14 @@ mod tests {
             })
         );
         assert_eq!(parse_status(""), None);
+    }
+
+    #[test]
+    fn an_external_access_point_is_named_by_one() {
+        assert!(!external(None));
+        assert!(!external(Some(String::new())));
+        assert!(!external(Some("0".into())));
+        assert!(external(Some("1".into())));
     }
 
     #[test]

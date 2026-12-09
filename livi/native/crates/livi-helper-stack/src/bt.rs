@@ -378,15 +378,38 @@ async fn register_profile(
     Ok(())
 }
 
-pub async fn start(
+/// `LIVI_BT_POWER_FIRST=1`: wait for the adapter and power it first, alongside the agent
+/// and profile registration, instead of after them. Bluetooth is then up sooner, but for the
+/// moment until the profiles are registered a phone that reconnects on its own finds none
+/// of them. Off by default.
+fn powers_first(var: Option<String>) -> bool {
+    var.is_some_and(|v| v.trim() == "1")
+}
+
+/// Lifts a soft block of the radio. Runs as a child process the async worker waits on
+/// without blocking.
+async fn unblock_radio() {
+    let _ = tokio::process::Command::new(livi_base::sys::tool("rfkill"))
+        .args(["unblock", "bluetooth"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await;
+}
+
+async fn power_up(conn: &Connection, adapter_path: &str) -> Result<(), BtError> {
+    unblock_radio().await;
+    set_prop(conn, adapter_path, "Powered", Variant::from(true)).await
+}
+
+async fn register(
+    conn: &Connection,
     adapter: &str,
-    alias: &str,
     wireless: Wireless,
     pairing: Pairing,
-) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
-    let conn = Connection::system().await?;
-    let (tx, rx) = mpsc::unbounded_channel();
-
+    tx: mpsc::UnboundedSender<IncomingConn>,
+) -> Result<(), BtError> {
     let ours = || adapter.to_string();
     conn.object_server()
         .at(
@@ -398,7 +421,7 @@ pub async fn start(
         )
         .await?;
     if wireless.carplay {
-        start_carplay(&conn, adapter, tx).await?;
+        start_carplay(conn, adapter, tx).await?;
     }
 
     conn.call_method(
@@ -417,9 +440,31 @@ pub async fn start(
         &(ObjectPath::try_from(AGENT_PATH)?,),
     )
     .await?;
+    Ok(())
+}
 
+pub async fn start(
+    adapter: &str,
+    alias: &str,
+    wireless: Wireless,
+    pairing: Pairing,
+) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
+    let conn = Connection::system().await?;
+    let (tx, rx) = mpsc::unbounded_channel();
     let adapter_path = format!("/org/bluez/{adapter}");
-    wait_for_adapter(&conn, &adapter_path).await?;
+    let first = powers_first(std::env::var("LIVI_BT_POWER_FIRST").ok());
+
+    if first {
+        wait_for_adapter(&conn, &adapter_path).await?;
+        println!("[bt] powering {adapter} alongside the profile registration");
+        tokio::try_join!(
+            power_up(&conn, &adapter_path),
+            register(&conn, adapter, wireless, pairing, tx)
+        )?;
+    } else {
+        register(&conn, adapter, wireless, pairing, tx).await?;
+        wait_for_adapter(&conn, &adapter_path).await?;
+    }
     let held = hold(&conn, adapter, alias).await;
     set_prop(&conn, &adapter_path, "Alias", Variant::from(alias)).await?;
     if wireless.any() {
@@ -431,12 +476,9 @@ pub async fn start(
         )
         .await?;
     }
-    let _ = std::process::Command::new(livi_base::sys::tool("rfkill"))
-        .args(["unblock", "bluetooth"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    set_prop(&conn, &adapter_path, "Powered", Variant::from(true)).await?;
+    if !first {
+        power_up(&conn, &adapter_path).await?;
+    }
     set_prop(
         &conn,
         &adapter_path,
@@ -1063,6 +1105,13 @@ pub fn on_cable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powering_first_is_asked_for_with_one() {
+        assert!(!powers_first(None));
+        assert!(!powers_first(Some("0".into())));
+        assert!(powers_first(Some("1".into())));
+    }
 
     #[test]
     fn only_the_chosen_controller_is_answered() {
