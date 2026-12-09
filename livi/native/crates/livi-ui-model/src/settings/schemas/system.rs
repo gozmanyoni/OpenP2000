@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-use crate::settings::node::{CustomPage, Label, Node};
+use crate::settings::node::{CustomPage, Kind, Label, Node};
 
 fn page(
     route: &'static str,
@@ -20,7 +20,7 @@ fn page(
 }
 
 pub fn schema() -> Node {
-    Node::route(
+    let mut page = Node::route(
         "system",
         Label::new("settings.system", "System"),
         vec![
@@ -63,5 +63,21 @@ pub fn schema() -> Node {
             ),
         ],
     )
-    .icon("system")
+    .icon("system");
+    // The unit's web page switch: only where the server is in the image (web_setting::available).
+    if let (Some(setting), Kind::Route { children, .. }) =
+        (crate::settings::web_setting::node(), &mut page.kind)
+    {
+        children.push(setting);
+    }
+    // OpenP2000 (fork only): SSH access, only where /bin/p2000-ssh is installed
+    // (the P2000). Not in this crate's tests: one of them points the helper
+    // at a fake, which would change the tree the other tests compare.
+    if !cfg!(test)
+        && let (Some(ssh), crate::settings::node::Kind::Route { children, .. }) =
+            (crate::settings::ssh_access::node(), &mut page.kind)
+    {
+        children.push(ssh);
+    }
+    page
 }

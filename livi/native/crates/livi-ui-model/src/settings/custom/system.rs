@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::{DASH, info, mono};
 use crate::i18n::Strings;
+use crate::settings::sysinfo;
 use crate::settings::value::patch;
 use crate::settings::view::{Change, Facts, Row, RowKind};
 
@@ -19,12 +20,78 @@ pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
             s.to_string()
         }
     };
-    let build = if f.run.is_empty() {
-        or_dash(&f.sha)
-    } else {
-        format!("#{} - {}", f.run, or_dash(&f.sha))
+    let opt = |s: &Option<String>| {
+        s.as_deref()
+            .map_or_else(|| DASH.to_string(), str::to_string)
     };
-    vec![
+    let mut sys = f.info.clone().unwrap_or_else(|| sysinfo::cached().clone());
+    if f.info.is_none() {
+        // The one value that moves on: read again, a few bytes.
+        sys.uptime_secs = sysinfo::read_uptime(&sysinfo::root());
+    }
+    let pair = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (Some(a), Some(b)) => format!("{a} · {b}"),
+        (Some(x), None) | (None, Some(x)) => x.clone(),
+        (None, None) => DASH.to_string(),
+    };
+    // OpenP2000 has its own version; LIVI's stays visible on its own row.
+    let own = !f.openp2000_version.trim().is_empty();
+    let shown = if own { &f.openp2000_version } else { &f.version };
+    let build = match (f.sha.trim(), f.run.trim()) {
+        ("", _) => or_dash(shown),
+        (sha, "") => format!("{} ({sha})", or_dash(shown)),
+        (sha, run) => format!("{} (#{run} · {sha})", or_dash(shown)),
+    };
+    let short = |id: &Option<String>| id.as_deref().map(|i| sysinfo::short(i, 8).to_string());
+    let mut rows = vec![
+        mono(t.t("settings.openp2000", "OpenP2000"), build),
+        mono(
+            t.t("settings.builtOn", "Commit date"),
+            or_dash(&f.build_date),
+        ),
+        mono(t.t("settings.kernel", "Kernel"), opt(&sys.kernel_release)),
+        mono(
+            t.t("settings.kernelId", "Kernel image"),
+            opt(&short(&sys.kernel_id)),
+        ),
+        mono(
+            t.t("settings.rootImage", "Root image"),
+            pair(&sys.root_variant, &short(&sys.root_id)),
+        ),
+        mono(
+            t.t("settings.mcuFirmware", "MCU firmware"),
+            opt(&sys.mcu_version),
+        ),
+        mono(t.t("settings.btChip", "Bluetooth chip"), opt(&sys.bt_chip)),
+        mono(
+            t.t("settings.btFirmware", "Bluetooth firmware"),
+            opt(&sys.bt_firmware),
+        ),
+        mono(t.t("settings.bluez", "BlueZ"), opt(&sys.bluez)),
+        mono(
+            t.t("settings.wifiDriver", "Wi-Fi driver"),
+            opt(&sys.wifi_driver),
+        ),
+        mono(
+            t.t("settings.wifiFirmware", "Wi-Fi firmware"),
+            opt(&sys.wifi_firmware),
+        ),
+        info(
+            t.t("settings.wifiNetwork", "Wi-Fi network"),
+            None,
+            opt(&sys.ssid),
+        ),
+        info(
+            t.t("settings.uptime", "Uptime"),
+            None,
+            sys.uptime_secs
+                .map_or_else(|| DASH.to_string(), sysinfo::format_uptime),
+        ),
+    ];
+    if own {
+        rows.push(mono(t.t("settings.liviVersion", "LIVI"), or_dash(&f.version)));
+    }
+    rows.extend([
         info(t.t("settings.name", "Name"), None, or_dash(&f.name)),
         info(t.t("settings.url", "URL"), None, or_dash(&f.homepage)),
         info(
@@ -32,10 +99,30 @@ pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
             None,
             or_dash(&f.source),
         ),
-        info(
+    ]);
+    if own {
+        rows.push(info(
+            t.t("settings.copyright", "Copyright"),
+            None,
+            or_dash(&f.openp2000_copyright),
+        ));
+        rows.push(info(
+            t.t("settings.liviCopyright", "LIVI copyright"),
+            None,
+            or_dash(&f.copyright),
+        ));
+    } else {
+        rows.push(info(
             t.t("settings.copyright", "Copyright"),
             None,
             or_dash(&f.copyright),
+        ));
+    }
+    rows.extend([
+        info(
+            "Based on".into(),
+            None,
+            "LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)".into(),
         ),
         info(
             t.t("settings.license", "License"),
@@ -50,9 +137,8 @@ pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
                 "None, to the extent permitted by law",
             ),
         ),
-        mono(t.t("settings.version", "Version"), or_dash(&f.version)),
-        mono(t.t("settings.build", "Build"), build),
-    ]
+    ]);
+    rows
 }
 
 pub fn link_speed(state: &Value, t: &Strings) -> Vec<Row> {
@@ -321,6 +407,69 @@ mod tests {
         json!({ "config": { "updateNightly": nightly }, "update": update })
     }
 
+    fn known_nothing() -> Facts {
+        Facts {
+            info: Some(sysinfo::SystemInfo::default()),
+            ..facts()
+        }
+    }
+
+    #[test]
+    fn about_shows_our_versions_beside_the_credits() {
+        let f = Facts {
+            build_date: "2026-12-07".into(),
+            openp2000_version: "0.1.0".into(),
+            openp2000_copyright: "© 2026 Yoni Gozman (OpenP2000)".into(),
+            copyright: "© 2025–2026 Lasse Heitgres".into(),
+            info: Some(sysinfo::SystemInfo {
+                kernel_release: Some("6.12.118-p2000".into()),
+                kernel_id: Some("eb99c8a1e4f992db".into()),
+                root_variant: Some("nand".into()),
+                root_id: Some("896c25c4037999390826".into()),
+                mcu_version: Some("bmwCIC_250707B000".into()),
+                bt_chip: Some("RTL8761B".into()),
+                bt_firmware: Some("0xdfc6d922".into()),
+                wifi_driver: Some("rtw_8821cu".into()),
+                wifi_firmware: Some("24.11.0".into()),
+                ssid: Some("OpenP2000-CIC".into()),
+                uptime_secs: Some(7500),
+                ..Default::default()
+            }),
+            ..facts()
+        };
+        let rows = about(&Strings::new("en"), &f);
+        let get = |l: &str| rows.iter().find(|r| r.label == l).map(|r| r.value.as_str());
+        assert_eq!(get("OpenP2000"), Some("0.1.0 (#41 · 0f404b2)"));
+        assert_eq!(get("LIVI"), Some("9.5.0"), "the base stays visible");
+        assert_eq!(get("Copyright"), Some("© 2026 Yoni Gozman (OpenP2000)"));
+        assert_eq!(get("LIVI copyright"), Some("© 2025–2026 Lasse Heitgres"));
+        assert_eq!(get("Commit date"), Some("2026-12-07"));
+        assert_eq!(get("Kernel"), Some("6.12.118-p2000"));
+        assert_eq!(get("Kernel image"), Some("eb99c8a1"));
+        assert_eq!(get("Root image"), Some("nand · 896c25c4"));
+        assert_eq!(get("MCU firmware"), Some("bmwCIC_250707B000"));
+        assert_eq!(get("Bluetooth chip"), Some("RTL8761B"));
+        assert_eq!(get("Bluetooth firmware"), Some("0xdfc6d922"));
+        assert_eq!(get("BlueZ"), Some(DASH), "unknown, not hidden");
+        assert_eq!(get("Wi-Fi driver"), Some("rtw_8821cu"));
+        assert_eq!(get("Wi-Fi firmware"), Some("24.11.0"));
+        assert_eq!(get("Wi-Fi network"), Some("OpenP2000-CIC"));
+        assert_eq!(get("Uptime"), Some("2 h 5 min"));
+        assert!(
+            rows.iter().any(|r| r.value.contains("Lasse Heitgres")),
+            "the credit stays"
+        );
+    }
+
+    #[test]
+    fn about_without_an_openp2000_version_is_livis() {
+        let rows = about(&Strings::new("en"), &known_nothing());
+        let get = |l: &str| rows.iter().find(|r| r.label == l).map(|r| r.value.as_str());
+        assert_eq!(get("OpenP2000"), Some("9.5.0 (#41 · 0f404b2)"));
+        assert_eq!(get("LIVI"), None);
+        assert_eq!(get("LIVI copyright"), None);
+    }
+
     #[test]
     fn the_buffer_shows_how_far_it_is_off_its_target() {
         let value = |audio: Value, label: &str| {
@@ -341,11 +490,21 @@ mod tests {
 
     #[test]
     fn about_shows_the_legal_notices() {
-        let rows = about(&Strings::new("en"), &facts());
+        let rows = about(&Strings::new("en"), &known_nothing());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-        for label in ["Source code", "Copyright", "License", "Warranty"] {
+        for label in [
+            "Source code",
+            "Copyright",
+            "Based on",
+            "License",
+            "Warranty",
+        ] {
             assert!(labels.contains(&label), "{label} missing");
         }
+        assert!(
+            rows.iter()
+                .any(|row| row.value == "LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)")
+        );
     }
 
     #[test]

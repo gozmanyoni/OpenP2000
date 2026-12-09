@@ -3,8 +3,8 @@
 // Additional terms: see NOTICE
 
 use crate::settings::node::{
-    Choice, Condition, CustomPage, Label, Node, OnPick, OptionSource, OptionValue, Shown, choice,
-    number_choice,
+    Choice, Condition, CustomPage, Kind, Label, Node, OnPick, OptionSource, OptionValue, Shown,
+    choice, number_choice,
 };
 
 fn volume(key: &'static str, text: &'static str, icon: &'static str, path: &'static str) -> Node {
@@ -250,7 +250,7 @@ fn system_default() -> crate::settings::node::Choice {
 }
 
 pub fn schema() -> Node {
-    Node::route(
+    let mut page = Node::route(
         "audio",
         Label::new("settings.audio", "Audio"),
         vec![
@@ -350,5 +350,12 @@ pub fn schema() -> Node {
             .icon("audioInfo"),
         ],
     )
-    .icon("audio")
+    .icon("audio");
+    // The hardware equalizer (the MCU's DSP): only where openp2000-dsp is installed.
+    if let (Some(eq), Kind::Route { children, .. }) =
+        (crate::settings::dsp_eq::node(), &mut page.kind)
+    {
+        children.push(eq);
+    }
+    page
 }

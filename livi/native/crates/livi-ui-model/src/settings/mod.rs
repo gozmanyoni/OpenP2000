@@ -3,14 +3,21 @@
 // Additional terms: see NOTICE
 
 pub mod calibration;
+pub mod car_setting;
 pub mod color;
 pub mod custom;
 pub mod mask;
+pub mod dsp_eq;
+pub mod kept;
 pub mod node;
+pub mod profile;
 pub mod schemas;
 pub mod sources;
+pub mod ssh_access;
+pub mod sysinfo;
 pub mod value;
 pub mod view;
+pub mod web_setting;
 
 use node::{Label, Node};
 
@@ -20,6 +27,10 @@ pub const STATE_READ: [&str; 15] = [
 ];
 
 pub fn schema() -> Node {
+    profile::apply(raw_schema())
+}
+
+pub fn raw_schema() -> Node {
     Node::route(
         "settings",
         Label::new("settings.settingsTitle", "Settings"),
@@ -91,7 +102,7 @@ mod tests {
 
     #[test]
     fn every_icon_key_has_an_icon() {
-        let root = schema();
+        let root = raw_schema();
         let mut all = Vec::new();
         walk(&root, &mut all);
         let missing: Vec<_> = all
@@ -105,7 +116,7 @@ mod tests {
     #[test]
     fn every_label_key_is_translated() {
         let en = Strings::new("en");
-        let root = schema();
+        let root = raw_schema();
         let mut all = Vec::new();
         walk(&root, &mut all);
         let missing: Vec<_> = all
@@ -119,7 +130,7 @@ mod tests {
 
     #[test]
     fn every_route_and_custom_page_opens() {
-        let root = schema();
+        let root = raw_schema();
         let mut all = Vec::new();
         walk(&root, &mut all);
         assert!(all.len() > 200);

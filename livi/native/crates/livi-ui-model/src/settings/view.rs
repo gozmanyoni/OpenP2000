@@ -9,6 +9,9 @@ use serde_json::Value;
 use crate::i18n::Strings;
 use crate::icons::settings_icon;
 use crate::settings::calibration;
+use crate::settings::car_setting;
+use crate::settings::dsp_eq;
+use crate::settings::web_setting;
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -120,6 +123,15 @@ pub enum Local {
     Copy(String),
 }
 
+/// Where OpenP2000's own source is published; the About page's URL and Source
+/// code rows show it. PLACEHOLDER: OpenP2000 will get its own repository, which
+/// does not exist yet. Change this default, or set `OPENP2000_SOURCE_URL` at
+/// build time (`platform/p2000/build.sh`), once it does.
+pub const OPENP2000_SOURCE_URL: &str = match option_env!("OPENP2000_SOURCE_URL") {
+    Some(url) if !url.is_empty() => url,
+    _ => "https://github.com/gozmanyoni/OpenP2000",
+};
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Facts {
     pub name: String,
@@ -130,6 +142,16 @@ pub struct Facts {
     pub version: String,
     pub sha: String,
     pub run: String,
+    /// Date of the build's commit (empty where unknown).
+    pub build_date: String,
+    /// OpenP2000's own version (fork only; empty where the build is not OpenP2000).
+    /// When set, About shows it on the OpenP2000 row and LIVI's `version` on a
+    /// separate LIVI row.
+    pub openp2000_version: String,
+    /// OpenP2000's copyright line (fork only; with `openp2000_version`).
+    pub openp2000_copyright: String,
+    /// Versions of the system parts; read once on first use when `None`.
+    pub info: Option<crate::settings::sysinfo::SystemInfo>,
 }
 
 impl Row {
@@ -219,6 +241,12 @@ pub enum Screen {
         title: String,
         wheels: Vec<custom::clock::Wheel>,
     },
+    /// OpenP2000 (fork only): the Equalizer page drawn as a graph of its
+    /// bands (`settings::dsp_eq`); its Preset and Reset pages are its children.
+    Equalizer {
+        title: String,
+        graph: dsp_eq::Graph,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -281,14 +309,14 @@ fn offline_label(t: &Strings, o: &Offer) -> String {
 
 pub fn default_color(path: &str) -> &'static str {
     match path {
-        "primaryColorDark" => "#00adad",
-        "primaryColorLight" => "#008585",
-        "highlightColorLight" => "#007575",
-        "backgroundColorDark" => "#000000",
-        "backgroundColorLight" => "#f5f5f5",
-        "textColorDark" => "#ffffff",
-        "textColorLight" => "#000000",
-        _ => "#009494",
+        "primaryColorDark" => "#ed6628",
+        "primaryColorLight" => "#ae441d",
+        "highlightColorLight" => "#ae441d",
+        "backgroundColorDark" => "#050506",
+        "backgroundColorLight" => "#ecebea",
+        "textColorDark" => "#f3f1ed",
+        "textColorLight" => "#111111",
+        _ => "#ed6628",
     }
 }
 
@@ -534,6 +562,32 @@ impl Settings {
     pub fn screen(&self, stack: &[usize], state: &Value, t: &Strings) -> Option<Screen> {
         let node = self.node(stack)?;
         let title = label(t, node.page_title.as_ref().unwrap_or(&node.label));
+        let car_setting = car_setting::is_page(node);
+        let equalizer = dsp_eq::is_page(node);
+        let web_setting = web_setting::is_page(node);
+        let shown;
+        let state = if car_setting {
+            shown = car_setting::with_values(state);
+            &shown
+        } else if equalizer {
+            shown = dsp_eq::with_values(state);
+            &shown
+        } else if web_setting {
+            shown = web_setting::with_values(state);
+            &shown
+        } else {
+            state
+        };
+        if dsp_eq::is_graph(node) {
+            let title = match dsp_eq::title_note() {
+                Some(note) => format!("{title} - {note}"),
+                None => title,
+            };
+            return Some(Screen::Equalizer {
+                title,
+                graph: dsp_eq::graph(&dsp_eq::load()),
+            });
+        }
         let config = &state["config"];
         let raw = get(config, &at(node.path, config));
         if let Some((pattern, knobs)) =
@@ -545,7 +599,7 @@ impl Settings {
                 knobs,
             });
         }
-        Some(match &node.kind {
+        let mut screen = match &node.kind {
             Kind::Route { children, .. } => {
                 let chain = self.chain(stack);
                 Screen::List {
@@ -628,7 +682,23 @@ impl Settings {
                 wheels: custom::clock::wheels(*part, custom::clock::now()),
             },
             _ => return None,
-        })
+        };
+        if let (Screen::List { title, .. }, true) = (&mut screen, car_setting)
+            && let Some(note) = car_setting::title_note()
+        {
+            *title = format!("{title} - {note}");
+        }
+        if let (Screen::List { title, .. }, true) = (&mut screen, equalizer)
+            && let Some(note) = dsp_eq::title_note()
+        {
+            *title = format!("{title} - {note}");
+        }
+        if let (Screen::List { title, .. }, true) = (&mut screen, web_setting)
+            && let Some(note) = web_setting::title_note()
+        {
+            *title = format!("{title} - {note}");
+        }
+        Some(screen)
     }
 
     pub fn find(&self, keys: &[&str]) -> Option<Vec<usize>> {
@@ -653,6 +723,12 @@ impl Settings {
                     false
                 }
                 Kind::Slider => c.page_title.is_some(),
+                // OpenP2000: a select without choices only shows a value.
+                Kind::Select {
+                    options,
+                    source: None,
+                    ..
+                } => !options.is_empty(),
                 _ => true,
             })
     }
@@ -665,6 +741,14 @@ impl Settings {
 
     pub fn toggle(&self, stack: &[usize], index: usize, state: &Value) -> Option<Change> {
         let node = self.node(stack)?.children().get(index)?;
+        // the Web interface switch is read from its file, not from core's state
+        let shown;
+        let state = if web_setting::is_page(node) {
+            shown = web_setting::with_values(state);
+            &shown
+        } else {
+            state
+        };
         matches!(node.kind, Kind::Checkbox | Kind::Toggle).then(|| {
             let path = at(node.path, &state["config"]);
             let now = get(&state["config"], &path).as_bool().unwrap_or(false);
@@ -686,6 +770,16 @@ impl Settings {
     pub fn pick(&self, stack: &[usize], option: usize, state: &Value, t: &Strings) -> Vec<Change> {
         let Some(node) = self.node(stack) else {
             return Vec::new();
+        };
+        let shown;
+        let state = if car_setting::is_page(node) {
+            shown = car_setting::with_values(state);
+            &shown
+        } else if dsp_eq::is_page(node) {
+            shown = dsp_eq::with_values(state);
+            &shown
+        } else {
+            state
         };
         let Kind::Select {
             label_path,

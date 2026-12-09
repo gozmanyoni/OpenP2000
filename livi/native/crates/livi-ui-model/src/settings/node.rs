@@ -54,6 +54,8 @@ pub enum Condition {
     DisplaysNotSettable,
     MfiOnBoard,
     NoHostBluetooth,
+    /// Always: a row that only shows a value.
+    Always,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +147,11 @@ pub enum CustomPage {
     WifiClientInfo,
     WifiNetworks,
     Ethernet,
+    /// OpenP2000 (fork only): SSH access on the P2000 (`settings::ssh_access`).
+    SshAccess,
+    /// OpenP2000 (fork only): the Wi-Fi network and its password on
+    /// Settings > System > Web interface, shown on request (`settings::web_setting`).
+    WifiPassword,
 }
 
 #[derive(Debug, Clone, PartialEq)]

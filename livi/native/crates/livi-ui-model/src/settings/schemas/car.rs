@@ -3,8 +3,8 @@
 // Additional terms: see NOTICE
 
 use crate::settings::node::{
-    Condition, CustomPage, Label, Node, OptionValue, Shown, UnitSource, choice, number_choice,
-    text_choice,
+    Condition, CustomPage, Kind, Label, Node, OptionValue, Shown, UnitSource, choice,
+    number_choice, text_choice,
 };
 
 const CAR_TYPES: [(&str, &str, f64); 13] = [
@@ -125,7 +125,7 @@ fn destinations() -> Node {
 }
 
 pub fn schema() -> Node {
-    Node::route(
+    let mut page = Node::route(
         "car",
         Label::new("settings.car", "Car"),
         vec![
@@ -284,5 +284,12 @@ pub fn schema() -> Node {
             carplay(),
         ],
     )
-    .icon("car")
+    .icon("car");
+    // The stock vehicle settings (reverse camera): only where p2000-mcu-ready is installed.
+    if let (Some(setting), Kind::Route { children, .. }) =
+        (crate::settings::car_setting::node(), &mut page.kind)
+    {
+        children.push(setting);
+    }
+    page
 }

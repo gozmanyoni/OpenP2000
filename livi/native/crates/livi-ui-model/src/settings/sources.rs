@@ -59,6 +59,7 @@ pub fn holds(when: Condition, state: &Value) -> bool {
                     .as_str()
                     .is_some_and(|a| a == DONGLE_LINK || a == MODULE)
         }
+        Condition::Always => true,
     }
 }
 
