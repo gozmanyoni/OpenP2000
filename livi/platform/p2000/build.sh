@@ -15,7 +15,7 @@ build_sha=${OPENP2000_BUILD_SHA:-$(git -C "$source" rev-parse --short=8 HEAD 2>/
 if [ -z "${OPENP2000_BUILD_SHA:-}" ] && [ -n "$build_sha" ] && [ -n "$(git -C "$source" status --porcelain 2>/dev/null)" ]; then build_sha=$build_sha-dirty; fi
 build_date=${OPENP2000_BUILD_DATE:-$(git -C "$source" log -1 --format=%cs 2>/dev/null || true)}
 # OpenP2000's own version (LIVI's crate versions stay untouched for rebasing).
-openp2000_version=${OPENP2000_VERSION:-0.1.0}
+openp2000_version=${OPENP2000_VERSION:-0.2.0}
 # Source address shown in About. PLACEHOLDER: OpenP2000's own repository does not
 # exist yet; change this default (the one place besides the code fallback) then.
 openp2000_source_url=${OPENP2000_SOURCE_URL:-https://github.com/gozmanyoni/OpenP2000}

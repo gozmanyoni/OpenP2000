@@ -2113,7 +2113,7 @@ fn reverse_checks(
 
 /// What Settings > System > About says about this build: LIVI's credits and
 /// version from the crate, OpenP2000's own version (`OPENP2000_VERSION`, default
-/// 0.1.0), our commit and its date from `platform/p2000/build.sh`
+/// 0.2.0), our commit and its date from `platform/p2000/build.sh`
 /// (`OPENP2000_BUILD_SHA`, `OPENP2000_BUILD_DATE`; "dev" and a dash without), and
 /// the placeholder source address (`OPENP2000_SOURCE_URL`, see `view.rs`).
 fn about_facts() -> livi_ui_model::settings::view::Facts {
@@ -2127,7 +2127,7 @@ fn about_facts() -> livi_ui_model::settings::view::Facts {
         version: env!("CARGO_PKG_VERSION").into(),
         sha: option_env!("OPENP2000_BUILD_SHA").unwrap_or("dev").into(),
         build_date: option_env!("OPENP2000_BUILD_DATE").unwrap_or_default().into(),
-        openp2000_version: option_env!("OPENP2000_VERSION").unwrap_or("0.1.0").into(),
+        openp2000_version: option_env!("OPENP2000_VERSION").unwrap_or("0.2.0").into(),
         openp2000_copyright: match year.filter(|y| *y > "2026") {
             Some(y) => format!("© 2026–{y} Yoni Gozman (OpenP2000)"),
             None => "© 2026 Yoni Gozman (OpenP2000)".into(),
@@ -2200,7 +2200,7 @@ fn about_checks(
     assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenP2000-CIC"));
     assert_eq!(value("Uptime").as_deref(), Some("2 h 5 min"));
     assert!(c.borrow().rows.iter().any(|r| r.value.contains("Lasse Heitgres")), "the LIVI credit stays");
-    assert_eq!(value("OpenP2000").map(|v| v.starts_with("0.1.0")), Some(true), "OpenP2000's own version");
+    assert_eq!(value("OpenP2000").map(|v| v.starts_with("0.2.0")), Some(true), "OpenP2000's own version");
     assert_eq!(value("LIVI").as_deref(), Some(env!("CARGO_PKG_VERSION")), "LIVI's version beside it");
     assert_eq!(value("Copyright").as_deref(), Some("© 2026 Yoni Gozman (OpenP2000)"));
     assert!(value("LIVI copyright").is_some_and(|v| v.contains("Lasse Heitgres")));
