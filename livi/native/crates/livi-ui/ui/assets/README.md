@@ -1,0 +1,52 @@
+# OpenP2000 ID6 visual assets
+
+## Emblem
+
+`emblem.svg` is OpenP2000's own ring mark (an open ring with a dot in its gap,
+the shape of the boot logo) on a dark disc: original OpenP2000 vector artwork
+under GPL-3.0-or-later. It sits in the status strip and returns Home when
+touched. No car maker's logo or badge is included in this interface.
+
+## Rendered illustrations
+
+The following transparent PNGs were created with the built-in imagegen tool on
+2026-10-31 for this interface. They are decorative artwork, not vehicle telemetry
+or a live map. Original outputs remain in the local generated-images directory;
+project copies are self-contained here.
+
+- `id6-globe.png`: metallic navigation standby globe with an orange pointer.
+- `id6-gear.png`: beveled brushed-aluminum settings cogwheel.
+
+Generation prompts:
+
+### Navigation globe
+
+A single navigation globe icon, a detailed three-dimensional Earth globe in
+muted blue-grey oceans and realistic metallic silver continent outlines. Europe
+and Africa centered, accurate recognizable continents. Slightly elevated front
+view, silver latitude and longitude grid gently wrapping the globe, realistic
+soft reflections on brushed metal. A curved brushed aluminum orbit ring supports
+the lower hemisphere; a small orange-red triangular navigation pointer is in
+front at the bottom. BMW NBT Evo ID6 era OEM infotainment graphical style,
+sophisticated subtle 3D shading, not cartoon and not a flat vector. Isolated on
+actual transparent background, square canvas. Whole globe fully visible with
+comfortable margin. No labels, words, location pins or UI frame. Intended as a
+260-pixel decorative navigation standby icon on a black display.
+
+### Settings gear
+
+A single solid eight-tooth cogwheel icon rendered in BMW NBT Evo ID6 era OEM
+infotainment 3D graphics style. Brushed satin silver aluminum with beveled edges,
+visible dark extruded sidewall to lower-right, large round center hole. Nearly
+front-facing with subtle perspective so the metal bevel catches light; soft
+upper-left illumination and restrained cool grey reflections. Sophisticated
+realistic rendered material, not cartoon, not flat vector, no chrome mirror
+glare. Actual transparent background, square canvas, fully visible gear centered
+with margin. No words, numbers, badges, UI frame or other objects. Intended as a
+200-pixel settings icon on a black display.
+
+## Native vector artwork
+
+`id6-backdrop.svg`, `id6-note.svg`, `id6-flag.svg` and `emblem.svg` are original OpenP2000 vector artwork under
+GPL-3.0-or-later. UI fonts and small category icons continue to use the existing
+bundled LIVI assets. No proprietary BMW font or map dataset is included.

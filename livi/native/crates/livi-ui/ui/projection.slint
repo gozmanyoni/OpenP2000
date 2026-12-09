@@ -5,6 +5,8 @@
 import { Theme } from "theme.slint";
 import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
 import { VideoControls, VideoHeld } from "video_controls.slint";
+import { Focus } from "focus.slint";
+import { Metrics } from "settings/metrics.slint";
 
 export enum TouchPhase { down, move, up, cancel }
 
@@ -30,6 +32,10 @@ export component ProjectionPage inherits Rectangle {
     callback video-seek(float);
     callback video-close();
     callback mirror-leave();
+    // OpenP2000 (fork only): the settings pages' back chevron, the first knob stop, while no
+    // phone streams (the phone's picture then has the whole page). Off by default.
+    in property <bool> can-back;
+    callback back();
 
     background: root.streaming ? transparent : Theme.background;
 
@@ -87,11 +93,48 @@ export component ProjectionPage inherits Rectangle {
         }
     }
 
-    if !root.streaming: Image {
-        source: root.idle-icon;
-        width: min(root.width, root.height) * 0.15;
-        height: self.width;
-        colorize: Theme.text-secondary;
-        opacity: root.waiting ? 0.6 + 0.4 * sin(animation-tick() / 1600ms * 360deg) : 1;
+    if !root.streaming: VerticalLayout {
+        alignment: center;
+        spacing: root.height < 300px ? 10px : 22px;
+        Rectangle {
+            height: min(root.width, root.height) * 0.17;
+            Image {
+                x: (parent.width - self.width) / 2;
+                source: root.idle-icon;
+                width: parent.height;
+                height: self.width;
+                colorize: Theme.primary;
+                opacity: root.waiting ? 0.6 + 0.4 * sin(animation-tick() / 1600ms * 360deg) : 1;
+            }
+        }
+        Text {
+            text: "Connect a phone to begin";
+            color: Theme.text;
+            font-size: root.height < 300px ? 20px : 30px;
+            font-weight: 300;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Pair and choose phones in Settings > Devices";
+            color: Theme.text-secondary;
+            font-size: root.height < 300px ? 13px : 18px;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.can-back && !root.streaming: Rectangle {
+        x: Metrics.pad-x + 0.5rem;
+        y: Metrics.pad-top;
+        width: Metrics.slot-left;
+        height: Metrics.header-h;
+        Image {
+            width: Metrics.icon-px;
+            height: Metrics.icon-px;
+            source: @image-url("icons/ArrowBackIosOutlined.svg");
+            colorize: back-touch.has-hover || back-touch.pressed || Focus.main(0) ? Theme.primary : Theme.text;
+        }
+        back-touch := TouchArea {
+            clicked => { root.back(); }
+        }
     }
 }

@@ -33,7 +33,7 @@ fn title(screen: Screen) -> String {
         match screen {
             Screen::Cluster => "Cluster".into(),
             Screen::Aux => "Auxiliary".into(),
-            Screen::Main => "LIVI".into(),
+            Screen::Main => "OpenP2000".into(),
         }
     }
 }

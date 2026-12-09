@@ -134,6 +134,8 @@ component PhonePlayer inherits Rectangle {
     in property <bool> extras;
     in property <bool> shuffle;
     in property <int> repeat;
+    // OpenP2000 (fork only): false keeps the cover out of the knob's stops.
+    in property <bool> art-stop: true;
     in-out property <bool> show-spectrum;
     callback play-pause();
     callback prev();
@@ -149,7 +151,7 @@ component PhonePlayer inherits Rectangle {
     }
 
     out property <bool> art-shown: geo.two-col;
-    property <int> off: focus-base + (geo.two-col ? 1 : 0);
+    property <int> off: focus-base + (geo.two-col && root.art-stop ? 1 : 0);
 
     init => { Focus.media-art = root.art-shown; }
     changed art-shown => { Focus.media-art = root.art-shown; }
@@ -211,7 +213,7 @@ component PhonePlayer inherits Rectangle {
                         height: geo.art-px * 1px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 34px;
-                        border-width: Focus.main(root.focus-base) ? 3px : 0;
+                        border-width: root.art-stop && Focus.main(root.focus-base) ? 3px : 0;
                         border-color: Theme.primary;
                         clip: true;
                         background: root.show-spectrum ? transparent : Theme.surface;
@@ -292,13 +294,18 @@ export component MediaPage inherits Rectangle {
     in property <float> total-ms;
     in property <bool> can-seek;
     in-out property <bool> show-spectrum;
+    // OpenP2000 (fork only): a back chevron as the first knob stop (`back`), and the
+    // cover left out of the stops. Both off by default (upstream's page).
+    in property <bool> can-back;
+    in property <bool> art-stop: true;
     callback play-pause();
     callback prev();
     callback next();
     callback seek(float);
     callback spectrum-changed(bool);
+    callback back();
 
-    property <int> base: (DabState.can-pick ? 1 : 0) + (header.can-eject || header.can-browse ? 1 : 0);
+    property <int> base: (root.can-back ? 1 : 0) + (DabState.can-pick ? 1 : 0) + (header.can-eject || header.can-browse ? 1 : 0);
     property <bool> browsing: root.files-shown && DabState.files-browsing;
     property <bool> dab-shown: DabState.receiver && (DabState.view == MediaSource.dab || DabState.view == MediaSource.fm);
     property <bool> line-shown: DabState.view == MediaSource.line;
@@ -342,6 +349,7 @@ export component MediaPage inherits Rectangle {
         total-ms: root.tracks-shown ? DabState.track-total-ms : root.line-shown ? 0 : root.total-ms;
         can-seek: root.tracks-shown ? DabState.track-active && DabState.track-total-ms > 0 : !root.line-shown && root.can-seek;
         extras: root.tracks-shown;
+        art-stop: root.art-stop;
         shuffle: DabState.track-shuffle;
         repeat: DabState.track-repeat;
         shuffle-toggle => { DabState.track-shuffle-toggle(); }
@@ -363,6 +371,8 @@ export component MediaPage inherits Rectangle {
     }
     header := SourceHeader {
         visible: !DabState.picking;
+        can-back: root.can-back;
+        back => { root.back(); }
         x: Metrics.pad-x + 0.5rem;
         y: Metrics.pad-top + (Metrics.header-h - self.height) / 2;
     }

@@ -35,16 +35,27 @@ component HeaderButton inherits Rectangle {
 
 export component SourceHeader inherits Rectangle {
     in property <length> size: 28px;
+    // OpenP2000 (fork only): a back chevron as the first stop, leading out of the page
+    // (the P2000 knob's way back, as on every settings page). Off by default.
+    in property <bool> can-back;
+    callback back();
+    property <int> lead: root.can-back ? 1 : 0;
     out property <bool> can-eject: DabState.view == MediaSource.cd;
     out property <bool> can-browse: DabState.view == MediaSource.files;
     width: row.preferred-width;
     height: root.size + 12px;
     row := HorizontalLayout {
         spacing: 8px;
-        if DabState.can-pick: HeaderButton {
+        if root.can-back: HeaderButton {
             size: root.size;
             icon: @image-url("icons/ArrowBackIosOutlined.svg");
             focused: Focus.main(0);
+            clicked => { root.back(); }
+        }
+        if DabState.can-pick: HeaderButton {
+            size: root.size;
+            icon: @image-url("icons/ArrowBackIosOutlined.svg");
+            focused: Focus.main(root.lead);
             clicked => { DabState.to-picker(); }
         }
         Rectangle {
@@ -60,14 +71,14 @@ export component SourceHeader inherits Rectangle {
         if root.can-browse: HeaderButton {
             size: root.size;
             icon: @image-url("icons/FolderOutlined.svg");
-            focused: Focus.main(DabState.can-pick ? 1 : 0);
+            focused: Focus.main(root.lead + (DabState.can-pick ? 1 : 0));
             on: DabState.files-browsing;
             clicked => { DabState.files-browse(); }
         }
         if root.can-eject: HeaderButton {
             size: root.size;
             icon: @image-url("icons/Eject.svg");
-            focused: Focus.main(DabState.can-pick ? 1 : 0);
+            focused: Focus.main(root.lead + (DabState.can-pick ? 1 : 0));
             clicked => { DabState.cd-eject(); }
         }
     }

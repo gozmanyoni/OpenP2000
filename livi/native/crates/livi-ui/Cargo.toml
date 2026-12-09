@@ -10,6 +10,18 @@ license.workspace = true
 [[bin]]
 name = "LIVI"
 path = "src/main.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+# OpenP2000: upstream's desktop backends, behind a feature so that the P2000
+# build (--no-default-features) links the software renderer alone.
+desktop = [
+  "slint/backend-winit",
+  "slint/backend-winit-wayland",
+  "slint/renderer-femtovg",
+  "slint/unstable-winit-030",
+]
 
 [dependencies]
 base64.workspace = true
@@ -20,6 +32,11 @@ livi-core-proto.workspace = true
 livi-ui-model.workspace = true
 raw-window-handle = "0.6.2"
 serde_json.workspace = true
+# OpenP2000: the P2000 UI builds with --no-default-features, software renderer
+# only. Bundled fonts without an ARM fontconfig at link time, and the image
+# and SVG decoders for the artwork, without a desktop or GPU backend.
+fontique = { version = "0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["image-decoders", "svg"] }
 slint = { workspace = true, features = [
   "std",
   "compat-1-18",
@@ -29,12 +46,7 @@ slint = { workspace = true, features = [
 ] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios", livi_os)))'.dependencies]
-slint = { workspace = true, features = [
-  "backend-winit",
-  "backend-winit-wayland",
-  "renderer-femtovg",
-  "unstable-winit-030",
-] }
+slint = { workspace = true }
 
 [target.'cfg(livi_os)'.dependencies]
 slint = { workspace = true, features = ["backend-linuxkms"] }

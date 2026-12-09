@@ -164,6 +164,8 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
         CustomPage::WifiClientInfo => "Wi-Fi client",
         CustomPage::WifiNetworks => "Wi-Fi networks",
         CustomPage::Ethernet => "Ethernet",
+        CustomPage::SshAccess => "SSH access",
+        CustomPage::WifiPassword => "Wi-Fi password",
     }
 }
 
@@ -197,7 +199,8 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
         },
         None => screen,
     };
-    s.set_can_back(!c.stack.is_empty() || c.browser.is_some());
+    // Every settings page has the back chevron; on the main page it leads to Home.
+    s.set_can_back(true);
     s.set_show_apply(state["system"]["applyPending"].as_bool().unwrap_or(false));
     s.set_apply_text(c.strings.t("settings.apply", "Apply").into());
     s.set_hue_label(c.strings.t("settings.colorHue", "Hue").into());
@@ -359,5 +362,29 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
             s.set_pending_name(custom_name(page).into());
             s.set_kind(ScreenKind::Pending);
         }
+        Screen::Equalizer { title, graph } => {
+            s.set_title(title.into());
+            show_graph(s, &graph);
+            s.set_kind(ScreenKind::Equalizer);
+        }
     }
+}
+
+/// OpenP2000 (fork only): the Equalizer graph's values (settings/equalizer.slint).
+pub(super) fn show_graph(s: &SettingsState, g: &livi_ui_model::settings::dsp_eq::Graph) {
+    let strings = |v: &[String]| {
+        ModelRc::from(Rc::new(VecModel::from(
+            v.iter().map(|t| SharedString::from(t.as_str())).collect::<Vec<_>>(),
+        )))
+    };
+    if s.get_eq_labels().row_count() != g.labels.len() {
+        s.set_eq_labels(strings(&g.labels));
+        s.set_eq_names(strings(&g.names));
+    }
+    s.set_eq_gains(ModelRc::from(Rc::new(VecModel::from(
+        g.gains.iter().map(|v| i32::from(*v)).collect::<Vec<_>>(),
+    ))));
+    s.set_eq_texts(strings(&g.texts));
+    s.set_eq_curve(g.curve.as_str().into());
+    s.set_eq_preset(g.preset.as_str().into());
 }

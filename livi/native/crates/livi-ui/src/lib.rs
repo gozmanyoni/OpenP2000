@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+// OpenP2000: the P2000 UI (examples/openp2000_simulator.rs) builds with
+// --no-default-features and draws with its own software platform; the desktop
+// application in this library needs the winit backend of `desktop`.
+#![cfg(any(feature = "desktop", target_os = "android", target_os = "ios"))]
+
 #[cfg(not(in_process))]
 mod app;
 #[cfg(not(in_process))]
@@ -207,7 +212,13 @@ fn apply_look(ui: &AppWindow, look: Look) {
     ui.set_stream_height(look.stream.1);
     let page = ui.get_page();
     let shown_before = ui.get_tabs().row_count() == 0 || has_tab(ui, page);
-    let tabs: Vec<TabData> = look.tabs.iter().copied().map(tab).collect();
+    // OpenP2000: Home comes first; its media tile follows the media tab.
+    let mut tabs = vec![TabData {
+        page: Page::Home,
+        icon: icons::icon("HomeOutlined").unwrap_or_default(),
+    }];
+    tabs.extend(look.tabs.iter().copied().map(tab));
+    ui.set_home_media_enabled(look.tabs.contains(&Tab::Media));
     ui.set_tabs(ModelRc::from(Rc::new(VecModel::from(tabs))));
     if page != Page::Interaction && shown_before && !has_tab(ui, page) {
         open_landing(ui);
@@ -351,18 +362,24 @@ pub fn report_page(ui: &AppWindow) {
     });
 }
 
-fn open_path(ui: &AppWindow, path: &str) {
-    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-    let page = match parts.first().copied() {
-        None | Some("projection") => Page::Projection,
+fn route_page(first: Option<&str>, phone: PhoneState) -> Option<Page> {
+    Some(match first {
+        None if phone == PhoneState::Streaming => Page::Projection,
+        None | Some("home") => Page::Home,
+        Some("projection") => Page::Projection,
         Some("media") => Page::Media,
         Some("dashboard") => Page::Dashboard,
         Some("camera") => Page::Camera,
         Some("settings") => Page::Settings,
-        Some(other) => {
-            println!("[ui] no page for {other}");
-            return;
-        }
+        _ => return None,
+    })
+}
+
+fn open_path(ui: &AppWindow, path: &str) {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let Some(page) = route_page(parts.first().copied(), ui.get_phone()) else {
+        println!("[ui] no page for {path}");
+        return;
     };
     if page == Page::Media {
         media_ui::open_path(ui, &format!("/{}", parts.join("/")));
@@ -411,6 +428,7 @@ pub(crate) fn choose(ui: &AppWindow, page: Page) {
 
 fn reported(ui: &AppWindow, client: &Client, page: Page) {
     let (front, path) = match page {
+        Page::Home => (Front::Livi, Some("/home".into())),
         Page::Projection => (Front::Projection, Some("/".into())),
         Page::Dashboard if dashboard_ui::map_shown(ui) => {
             (Front::Cluster, Some("/dashboard".into()))
@@ -551,6 +569,21 @@ fn snapshot_later(weak: Weak<AppWindow>, path: String) {
 
 fn wire(ui: &AppWindow, client: &Client) {
     let weak = ui.as_weak();
+    ui.on_home_open({
+        let weak = weak.clone();
+        move |tile| {
+            if let Some(ui) = weak.upgrade() {
+                let path = match tile {
+                    HomeTile::Carplay => "/projection",
+                    HomeTile::Media if ui.get_home_media_enabled() => "/media",
+                    HomeTile::Media => return,
+                    HomeTile::Settings => "/settings",
+                };
+                open_path(&ui, path);
+                keys_ui::home_destination_opened(&ui);
+            }
+        }
+    });
     ui.on_page_chosen({
         let weak = weak.clone();
         move |page| {
@@ -696,6 +729,10 @@ pub fn run(
         std::env::var("LIVI_OUTPUT_APP_ID").unwrap_or_else(|_| "dev.f-io.livi".into()),
     )?;
     ui.set_clock(clock::now_text().into());
+    let (day, month, year) = clock::calendar();
+    ui.set_calendar_day(day.into());
+    ui.set_calendar_month(month.into());
+    ui.set_calendar_year(year.into());
     clock::show(&ui.global::<DashState>());
 
     let mut _peer = None;
@@ -736,6 +773,10 @@ pub fn run(
         move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_clock(clock::now_text().into());
+                let (day, month, year) = clock::calendar();
+                ui.set_calendar_day(day.into());
+                ui.set_calendar_month(month.into());
+                ui.set_calendar_year(year.into());
                 clock::show(&ui.global::<DashState>());
                 secondary::tick_clock();
             }
@@ -791,6 +832,7 @@ pub fn run(
     reported(&ui, &client, ui.get_page());
     if let Ok(page) = std::env::var("LIVI_UI_PAGE") {
         let page = match page.as_str() {
+            "home" => Page::Home,
             "projection" => Page::Projection,
             "settings" => Page::Settings,
             "dashboard" => Page::Dashboard,
@@ -811,4 +853,28 @@ pub fn run(
     slint::run_event_loop_until_quit()?;
     let _ = ui.hide();
     Ok(())
+}
+
+#[cfg(test)]
+mod openp2000_tests {
+    use super::*;
+
+    #[test]
+    fn idle_home_does_not_replace_an_active_phone_start_page() {
+        assert_eq!(route_page(None, PhoneState::None), Some(Page::Home));
+        assert_eq!(route_page(None, PhoneState::Connected), Some(Page::Home));
+        assert_eq!(
+            route_page(None, PhoneState::Streaming),
+            Some(Page::Projection)
+        );
+        assert_eq!(
+            route_page(Some("home"), PhoneState::Streaming),
+            Some(Page::Home)
+        );
+        assert_eq!(
+            route_page(Some("projection"), PhoneState::None),
+            Some(Page::Projection)
+        );
+        assert_eq!(route_page(Some("missing"), PhoneState::None), None);
+    }
 }

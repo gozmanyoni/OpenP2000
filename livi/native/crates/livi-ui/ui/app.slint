@@ -6,29 +6,60 @@ import "fonts/Roboto-300.ttf";
 import "fonts/Roboto-400.ttf";
 import "fonts/Roboto-500.ttf";
 import "fonts/Roboto-700.ttf";
-import { Theme, Ui } from "theme.slint";
+import { Art, Theme, Ui } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
-import { Nav, Page, PhoneState, TabData } from "nav.slint";
+import { Page, PhoneState, TabData } from "nav.slint";
 import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
 import { SpectrumState } from "media_parts.slint";
 import { ProjectionPage, TouchPhase } from "projection.slint";
 import { VideoControls, VideoHeld } from "video_controls.slint";
 import { SettingsView, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData } from "settings/view.slint";
 import { Band, Dashboard, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData } from "dashboard.slint";
-import { LevelOverlay, PhoneOverlay, OverlayState } from "overlays.slint";
+import { LevelOverlay, PhoneOverlay, ConnectOverlay, OverlayState } from "overlays.slint";
 import { MaskData, ViewArea } from "mask.slint";
 import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint";
 import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
 import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
+import { HomePage, HomeTile } from "home.slint";
+import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
 
-export { Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice }
+export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
 
 export component AppWindow inherits Window {
-    in-out property <Page> page: Page.media;
+    in property <string> product-name: "OpenP2000";
+    // Explicitly opt-in simulator surface; never represents a connected phone.
+    in-out property <bool> simulator-replay-active: false;
+    in property <image> simulator-replay-image;
+    in property <string> simulator-replay-label;
+    // Embedded platforms can forward real Slint key events without a winit window.
+    // The default false result retains normal focused-widget handling.
+    callback platform-key(string, bool) -> bool;
+    forward-focus: platform-input;
+    platform-input := FocusScope {
+        key-pressed(event) => {
+            return root.platform-key(event.text, true) ? accept : reject;
+        }
+        key-released(event) => {
+            return root.platform-key(event.text, false) ? accept : reject;
+        }
+    }
+    in-out property <Page> page: Page.home;
+    // The home tiles in screen order; the knob's focus index is a position here.
+    in property <[HomeTile]> home-tiles: [HomeTile.carplay, HomeTile.media, HomeTile.settings];
+    // Sizes at which home artwork is drawn (see the Art global).
+    out property <length> home-width: home.width;
+    out property <length> home-height: home.height;
+    out property <length> home-media-note-size: home.media-note-size;
+    in property <bool> home-media-enabled: true;
+    callback home-open(HomeTile);
+    // There is no side menu; the desktop's key model still reads its list.
     in property <[TabData]> tabs;
     in property <image> projection-icon;
     in property <PhoneState> phone;
     in property <string> clock;
+    in property <string> calendar-day;
+    in property <string> calendar-month;
+    in property <string> calendar-year;
     in property <bool> right-hand;
     in property <int> stream-width: 1280;
     in property <int> stream-height: 720;
@@ -58,6 +89,13 @@ export component AppWindow inherits Window {
     in property <float> total-ms;
     in property <bool> can-seek;
     in-out property <bool> show-spectrum;
+    // OpenP2000 (fork only): a back chevron on the Media page and on CarPlay's page while no
+    // phone streams (`media-back`, `projection-back`), the cover out of the knob's stops.
+    in property <bool> media-can-back: false;
+    in property <bool> media-art-stop: true;
+    in property <bool> projection-can-back: false;
+    callback media-back();
+    callback projection-back();
 
     callback page-chosen(Page);
     callback touch(TouchPhase, float, float);
@@ -71,11 +109,14 @@ export component AppWindow inherits Window {
     callback seek(float);
     callback spectrum-changed(bool);
 
-    property <bool> nav-hidden: (root.page == Page.projection && root.phone == PhoneState.streaming) || (root.page == Page.media && root.local-video);
+    property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && root.local-video);
     property <bool> nav-asleep;
+    // While reversing the reverse view covers the window: what lies under it
+    // is not drawn (no cost, and no picture under a see-through camera area).
+    property <bool> reversing: ReverseState.shown;
 
+    // The dashboard's page dots show for a moment after a key.
     public function wake-nav() {
-        root.nav-asleep = false;
         DashState.dots-shown = true;
         if (root.page == Page.dashboard) {
             nav-timer.start();
@@ -90,18 +131,18 @@ export component AppWindow inherits Window {
         running: false;
         triggered => {
             self.stop();
-            root.nav-asleep = true;
             DashState.dots-shown = false;
         }
     }
     changed page => {
+        if (root.page != Page.projection) { root.simulator-replay-active = false; }
         root.wake-nav();
     }
 
-    title: "LIVI";
+    title: root.product-name;
     default-font-family: "Roboto";
-    preferred-width: 1280px;
-    preferred-height: 720px;
+    preferred-width: 1600px;
+    preferred-height: 600px;
     min-width: 320px;
     min-height: 200px;
     background: transparent;
@@ -135,34 +176,84 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.page == Page.dashboard: Dashboard {
-        x: root.content-left;
-        y: root.content-top;
-        width: root.content-width;
-        height: root.content-height;
+    if root.page == Page.dashboard && !root.reversing: Dashboard {
+        y: root.chrome-height;
+        width: root.width;
+        height: root.height - root.chrome-height;
         view-area: root.view-area;
     }
 
-    HorizontalLayout {
-        x: root.nav-hidden ? root.content-left : root.area-left;
-        y: root.nav-hidden ? root.content-top : root.area-top;
-        width: root.nav-hidden ? root.content-width : root.area-width;
-        height: root.nav-hidden ? root.content-height : root.area-height;
-        if !root.right-hand && !root.nav-hidden: Nav {
-            tabs: root.tabs;
-            active: root.page;
-            phone: root.phone;
-            clock: root.clock;
-            right-hand: false;
-            asleep: root.nav-asleep;
-            select(p) => {
-                root.page = p;
-                root.page-chosen(p);
+    property <length> chrome-height: root.nav-hidden ? 0px : 62px * Ui.nbt-scale;
+    if !root.nav-hidden && !root.reversing: Rectangle {
+        y: 0px;
+        height: root.chrome-height;
+        background: Theme.dark ? @linear-gradient(180deg, #18181d, #08080d 58%, #030306) : @linear-gradient(180deg, #eeeeee, #d4d4d8);
+        Image {
+            x: 24px * Ui.nbt-scale;
+            y: 7px * Ui.nbt-scale;
+            width: Art.emblem-size;
+            height: self.width;
+            source: Art.emblem;
+        }
+        // Touch: the emblem goes Home from any other page.
+        TouchArea {
+            x: 12px * Ui.nbt-scale;
+            width: 88px * Ui.nbt-scale;
+            enabled: root.page != Page.home;
+            clicked => {
+                root.page = Page.home;
+                root.page-chosen(Page.home);
+                Focus.zone = FocusZone.none;
             }
         }
+        Text {
+            x: root.width - 500px * Ui.nbt-scale;
+            width: 260px * Ui.nbt-scale;
+            text: root.app != "" ? root.app : root.product-name;
+            color: Theme.text-secondary;
+            font-size: 25px * Ui.nbt-scale;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.phone != PhoneState.none: Image {
+            x: root.width - 208px * Ui.nbt-scale;
+            width: 26px * Ui.nbt-scale;
+            height: self.width;
+            source: @image-url("icons/BluetoothOutlined.svg");
+            colorize: Theme.text-secondary;
+        }
+        Text {
+            x: root.width - 162px * Ui.nbt-scale;
+            width: 128px * Ui.nbt-scale;
+            text: root.clock;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            font-size: 29px * Ui.nbt-scale;
+        }
+    }
+    HorizontalLayout {
+        y: root.chrome-height;
+        height: root.height - root.chrome-height;
         Rectangle {
             horizontal-stretch: 1;
-            if root.page == Page.projection: ProjectionPage {
+            visible: !root.reversing;
+            home := HomePage {
+                visible: root.page == Page.home;
+                interactive: root.page == Page.home;
+                width: parent.width;
+                height: parent.height;
+                tiles: root.home-tiles;
+                phone: root.phone;
+                track-title: root.track-title;
+                artist: root.artist;
+                artwork: root.artwork;
+                has-artwork: root.has-artwork;
+                media-enabled: root.home-media-enabled;
+                open(i) => { root.home-open(i); }
+            }
+            if root.page == Page.projection && !root.simulator-replay-active: ProjectionPage {
                 width: parent.width;
                 height: parent.height;
                 streaming: root.phone == PhoneState.streaming;
@@ -192,6 +283,8 @@ export component AppWindow inherits Window {
                 mirror-shown <=> root.mirror-shown;
                 mirror-idle <=> root.mirror-idle;
                 mirror-leave => { root.mirror-leave(); }
+                can-back: root.projection-can-back;
+                back => { root.projection-back(); }
             }
             if root.page == Page.media && root.local-video: Rectangle {
                 if root.held: VideoHeld {}
@@ -209,6 +302,32 @@ export component AppWindow inherits Window {
                     play-pause => { root.video-play-pause(); }
                     seek(f) => { root.video-seek(f); }
                     close => { root.video-close(); }
+                }
+            }
+            if root.page == Page.projection && root.simulator-replay-active: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #000000;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.simulator-replay-image;
+                    image-fit: contain;
+                }
+                Rectangle {
+                    x: 14px;
+                    y: parent.height - 44px;
+                    width: replay-label.preferred-width + 24px;
+                    height: 30px;
+                    background: #08080de0;
+                    border-radius: 4px;
+                    replay-label := Text {
+                        x: 12px;
+                        text: root.simulator-replay-label;
+                        color: #f3f1ed;
+                        font-size: 16px;
+                        vertical-alignment: center;
+                    }
                 }
             }
             if root.page == Page.media && !root.local-video: MediaPage {
@@ -231,6 +350,9 @@ export component AppWindow inherits Window {
                 next => { root.next(); }
                 seek(f) => { root.seek(f); }
                 spectrum-changed(on) => { root.spectrum-changed(on); }
+                can-back: root.media-can-back;
+                art-stop: root.media-art-stop;
+                back => { root.media-back(); }
             }
             if root.page == Page.settings: SettingsView {
                 width: parent.width;
@@ -249,31 +371,36 @@ export component AppWindow inherits Window {
                 }
             }
         }
-        if root.right-hand && !root.nav-hidden: Nav {
-            tabs: root.tabs;
-            active: root.page;
-            phone: root.phone;
-            clock: root.clock;
-            right-hand: true;
-            asleep: root.nav-asleep;
-            select(p) => {
-                root.page = p;
-                root.page-chosen(p);
-            }
-        }
     }
 
     LevelOverlay {
-        window-width: root.area-width;
-        x: root.area-left + (root.area-width - self.width) / 2;
-        y: root.area-top + 16px;
+        window-width: root.width;
+        visible: !root.reversing;
+        x: (root.width - self.width) / 2;
+        y: 16px;
     }
     PhoneOverlay {
-        window-width: root.area-width;
-        x: root.area-left + root.area-width - self.width - 16px;
-        y: root.area-top + 16px;
+        window-width: root.width;
+        visible: !root.reversing;
+        x: root.width - self.width - 16px;
+        y: 16px;
     }
     if TouchCalibrationState.active: TouchCalibration {
+        width: root.width;
+        height: root.height;
+    }
+
+    ConnectOverlay {
+        window-width: root.width;
+        visible: !root.reversing && OverlayState.connect-alpha > 0;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
+
+    // Over everything, CarPlay's page included.
+    if root.reversing: ReverseView {
+        x: 0px;
+        y: 0px;
         width: root.width;
         height: root.height;
     }

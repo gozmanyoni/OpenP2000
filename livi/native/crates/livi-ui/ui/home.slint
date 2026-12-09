@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Art, Theme, Ui } from "theme.slint";
+import { Focus, FocusZone } from "focus.slint";
+import { PhoneState } from "nav.slint";
+
+// The home screen's tiles, by what they open. The order on screen is
+// AppWindow.home-tiles; the knob's focus index is a position in that list.
+export enum HomeTile { carplay, media, settings }
+
+component Id6Tile inherits Rectangle {
+    in property <HomeTile> tile;
+    in property <bool> selected;
+    in property <bool> available: true;
+    in property <bool> interactive: true;
+    in property <PhoneState> phone;
+    in property <string> track-title;
+    in property <string> artist;
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    in property <length> media-box-size;
+    callback open();
+    callback hovered(bool);
+    property <float> s: Ui.nbt-scale;
+    property <length> title-h: 72px * s;
+    // Art.tile-glyphs: 0 music, 4 globe, 5 gear.
+    property <image> glyph: Art.tile-glyphs[tile == HomeTile.media ? 0 : tile == HomeTile.carplay ? 4 : 5];
+    property <string> title: tile == HomeTile.carplay ? "CarPlay" : tile == HomeTile.media ? "Media" : "Settings";
+    opacity: root.available ? 1 : 0.45;
+    clip: true;
+
+    // ID6's header is a separate glass strip; focus does not outline the whole tile.
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.title-h;
+        background: root.selected ? Theme.selection : Theme.dark ? @linear-gradient(180deg, #38383f, #222228 15%, #16161c 82%, #2b2b31) : @linear-gradient(180deg, #ffffff, #d1d1d6);
+        border-width: 1px;
+        border-color: root.selected ? #a34d49 : #72727a66;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: 1px;
+            background: root.selected ? #ffd1a496 : #c9c9d047;
+        }
+        if root.selected: Rectangle {
+            x: 1px;
+            y: 2px;
+            width: 4px * root.s;
+            height: parent.height - 4px;
+            background: @linear-gradient(180deg, #ffb04820, #ffd380, #ff9a3e20);
+        }
+        Image {
+            x: 20px * root.s;
+            width: Art.tile-glyph-size;
+            height: self.width;
+            source: root.glyph;
+            colorize: root.selected ? #f3f1ed : Theme.text;
+        }
+        Text {
+            x: 68px * root.s;
+            width: parent.width - self.x - 12px * root.s;
+            text: root.title;
+            color: root.selected ? #f3f1ed : Theme.text;
+            font-size: 32px * root.s;
+            font-weight: 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    body := Rectangle {
+        y: root.title-h + 8px * root.s;
+        height: root.height - self.y;
+        width: root.width;
+        background: Theme.dark ? @linear-gradient(180deg, #24242dba, #17171fba 31%, #53566085 58%, #101119b8 77%, #24252dce) : Theme.panel;
+        border-width: 1px;
+        border-color: #9b9da451;
+        Rectangle {
+            x: 1px;
+            y: parent.height - 2px;
+            width: parent.width - 2px;
+            height: 1px;
+            background: #aeb6c04a;
+        }
+        if root.tile == HomeTile.media: Rectangle {
+            y: 20px * root.s;
+            x: 28px * root.s;
+            width: parent.width - 56px * root.s;
+            Text {
+                y: 0px;
+                text: root.artist != "" ? root.artist : "No active";
+                width: parent.width;
+                color: Theme.text;
+                font-size: 29px * root.s;
+                overflow: elide;
+            }
+            Text {
+                y: 43px * root.s;
+                text: root.track-title != "" ? root.track-title : "entertainment source.";
+                width: parent.width;
+                color: Theme.text;
+                font-size: 29px * root.s;
+                overflow: elide;
+            }
+        }
+        if root.tile == HomeTile.media: Rectangle {
+            width: root.media-box-size;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 22px * root.s;
+            background: @linear-gradient(180deg, #171b24, #06070d 45%, #293542 61%, #06080e 84%);
+            border-width: 2px * root.s;
+            border-color: #777e89;
+            Rectangle {
+                x: 4px * root.s;
+                y: 4px * root.s;
+                width: parent.width - 8px * root.s;
+                height: parent.height - 8px * root.s;
+                border-width: 1px;
+                border-color: #000000;
+            }
+            Image {
+                width: root.has-artwork ? parent.width - 6px * root.s : parent.width * 0.61;
+                height: self.width;
+                source: root.has-artwork ? root.artwork : Art.media-note;
+                image-fit: contain;
+            }
+        }
+        // The globe at the size the P2000 build bakes it (268 px at 1280x480).
+        if root.tile == HomeTile.carplay: Image {
+            x: (parent.width - self.width) / 2;
+            y: 12px * root.s;
+            width: min(parent.width * 0.79, parent.height - 70px * root.s);
+            height: self.width;
+            source: Art.globe;
+        }
+        if root.tile == HomeTile.carplay: Image {
+            x: 22px * root.s;
+            y: parent.height - 57px * root.s + (25px * root.s * 1.2 - self.height) / 2;
+            width: Art.tile-bluetooth-size;
+            height: self.width;
+            source: Art.tile-bluetooth;
+            colorize: Theme.text;
+        }
+        if root.tile == HomeTile.carplay: Text {
+            x: 58px * root.s;
+            y: parent.height - 57px * root.s;
+            width: parent.width - self.x - 18px * root.s;
+            text: root.phone == PhoneState.none ? "No telephone connected" : "Phone connected";
+            color: Theme.text;
+            font-size: 25px * root.s;
+            overflow: elide;
+        }
+        if root.tile == HomeTile.settings: Image {
+            x: (parent.width - self.width) / 2;
+            y: 36px * root.s;
+            width: min(parent.width * 0.62, parent.height - 120px * root.s);
+            height: self.width;
+            source: Art.gear;
+        }
+        if root.tile == HomeTile.settings: Text {
+            x: 28px * root.s;
+            y: parent.height - 60px * root.s;
+            width: parent.width - 56px * root.s;
+            text: "Configure your OpenP2000";
+            color: Theme.text;
+            font-size: 25px * root.s;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.available && root.interactive;
+        clicked => { root.open(); }
+        changed has-hover => { root.hovered(self.has-hover); }
+    }
+}
+
+// One page of tiles, at the positions and sizes of the earlier first page,
+// so the artwork baked for 1280x480 (examples/p2000-art) still fits exactly.
+export component HomePage inherits Rectangle {
+    in property <[HomeTile]> tiles;
+    in property <bool> interactive: true;
+    in property <PhoneState> phone;
+    in property <string> track-title;
+    in property <string> artist;
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    in property <bool> media-enabled: true;
+    callback open(HomeTile);
+    property <int> hovered-tile: -1;
+    property <float> s: Ui.nbt-scale;
+    // The Media tile's artwork box, from the tile and body geometry below.
+    property <length> tile-width: root.width * 0.265;
+    property <length> tile-height: root.height - 44px * root.s;
+    property <length> media-box-size: min(root.tile-width * 0.57,
+        root.tile-height - (72px + 8px) * root.s - 134px * root.s);
+    // Size of the placeholder note artwork (Art.media-note).
+    out property <length> media-note-size: root.media-box-size * 0.61;
+    changed interactive => { root.hovered-tile = -1; }
+    clip: true;
+    Rectangle {
+        background: Theme.backdrop;
+        Image {
+            visible: Theme.dark;
+            width: parent.width;
+            height: parent.height;
+            source: Art.backdrop;
+            image-fit: fill;
+        }
+    }
+    for tile[i] in root.tiles: Id6Tile {
+        x: root.width * (0.075 + i * 0.29375);
+        y: 14px * root.s;
+        width: root.tile-width;
+        height: root.tile-height;
+        tile: tile;
+        media-box-size: root.media-box-size;
+        phone: root.phone;
+        track-title: root.track-title;
+        artist: root.artist;
+        artwork: root.artwork;
+        has-artwork: root.has-artwork;
+        available: tile != HomeTile.media || root.media-enabled;
+        interactive: root.interactive;
+        selected: root.hovered-tile >= 0 ? root.hovered-tile == i : Focus.zone == FocusZone.main ? Focus.main-index == i : i == 0;
+        open => { root.open(tile); }
+        hovered(on) => {
+            if (on) { root.hovered-tile = i; }
+            else if (root.hovered-tile == i) { root.hovered-tile = -1; }
+        }
+    }
+}

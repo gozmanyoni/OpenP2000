@@ -18,6 +18,7 @@ use livi_ui_model::settings::custom::icon::icons as icon_patch;
 use livi_ui_model::settings::custom::{Watch, set_binding};
 use livi_ui_model::settings::node::{CustomPage, Radio};
 use livi_ui_model::settings::schema;
+use livi_ui_model::settings::ssh_access;
 use livi_ui_model::settings::view::{
     Change, Facts, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings, number_text,
     typed_number,
@@ -195,8 +196,29 @@ fn act(
     }) else {
         return;
     };
+    // The Car Setting page's values are the vehicle's, not core's: saved and sent to the MCU here.
+    let changes = livi_ui_model::settings::car_setting::take(changes, redraw_later(weak, client));
+    // OpenP2000 SSH access: run by /bin/p2000-ssh outside the root, not core's configuration.
+    let changes = ssh_access::take(changes, redraw_later(weak, client));
+    // The Equalizer page's values are the MCU's DSP's: saved here, sent only when sending is enabled.
+    let changes = livi_ui_model::settings::dsp_eq::take(changes, redraw_later(weak, client));
+    // The Web interface switch is the unit's own file and service, not core's either.
+    let changes = livi_ui_model::settings::web_setting::take(changes, redraw_later(weak, client));
     send(client, changes);
     render(&ui, client);
+}
+
+/// Redraws the settings from the UI thread; for work finished on another thread.
+fn redraw_later(weak: &Weak<AppWindow>, client: &Client) -> impl Fn() + Send + Clone + 'static {
+    let (weak, again) = (weak.clone(), client.clone());
+    move || {
+        let (weak, again) = (weak.clone(), again.clone());
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                render(&ui, &again);
+            }
+        });
+    }
 }
 
 fn throttled(c: &mut Controller) -> bool {
@@ -231,6 +253,13 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
     s.on_back({
         let (weak, client) = (weak.clone(), client.clone());
         move || {
+            // The main settings page: its back chevron leads to Home.
+            if depth() == 0 {
+                if let Some(ui) = weak.upgrade() {
+                    crate::keys_ui::open_home(&ui);
+                }
+                return;
+            }
             act(&weak, &client, |c, _| match c.browser.as_mut() {
                 Some(b) => {
                     if !b.up() {
@@ -632,6 +661,43 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
             })
         }
     });
+    // OpenP2000 (fork only): the Equalizer graph by touch or mouse (the
+    // knob handling is the P2000 simulator's, `dsp_eq::knob`).
+    s.on_eq_band({
+        let weak = weak.clone();
+        move |i| {
+            if let Some(ui) = weak.upgrade() {
+                let f = ui.global::<crate::Focus>();
+                f.set_editing(false);
+                f.set_main_index(
+                    ui.global::<SettingsState>().get_focus_base() + 2 + i.clamp(0, 15),
+                );
+            }
+        }
+    });
+    s.on_eq_drag({
+        let (weak, client) = (weak.clone(), client.clone());
+        move |i, y| {
+            use livi_ui_model::settings::dsp_eq;
+            let gain = dsp_eq::gain_at(f64::from(y));
+            let change = dsp_eq::set_gain(&dsp_eq::load().gains(), i.max(0) as usize, gain.into());
+            if let Some(change) = change {
+                act(&weak, &client, |_, _| (vec![change], false));
+            }
+        }
+    });
+    s.on_eq_open({
+        let (weak, client) = (weak.clone(), client.clone());
+        move |i| {
+            act(&weak, &client, |c, _| {
+                let i = i.max(0) as usize;
+                if c.model.opens(&c.stack, i) {
+                    c.stack.push(i);
+                }
+                (Vec::new(), false)
+            })
+        }
+    });
     s.on_color_reset({
         let (weak, client) = (weak.clone(), client.clone());
         move || {
@@ -647,12 +713,13 @@ fn facts() -> Facts {
     Facts {
         name: env!("CARGO_PKG_DESCRIPTION").into(),
         homepage: env!("CARGO_PKG_HOMEPAGE").into(),
-        source: "https://github.com/f-io/LIVI".into(),
+        source: "https://github.com/gozmanyoni/LIVI".into(),
         copyright: concat!("© ", env!("CARGO_PKG_AUTHORS")).into(),
         license: env!("CARGO_PKG_LICENSE").into(),
         version: env!("CARGO_PKG_VERSION").into(),
         sha: option_env!("LIVI_BUILD_SHA").unwrap_or("dev").into(),
         run: option_env!("LIVI_BUILD_RUN").unwrap_or_default().into(),
+        ..Facts::default()
     }
 }
 
@@ -701,6 +768,20 @@ pub fn render(ui: &AppWindow, client: &Client) {
     keep_focus(ui, had, s.get_show_apply());
     let now = with(|c| c.model.watches(&c.stack)).unwrap_or_default();
     follow_watches(ui, client, now);
+    // SSH access: the status is read in the background while its page is
+    // open; a password made there is forgotten as soon as the page is left.
+    let on_ssh = with(|c| c.model.node(&c.stack).is_some_and(ssh_access::is_page)).unwrap_or(false);
+    if on_ssh {
+        ssh_access::refresh_if_stale(redraw_later(&ui.as_weak(), client));
+    } else {
+        ssh_access::forget();
+    }
+    // Web interface: the Wi-Fi password shown there is hidden again once the page is left.
+    let on_web = with(|c| c.model.node(&c.stack).is_some_and(livi_ui_model::settings::web_setting::is_page))
+        .unwrap_or(false);
+    if !on_web {
+        livi_ui_model::settings::web_setting::forget_wifi();
+    }
 }
 
 fn keep_focus(ui: &AppWindow, had: bool, has: bool) {
@@ -719,5 +800,7 @@ fn keep_focus(ui: &AppWindow, had: bool, has: bool) {
 
 pub fn leave(ui: &AppWindow, client: &Client) {
     with(|c| c.browser = None);
+    ssh_access::forget();
+    livi_ui_model::settings::web_setting::forget_wifi();
     follow_watches(ui, client, Vec::new());
 }

@@ -9,14 +9,18 @@ export global Theme {
     in property <color> background-override: transparent;
     in property <color> text-override: transparent;
 
-    out property <color> background: background-override.alpha > 0 ? background-override : (dark ? #000000 : #f5f5f5);
-    out property <color> paper: background.mix(dark ? #ffffff : #000000, 0.93);
-    out property <color> text: text-override.alpha > 0 ? text-override : (dark ? #ffffff : #000000);
-    out property <color> text-secondary: text.with-alpha(dark ? 0.73 : 0.8);
+    out property <color> background: background-override.alpha > 0 ? background-override : (dark ? #050506 : #ecebea);
+    out property <color> paper: dark ? #151517 : #ffffff;
+    out property <color> text: text-override.alpha > 0 ? text-override : (dark ? #f3f1ed : #111111);
+    out property <color> text-secondary: text.with-alpha(dark ? 0.84 : 0.8);
     out property <color> text-disabled: text.with-alpha(dark ? 0.5 : 0.38);
-    out property <color> primary: primary-override.alpha > 0 ? primary-override : (dark ? #00adad : #008585);
-    out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #009494 : #007575);
-    out property <color> divider: dark ? #ffffff33 : #0000001f;
+    out property <color> primary: primary-override.alpha > 0 ? primary-override : (dark ? #ed6628 : #ae441d);
+    out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #ed6628 : #ae441d);
+    out property <color> divider: dark ? #a7abb24a : #0000001f;
+    out property <color> selection-edge: #ffb45e;
+    out property <brush> selection: @linear-gradient(180deg, #a95d48, #50131b 8%, #30070e 44%, #650b18 85%, #be1c2a 97%, #e14a36);
+    out property <brush> panel: dark ? @linear-gradient(180deg, #242428, #121216 32%, #37383e 65%, #0b0b0e 84%, #18191c) : @linear-gradient(180deg, #ffffff, #d9d9dc);
+    out property <brush> backdrop: dark ? @linear-gradient(180deg, #050506, #09090b 42%, #202127 65%, #070709 77%, #020203) : @linear-gradient(180deg, #eeeeee, #d4d4d8);
     out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
     out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);
     out property <color> lit: text.with-alpha(0.07);
@@ -27,13 +31,50 @@ export global Theme {
     out property <color> track: dark ? #ffffff47 : #00000033;
 }
 
+// Vector artwork drawn on the home screen. Slint's software renderer
+// rasterises an SVG source again on every draw that touches it, so a software
+// platform may replace these with bitmaps made once, at the sizes below
+// (see examples/openp2000_simulator.rs). The defaults are the vector sources,
+// which the GPU desktop keeps.
+//
+// Every default is a binding on `sources` rather than a constant, on purpose.
+// Slint evaluates a constant default when the global is created, which would
+// parse every SVG and decode the three full-size PNGs (~19 MB of pixels) before
+// the first frame even on a platform that replaces them. A binding is only
+// evaluated when something reads the property, so a replaced default is never
+// loaded. Leave `sources` at true and the behaviour is exactly as before.
+export global Art {
+    in property <bool> sources: true;
+    in property <image> backdrop: sources ? @image-url("assets/id6-backdrop.svg") : @image-url("assets/id6-backdrop.svg");
+    in property <[image]> tile-glyphs: sources ? [
+        @image-url("icons/MusicNoteOutlined.svg"),
+        @image-url("icons/CallOutlined.svg"),
+        @image-url("assets/id6-flag.svg"),
+        @image-url("icons/DirectionsCarOutlined.svg"),
+        @image-url("icons/PublicOutlined.svg"),
+        @image-url("icons/SettingsOutlined.svg"),
+    ] : [];
+    out property <length> tile-glyph-size: 34px * Ui.nbt-scale;
+    in property <image> tile-bluetooth: sources ? @image-url("icons/BluetoothOutlined.svg") : @image-url("icons/BluetoothOutlined.svg");
+    out property <length> tile-bluetooth-size: 28px * Ui.nbt-scale;
+    // Drawn at HomePage.media-note-size.
+    in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
+    in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
+    // Raster artwork. The P2000 framebuffer example replaces these with copies
+    // pre-scaled to the size drawn on its fixed 1280x480 screen.
+    in property <image> globe: sources ? @image-url("assets/id6-globe.png") : @image-url("assets/id6-globe.png");
+    in property <image> gear: sources ? @image-url("assets/id6-gear.png") : @image-url("assets/id6-gear.png");
+    out property <length> emblem-size: 46px * Ui.nbt-scale;
+}
+
 export global Ui {
     in property <length> width: 1280px;
     in property <length> height: 720px;
     in property <float> zoom: 1;
+    out property <float> nbt-scale: max(0.45, min(width / 1600px, height / 600px));
     out property <bool> xs-icons: height * zoom <= 320px;
     out property <bool> show-clock: height > 220px;
-    out property <length> icon-size: xs-icons ? 24px : 32px;
-    out property <length> nav-width: 56px;
+    out property <length> icon-size: xs-icons ? 28px : 40px;
+    out property <length> nav-width: xs-icons ? 56px : 88px;
     out property <length> nav-pad: 7px;
 }

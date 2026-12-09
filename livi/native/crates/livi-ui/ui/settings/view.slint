@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme, Ui } from "../theme.slint";
+import { Art, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { SettingsHeader } from "header.slint";
 import { SettingsRow, RowData, RowKind } from "row.slint";
@@ -12,10 +12,11 @@ import { Focus, FocusZone } from "../focus.slint";
 import { SliderGrab } from "controls.slint";
 import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 import { WheelBody, WheelData } from "wheels.slint";
+import { EqualizerBody } from "equalizer.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
 
-export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels }
+export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels, equalizer }
 
 export global SettingsState {
     in property <ScreenKind> kind;
@@ -60,6 +61,13 @@ export global SettingsState {
     in property <bool> capture-open;
     in property <string> capture-title;
     in property <string> capture-hint;
+    // OpenP2000 (fork only): the Equalizer graph (settings/equalizer.slint).
+    in property <[int]> eq-gains;
+    in property <[string]> eq-texts;
+    in property <[string]> eq-names;
+    in property <[string]> eq-labels;
+    in property <string> eq-curve;
+    in property <string> eq-preset;
     out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
 
     callback back();
@@ -86,10 +94,36 @@ export global SettingsState {
     callback capture(int);
     callback capture-cancel();
     callback wheel-moved(int, int);
+    callback eq-band(int);
+    callback eq-drag(int, float);
+    callback eq-open(int);
 }
 
 export component SettingsView inherits Rectangle {
-    background: Theme.background;
+    background: Theme.backdrop;
+    property <bool> preview-shown: root.width > 700px && (SettingsState.kind == ScreenKind.list || SettingsState.kind == ScreenKind.select);
+
+    if root.preview-shown: Rectangle {
+        x: parent.width * 0.75;
+        y: parent.height * 0.26;
+        width: parent.width * 0.20;
+        height: self.width;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: #666666;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: 1px;
+            background: #c6c6c660;
+        }
+        Image {
+            width: parent.width * 0.56;
+            height: self.width;
+            source: Art.gear;
+        }
+    }
 
     property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
     property <length> lead: Metrics.header-h + Metrics.header-mb;
@@ -128,7 +162,7 @@ export component SettingsView inherits Rectangle {
 
     VerticalLayout {
         padding-left: Metrics.pad-x;
-        padding-right: Metrics.pad-x;
+        padding-right: root.preview-shown ? root.width * 0.30 : Metrics.pad-x;
         padding-top: Metrics.pad-top;
         padding-bottom: Metrics.pad-bottom;
 
@@ -154,8 +188,8 @@ export component SettingsView inherits Rectangle {
                     padding-right: 0.5rem;
                     padding-bottom: 2px;
                     if SettingsState.kind == ScreenKind.list: Rectangle {
-                        background: SettingsState.rows.length > 0 ? Theme.paper : transparent;
-                        border-radius: 10px;
+                        background: transparent;
+                        border-radius: 0px;
                         VerticalLayout {
                         for r[i] in SettingsState.rows: Rectangle {
                             property <int> rel: root.focus-index - SettingsState.focus-base - r.focus-at;
@@ -224,7 +258,7 @@ export component SettingsView inherits Rectangle {
                             if r.kind == RowKind.picture: Rectangle {
                                 width: parent.side;
                                 height: parent.side;
-                                border-radius: 8px;
+                                border-radius: 0px;
                                 border-width: r.focus-at >= 0 && parent.rel == 0 ? 2px : 1px;
                                 border-color: r.focus-at >= 0 && parent.rel == 0 ? Theme.primary : Theme.divider;
                                 clip: true;
@@ -335,6 +369,21 @@ export component SettingsView inherits Rectangle {
                         wheels: SettingsState.wheels;
                         moved(i, n) => { SettingsState.wheel-moved(i, n); }
                     }
+                    if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
+                        // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
+                        height: max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
+                        base: SettingsState.focus-base;
+                        gains: SettingsState.eq-gains;
+                        texts: SettingsState.eq-texts;
+                        names: SettingsState.eq-names;
+                        labels: SettingsState.eq-labels;
+                        curve: SettingsState.eq-curve;
+                        preset: SettingsState.eq-preset;
+                        band(i) => { SettingsState.eq-band(i); }
+                        drag(i, y) => { SettingsState.eq-drag(i, y); }
+                        open-preset => { SettingsState.eq-open(0); }
+                        open-reset => { SettingsState.eq-open(1); }
+                    }
                     if SettingsState.kind == ScreenKind.pending: PendingBody {
                         min-height: 120px;
                         name: SettingsState.pending-name;
@@ -353,8 +402,8 @@ export component SettingsView inherits Rectangle {
         Rectangle {
             width: min(parent.width - 48px, 460px);
             height: box.preferred-height;
-            border-radius: 4px;
-            background: Theme.dark ? #383838 : #ffffff;
+            border-radius: 0px;
+            background: Theme.panel;
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000080;
             box := VerticalLayout {

@@ -85,14 +85,18 @@ export component RowFrame inherits Rectangle {
     out property <bool> active: touch.pressed || touch.has-hover || root.focused;
     out property <bool> lit: root.active && (root.clickable || root.focused);
     in property <bool> on-paper;
+    out property <bool> highlighted: root.lit;
     callback clicked();
 
     height: Metrics.row-h;
-    background: root.on-paper ? transparent : Theme.paper;
-    border-top-left-radius: root.first ? 10px : 0;
-    border-top-right-radius: root.first ? 10px : 0;
-    border-bottom-left-radius: root.last ? 10px : 0;
-    border-bottom-right-radius: root.last ? 10px : 0;
+    background: root.highlighted ? Theme.selection : transparent;
+    border-width: root.highlighted ? 1px : 0px;
+    border-color: Theme.selection-edge;
+    Rectangle {
+        x: 0px;
+        width: 4px;
+        background: root.highlighted ? #ff7138 : transparent;
+    }
     opacity: root.enabled ? 1 : 0.45;
 
     Rectangle {
@@ -129,7 +133,7 @@ export component RowFrame inherits Rectangle {
                 width: Metrics.row-icon;
                 height: Metrics.row-icon;
                 source: root.icon;
-                colorize: root.lit ? Theme.primary : root.icon-tint;
+                colorize: root.highlighted ? #ffffff : root.icon-tint;
             }
             if root.has-badge: StationBadge {
                 size: Metrics.row-icon + 4px;
@@ -146,9 +150,8 @@ export component RowFrame inherits Rectangle {
             padding-right: Metrics.row-pad;
             Text {
                 text: root.label;
-                color: root.alert ? #f44336 : Theme.text.with-alpha(0.92);
-                font-size: Metrics.row-font + 1px;
-                font-weight: 500;
+                color: root.highlighted ? #ffffff : root.alert ? #f44336 : Theme.text;
+                font-size: Metrics.row-font;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -159,9 +162,9 @@ export component RowFrame inherits Rectangle {
     if !root.last: Rectangle {
         x: Metrics.row-inset;
         y: parent.height - 1px;
-        width: parent.width - Metrics.row-inset;
+        width: parent.width - Metrics.row-inset - Metrics.row-inset-r;
         height: 1px;
-        background: Theme.hairline;
+        background: transparent;
     }
 }
 
@@ -173,8 +176,8 @@ export component Chevron inherits Rectangle {
         width: Metrics.icon-px * 0.7;
         height: Metrics.icon-px * 0.7;
         source: @image-url("../icons/ArrowForwardIosOutlined.svg");
-        colorize: root.active ? Theme.primary : Theme.text.with-alpha(0.3);
-        animate x { duration: 200ms; easing: ease-out; }
+        colorize: root.active ? #ffffff : Theme.text;
+        animate x { duration: 300ms; easing: ease-in-out; }
     }
 }
 
@@ -232,19 +235,19 @@ export component SettingsRow inherits RowFrame {
     }
     if root.data.value != "" && root.data.kind != RowKind.slider: Text {
         text: root.data.value;
-        color: Theme.text;
+        color: root.highlighted ? #ffffff : Theme.text;
         font-family: root.data.mono ? "monospace" : "Roboto";
         font-size: Metrics.row-font;
         vertical-alignment: center;
         horizontal-alignment: right;
         overflow: elide;
-        max-width: Ui.width * 0.3;
+        max-width: Ui.width * (root.data.kind == RowKind.info ? 0.55 : 0.3);
     }
     if root.data.has-swatch: Rectangle {
         y: (parent.height - self.height) / 2;
         width: Metrics.swatch-w;
         height: Metrics.swatch-h;
-        border-radius: 6px;
+        border-radius: 0px;
         border-width: 1px;
         border-color: #80808080;
         background: root.data.swatch;
@@ -292,11 +295,11 @@ export component SettingsRow inherits RowFrame {
         horizontal-stretch: 0;
         spacing: 2px;
         for t[j] in root.data.tools: Rectangle {
-            width: t.switch ? 58px : Metrics.icon-px + 4px + (Ui.width < 600px ? 4px : 12px);
+            width: Metrics.touch-size;
             if t.switch: Rectangle {
                 y: (parent.height - self.height) / 2;
-                height: 38px;
-                border-radius: 19px;
+                height: Metrics.touch-size;
+                border-radius: 0px;
                 border-width: root.focus-tool == j ? 2px : 0;
                 border-color: Theme.primary;
                 Switch {
