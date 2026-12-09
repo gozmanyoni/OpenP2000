@@ -1,0 +1,12 @@
+[package]
+name = "openp2000-keys"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "P2000: forward the MCU key FIFO (iDrive controller) to livi-core as key input"
+
+[dependencies]
+libc.workspace = true
+livi-core-client.workspace = true
+livi-core-proto.workspace = true
+serde_json.workspace = true

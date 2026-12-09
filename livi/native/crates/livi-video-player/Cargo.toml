@@ -23,8 +23,18 @@ gstreamer-video = { workspace = true, features = ["v1_24"] }
 drm = "0.15.0"
 libc.workspace = true
 
+# P2000: LIVI_GST_SINK=arkfb shows decoded dmabufs on the ARK LCD video layer.
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer-video = { version = "0.25", features = ["v1_24"], optional = true }
+openp2000-arkfb = { path = "../openp2000-arkfb", optional = true }
+
 [features]
 window-view = ["dep:gstreamer-video"]
+arkfb-sink = ["dep:gstreamer-video", "dep:openp2000-arkfb"]
+
+[[example]]
+name = "arkfb_smoke"
+required-features = ["arkfb-sink"]
 
 [build-dependencies]
 livi-cfg.workspace = true

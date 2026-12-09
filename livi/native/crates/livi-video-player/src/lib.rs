@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::Duration;
 
+#[cfg(feature = "arkfb-sink")]
+mod arkfb;
 mod camera;
 #[cfg(in_process)]
 mod in_process_view;
@@ -318,6 +320,8 @@ struct Decoding {
     pipeline: gst::Pipeline,
     appsrc: Option<gst_app::AppSrc>,
     glshader: Option<gst::Element>,
+    #[cfg(feature = "arkfb-sink")]
+    arkfb: Option<arkfb::ArkFb>,
 }
 
 impl Decoding {
@@ -499,6 +503,13 @@ impl Player {
             return;
         };
         self.view.remove();
+        // OpenP2000: the video layer goes dark and gives its pictures back. A parked
+        // pipeline keeps the layer (one player at a time owns it), so the P2000 runs
+        // with `LIVI_VIDEO_DECODERS` unset and every pipeline is closed here.
+        #[cfg(feature = "arkfb-sink")]
+        if let Some(a) = &d.arkfb {
+            a.stop();
+        }
         if livi_output_proto::video_decoders() == 0 {
             d.close();
             return;
@@ -523,6 +534,8 @@ impl Player {
             appsrc: pipeline
                 .by_name("src")
                 .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
+            #[cfg(feature = "arkfb-sink")]
+            arkfb: arkfb::attach(&pipeline),
             glshader: pipeline.by_name("cal"),
             pipeline,
         };
@@ -566,7 +579,7 @@ impl Player {
                 } else {
                     ""
                 },
-                livi_video::codec::sink_override().as_deref(),
+                sink_override().as_deref(),
             )
         };
 
@@ -744,6 +757,14 @@ impl Drop for Player {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// `LIVI_GST_SINK`, with `arkfb` turned into the appsink the P2000's video layer reads.
+fn sink_override() -> Option<String> {
+    let sink = livi_video::codec::sink_override();
+    #[cfg(feature = "arkfb-sink")]
+    let sink = arkfb::sink_override(sink);
+    sink
 }
 
 #[cfg(target_os = "android")]

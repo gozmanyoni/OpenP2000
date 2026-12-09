@@ -30,6 +30,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSString",
 ] }
 
+[features]
+# P2000: the ARK video-layer sink (LIVI_GST_SINK=arkfb), see livi-video-player.
+arkfb-sink = ["livi-video-player/arkfb-sink"]
+
 [build-dependencies]
 livi-cfg.workspace = true
 

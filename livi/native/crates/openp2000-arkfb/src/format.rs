@@ -1,0 +1,484 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+//! What the video layer can show: linear NV12, Y stride equal to the width
+//! (the driver has no stride register), chroma plane after the luma plane in
+//! the same contiguous dmabuf, at most 4095x4095 (12-bit source size).
+
+use crate::abi::MAX_SOURCE_DIMENSION;
+use core::fmt;
+
+/// The caps fields that matter, taken from the negotiated caps' first
+/// structure. Kept free of GStreamer types so the rules are testable alone.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CapsFields<'a> {
+    /// `memory:DMABuf` caps feature present.
+    pub dmabuf_feature: bool,
+    pub format: Option<&'a str>,
+    pub drm_format: Option<&'a str>,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// An accepted stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    pub width: u32,
+    pub height: u32,
+    /// Negotiated as `video/x-raw(memory:DMABuf),format=DMA_DRM`.
+    pub dma_drm: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FormatError {
+    /// Not NV12 (format or drm-format named).
+    NotNv12(String),
+    /// NV12 with a non-linear DRM modifier (tiled/compressed).
+    Modifier(String),
+    /// DMA_DRM caps without a drm-format field.
+    MissingDrmFormat,
+    /// Zero, odd or over the 12-bit source size.
+    Size { width: i32, height: i32 },
+    /// The stream does not fit on the screen (the layer does not scale).
+    TooLarge {
+        width: u32,
+        height: u32,
+        screen_width: u32,
+        screen_height: u32,
+    },
+}
+
+impl fmt::Display for FormatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotNv12(what) => {
+                write!(f, "{what} is not NV12; the layer is set up for NV12 only")
+            }
+            Self::Modifier(m) => write!(
+                f,
+                "NV12 with DRM modifier {m}; the layer reads linear NV12 only"
+            ),
+            Self::MissingDrmFormat => write!(f, "DMA_DRM caps without drm-format"),
+            Self::Size { width, height } => write!(
+                f,
+                "{width}x{height} is not a usable size (even, 2..={MAX_SOURCE_DIMENSION})"
+            ),
+            Self::TooLarge {
+                width,
+                height,
+                screen_width,
+                screen_height,
+            } => write!(
+                f,
+                "{width}x{height} does not fit the {screen_width}x{screen_height} screen and the layer does not scale"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+/// Accepts `format=NV12` (any memory feature) and `format=DMA_DRM` with
+/// `drm-format=NV12` or `NV12:0x0000000000000000` (linear).
+pub fn parse_caps(f: &CapsFields<'_>) -> Result<Geometry, FormatError> {
+    let format = f.format.unwrap_or("");
+    let dma_drm = format == "DMA_DRM";
+    if dma_drm {
+        let drm = f.drm_format.ok_or(FormatError::MissingDrmFormat)?;
+        let (fourcc, modifier) = match drm.split_once(':') {
+            Some((fourcc, modifier)) => (fourcc, Some(modifier)),
+            None => (drm, None),
+        };
+        if fourcc != "NV12" {
+            return Err(FormatError::NotNv12(format!("drm-format {drm}")));
+        }
+        if let Some(m) = modifier {
+            let hex = m
+                .strip_prefix("0x")
+                .or_else(|| m.strip_prefix("0X"))
+                .unwrap_or(m);
+            if u64::from_str_radix(hex, 16) != Ok(0) {
+                return Err(FormatError::Modifier(m.to_owned()));
+            }
+        }
+    } else if format != "NV12" {
+        return Err(FormatError::NotNv12(format!("format {format:?}")));
+    }
+    let (w, h) = (f.width, f.height);
+    let usable = |v: i32| v >= 2 && v as u32 <= MAX_SOURCE_DIMENSION && v % 2 == 0;
+    if !usable(w) || !usable(h) {
+        return Err(FormatError::Size {
+            width: w,
+            height: h,
+        });
+    }
+    Ok(Geometry {
+        width: w as u32,
+        height: h as u32,
+        dma_drm,
+    })
+}
+
+/// Where a buffer's planes are, relative to the dmabuf's first byte.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlaneInput {
+    /// `GstMemory` offset into the fd (data start).
+    pub mem_offset: usize,
+    /// `GstMemory` maxsize: bytes available from the fd's start of the region.
+    pub mem_maxsize: usize,
+    /// Plane offsets relative to the data start (`GstVideoMeta`/`GstVideoInfo`).
+    pub offsets: [usize; 2],
+    pub strides: [i32; 2],
+}
+
+/// Byte offsets into the dmabuf for `ARKFB_SET_FB_DMABUF`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Planes {
+    pub y_offset: u32,
+    pub cb_offset: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutError {
+    /// Plane stride differs from the width; the layer has no stride setting.
+    Stride {
+        plane: usize,
+        stride: i32,
+        width: u32,
+    },
+    /// The chroma plane starts inside the luma plane.
+    Overlap { y_offset: usize, cb_offset: usize },
+    /// The planes run past the end of the memory.
+    TooSmall { need: usize, have: usize },
+    /// An offset does not fit the ioctl's 32-bit field.
+    Offset(usize),
+}
+
+impl fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stride {
+                plane,
+                stride,
+                width,
+            } => write!(
+                f,
+                "plane {plane} stride is {stride} bytes for width {width}; the ARK video layer has no stride setting, refusing"
+            ),
+            Self::Overlap {
+                y_offset,
+                cb_offset,
+            } => {
+                write!(f, "chroma at {cb_offset} overlaps luma at {y_offset}")
+            }
+            Self::TooSmall { need, have } => {
+                write!(f, "planes need {need} bytes, memory has {have}")
+            }
+            Self::Offset(o) => write!(f, "offset {o} does not fit 32 bits"),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
+pub fn plane_layout(g: &Geometry, p: &PlaneInput) -> Result<Planes, LayoutError> {
+    let (w, h) = (g.width as usize, g.height as usize);
+    for (plane, &stride) in p.strides.iter().enumerate() {
+        if stride < 0 || stride as usize != w {
+            return Err(LayoutError::Stride {
+                plane,
+                stride,
+                width: g.width,
+            });
+        }
+    }
+    let too_big = |v: usize| LayoutError::Offset(v);
+    let y = p
+        .mem_offset
+        .checked_add(p.offsets[0])
+        .ok_or(too_big(usize::MAX))?;
+    let cb = p
+        .mem_offset
+        .checked_add(p.offsets[1])
+        .ok_or(too_big(usize::MAX))?;
+    if cb < y + w * h {
+        return Err(LayoutError::Overlap {
+            y_offset: y,
+            cb_offset: cb,
+        });
+    }
+    let need = cb + w * h / 2;
+    if need > p.mem_maxsize {
+        return Err(LayoutError::TooSmall {
+            need,
+            have: p.mem_maxsize,
+        });
+    }
+    Ok(Planes {
+        y_offset: u32::try_from(y).map_err(|_| too_big(y))?,
+        cb_offset: u32::try_from(cb).map_err(|_| too_big(cb))?,
+    })
+}
+
+/// Layer placement on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Centres a stream that is smaller than the screen (the driver programs
+/// source = window = layer size, so there is no scaling). `x` is kept even.
+/// Without a known screen size the layer goes to (0, 0).
+pub fn centre(g: &Geometry, screen: Option<(u32, u32)>) -> Result<Window, FormatError> {
+    let (x, y) = match screen {
+        None => (0, 0),
+        Some((sw, sh)) => {
+            if g.width > sw || g.height > sh {
+                return Err(FormatError::TooLarge {
+                    width: g.width,
+                    height: g.height,
+                    screen_width: sw,
+                    screen_height: sh,
+                });
+            }
+            (((sw - g.width) / 2) & !1, (sh - g.height) / 2)
+        }
+    };
+    Ok(Window {
+        x,
+        y,
+        width: g.width,
+        height: g.height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields<'a>(format: &'a str, drm: Option<&'a str>, w: i32, h: i32) -> CapsFields<'a> {
+        CapsFields {
+            dmabuf_feature: format == "DMA_DRM",
+            format: Some(format),
+            drm_format: drm,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn plain_nv12_is_accepted() {
+        let g = parse_caps(&fields("NV12", None, 1280, 480)).unwrap();
+        assert_eq!(
+            g,
+            Geometry {
+                width: 1280,
+                height: 480,
+                dma_drm: false
+            }
+        );
+    }
+
+    #[test]
+    fn dma_drm_nv12_linear_is_accepted_with_or_without_the_modifier() {
+        for drm in ["NV12", "NV12:0x0000000000000000", "NV12:0x0"] {
+            let g = parse_caps(&fields("DMA_DRM", Some(drm), 1280, 480)).unwrap();
+            assert!(g.dma_drm, "{drm}");
+            assert_eq!((g.width, g.height), (1280, 480));
+        }
+    }
+
+    #[test]
+    fn tiled_or_other_formats_are_refused() {
+        assert!(matches!(
+            parse_caps(&fields(
+                "DMA_DRM",
+                Some("NV12:0x0100000000000002"),
+                1280,
+                480
+            )),
+            Err(FormatError::Modifier(_))
+        ));
+        assert!(matches!(
+            parse_caps(&fields("DMA_DRM", Some("YU12"), 1280, 480)),
+            Err(FormatError::NotNv12(_))
+        ));
+        assert!(matches!(
+            parse_caps(&fields("NV12_4L4", None, 1280, 480)),
+            Err(FormatError::NotNv12(_))
+        ));
+        assert!(matches!(
+            parse_caps(&fields("I420", None, 1280, 480)),
+            Err(FormatError::NotNv12(_))
+        ));
+        assert_eq!(
+            parse_caps(&fields("DMA_DRM", None, 1280, 480)),
+            Err(FormatError::MissingDrmFormat)
+        );
+        assert!(parse_caps(&CapsFields::default()).is_err());
+    }
+
+    #[test]
+    fn sizes_must_be_even_and_fit_twelve_bits() {
+        for (w, h) in [
+            (0, 480),
+            (1280, 0),
+            (1281, 480),
+            (1280, 481),
+            (4096, 480),
+            (-2, 2),
+        ] {
+            assert!(
+                matches!(
+                    parse_caps(&fields("NV12", None, w, h)),
+                    Err(FormatError::Size { .. })
+                ),
+                "{w}x{h}"
+            );
+        }
+        assert!(parse_caps(&fields("NV12", None, 4094, 2)).is_ok());
+    }
+
+    fn g(w: u32, h: u32) -> Geometry {
+        Geometry {
+            width: w,
+            height: h,
+            dma_drm: true,
+        }
+    }
+
+    #[test]
+    fn hantro_layout_gives_chroma_right_after_luma() {
+        // 1280x480 NV12 plus the 153,632-byte motion-vector trailer.
+        let p = PlaneInput {
+            mem_offset: 0,
+            mem_maxsize: 921_600 + 153_632,
+            offsets: [0, 1280 * 480],
+            strides: [1280, 1280],
+        };
+        assert_eq!(
+            plane_layout(&g(1280, 480), &p).unwrap(),
+            Planes {
+                y_offset: 0,
+                cb_offset: 614_400
+            }
+        );
+    }
+
+    #[test]
+    fn the_memory_offset_is_added_to_both_planes() {
+        let p = PlaneInput {
+            mem_offset: 4096,
+            mem_maxsize: 4096 + 921_600,
+            offsets: [0, 614_400],
+            strides: [1280, 1280],
+        };
+        assert_eq!(
+            plane_layout(&g(1280, 480), &p).unwrap(),
+            Planes {
+                y_offset: 4096,
+                cb_offset: 4096 + 614_400
+            }
+        );
+    }
+
+    #[test]
+    fn a_padded_stride_is_refused() {
+        let p = PlaneInput {
+            mem_offset: 0,
+            mem_maxsize: 1 << 22,
+            offsets: [0, 1536 * 480],
+            strides: [1536, 1536],
+        };
+        let e = plane_layout(&g(1280, 480), &p).unwrap_err();
+        assert_eq!(
+            e,
+            LayoutError::Stride {
+                plane: 0,
+                stride: 1536,
+                width: 1280
+            }
+        );
+        assert!(e.to_string().contains("no stride setting"));
+        let p = PlaneInput {
+            strides: [1280, 640],
+            offsets: [0, 614_400],
+            ..p
+        };
+        assert!(matches!(
+            plane_layout(&g(1280, 480), &p),
+            Err(LayoutError::Stride { plane: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn short_or_overlapping_buffers_are_refused() {
+        let base = PlaneInput {
+            mem_offset: 0,
+            mem_maxsize: 921_599,
+            offsets: [0, 614_400],
+            strides: [1280, 1280],
+        };
+        assert!(matches!(
+            plane_layout(&g(1280, 480), &base),
+            Err(LayoutError::TooSmall { .. })
+        ));
+        let overlap = PlaneInput {
+            mem_maxsize: 1 << 22,
+            offsets: [0, 614_399],
+            ..base
+        };
+        assert!(matches!(
+            plane_layout(&g(1280, 480), &overlap),
+            Err(LayoutError::Overlap { .. })
+        ));
+    }
+
+    #[test]
+    fn a_full_screen_stream_sits_at_the_origin() {
+        assert_eq!(
+            centre(&g(1280, 480), Some((1280, 480))).unwrap(),
+            Window {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 480
+            }
+        );
+        assert_eq!(centre(&g(1280, 480), None).unwrap().x, 0);
+    }
+
+    #[test]
+    fn a_smaller_stream_is_centred() {
+        assert_eq!(
+            centre(&g(800, 480), Some((1280, 480))).unwrap(),
+            Window {
+                x: 240,
+                y: 0,
+                width: 800,
+                height: 480
+            }
+        );
+        assert_eq!(
+            centre(&g(642, 360), Some((1280, 480))).unwrap(),
+            Window {
+                x: 318,
+                y: 60,
+                width: 642,
+                height: 360
+            }
+        );
+    }
+
+    #[test]
+    fn a_larger_stream_is_refused() {
+        assert!(matches!(
+            centre(&g(1920, 720), Some((1280, 480))),
+            Err(FormatError::TooLarge { .. })
+        ));
+    }
+}
