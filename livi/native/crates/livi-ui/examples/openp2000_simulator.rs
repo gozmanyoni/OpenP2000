@@ -1,0 +1,4486 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+//! Native OpenP2000 software framebuffer, using the existing Slint screens.
+//! No phone, vehicle, network, or audio services are started by this binary.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use livi_ui_model::i18n::Strings;
+use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+use livi_ui_model::settings::profile::{self, Profile};
+use livi_core_proto::message::{Action, MediaControl};
+use livi_ui_model::settings::{dsp_eq, raw_schema, schema, ssh_access, web_setting};
+use livi_ui_model::settings::view::{
+    Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+};
+use serde_json::{Value, json};
+use slint::platform::software_renderer::{
+    MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+};
+use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, VecModel};
+
+slint::include_modules!();
+
+// `--core`: this UI as a client of a running livi-core (P2000).
+#[path = "openp2000/core_link.rs"]
+mod core_link;
+// `--core`: the "Connecting to <phone>" overlay's timing.
+#[path = "openp2000/connecting.rs"]
+mod connecting;
+// `--core`: album artwork from core's state, decoded once and scaled down.
+#[path = "openp2000/artwork.rs"]
+mod artwork;
+// `--core`: the settings pages and the status from core's state.
+#[path = "openp2000/core_state.rs"]
+mod core_state;
+// `--core`: the listener's headlight signal as core's nightMode. The request
+// itself is the one `openp2000-keys` makes, from that crate's source.
+#[path = "openp2000/night.rs"]
+mod night;
+#[path = "../../openp2000-keys/src/night.rs"]
+mod night_wire;
+// The listener's reverse, steering and radar signals as the reverse view.
+#[path = "openp2000/reverse.rs"]
+mod reverse;
+
+mod embedded_icons {
+    include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+}
+
+thread_local! {
+    static CLOCK: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    static FRAMEBUFFER: RefCell<Option<LinuxFramebuffer>> = const { RefCell::new(None) };
+    static DUMP_FRAMES: Cell<bool> = const { Cell::new(true) };
+    static LAST_FRAME_FINGERPRINT: Cell<u64> = const { Cell::new(0) };
+    static LAST_STATE_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    // The frame Slint renders into, kept between frames so that only changed
+    // regions are repainted and copied to the display (FAST mode).
+    static SHADOW: RefCell<Vec<PremultipliedRgbaColor>> = const { RefCell::new(Vec::new()) };
+    // Interactive framebuffer mode: partial repaint, no frame dumps, and a
+    // fingerprint folded over changed regions only.
+    static FAST: Cell<bool> = const { Cell::new(false) };
+    static LAST_FRAME_TIMING: Cell<(u32, u32, u32, u32)> = const { Cell::new((0, 0, 0, 0)) };
+    // `--core`, while the page that shows the phone is up: pixels the UI leaves
+    // fully transparent are written as zeros, so the video layer under the UI
+    // layer shows through them (`show_video_through`).
+    static HOLES: Cell<bool> = const { Cell::new(false) };
+    // `--core`: the UI layer lies over live video and has a black colour key;
+    // opaque pixels are kept off the key (`off_the_key`).
+    static OVER_VIDEO: Cell<bool> = const { Cell::new(false) };
+    // `--core` start-up: while set, frames are rendered but nothing is written
+    // to the display, so that the first frame written is the right one once
+    // core has said which side is in front (`core_link::Hold`).
+    static HOLD: Cell<bool> = const { Cell::new(false) };
+    // A frame was rendered while held: the next write is the whole frame.
+    static UNWRITTEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Start-up phase trace. Off unless `--startup-trace` or the environment
+/// variable `OPENP2000_STARTUP_TRACE` is set; then every `mark` prints a
+/// monotonic timestamp to stderr. Disabled cost: one relaxed atomic load.
+mod trace {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Instant;
+
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+    static LAST_US: AtomicU64 = AtomicU64::new(0);
+    static START: OnceLock<Instant> = OnceLock::new();
+
+    pub fn enabled() -> bool {
+        ENABLED.load(Ordering::Relaxed)
+    }
+
+    /// Turn the trace on and print how long the process had already been
+    /// running (kernel exec, loading the binary, runtime start) when `main`
+    /// was entered. That figure comes from /proc/self/stat (start time in
+    /// 10 ms clock ticks) against /proc/uptime, so it is only good to ~10 ms.
+    pub fn init(on: bool) {
+        let _ = START.set(Instant::now());
+        if !on {
+            return;
+        }
+        ENABLED.store(true, Ordering::Relaxed);
+        let pre_main = (|| -> Option<f64> {
+            let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+            let rest = stat.rsplit_once(')')?.1;
+            let start_ticks: f64 = rest.split_whitespace().nth(19)?.parse().ok()?;
+            let uptime: f64 = std::fs::read_to_string("/proc/uptime")
+                .ok()?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            Some((uptime - start_ticks / 100.0) * 1000.0)
+        })();
+        match pre_main {
+            Some(ms) => eprintln!("startup-trace pre_main_ms={ms:.0} (since exec, 10 ms resolution)"),
+            None => eprintln!("startup-trace pre_main_ms=unknown"),
+        }
+        mark("main-entry");
+    }
+
+    /// Print `name` with the time since `main` (t) and since the previous mark (d).
+    pub fn mark(name: &str) {
+        if !enabled() {
+            return;
+        }
+        let now = START.get().map_or(0, |s| s.elapsed().as_micros() as u64);
+        let last = LAST_US.swap(now, Ordering::Relaxed);
+        eprintln!(
+            "startup-trace t={:.1}ms d={:.1}ms {name}",
+            now as f64 / 1000.0,
+            (now - last) as f64 / 1000.0
+        );
+    }
+
+    /// Like `mark`, with a second string; callers format `name` only when enabled.
+    pub fn mark_detail(name: &str, detail: &str) {
+        if enabled() {
+            mark(&format!("{name} [{detail}]"));
+        }
+    }
+
+    /// Resident set now and the peak so far, from /proc/self/status.
+    pub fn memory(name: &str) {
+        if !enabled() {
+            return;
+        }
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let field = |key: &str| {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .map(|v| v.trim().to_string())
+                .unwrap_or_else(|| "?".into())
+        };
+        eprintln!(
+            "startup-trace memory {name} VmRSS={} VmHWM={}",
+            field("VmRSS:"),
+            field("VmHWM:")
+        );
+    }
+}
+
+/// Where a helper thread wakes the `--core` loop (`Msg::Redraw`).
+static WAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<core_link::Msg>>> =
+    std::sync::Mutex::new(None);
+
+struct FramebufferPlatform(Rc<MinimalSoftwareWindow>);
+impl Platform for FramebufferPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.0.clone())
+    }
+    fn duration_since_start(&self) -> Duration {
+        CLOCK.with(Cell::get)
+    }
+}
+
+fn advance(ms: u64) {
+    CLOCK.with(|clock| clock.set(clock.get() + Duration::from_millis(ms)));
+    slint::platform::update_timers_and_animations();
+}
+
+/// One frame's time for timers and animations before a frame is drawn (the
+/// home screen has no paging animation to wait for any more).
+fn settle(_ui: &AppWindow) {
+    advance(16);
+}
+
+fn icon_bytes(name: &str) -> Option<&'static [u8]> {
+    embedded_icons::ICONS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, bytes)| *bytes)
+}
+
+fn icon(name: &str) -> slint::Image {
+    icon_bytes(name)
+        .and_then(|bytes| slint::Image::load_from_svg_data(bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Rasterise an SVG once, at the size it is drawn, with Slint's own path
+/// (`ImageInner::render_to_buffer`, resvg underneath).
+fn rasterise_svg(bytes: &[u8], width: u32, height: u32) -> Option<i_slint_core::graphics::SharedImageBuffer> {
+    use i_slint_core::graphics::{ImageInner, euclid};
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let image = slint::Image::load_from_svg_data(bytes).ok()?;
+    let inner: &ImageInner = (&image).into();
+    inner.render_to_buffer(Some(euclid::size2(width, height)))
+}
+
+/// Rasterise an SVG once at the size it is drawn. Slint's software renderer
+/// re-renders an SVG source with resvg on every draw call that touches it, and
+/// the full-page home backdrop is under every changed region: that was ~98% of
+/// the render time of a focus move or page scroll (measured in emulation). A
+/// bitmap of the same size is drawn from memory instead. The pixels are those
+/// the renderer would produce itself: same rasteriser, same target size.
+fn prerendered_svg(bytes: &[u8], width: u32, height: u32) -> Option<slint::Image> {
+    use i_slint_core::graphics::SharedImageBuffer;
+    Some(match rasterise_svg(bytes, width, height)? {
+        // Fully opaque artwork is stored as RGB: the renderer copies opaque RGB
+        // texels directly, while every RGBA texel goes through a blend.
+        SharedImageBuffer::RGBA8Premultiplied(b) if b.as_slice().iter().all(|p| p.a == 255) => {
+            let mut rgb = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(b.width(), b.height());
+            for (out, p) in rgb.make_mut_slice().iter_mut().zip(b.as_slice()) {
+                *out = slint::Rgb8Pixel::new(p.r, p.g, p.b);
+            }
+            slint::Image::from_rgb8(rgb)
+        }
+        SharedImageBuffer::RGBA8Premultiplied(b) => slint::Image::from_rgba8_premultiplied(b),
+        SharedImageBuffer::RGBA8(b) => slint::Image::from_rgba8(b),
+        SharedImageBuffer::RGB8(b) => slint::Image::from_rgb8(b),
+        _ => return None,
+    })
+}
+
+/// Ready-made pixels, produced at build time (`sh platform/p2000/build.sh art`,
+/// and `p2000-art/prescale.py` for the raster artwork), so that the unit does no
+/// SVG rasterisation and no PNG inflate before its first frame.
+///
+/// File layout (`*.omart`, little endian): b"OMA1", width u32, height u32,
+/// format u32 (0 = RGB8 opaque, 1 = RGBA8 premultiplied), box width u32, box
+/// height u32 (the size asked for, which differs from the pixel size when the
+/// SVG's aspect ratio is kept inside a larger box), zero padding up to 64
+/// bytes (so the pixels start on a cache line when the file does), then
+/// width*height pixels, rows top to bottom. Opaque artwork is stored as RGB because the renderer
+/// copies opaque RGB texels instead of blending them.
+const OMART_HEADER: usize = 64;
+
+/// Embed a `.omart` file in the executable's read-only data, aligned to a page.
+macro_rules! omart {
+    ($path:literal) => {{
+        #[repr(C, align(4096))]
+        struct Aligned<T: ?Sized>(T);
+        static BYTES: &Aligned<[u8]> = &Aligned(*include_bytes!($path));
+        &BYTES.0
+    }};
+}
+
+/// The pre-scaled raster artwork: globe, gear (see `prescale.py`).
+static BAKED_RASTER: [&[u8]; 2] = [
+    omart!("p2000-art/id6-globe-268x268.omart"),
+    omart!("p2000-art/id6-gear-210x210.omart"),
+];
+
+/// Wrap baked pixels in a `slint::Image` without copying or converting them:
+/// the image is a Slint static texture that points into the executable's
+/// read-only data (the same representation `SLINT_EMBED_TEXTURES` produces),
+/// so memory is only touched when the renderer draws it. Returns `None` if the
+/// file is malformed or was baked for a different box size, in which case the
+/// caller renders or decodes at run time instead.
+fn baked_image(bytes: &'static [u8], box_width: u32, box_height: u32) -> Option<slint::Image> {
+    use i_slint_core::graphics::{
+        ImageInner, StaticTexture, StaticTextures, TexturePixelFormat, euclid,
+    };
+    use i_slint_core::slice::Slice;
+    if bytes.len() < OMART_HEADER || &bytes[..4] != b"OMA1" {
+        return None;
+    }
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let (width, height) = (word(4), word(8));
+    let format = match word(12) {
+        0 => TexturePixelFormat::Rgb,
+        1 => TexturePixelFormat::RgbaPremultiplied,
+        _ => return None,
+    };
+    if word(16) != box_width || word(20) != box_height || width == 0 || height == 0 {
+        return None;
+    }
+    if bytes.len() != OMART_HEADER + width as usize * height as usize * format.bpp() {
+        return None;
+    }
+    // One texture covering the whole image; these few bytes of bookkeeping
+    // live for the life of the process, like the image itself.
+    let textures: &'static [StaticTexture] = Box::leak(Box::new([StaticTexture {
+        rect: euclid::rect(0, 0, width as i32, height as i32),
+        format,
+        color: 0,
+        index: OMART_HEADER,
+    }]));
+    let image: &'static StaticTextures = Box::leak(Box::new(StaticTextures {
+        size: euclid::size2(width, height),
+        original_size: euclid::size2(width, height),
+        data: Slice::from_slice(bytes),
+        textures: Slice::from_slice(textures),
+    }));
+    Some(slint::Image::from(ImageInner::StaticTextures(image)))
+}
+
+/// Serialise a rendered buffer in the `*.omart` layout.
+fn omart_bytes(
+    buffer: i_slint_core::graphics::SharedImageBuffer,
+    box_size: (u32, u32),
+) -> Option<Vec<u8>> {
+    use i_slint_core::graphics::SharedImageBuffer;
+    let (width, height, format, pixels): (u32, u32, u32, Vec<u8>) = match buffer {
+        SharedImageBuffer::RGBA8Premultiplied(b) if b.as_slice().iter().all(|p| p.a == 255) => (
+            b.width(),
+            b.height(),
+            0,
+            b.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]).collect(),
+        ),
+        SharedImageBuffer::RGBA8Premultiplied(b) => (
+            b.width(),
+            b.height(),
+            1,
+            b.as_slice().iter().flat_map(|p| [p.r, p.g, p.b, p.a]).collect(),
+        ),
+        _ => return None,
+    };
+    let mut out = Vec::with_capacity(OMART_HEADER + pixels.len());
+    out.extend_from_slice(b"OMA1");
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
+    out.extend_from_slice(&format.to_le_bytes());
+    out.extend_from_slice(&box_size.0.to_le_bytes());
+    out.extend_from_slice(&box_size.1.to_le_bytes());
+    out.resize(OMART_HEADER, 0);
+    out.extend_from_slice(&pixels);
+    Some(out)
+}
+
+/// The home screen's vector artwork and the size this window draws each at.
+struct ArtJob {
+    /// Name of the baked file, `p2000-art/svg-<name>.omart`.
+    name: &'static str,
+    svg: &'static [u8],
+    width: u32,
+    height: u32,
+}
+
+/// Baked SVG renderings, matching `art_jobs` by name. Regenerate them with
+/// `sh platform/p2000/build.sh art` after changing the SVGs or the geometry.
+static BAKED_SVG: &[(&str, &[u8])] = &[
+    ("backdrop", omart!("p2000-art/svg-backdrop.omart")),
+    ("media-note", omart!("p2000-art/svg-media-note.omart")),
+    ("emblem", omart!("p2000-art/svg-emblem.omart")),
+    ("tile-bluetooth", omart!("p2000-art/svg-tile-bluetooth.omart")),
+    ("glyph-music", omart!("p2000-art/svg-glyph-music.omart")),
+    ("glyph-call", omart!("p2000-art/svg-glyph-call.omart")),
+    ("glyph-flag", omart!("p2000-art/svg-glyph-flag.omart")),
+    ("glyph-car", omart!("p2000-art/svg-glyph-car.omart")),
+    ("glyph-public", omart!("p2000-art/svg-glyph-public.omart")),
+    ("glyph-settings", omart!("p2000-art/svg-glyph-settings.omart")),
+];
+
+/// The artwork list for this window, in the order of `Art.tile-glyphs` for the
+/// six glyphs (they come last). Sizes follow the renderer's own rounding.
+fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
+    let scale = ui.window().scale_factor();
+    // The renderer rasterises at the drawn rectangle's rounded edges and keeps
+    // the SVG's aspect ratio inside it; for these sizes at the supported
+    // positions that is the whole-pixel part of the logical size.
+    let px = |length: f32| (length * scale + 0.001).floor() as u32;
+    let art = ui.global::<Art>();
+    // Centred at a fractional position, the note's rounded edges span the
+    // nearest whole size rather than the whole-pixel part.
+    let note = (ui.get_home_media_note_size() * scale).round() as u32;
+    let emblem = px(art.get_emblem_size());
+    let bluetooth = px(art.get_tile_bluetooth_size());
+    let glyph = px(art.get_tile_glyph_size());
+    let mut jobs = vec![
+        ArtJob {
+            name: "backdrop",
+            svg: include_bytes!("../ui/assets/id6-backdrop.svg"),
+            width: px(ui.get_home_width()),
+            height: px(ui.get_home_height()),
+        },
+        ArtJob {
+            name: "media-note",
+            svg: include_bytes!("../ui/assets/id6-note.svg"),
+            width: note,
+            height: note,
+        },
+        ArtJob {
+            name: "emblem",
+            svg: include_bytes!("../ui/assets/emblem.svg"),
+            width: emblem,
+            height: emblem,
+        },
+    ];
+    let icons = [
+        ("tile-bluetooth", icon_bytes("BluetoothOutlined"), bluetooth),
+        ("glyph-music", icon_bytes("MusicNoteOutlined"), glyph),
+        ("glyph-call", icon_bytes("CallOutlined"), glyph),
+        ("glyph-flag", Some(&include_bytes!("../ui/assets/id6-flag.svg")[..]), glyph),
+        ("glyph-car", icon_bytes("DirectionsCarOutlined"), glyph),
+        ("glyph-public", icon_bytes("PublicOutlined"), glyph),
+        ("glyph-settings", icon_bytes("SettingsOutlined"), glyph),
+    ];
+    for (name, svg, size) in icons {
+        if let Some(svg) = svg {
+            jobs.push(ArtJob { name, svg, width: size, height: size });
+        }
+    }
+    jobs
+}
+
+/// The image for one job: the baked pixels if they were made for this size,
+/// otherwise rasterised now (any other window size than 1280x480).
+fn art_image(job: &ArtJob) -> Option<slint::Image> {
+    let baked = BAKED_SVG
+        .iter()
+        .find(|(name, _)| *name == job.name)
+        .and_then(|(_, bytes)| baked_image(bytes, job.width, job.height));
+    let how = if baked.is_some() { "baked" } else { "rasterised at run time" };
+    let image = baked.or_else(|| prerendered_svg(job.svg, job.width, job.height));
+    if trace::enabled() {
+        trace::mark_detail(&format!("art {}", job.name), how);
+    }
+    image
+}
+
+/// Replace the home screen's vector artwork (the `Art` global) with bitmaps at
+/// the size this window draws them: baked at build time when the window is the
+/// P2000's 1280x480, rendered now otherwise. The window size is fixed for the
+/// life of this binary; a resize would need this called again.
+fn prerender_art(ui: &AppWindow) {
+    let art = ui.global::<Art>();
+    let jobs = art_jobs(ui);
+    let image = |name: &str| jobs.iter().find(|j| j.name == name).and_then(art_image);
+    if let Some(image) = image("backdrop") {
+        art.set_backdrop(image);
+    }
+    if let Some(image) = image("media-note") {
+        art.set_media_note(image);
+    }
+    if let Some(image) = image("emblem") {
+        art.set_emblem(image);
+    }
+    if let Some(image) = image("tile-bluetooth") {
+        art.set_tile_bluetooth(image);
+    }
+    // Same order as Art.tile-glyphs; keep the vector source if one fails (the
+    // default is only evaluated, and so parsed, in that case).
+    let glyphs: Vec<slint::Image> = [
+        "glyph-music",
+        "glyph-call",
+        "glyph-flag",
+        "glyph-car",
+        "glyph-public",
+        "glyph-settings",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, name)| {
+        image(name)
+            .or_else(|| art.get_tile_glyphs().row_data(i))
+            .unwrap_or_default()
+    })
+    .collect();
+    art.set_tile_glyphs(ModelRc::from(Rc::new(VecModel::from(glyphs))));
+}
+
+/// `--bake-art DIR`: rasterise the home artwork for this window size and write
+/// it as `DIR/svg-<name>.omart` (see `baked_image`). Run by
+/// `sh platform/p2000/build.sh art`, never on the unit.
+fn bake_art(ui: &AppWindow, dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(dir)?;
+    for job in art_jobs(ui) {
+        let buffer = rasterise_svg(job.svg, job.width, job.height)
+            .ok_or_else(|| format!("cannot rasterise {}", job.name))?;
+        let bytes = omart_bytes(buffer, (job.width, job.height)).ok_or_else(|| format!("unsupported buffer for {}", job.name))?;
+        std::fs::write(dir.join(format!("svg-{}.omart", job.name)), bytes)?;
+        println!("baked svg-{}.omart for a {}x{} box", job.name, job.width, job.height);
+    }
+    Ok(())
+}
+
+/// Install the raster artwork (globe, gear) from the build-time
+/// pre-scaled copies in `examples/p2000-art` (`prescale.py` scales the
+/// full-size shared assets, 1254 px and ~13 MB decoded, to the size this
+/// fixed 1280x480 screen draws them at, and writes them as `.omart` pixels).
+/// The desktop build never calls this and keeps the originals through the
+/// `Art` defaults, which are not even loaded here (see `Art` in theme.slint).
+fn use_prescaled_art(ui: &AppWindow) {
+    let art = ui.global::<Art>();
+    let [globe, gear] = BAKED_RASTER;
+    if let Some(image) = baked_image(globe, 268, 268) {
+        art.set_globe(image);
+    }
+    trace::mark("art globe 268x268 [baked]");
+    if let Some(image) = baked_image(gear, 210, 210) {
+        art.set_gear(image);
+    }
+    trace::mark("art gear 210x210 [baked]");
+}
+
+/// Ask the kernel to start reading the baked pixels from the executable now.
+/// They are drawn straight from the file mapping, so otherwise the first
+/// render takes a page fault per few pages, in a random order, on flash. This
+/// is a hint (asynchronous readahead): it never waits and never fails the
+/// start-up.
+fn prefetch_baked_art() {
+    #[cfg(target_os = "linux")]
+    for bytes in BAKED_RASTER.into_iter().chain(BAKED_SVG.iter().map(|(_, b)| *b)) {
+        // The pixels are page aligned (see `omart!`); round the length up.
+        let len = bytes.len().div_ceil(4096) * 4096;
+        // SAFETY: a hint on memory this process owns; MADV_WILLNEED changes no contents.
+        unsafe {
+            libc::madvise(bytes.as_ptr() as *mut libc::c_void, len, libc::MADV_WILLNEED);
+        }
+    }
+    trace::mark("madvise(WILLNEED) on baked art");
+}
+
+/// The projection page's icon. It is SVG, parsed when loaded, and is not
+/// drawn on the home page, so the first frame does not wait for it: it is set
+/// after that frame is on screen (or before the checks run).
+fn set_late_icons(ui: &AppWindow) {
+    ui.set_projection_icon(icon("CropPortraitOutlined"));
+    trace::mark("projection icon (svg parse)");
+}
+
+/// The page a home tile opens. The tiles are routed by what they are, not by
+/// where they are: the order on screen is `AppWindow.home-tiles`.
+fn tile_page(tile: HomeTile) -> Page {
+    match tile {
+        HomeTile::Carplay => Page::Projection,
+        HomeTile::Media => Page::Media,
+        HomeTile::Settings => Page::Settings,
+    }
+}
+
+/// The home tile at a knob focus position, if there is one.
+fn home_tile(ui: &AppWindow, index: i32) -> Option<HomeTile> {
+    usize::try_from(index).ok().and_then(|i| ui.get_home_tiles().row_data(i))
+}
+
+fn merge(into: &mut Value, patch: Value) {
+    match patch {
+        Value::Object(fields) => {
+            if !into.is_object() {
+                *into = json!({});
+            }
+            for (key, value) in fields {
+                merge(&mut into[&key], value);
+            }
+        }
+        value => *into = value,
+    }
+}
+
+/// "Automatic on reverse gear" (core's `autoSwitchOnReverse`, as the
+/// settings pages show it: core's configuration, or what was changed here
+/// without a core). On when nothing says otherwise, as core's default.
+fn reverse_auto(c: &Controller) -> bool {
+    c.state["config"]["autoSwitchOnReverse"].as_bool().unwrap_or(true)
+}
+
+/// The Media page's knob stops: the back chevron, previous, play/pause, next.
+const MEDIA_STOPS: i32 = 4;
+
+struct Controller {
+    // Built on first use: the schema is only needed once Settings is opened.
+    settings: std::cell::OnceCell<Settings>,
+    route: Vec<usize>,
+    rows: Vec<Row>,
+    state: Value,
+    held: HashSet<String>,
+    pressed: u64,
+    released: u64,
+    activations: u64,
+    unavailable_actions: u64,
+    /// `--core`, while connected: the settings pages show core's state and
+    /// what the user changes goes to core (`core_state`).
+    core: Option<livi_core_client::Client>,
+    status: core_state::Status,
+    artwork: artwork::Tracker,
+    /// The Media page's commands in order (`--check`), whether core got them or not.
+    media_sent: Vec<MediaControl>,
+}
+
+impl Controller {
+    /// The state the settings pages show without a core (with core's
+    /// defaults for what this UI itself acts on: `autoSwitchOnReverse`).
+    fn stand_alone_state() -> Value {
+        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenP2000","androidAutoName":"OpenP2000"},"system":{},"devices":[]})
+    }
+
+    fn new() -> Self {
+        Self {
+            settings: std::cell::OnceCell::new(),
+            route: vec![],
+            rows: vec![],
+            state: Self::stand_alone_state(),
+            core: None,
+            status: core_state::Status::default(),
+            artwork: artwork::Tracker::default(),
+            media_sent: Vec::new(),
+            held: HashSet::new(),
+            pressed: 0,
+            released: 0,
+            activations: 0,
+            unavailable_actions: 0,
+        }
+    }
+
+    fn settings(&self) -> &Settings {
+        self.settings.get_or_init(|| Settings::new(schema()).with_facts(about_facts()))
+    }
+
+    fn change(&mut self, changes: impl IntoIterator<Item = Change>) {
+        // The Car Setting page (vehicle settings file + MCU), not core's configuration.
+        let changes = livi_ui_model::settings::car_setting::take(changes.into_iter().collect(), || {
+            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                let _ = tx.send(core_link::Msg::Redraw);
+            }
+        });
+        // The Equalizer page (the MCU's DSP): saved here, sent only when sending is enabled.
+        let changes = livi_ui_model::settings::dsp_eq::take(changes, || {
+            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                let _ = tx.send(core_link::Msg::Redraw);
+            }
+        });
+        // The Web interface switch (the unit's own file and service), likewise.
+        let changes = livi_ui_model::settings::web_setting::take(changes, || {
+            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                let _ = tx.send(core_link::Msg::Redraw);
+            }
+        });
+        // OpenP2000 SSH access (p2000-ssh, or a fake one through OPENP2000_SSH_HELPER).
+        let changes = livi_ui_model::settings::ssh_access::take(changes, || {
+            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                let _ = tx.send(core_link::Msg::Redraw);
+            }
+        });
+        // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
+        livi_ui_model::settings::kept::observe(&changes);
+        for change in changes {
+            // Shown at once; with a core its answer follows as a state patch.
+            if let Change::Config(patch) = &change {
+                merge(&mut self.state["config"], patch.clone());
+            }
+            match (&self.core, change) {
+                (Some(core), change) => core.act(core_state::action_for(change)),
+                (None, Change::Config(_)) => {}
+                (None, Change::Act(_) | Change::DongleOn(_)) => self.unavailable_actions += 1,
+            }
+        }
+    }
+
+    /// Takes core's state for the settings pages (or the stand-alone state
+    /// when core is gone) and its status for the home page. Returns whether
+    /// what the settings pages read has changed.
+    fn follow_core_state(&mut self, ui: &AppWindow) -> bool {
+        // The state is read where it lies (it carries the cover as a long
+        // text), so the client is lent out of `self` while it is followed.
+        let core = self.core.take();
+        let changed = match &core {
+            Some(core) => self.follow(ui, Some(&core.mirror().json)),
+            None => self.follow(ui, None),
+        };
+        self.core = core;
+        changed
+    }
+
+    /// `follow_core_state` for a given state (`None`: no core); the
+    /// artwork check feeds it a state of its own.
+    fn follow(&mut self, ui: &AppWindow, core_state: Option<&Value>) -> bool {
+        let (state, status) = match core_state {
+            Some(state) => (core_state::settings_state(state), core_state::Status::of(state)),
+            None => (Self::stand_alone_state(), core_state::Status::default()),
+        };
+        if status != self.status {
+            let title = Some(status.title.as_str()).filter(|t| !t.is_empty());
+            ui.set_track_title(title.unwrap_or("No media playing").into());
+            ui.set_artist(status.artist.as_str().into());
+            ui.set_album(status.album.as_str().into());
+            ui.set_playing(status.playing);
+            let old = &self.status;
+            let album_changed = status.album != old.album || (status.album.is_empty() && status.artist != old.artist);
+            // Decoded only when the cover itself changed (`artwork::Tracker`).
+            let none = Value::Null;
+            match self.artwork.update(core_state.unwrap_or(&none), status.artwork, album_changed) {
+                artwork::Update::Keep => {}
+                artwork::Update::Clear => {
+                    ui.set_has_artwork(false);
+                    ui.set_artwork(slint::Image::default());
+                }
+                artwork::Update::Show(cover) => {
+                    ui.set_artwork(cover.image());
+                    ui.set_has_artwork(true);
+                }
+            }
+            self.status = status;
+        }
+        let changed = state != self.state;
+        if changed {
+            self.state = state;
+        }
+        changed
+    }
+
+    /// A settings helper thread is done (Car Setting, Equalizer, Web
+    /// interface, SSH access): draw the open list or Equalizer graph again.
+    fn redraw_settings(&mut self, ui: &AppWindow) {
+        let kind = ui.global::<SettingsState>().get_kind();
+        if ui.get_page() == Page::Settings && (kind == ScreenKind::List || kind == ScreenKind::Equalizer) {
+            self.settings_screen(ui);
+            let f = ui.global::<Focus>();
+            let last = (self.target_count(ui) - 1).max(0);
+            if f.get_main_index() > last {
+                f.set_main_index(last);
+            }
+        }
+    }
+
+    /// Core's state has changed: draw the open settings page again if it
+    /// shows any of it, keeping the focus on a row that still exists.
+    fn core_state_changed(&mut self, ui: &AppWindow) {
+        if self.follow_core_state(ui) && ui.get_page() == Page::Settings {
+            self.settings_screen(ui);
+            let f = ui.global::<Focus>();
+            let last = (self.target_count(ui) - 1).max(0);
+            if f.get_main_index() > last {
+                f.set_main_index(last);
+            }
+        }
+    }
+
+    fn settings_screen(&mut self, ui: &AppWindow) {
+        // SSH access: its status is read in the background while its page
+        // is open (first, so that the first draw says "Checking…"); a
+        // password made there is forgotten as soon as the page is left.
+        if self.settings().node(&self.route).is_some_and(ssh_access::is_page) {
+            ssh_access::refresh_if_stale(redraw_later());
+        } else {
+            ssh_access::forget();
+        }
+        // Web interface: the Wi-Fi password shown there is hidden again once the page is left.
+        if !self.settings().node(&self.route).is_some_and(web_setting::is_page) {
+            web_setting::forget_wifi();
+        }
+        let s = ui.global::<SettingsState>();
+        // Every settings page has the back chevron as its first focus stop:
+        // on a child page it goes one page up, on the main page to Home.
+        s.set_can_back(true);
+        s.set_show_apply(false);
+        s.set_capture_open(false);
+        let Some(screen) = self
+            .settings()
+            .screen(&self.route, &self.state, &Strings::new("en"))
+        else {
+            self.route.clear();
+            return self.settings_screen(ui);
+        };
+        match screen {
+            Screen::List { title, rows, .. } => {
+                s.set_title(title.into());
+                s.set_kind(ScreenKind::List);
+                self.rows = rows;
+                // One knob stop per row, in order: the list scrolls to the row that has the
+                // focus (SettingsView reveals the row a stop holds), so every row of a long
+                // page (About) can be reached.
+                s.set_focus_rows(ModelRc::from(Rc::new(VecModel::from(
+                    (0..self.rows.len() as i32).collect::<Vec<_>>(),
+                ))));
+                s.set_rows(ModelRc::from(Rc::new(VecModel::from(
+                    self.rows
+                        .iter()
+                        .enumerate()
+                        .map(|(i, row)| row_data(row, i as i32))
+                        .collect::<Vec<_>>(),
+                ))));
+            }
+            Screen::Select { title, options } => {
+                self.rows.clear();
+                s.set_title(title.into());
+                s.set_kind(ScreenKind::Select);
+                s.set_picks(ModelRc::from(Rc::new(VecModel::from(
+                    options
+                        .into_iter()
+                        .map(|p| PickData {
+                            label: p.label.into(),
+                            selected: p.selected,
+                        })
+                        .collect::<Vec<_>>(),
+                ))));
+            }
+            Screen::Number {
+                title,
+                value,
+                min,
+                max,
+                step,
+                text,
+            } => {
+                self.rows.clear();
+                s.set_title(title.into());
+                s.set_kind(ScreenKind::Number);
+                s.set_number_value(value as f32);
+                s.set_number_step(step as f32);
+                s.set_number_text(text.into());
+                s.set_number_has_min(min.is_some());
+                s.set_number_has_max(max.is_some());
+                s.set_number_min(min.unwrap_or(0.0) as f32);
+                s.set_number_max(max.unwrap_or(0.0) as f32);
+            }
+            Screen::Slider { title, level, text } => {
+                self.rows.clear();
+                s.set_title(title.into());
+                s.set_kind(ScreenKind::Slider);
+                s.set_level(level);
+                s.set_level_text(text.into());
+            }
+            Screen::Text {
+                title,
+                value,
+                max_len,
+                ..
+            } => {
+                self.rows.clear();
+                s.set_title(title.into());
+                s.set_kind(ScreenKind::Text);
+                s.set_text_value(value.into());
+                s.set_text_max(max_len.unwrap_or(64) as i32);
+            }
+            Screen::Color { title, .. }
+            | Screen::Custom { title, .. }
+            | Screen::Calibration { title, .. }
+            | Screen::Wheels { title, .. } => {
+                self.rows.clear();
+                s.set_title(title.into());
+                s.set_kind(ScreenKind::Pending);
+                s.set_pending_name("No hardware service connected".into());
+            }
+            Screen::Equalizer { title, graph } => {
+                self.rows.clear();
+                s.set_title(title.into());
+                show_graph(&s, &graph);
+                s.set_kind(ScreenKind::Equalizer);
+            }
+        }
+    }
+
+    /// The knob on the Equalizer graph (`dsp_eq::knob`): turning moves
+    /// between Preset, Reset and the bands, or sets the band being adjusted.
+    fn equalizer_knob(&mut self, ui: &AppWindow, input: dsp_eq::Knob) {
+        let f = ui.global::<Focus>();
+        f.set_zone(FocusZone::Main);
+        let nav = dsp_eq::Nav {
+            index: f.get_main_index().max(0) as usize,
+            adjusting: f.get_editing(),
+        };
+        let (nav, step) = dsp_eq::knob(nav, input);
+        f.set_main_index(nav.index as i32);
+        f.set_editing(nav.adjusting);
+        match step {
+            dsp_eq::Step::Nothing => {}
+            dsp_eq::Step::Gain(band, steps) => {
+                if let Some(change) = dsp_eq::step_gain(&dsp_eq::load().gains(), band, steps) {
+                    self.change([change]);
+                    self.settings_screen(ui);
+                }
+            }
+            dsp_eq::Step::Open(child) => self.open_child(ui, child),
+            dsp_eq::Step::Leave => self.back(ui),
+        }
+    }
+
+    /// Touch on the Equalizer graph: a band touched (selected), dragged to a
+    /// height (0 top, 1 bottom: set to the value drawn there).
+    fn equalizer_touch(&mut self, ui: &AppWindow, band: usize, y: Option<f32>) {
+        if ui.global::<SettingsState>().get_kind() != ScreenKind::Equalizer || band >= dsp_eq::BANDS {
+            return;
+        }
+        let f = ui.global::<Focus>();
+        f.set_zone(FocusZone::Main);
+        f.set_editing(false);
+        f.set_main_index(dsp_eq::stop_index(dsp_eq::Stop::Band(band)) as i32);
+        if let Some(y) = y
+            && let Some(change) = dsp_eq::set_gain(
+                &dsp_eq::load().gains(),
+                band,
+                dsp_eq::gain_at(f64::from(y)).into(),
+            )
+        {
+            self.change([change]);
+            self.settings_screen(ui);
+        }
+    }
+
+    /// Opens a child page of the open page (the Equalizer's Preset and Reset).
+    fn open_child(&mut self, ui: &AppWindow, child: usize) {
+        if self.settings().opens(&self.route, child) {
+            self.route.push(child);
+            self.settings_screen(ui);
+            self.enter_main(ui);
+        }
+    }
+
+    /// Back on the Equalizer graph from its Preset or Reset page: the focus
+    /// returns to the stop that opened it (other pages start on Back).
+    fn refocus(&self, ui: &AppWindow, popped: Option<usize>) {
+        if ui.global::<SettingsState>().get_kind() != ScreenKind::Equalizer {
+            return;
+        }
+        let stop = match popped {
+            Some(dsp_eq::PRESET_CHILD) => dsp_eq::Stop::Preset,
+            Some(dsp_eq::RESET_CHILD) => dsp_eq::Stop::Reset,
+            _ => return,
+        };
+        ui.global::<Focus>().set_main_index(dsp_eq::stop_index(stop) as i32);
+    }
+
+    /// A row with a change of its own (a button, e.g. SSH access's Generate
+    /// and Show/Hide) was pushed or touched: the change is made in place,
+    /// the page drawn again and the focus kept.
+    fn press(&mut self, ui: &AppWindow, index: usize) {
+        let Some(change) = self
+            .rows
+            .get(index)
+            .filter(|row| row.enabled && row.kind != ModelRowKind::Switch)
+            .and_then(|row| row.change.clone())
+        else {
+            return;
+        };
+        self.change([change]);
+        self.settings_screen(ui);
+        let f = ui.global::<Focus>();
+        let last = (self.target_count(ui) - 1).max(0);
+        if f.get_main_index() > last {
+            f.set_main_index(last);
+        }
+    }
+
+    fn enter_main(&self, ui: &AppWindow) {
+        let f = ui.global::<Focus>();
+        f.set_zone(FocusZone::Main);
+        f.set_editing(false);
+        f.set_main_index(0);
+    }
+
+    fn open_page(&mut self, ui: &AppWindow, page: Page) {
+        self.route.clear();
+        ui.set_simulator_replay_active(false);
+        ui.set_page(page);
+        if page == Page::Settings {
+            // Also the parts whose changes do not redraw the pages (telemetry).
+            self.follow_core_state(ui);
+            self.settings_screen(ui);
+        } else {
+            // Settings left: a password shown on SSH access, or the Wi-Fi password on
+            // Web interface, is forgotten.
+            ssh_access::forget();
+            web_setting::forget_wifi();
+        }
+        self.enter_main(ui);
+    }
+
+    fn home(&mut self, ui: &AppWindow) {
+        self.open_page(ui, Page::Home);
+    }
+
+    fn target_count(&self, ui: &AppWindow) -> i32 {
+        match ui.get_page() {
+            Page::Home => ui.get_home_tiles().row_count() as i32,
+            // Back, previous, play/pause, next (the cover is not a stop: `media-art-stop`).
+            Page::Media => MEDIA_STOPS,
+            // The back chevron while no phone streams (the phone has the keys then).
+            Page::Projection if ui.get_phone() != PhoneState::Streaming => 1,
+            Page::Settings => {
+                let s = ui.global::<SettingsState>();
+                let base = i32::from(s.get_can_back());
+                base + match s.get_kind() {
+                    ScreenKind::List => self.rows.len() as i32,
+                    ScreenKind::Select => s.get_picks().row_count() as i32,
+                    ScreenKind::Number => 3,
+                    ScreenKind::Text | ScreenKind::Color | ScreenKind::Slider => 1,
+                    // Preset, Reset and the bands (Back is the base).
+                    ScreenKind::Equalizer => dsp_eq::STOPS as i32 - 1,
+                    _ => 0,
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    fn back(&mut self, ui: &AppWindow) {
+        if ui.get_page() == Page::Settings && !self.route.is_empty() {
+            let popped = self.route.pop();
+            self.settings_screen(ui);
+            self.enter_main(ui);
+            self.refocus(ui, popped);
+        } else if ui.get_page() != Page::Home {
+            self.home(ui);
+        }
+        // Back on Home does nothing: there is no menu to open.
+    }
+
+    fn activate(&mut self, ui: &AppWindow) {
+        self.activations += 1;
+        let index = ui.global::<Focus>().get_main_index().max(0) as usize;
+        match ui.get_page() {
+            Page::Home => {
+                if let Some(tile) = home_tile(ui, index as i32) {
+                    self.open_page(ui, tile_page(tile));
+                }
+            }
+            Page::Settings => {
+                let s = ui.global::<SettingsState>();
+                if s.get_can_back() && index == 0 {
+                    return self.back(ui);
+                }
+                let index = index.saturating_sub(usize::from(s.get_can_back()));
+                match s.get_kind() {
+                    ScreenKind::List => {
+                        if let Some(row) = self.rows.get(index).cloned().filter(|row| row.enabled) {
+                            if row.kind == ModelRowKind::Device {
+                                // A paired phone: ask core for its session
+                                // and show it, as the desktop UI does.
+                                if let (Some(core), Some(action)) = (&self.core, row.action) {
+                                    core.act(action);
+                                }
+                                if row.local == Some(Local::ToProjection) {
+                                    return self.open_page(ui, Page::Projection);
+                                }
+                            } else if row.kind == ModelRowKind::Switch {
+                                // In place: the page and the focus stay.
+                                return self.toggle(ui, index);
+                            } else if row.change.is_some() {
+                                // A button with its own change: in place too.
+                                return self.press(ui, index);
+                            } else if self.settings().opens(&self.route, row.node) {
+                                self.route.push(row.node);
+                            }
+                            self.settings_screen(ui);
+                            self.enter_main(ui);
+                        }
+                    }
+                    ScreenKind::Select => {
+                        self.change(self.settings().pick(
+                            &self.route,
+                            index,
+                            &self.state,
+                            &Strings::new("en"),
+                        ));
+                        let popped = self.route.pop();
+                        self.settings_screen(ui);
+                        self.enter_main(ui);
+                        self.refocus(ui, popped);
+                    }
+                    ScreenKind::Number if index == 0 || index == 2 => {
+                        self.adjust(ui, if index == 0 { -1 } else { 1 });
+                    }
+                    _ => {}
+                }
+            }
+            Page::Media => match index {
+                0 => self.back(ui),
+                1 => self.media(MediaControl::Prev),
+                2 => self.media(MediaControl::PlayPause),
+                3 => self.media(MediaControl::Next),
+                _ => {}
+            },
+            Page::Projection if index == 0 && ui.get_phone() != PhoneState::Streaming => self.back(ui),
+            _ => {
+                self.unavailable_actions += 1;
+            }
+        }
+    }
+
+    /// A Media page button (knob push or touch): the phone's media command,
+    /// sent to core as LIVI's own media page sends it on a unit without a
+    /// radio (`media_ui::act`: `Action::PhoneMedia`), which core passes to the
+    /// active CarPlay session. Without a core it is counted as not available.
+    fn media(&mut self, control: MediaControl) {
+        self.media_sent.push(control);
+        match &self.core {
+            Some(core) => core.act(Action::PhoneMedia { control }),
+            None => self.unavailable_actions += 1,
+        }
+    }
+
+    /// A checkbox row was pushed (controller) or its box touched. The value
+    /// changes in place, as on the desktop UI: the page is drawn again and
+    /// the focus stays on the row, so the next push turns it back. Going
+    /// through `enter_main` here put the focus on Back, and the next push
+    /// then left the page instead of toggling again.
+    fn toggle(&mut self, ui: &AppWindow, index: usize) {
+        let Some(row) = self
+            .rows
+            .get(index)
+            .filter(|row| row.enabled && row.kind == ModelRowKind::Switch)
+            .cloned()
+        else {
+            return;
+        };
+        let changes: Vec<Change> = match row.change {
+            Some(change) => std::iter::once(change)
+                .chain(row.action.map(Change::Act))
+                .collect(),
+            None => self
+                .settings()
+                .toggle(&self.route, row.node, &self.state)
+                .into_iter()
+                .collect(),
+        };
+        self.change(changes);
+        self.settings_screen(ui);
+        let f = ui.global::<Focus>();
+        let last = (self.target_count(ui) - 1).max(0);
+        if f.get_main_index() > last {
+            f.set_main_index(last);
+        }
+    }
+
+    fn adjust(&mut self, ui: &AppWindow, delta: i32) {
+        let s = ui.global::<SettingsState>();
+        match s.get_kind() {
+            ScreenKind::Number => {
+                let mut value = s.get_number_value() + delta as f32 * s.get_number_step();
+                if s.get_number_has_min() {
+                    value = value.max(s.get_number_min());
+                }
+                if s.get_number_has_max() {
+                    value = value.min(s.get_number_max());
+                }
+                self.change(self.settings().number(&self.route, value as f64, &self.state));
+            }
+            ScreenKind::Slider => {
+                let value = (s.get_level() + delta as f32 * 0.01).clamp(0.0, 1.0);
+                self.change(self.settings().level(&self.route, None, value));
+            }
+            _ => {}
+        }
+        self.settings_screen(ui);
+    }
+
+    fn key(&mut self, ui: &AppWindow, text: &str, down: bool) -> bool {
+        let Some(code) = key_code(text) else {
+            return false;
+        };
+        if !down {
+            self.released += 1;
+            self.held.remove(code);
+            return true;
+        }
+        self.pressed += 1;
+        let repeat = !self.held.insert(code.into());
+        if code == "Home" {
+            self.home(ui);
+            return true;
+        }
+        if repeat && code == "Enter" {
+            return true;
+        }
+        // The Equalizer graph has its own knob handling (`dsp_eq::knob`):
+        // turning (Left/Right on the P2000) or tilting moves or adjusts.
+        if ui.get_page() == Page::Settings
+            && ui.global::<SettingsState>().get_kind() == ScreenKind::Equalizer
+        {
+            let input = match code {
+                "ArrowLeft" => dsp_eq::Knob::Prev,
+                "ArrowRight" => dsp_eq::Knob::Next,
+                "ArrowUp" => dsp_eq::Knob::Up,
+                "ArrowDown" => dsp_eq::Knob::Down,
+                "Enter" => dsp_eq::Knob::Press,
+                "Escape" => dsp_eq::Knob::Back,
+                _ => return true,
+            };
+            self.equalizer_knob(ui, input);
+            return true;
+        }
+        let f = ui.global::<Focus>();
+        let zone = match f.get_zone() {
+            FocusZone::None => Zone::None,
+            FocusZone::Nav => Zone::Nav,
+            FocusZone::Main => Zone::Main,
+        };
+        let s = ui.global::<SettingsState>();
+        let focused = if ui.get_page() == Page::Settings {
+            match s.get_kind() {
+                ScreenKind::Number if f.get_main_index() - i32::from(s.get_can_back()) == 1 => {
+                    Focused::Number
+                }
+                ScreenKind::Slider => Focused::Slider,
+                ScreenKind::Text => Focused::Text,
+                _ => Focused::Plain,
+            }
+        } else {
+            Focused::Plain
+        };
+        let ctx = Context {
+            zone,
+            focused,
+            editing: f.get_editing(),
+            projection: ui.get_page() == Page::Projection,
+            streaming: false,
+            telemetry: false,
+            settings_depth: self.route.len(),
+            // Upstream leaves a page when the knob turns back past its first row;
+            // the P2000 keeps its stops (Back is the way out).
+            first: false,
+            repeat,
+            keyboard: false,
+        };
+        let outcome = decide(code, ctx, &self.state["config"]);
+        match outcome {
+            Outcome::EnterMain => self.enter_main(ui),
+            Outcome::ToNav => self.back(ui),
+            Outcome::MainStep(d) => {
+                let count = self.target_count(ui);
+                if count > 0 {
+                    f.set_main_index((f.get_main_index() + d).clamp(0, count - 1));
+                }
+            }
+            Outcome::Activate => self.activate(ui),
+            Outcome::SettingsBack => self.back(ui),
+            Outcome::StartEditing => f.set_editing(true),
+            Outcome::StopEditing => f.set_editing(false),
+            Outcome::Adjust(d) => self.adjust(ui, d),
+            _ => {}
+        }
+        true
+    }
+}
+
+/// For a settings helper thread: wakes the `--core` loop to draw the open
+/// page again (`Msg::Redraw`); without `--core` nothing (the checks redraw).
+fn redraw_later() -> impl Fn() + Send + Clone + 'static {
+    || {
+        if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+            let _ = tx.send(core_link::Msg::Redraw);
+        }
+    }
+}
+
+/// The Equalizer graph's values for the Slint view (settings/equalizer.slint).
+fn show_graph(s: &SettingsState, g: &dsp_eq::Graph) {
+    let strings = |v: &[String]| {
+        ModelRc::from(Rc::new(VecModel::from(
+            v.iter().map(|t| slint::SharedString::from(t.as_str())).collect::<Vec<_>>(),
+        )))
+    };
+    // The labels never change: set once.
+    if s.get_eq_labels().row_count() != g.labels.len() {
+        s.set_eq_labels(strings(&g.labels));
+        s.set_eq_names(strings(&g.names));
+    }
+    s.set_eq_gains(ModelRc::from(Rc::new(VecModel::from(
+        g.gains.iter().map(|v| i32::from(*v)).collect::<Vec<_>>(),
+    ))));
+    s.set_eq_texts(strings(&g.texts));
+    s.set_eq_curve(g.curve.as_str().into());
+    s.set_eq_preset(g.preset.as_str().into());
+}
+
+/// One row of a settings list for the Slint view. A paired phone is drawn
+/// as the desktop UI draws it (`livi-ui/src/settings_ui/render.rs`), without
+/// its "delete" tool: forgetting a phone is left to the pairing itself.
+fn row_data(row: &Row, focus_at: i32) -> RowData {
+    let device = row.device.as_ref();
+    let image = device.map_or(row.icon, |d| Some(d.protocol_icon));
+    let transport = device.and_then(|d| d.transport_icon);
+    let battery = device.and_then(|d| d.battery);
+    RowData {
+        label: row.label.clone().into(),
+        value: row.value.clone().into(),
+        icon: image.map(icon).unwrap_or_default(),
+        has_icon: image.is_some(),
+        node: row.node as i32,
+        focus_at,
+        tool_offset: -1,
+        enabled: row.enabled,
+        checked: row.checked,
+        level: row.level,
+        dimmed: row.dimmed,
+        icon_active: device.is_some_and(|d| d.presence == Presence::Active),
+        has_transport: transport.is_some(),
+        transport: transport.map(icon).unwrap_or_default(),
+        has_battery: battery.is_some(),
+        battery: battery.map_or(0, |b| i32::from(b.0)),
+        charging: battery.is_some_and(|b| b.1),
+        has_signal: device.is_some_and(|d| d.signal.is_some()),
+        signal: device.and_then(|d| d.signal).map_or(0, i32::from),
+        presence: match device.map(|d| d.presence) {
+            Some(Presence::Active) => 0,
+            Some(Presence::Available) => 1,
+            _ => 2,
+        },
+        // A button with a change of its own (SSH access's Generate and
+        // Show/Hide; `Controller::press`) is drawn as one; other button rows
+        // (core actions this UI does not make) stay as before.
+        button: row.button.as_str().into(),
+        outlined: row.outlined,
+        kind: match row.kind {
+            ModelRowKind::Button if row.change.is_some() => RowKind::Button,
+            ModelRowKind::Switch => RowKind::Toggle,
+            ModelRowKind::Slider => RowKind::Slider,
+            ModelRowKind::Info | ModelRowKind::Progress => RowKind::Info,
+            ModelRowKind::Device => RowKind::Device,
+            _ => RowKind::Route,
+        },
+        ..Default::default()
+    }
+}
+
+fn key_code(text: &str) -> Option<&'static str> {
+    if text == slint::SharedString::from(Key::LeftArrow).as_str() {
+        Some("ArrowLeft")
+    } else if text == slint::SharedString::from(Key::RightArrow).as_str() {
+        Some("ArrowRight")
+    } else if text == slint::SharedString::from(Key::UpArrow).as_str() {
+        Some("ArrowUp")
+    } else if text == slint::SharedString::from(Key::DownArrow).as_str() {
+        Some("ArrowDown")
+    } else if text == slint::SharedString::from(Key::Return).as_str() || text == "\n" {
+        Some("Enter")
+    } else if text == slint::SharedString::from(Key::Escape).as_str()
+        || text == slint::SharedString::from(Key::Backspace).as_str()
+    {
+        Some("Escape")
+    } else if text == slint::SharedString::from(Key::Home).as_str() {
+        Some("Home")
+    } else {
+        None
+    }
+}
+
+fn key_text(name: &str) -> Result<slint::SharedString, String> {
+    Ok(match name.to_ascii_lowercase().as_str() {
+        "left" | "arrowleft" => Key::LeftArrow.into(),
+        "right" | "arrowright" => Key::RightArrow.into(),
+        "up" | "arrowup" => Key::UpArrow.into(),
+        "down" | "arrowdown" => Key::DownArrow.into(),
+        "enter" | "return" | "select" => Key::Return.into(),
+        "escape" | "back" => Key::Escape.into(),
+        "home" => Key::Home.into(),
+        _ => return Err(format!("unknown key: {name}")),
+    })
+}
+
+/// A computed path box as the view's struct.
+fn reverse_path(b: &reverse::PathBox) -> ReversePath {
+    ReversePath {
+        x: b.x,
+        y: b.y,
+        w: b.w,
+        h: b.h,
+        commands: b.commands.as_str().into(),
+    }
+}
+
+/// Tells the reverse view what changed (`reverse::Reverse::changes`).
+/// Returns whether anything did, i.e. whether a frame is to be drawn. The
+/// zones and obstacles are rows of models made once
+/// (`setup_reverse`); only rows that differ are set, so only their items
+/// are redrawn.
+fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
+    let changes = reverse.changes();
+    let state = ui.global::<ReverseState>();
+    if let Some(guides) = &changes.guides {
+        state.set_red(reverse_path(&guides.red));
+        state.set_yellow(reverse_path(&guides.yellow));
+        state.set_green(reverse_path(&guides.green));
+    }
+    let set_rows = |model: ModelRc<ReverseShape>, shapes: &[reverse::Shape]| {
+        for (row, s) in shapes.iter().enumerate() {
+            let new = ReverseShape {
+                path: reverse_path(&s.path),
+                level: i32::from(s.level),
+            };
+            if model.row_data(row).as_ref() != Some(&new) {
+                model.set_row_data(row, new);
+            }
+        }
+    };
+    if let Some(zones) = &changes.zones {
+        set_rows(state.get_zones(), zones);
+    }
+    if let Some(obstacles) = &changes.obstacles {
+        set_rows(state.get_obstacles(), obstacles);
+    }
+    if let Some(shown) = changes.shown {
+        state.set_shown(shown);
+    }
+    !changes.is_empty()
+}
+
+/// The reverse view's fixed settings and geometry, once at start-up.
+fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
+    let state = ui.global::<ReverseState>();
+    state.set_see_through(cfg.see_through);
+    state.set_view_width(reverse::VIEW_W as f32);
+    state.set_view_height(reverse::VIEW_H as f32);
+    state.set_panel_view_width(reverse::PANEL_W as f32);
+    state.set_panel_view_height(reverse::PANEL_H as f32);
+    state.set_px_per_m(reverse::PX_PER_M as f32);
+    let unlit: Vec<ReversePath> = reverse::unlit().iter().map(reverse_path).collect();
+    state.set_unlit(ModelRc::from(Rc::new(VecModel::from(unlit))));
+    let empty = |n| ModelRc::from(Rc::new(VecModel::from(vec![ReverseShape::default(); n])));
+    state.set_zones(empty(8));
+    state.set_obstacles(empty(4));
+}
+
+fn dispatch(ui: &AppWindow, name: &str, down: bool) -> Result<(), String> {
+    let text = key_text(name)?;
+    ui.window().dispatch_event(if down {
+        WindowEvent::KeyPressed { text }
+    } else {
+        WindowEvent::KeyReleased { text }
+    });
+    advance(16);
+    Ok(())
+}
+fn tap(ui: &AppWindow, name: &str) -> Result<(), String> {
+    dispatch(ui, name, true)?;
+    dispatch(ui, name, false)?;
+    settle(ui);
+    Ok(())
+}
+
+fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+    json!({"product":"OpenP2000","width":width,"height":height,"page":format!("{:?}",ui.get_page()),
+        "home_tiles":ui.get_home_tiles().iter().map(|t|format!("{t:?}")).collect::<Vec<_>>(),"focus_zone":format!("{:?}",ui.global::<Focus>().get_zone()),
+        "focus_index":ui.global::<Focus>().get_main_index(),
+        "editing":ui.global::<Focus>().get_editing(),"settings_title":ui.global::<SettingsState>().get_title().as_str(),
+        "settings_depth":c.route.len(),"pressed_events":c.pressed,"released_events":c.released,"held_keys":c.held.len(),
+        "activations":c.activations,"unavailable_actions":c.unavailable_actions,
+        "phone":if ui.get_phone()==PhoneState::Streaming{"streaming"}else{"disconnected"},
+        "device_connected":c.status.connected>0,"paired_devices":c.status.paired,"active_phone":c.status.phone,
+        "track":ui.get_track_title().as_str(),"artist":ui.get_artist().as_str(),"playing":ui.get_playing(),
+        "settings_rows":if ui.get_page()==Page::Settings{c.rows.iter().map(|r|json!({"label":r.label,"value":r.value,"kind":format!("{:?}",r.kind),"enabled":r.enabled,"checked":r.checked})).collect()}else{Vec::new()},
+        "projection":if ui.get_simulator_replay_active(){"simulator_replay"}else{"not_connected"},
+        "replay_label":ui.get_simulator_replay_label().as_str(),
+        "reverse":ui.global::<ReverseState>().get_shown(),
+        "renderer":"Slint software","hardware_decode_qualified":false})
+}
+
+/// The "Connecting to <phone>" overlay as it is now.
+fn show_connecting(ui: &AppWindow, alpha: f32, phone: &str, frame: i32) {
+    let o = ui.global::<OverlayState>();
+    if o.get_connect_alpha() != alpha {
+        o.set_connect_alpha(alpha);
+    }
+    if alpha > 0.0 {
+        o.set_connect_text(connecting::text(phone).into());
+        o.set_connect_frame(frame);
+    }
+}
+
+fn atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, data)?;
+    std::fs::rename(temp, path)
+}
+fn snapshot(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    c: &Controller,
+    out: &Path,
+    width: u32,
+    height: u32,
+    name: Option<&str>,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    settle(ui);
+    let dump = DUMP_FRAMES.with(Cell::get) || name.is_some();
+    if dump {
+        window.request_redraw();
+    }
+    let fast = FAST.with(Cell::get);
+    let pixel_count = width as usize * height as usize;
+    let mut shadow = SHADOW.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    if shadow.len() != pixel_count {
+        shadow = vec![PremultipliedRgbaColor::default(); pixel_count];
+        window.request_redraw();
+    } else if !fast {
+        // Full-repaint mode starts every frame from a cleared buffer, as before.
+        shadow.fill(PremultipliedRgbaColor::default());
+    }
+    trace::mark("snapshot: settle and buffer alloc");
+    let started = std::time::Instant::now();
+    let mut region = None;
+    window.draw_if_needed(|r| {
+        region = Some(r.render(&mut shadow, width as usize));
+    });
+    let render_us = started.elapsed().as_micros() as u32;
+    trace::mark("snapshot: draw_if_needed (render)");
+    let rendered = region.is_some();
+    // Held (start-up of `--core`): render, keep the frame, write nothing. The
+    // first write after the hold is the whole frame as it then is.
+    let held = HOLD.with(Cell::get);
+    if rendered && held {
+        UNWRITTEN.with(|u| u.set(true));
+    }
+    let flush = !held && UNWRITTEN.with(|u| u.replace(false));
+    // Changed rectangles, clipped to the frame; the whole frame outside FAST mode.
+    let rects: Vec<(usize, usize, usize, usize)> = match &region {
+        _ if flush => vec![(0, 0, width as usize, height as usize)],
+        Some(region) if fast => region
+            .iter()
+            .filter_map(|(pos, size)| {
+                let x = (pos.x.max(0) as usize).min(width as usize);
+                let y = (pos.y.max(0) as usize).min(height as usize);
+                let w = (size.width as usize).min(width as usize - x);
+                let h = (size.height as usize).min(height as usize - y);
+                (w > 0 && h > 0).then_some((x, y, w, h))
+            })
+            .collect(),
+        Some(_) => vec![(0, 0, width as usize, height as usize)],
+        None => Vec::new(),
+    };
+    // Partial repaint leaves a pixel row or column cleared but not redrawn
+    // where an item ends between two pixels (`seams`): draw those again as
+    // whole pixels and write them with this frame.
+    let mut rects = rects;
+    if fast && rendered && !HOLES.with(Cell::get) {
+        let strips = seams(&shadow, width as usize, height as usize, &rects);
+        if !strips.is_empty() {
+            use i_slint_core::lengths::{LogicalPoint, LogicalRect, LogicalSize};
+            use i_slint_core::renderer::RendererSealed;
+            let scale = window.scale_factor();
+            window.request_redraw();
+            window.draw_if_needed(|r| {
+                for &(x, y, w, h) in &strips {
+                    let rect = LogicalRect::new(
+                        LogicalPoint::new(x as f32 / scale, y as f32 / scale),
+                        LogicalSize::new(w as f32 / scale, h as f32 / scale),
+                    );
+                    r.mark_dirty_region(rect.into());
+                }
+                r.render(&mut shadow, width as usize);
+            });
+            rects.extend(strips);
+            trace::mark("snapshot: seams redrawn");
+        }
+    }
+    let pixels = &shadow;
+    let mut result: Result<(), Box<dyn std::error::Error>> = Ok(());
+    if rendered || flush {
+        let write_started = std::time::Instant::now();
+        result = FRAMEBUFFER.with(|fb| -> Result<(), Box<dyn std::error::Error>> {
+            if let Some(fb) = fb.borrow().as_ref()
+                && !held
+            {
+                for &(x, y, w, h) in &rects {
+                    fb.write_rect(pixels, x, y, w, h)?;
+                }
+            }
+            Ok(())
+        });
+        let write_ms = write_started.elapsed().as_millis() as u32;
+        trace::mark("snapshot: framebuffer write");
+        let dirty: usize = rects.iter().map(|r| r.2 * r.3).sum();
+        LAST_FRAME_TIMING.with(|t| t.set((render_us, write_ms, dirty as u32, rects.len() as u32)));
+        let fold = |h: u64, p: &PremultipliedRgbaColor| {
+            [p.red, p.green, p.blue]
+                .into_iter()
+                .fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+        };
+        let fingerprint = if fast {
+            // Changes whenever a changed region differs; not a whole-frame hash.
+            let mut h = LAST_FRAME_FINGERPRINT.with(Cell::get) | 1;
+            for &(x, y, w, hgt) in &rects {
+                for row in y..y + hgt {
+                    let start = row * width as usize + x;
+                    h = pixels[start..start + w].iter().fold(h, fold);
+                }
+            }
+            h
+        } else {
+            pixels.iter().fold(0xcbf29ce484222325_u64, fold)
+        };
+        LAST_FRAME_FINGERPRINT.with(|value| value.set(fingerprint));
+    }
+    if rendered && result.is_ok() {
+        result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        if dump {
+            let rgba: Vec<u8> = pixels
+                .iter()
+                .flat_map(|p| [p.red, p.green, p.blue, 255])
+                .collect();
+            let rgb: Vec<u8> = pixels
+                .iter()
+                .flat_map(|p| [p.red, p.green, p.blue])
+                .collect();
+            let bgra: Vec<u8> = pixels
+                .iter()
+                .flat_map(|p| [p.blue, p.green, p.red, 255])
+                .collect();
+            let rgb565: Vec<u8> = pixels
+                .iter()
+                .flat_map(|p| {
+                    (((u16::from(p.red) >> 3) << 11)
+                        | ((u16::from(p.green) >> 2) << 5)
+                        | (u16::from(p.blue) >> 3))
+                        .to_le_bytes()
+                })
+                .collect();
+            let image =
+                image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid frame size")?;
+            let temporary = out.join("frame.tmp.png");
+            image.save(&temporary)?;
+            std::fs::rename(temporary, out.join("frame.png"))?;
+            atomic(&out.join("frame.rgb"), &rgb)?;
+            atomic(&out.join("frame.bgra"), &bgra)?;
+            atomic(&out.join("frame.rgb565"), &rgb565)?;
+        }
+        Ok(())
+        })();
+    }
+    SHADOW.with(|s| *s.borrow_mut() = shadow);
+    result?;
+    let mut status = state(ui, c, width, height);
+    let (render_us, write_ms, dirty, rect_count) = LAST_FRAME_TIMING.with(Cell::get);
+    status["display_held"] = held.into();
+    status["frame_timing"] = json!({"rendered": rendered, "render_ms": render_us / 1000, "render_us": render_us, "write_ms": write_ms, "changed_pixels": dirty, "rectangles": rect_count});
+    status["frame_fingerprint"] = LAST_FRAME_FINGERPRINT
+        .with(|value| format!("{:016x}", value.get()))
+        .into();
+    status["framebuffer"]=FRAMEBUFFER.with(|fb|fb.borrow().as_ref().map_or(Value::Null,|fb|json!({"width":fb.var.xres,"height":fb.var.yres,"bits_per_pixel":fb.var.bits_per_pixel,"line_length":fb.fix.line_length,"xoffset":fb.var.xoffset,"yoffset":fb.var.yoffset})));
+    let bytes = serde_json::to_vec_pretty(&status)?;
+    LAST_STATE_BYTES.with(|previous| -> std::io::Result<()> {
+        if *previous.borrow() != bytes {
+            atomic(&out.join("state.json"), &bytes)?;
+            *previous.borrow_mut() = bytes;
+        }
+        Ok(())
+    })?;
+    if let Some(name) = name {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            return Err("snapshot name must contain letters, digits, - or _".into());
+        }
+        std::fs::copy(out.join("frame.png"), out.join(format!("{name}.png")))?;
+        atomic(
+            &out.join(format!("{name}.json")),
+            &serde_json::to_vec_pretty(&status)?,
+        )?;
+    }
+    Ok(status)
+}
+
+/// From the settings root: open Appearance, push Dark Mode twice with the
+/// controller and touch its box once (the P2000 tree has no such row: CarPlay,
+/// Auto Connect there, and the file of kept settings is read back after). Each push flips the value, keeps the
+/// page and the focus, and changes the drawn box; back on the root after.
+fn toggle_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let (page, label) = if Profile::detect().p2000 { ("CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
+    let appearance = index_of(page).ok_or("no page with a checkbox")?;
+    // Back is focus stop 0 on every page: row i is focus stop i + 1.
+    assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+    for _ in 0..=appearance {
+        tap(ui, "Down")?;
+    }
+    tap(ui, "Enter")?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), page);
+    let row = index_of(label).ok_or("no checkbox row")?;
+    let checked = || c.borrow().rows[row].checked;
+    let focus = row as i32 + 1; // Back is focus stop 0
+    for _ in 0..focus {
+        tap(ui, "Down")?;
+    }
+    assert_eq!(ui.global::<Focus>().get_main_index(), focus);
+    let before = checked();
+    let off = capture("toggle-before")?;
+    tap(ui, "Enter")?;
+    assert_eq!(checked(), !before, "a push on a checkbox flips it");
+    assert_eq!(ui.global::<Focus>().get_main_index(), focus, "the focus stays on the row");
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), page);
+    let on = capture("toggle-after")?;
+    assert_ne!(
+        off["frame_fingerprint"], on["frame_fingerprint"],
+        "the box is drawn differently"
+    );
+    tap(ui, "Enter")?;
+    assert_eq!(checked(), before, "a second push flips it back");
+    let back = capture("toggle-again")?;
+    assert_eq!(off["frame_fingerprint"], back["frame_fingerprint"]);
+    ui.global::<SettingsState>().invoke_toggle(row as i32);
+    assert_eq!(checked(), !before, "touching the box flips it");
+    ui.global::<SettingsState>().invoke_toggle(row as i32);
+    assert_eq!(checked(), before);
+    if Profile::detect().p2000 {
+        kept_checks(ui, c, row, capture)?;
+    }
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    for _ in 0..12 {
+        tap(ui, "Up")?;
+    }
+    Ok(())
+}
+
+/// The back chevron of the main settings page, as on its child pages: the
+/// first focus stop, where the page opens; a push on it, a touch on it and
+/// the Back key all lead to Home. A child page's chevron, pushed or touched,
+/// leads one page up. From and back to the settings root.
+fn settings_back_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+    home: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let s = ui.global::<SettingsState>();
+    let f = ui.global::<Focus>();
+    let open = |ui: &AppWindow| -> Result<(), String> {
+        tap(ui, "Home")?;
+        tap(ui, "Right")?;
+        tap(ui, "Right")?;
+        tap(ui, "Enter")
+    };
+    let at_root = || {
+        assert_eq!(ui.get_page(), Page::Settings);
+        assert!(c.borrow().route.is_empty());
+        assert!(s.get_can_back(), "the main page has the chevron");
+        assert_eq!(s.get_focus_base(), 1, "and it is a focus stop");
+        assert_eq!(
+            (f.get_zone(), f.get_main_index()),
+            (FocusZone::Main, 0),
+            "on Back, as every page starts"
+        );
+    };
+    let at_home = |name: &str, capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>| -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!((ui.get_page(), f.get_main_index()), (Page::Home, 0));
+        assert_eq!(capture(name)?["frame_fingerprint"], home["frame_fingerprint"]);
+        Ok(())
+    };
+    // The knob: the chevron is where the page opens, the rows follow it,
+    // and turning back stops on it. A push on it: Home.
+    open(ui)?;
+    at_root();
+    let on_back = capture("settings-back-focused")?;
+    tap(ui, "Down")?;
+    assert_eq!(f.get_main_index(), 1, "the first row");
+    let on_row = capture("settings-back-row")?;
+    assert_ne!(on_back["frame_fingerprint"], on_row["frame_fingerprint"], "the chevron shows its focus");
+    tap(ui, "Up")?;
+    tap(ui, "Up")?;
+    assert_eq!(f.get_main_index(), 0);
+    tap(ui, "Enter")?;
+    at_home("settings-back-push", capture)?;
+    // A touch on it: Home, wherever the focus is.
+    open(ui)?;
+    tap(ui, "Down")?;
+    tap(ui, "Down")?;
+    s.invoke_back();
+    at_home("settings-back-touch", capture)?;
+    // The Back key: Home, as before.
+    open(ui)?;
+    tap(ui, "Down")?;
+    tap(ui, "Escape")?;
+    at_home("settings-back-key", capture)?;
+    // A child page: its chevron, pushed or touched, leads one page up.
+    open(ui)?;
+    down_enter(ui, 1)?;
+    assert!(!c.borrow().route.is_empty());
+    assert_eq!(f.get_main_index(), 0);
+    tap(ui, "Enter")?;
+    at_root();
+    down_enter(ui, 1)?;
+    tap(ui, "Down")?;
+    s.invoke_back();
+    at_root();
+    Ok(())
+}
+
+/// `--check`: the file of settings kept across a power-off, in the output directory.
+fn kept_test_files(output: &Path) -> std::io::Result<()> {
+    use livi_ui_model::settings::kept;
+    let dir = output.join("kept-settings-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe {
+        std::env::set_var(kept::FILE_ENV, dir.join("state/ui-settings.conf"));
+        std::env::set_var(kept::DEBOUNCE_ENV, "200");
+    }
+    Ok(())
+}
+
+/// On the P2000's CarPlay page, focus on Auto Connect (row `auto`), after its
+/// four pushes: the file of kept settings holds the switch as it is now, in
+/// one write. Then the music volume, turned down ten steps on its own page:
+/// one more write, with the last level. Back on the CarPlay page after.
+fn kept_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    auto: usize,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use livi_ui_model::settings::kept;
+    let file = kept::file().ok_or("no kept settings test file")?;
+    let lines = || -> Vec<String> {
+        std::fs::read_to_string(&file).unwrap_or_default().lines().filter(|l| !l.starts_with('#')).map(str::to_string).collect()
+    };
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume"]);
+    assert!(kept::wait_idle(Duration::from_secs(5)));
+    let on = c.borrow().rows[auto].checked;
+    assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
+    let written = kept::writes();
+    assert!((1..=4).contains(&written), "{written}");
+    // Music volume: its own page, ten steps down.
+    let music = index_of("Music volume").ok_or("no Music volume row")?;
+    for _ in 0..(music - auto) {
+        tap(ui, "Down")?;
+    }
+    tap(ui, "Enter")?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Music volume");
+    capture("settings-carplay-volume")?;
+    let before = c.borrow().state["config"]["audioVolume"].as_f64();
+    for _ in 0..10 {
+        c.borrow_mut().adjust(ui, -1);
+    }
+    let level = c.borrow().state["config"]["audioVolume"].as_f64().ok_or("the knob does not change the level")?;
+    assert_ne!(Some(level), before);
+    assert!(kept::wait_idle(Duration::from_secs(5)));
+    assert_eq!(lines(), [format!("autoConn={on}"), format!("audioVolume={level:.2}")]);
+    assert_eq!(kept::writes(), written + 1, "ten steps, one write");
+    assert!(!file.with_extension("conf.tmp").exists());
+    tap(ui, "Escape")?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "CarPlay");
+    Ok(())
+}
+
+/// Down `n` times then Enter.
+fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
+    for _ in 0..n {
+        tap(ui, "Down")?;
+    }
+    tap(ui, "Enter")
+}
+
+/// The settings trees: LIVI's (`OPENP2000_PROFILE=full`), the P2000's and the
+/// P2000's with the Developer page, from the model; then, on the screen, the
+/// tree this system has (`Profile::detect`), each section drawn
+/// (`settings-*.png`), and the Developer page with its flag. From and back
+/// to the settings root, focus on its first stop (Back).
+fn profile_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root_labels = |settings: &Settings| -> Vec<String> {
+        match settings.screen(&[], &Controller::stand_alone_state(), &Strings::new("en")) {
+            Some(Screen::List { rows, .. }) => rows.into_iter().map(|r| r.label).collect(),
+            _ => Vec::new(),
+        }
+    };
+    let tree = |p: Profile| Settings::new(profile::apply_as(raw_schema(), p));
+    let full = tree(Profile::FULL);
+    let p2000 = tree(Profile { p2000: true, developer: false });
+    let developer = tree(Profile { p2000: true, developer: true });
+    let sections = ["Devices", "CarPlay", "Car", "Audio", "System"];
+    assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
+    assert!(full.find(&["general", "screenSettings"]).is_some());
+    assert!(full.find(&["video", "clusterVideo"]).is_some());
+    assert_eq!(root_labels(&p2000), sections);
+    assert!(p2000.find(&["general"]).is_none() && p2000.find(&["appearance"]).is_none());
+    for key in ["autoConn", "appearanceMode", "audioVolume", "navVolume", "voiceAssistantVolume", "callVolume"] {
+        assert!(p2000.find(&["carplay", key]).is_some(), "{key} is on the CarPlay page");
+    }
+    assert!(p2000.find(&["car", "autoSwitchOnReverse"]).is_some());
+    assert!(p2000.find(&["car", "carType"]).is_none() && p2000.find(&["car", "speedUnit"]).is_none());
+    let system = match p2000.find(&["system"]).and_then(|at| p2000.screen(&at, &Controller::stand_alone_state(), &Strings::new("en"))) {
+        Some(Screen::List { rows, .. }) => rows.into_iter().map(|r| r.label).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(system.first().map(String::as_str), Some("About"), "{system:?}");
+    assert_eq!(system.last().map(String::as_str), Some("Restart System"), "Restart is last: {system:?}");
+    assert!(p2000.find(&["audio", "callAudio"]).is_none() && p2000.find(&["callAudio"]).is_none(), "no Call quality page");
+    assert_eq!(p2000.find(&["audio", dsp_eq::ROUTE]).map(|_| ()), Some(()), "Audio holds the Equalizer");
+    assert!(p2000.find(&[profile::DEVELOPER_ROUTE]).is_none());
+    assert_eq!(root_labels(&developer), [&sections[..], &["Developer"][..]].concat());
+    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "keyBindings"]).is_some());
+    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "video", "mainVideo"]).is_some());
+    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "car", "hand"]).is_some());
+    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "connections", "carName"]).is_some());
+
+    // On the screen: the tree this system has.
+    let detected = Profile::detect();
+    let shown: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    assert_eq!(shown, root_labels(if detected.p2000 { if detected.developer { &developer } else { &p2000 } } else { &full }));
+    assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+    if !detected.p2000 {
+        return Ok(());
+    }
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    for (label, name) in [
+        ("Devices", "settings-devices"),
+        ("CarPlay", "settings-carplay"),
+        ("Car", "settings-car"),
+        ("Audio", "settings-audio"),
+        ("System", "settings-system"),
+    ] {
+        down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
+        assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
+        capture(name)?;
+        tap(ui, "Escape")?;
+        assert!(c.borrow().route.is_empty());
+        for _ in 0..12 {
+            tap(ui, "Up")?;
+        }
+    }
+    // The Developer page, as with its flag: the tree swapped for this part.
+    let live = c.borrow_mut().settings.take();
+    c.borrow_mut().settings = std::cell::OnceCell::from(developer);
+    c.borrow_mut().settings_screen(ui);
+    down_enter(ui, 1 + index_of("Developer").ok_or("no Developer row")?)?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Developer");
+    capture("settings-developer")?;
+    // Developer > Car: what is set once for the car; no MCU rows (they are on Car).
+    down_enter(ui, 1 + index_of("Car").ok_or("no Developer > Car row")?)?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
+    let car: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    for label in ["Fuel Type", "Steering Wheel Position", "CarPlay Dock"] {
+        assert!(car.iter().any(|l| l == label), "{label} is on Developer > Car: {car:?}");
+    }
+    for label in ["Car Setting", "Reverse camera", "Reverse condition"] {
+        assert!(car.iter().all(|l| l != label), "{label} is not on Developer > Car: {car:?}");
+    }
+    capture("settings-developer-car")?;
+    tap(ui, "Escape")?;
+    tap(ui, "Escape")?;
+    c.borrow_mut().settings = live.map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
+    c.borrow_mut().settings_screen(ui);
+    for _ in 0..12 {
+        tap(ui, "Up")?;
+    }
+    assert_eq!(index_of("Developer").is_some(), detected.developer, "the tree this system has again");
+    Ok(())
+}
+
+/// After `reverse_checks`, from the home page: "Automatic on reverse gear"
+/// turned off on its settings page (knob) keeps the view down in reverse;
+/// turned on again while in reverse (as core's configuration would say), the
+/// view comes up. Back Home after. (Without a core, opening Settings again
+/// starts from the stand-alone state, so the second change is not made
+/// through the page.)
+fn reverse_auto_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+    home: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let keys: &[&str] = if Profile::detect().p2000 {
+        &["car", "autoSwitchOnReverse"]
+    } else {
+        &["general", "tabSettings", "camera", "autoSwitchOnReverse"]
+    };
+    // Home -> Settings -> ... -> the row, with the knob.
+    let flip = |ui: &AppWindow| -> Result<(), Box<dyn std::error::Error>> {
+        tap(ui, "Home")?;
+        tap(ui, "Right")?;
+        tap(ui, "Right")?;
+        tap(ui, "Enter")?;
+        let stack = c.borrow().settings().find(keys).ok_or("no automatic reverse row")?;
+        for &at in &stack {
+            // Back is focus stop 0.
+            down_enter(ui, at + 1)?;
+        }
+        // On the P2000 the Car page's title also says how the last MCU setting went.
+        let title = ui.global::<SettingsState>().get_title();
+        assert!(if keys.len() == 2 { title.starts_with("Car") } else { title == "Reverse Camera" }, "{title}");
+        tap(ui, "Home")?;
+        Ok(())
+    };
+    let mut rev = reverse::Reverse::new(reverse::Config::default());
+    let state = || ui.global::<ReverseState>();
+    assert!(reverse_auto(&c.borrow()), "on by default");
+    flip(ui)?;
+    assert!(!reverse_auto(&c.borrow()), "the push turned it off");
+    assert_eq!(c.borrow().state["config"]["autoSwitchOnReverse"], false);
+    rev.set_auto(reverse_auto(&c.borrow()));
+    rev.heard(reverse::signal(&json!({"signal":"reverse","on":true})).ok_or("signal")?);
+    assert!(!apply_reverse(ui, &mut rev), "nothing to draw");
+    assert!(!state().get_shown() && !rev.on());
+    let off = capture("reverse-auto-off")?;
+    assert_eq!(off["frame_fingerprint"], home["frame_fingerprint"], "the home page stays");
+    c.borrow_mut().change([Change::Config(json!({"autoSwitchOnReverse": true}))]);
+    assert!(reverse_auto(&c.borrow()));
+    rev.set_auto(reverse_auto(&c.borrow()));
+    assert!(apply_reverse(ui, &mut rev), "on again in reverse: the view comes up");
+    assert!(state().get_shown());
+    rev.heard(reverse::signal(&json!({"signal":"reverse","on":false})).ok_or("signal")?);
+    assert!(apply_reverse(ui, &mut rev));
+    assert!(!state().get_shown());
+    assert_eq!(capture("reverse-auto-back")?["frame_fingerprint"], home["frame_fingerprint"]);
+    Ok(())
+}
+
+/// From the home page: listener lines for reverse, steering and radar. While
+/// reverse is off they change nothing; on, the view covers the page, the
+/// guidelines follow the steering step, the sensor levels light the zone
+/// bands (bytes 0..3 front, 4..7 rear) and rear obstacles are drawn in the
+/// camera area only while a rear zone sees one; off again, the page is drawn
+/// exactly as before.
+fn reverse_checks(
+    ui: &AppWindow,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+    home: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rev = reverse::Reverse::new(reverse::Config::default());
+    let mut hear = |line: Value| -> bool {
+        let signal = reverse::signal(&line).expect("a reversing signal");
+        rev.heard(signal);
+        apply_reverse(ui, &mut rev)
+    };
+    let state = || ui.global::<ReverseState>();
+    let levels = || state().get_zones().iter().map(|z| z.level).collect::<Vec<_>>();
+    let drawn = || {
+        state()
+            .get_obstacles()
+            .iter()
+            .map(|o| !o.path.commands.is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(state().get_unlit().row_count(), 2, "front and rear bands");
+    assert!(!hear(json!({"signal":"steering","side":0,"step":10})), "off: nothing to draw");
+    assert!(!hear(json!({"signal":"radar","d":[0,0,0,0,0,0,0,0]})));
+    assert!(!hear(json!({"signal":"steering","side":0,"step":0})));
+    assert!(!state().get_shown());
+
+    assert!(hear(json!({"signal":"reverse","on":true})));
+    assert!(state().get_shown());
+    let straight = capture("reverse-straight")?;
+    assert_eq!(straight["reverse"], true);
+    assert_ne!(straight["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
+    assert_eq!(levels(), [0; 8]);
+    assert_eq!(drawn(), [false; 4], "no obstacle: nothing over the camera area");
+    let red_straight = state().get_red();
+
+    // Rear obstacle close in the middle (bytes 5 and 7: the inner zones).
+    assert!(hear(json!({"signal":"radar","d":[0,0,0,0,0,2,0,2]})));
+    assert_eq!(levels(), [0, 0, 0, 0, 0, 4, 4, 0]);
+    assert_eq!(drawn(), [false, true, true, false]);
+    let rear = capture("reverse-rear-close")?;
+    assert_ne!(rear["frame_fingerprint"], straight["frame_fingerprint"]);
+    assert!(hear(json!({"signal":"steering","side":0,"step":10})));
+    assert_ne!(state().get_red(), red_straight, "the step changes the path");
+    let left = capture("reverse-left-10-rear-close")?;
+    assert_ne!(left["frame_fingerprint"], rear["frame_fingerprint"]);
+    assert!(!hear(json!({"signal":"steering","side":0,"step":10})), "a repeat draws nothing");
+
+    // Front values only: the front bands, nothing in the camera area.
+    assert!(hear(json!({"signal":"radar","d":[4,3,3,0,0,0,0,0]})));
+    assert_eq!(drawn(), [false; 4], "front values draw no obstacle");
+    assert_eq!(levels(), [2, 3, 0, 3, 0, 0, 0, 0]);
+    assert!(hear(json!({"signal":"steering","side":1,"step":20})));
+    assert!(hear(json!({"signal":"radar","d":[4,3,3,0,6,4,0,3]})));
+    assert_eq!(levels(), [2, 3, 0, 3, 1, 2, 3, 0]);
+    assert_eq!(drawn(), [true, true, true, false]);
+    let right = capture("reverse-right-20-front-rear")?;
+    assert_ne!(right["frame_fingerprint"], left["frame_fingerprint"]);
+
+    // The patterns seen on the unit.
+    assert!(hear(json!({"signal":"steering","side":0,"step":0})));
+    assert_eq!(state().get_red(), red_straight);
+    assert!(hear(json!({"signal":"radar","d":[0,0,0,0,3,2,3,2]})));
+    assert_eq!(levels(), [0, 0, 0, 0, 3, 4, 4, 3]);
+    capture("reverse-seen-wall")?;
+    assert!(hear(json!({"signal":"radar","d":[5,0,0,0,0,6,0,6]})));
+    assert_eq!(levels(), [2, 0, 0, 0, 0, 1, 1, 0]);
+    assert_eq!(drawn(), [false, true, true, false]);
+    capture("reverse-seen-interleaved")?;
+
+    assert!(hear(json!({"signal":"radar","d":[0,0,0,0,0,0,0,0]})));
+    assert_eq!(drawn(), [false; 4]);
+    let again = capture("reverse-straight-again")?;
+    assert_eq!(again["frame_fingerprint"], straight["frame_fingerprint"], "obstacles and bands gone");
+
+    assert!(hear(json!({"signal":"reverse","on":false})));
+    assert!(!state().get_shown());
+    let off = capture("reverse-off")?;
+    assert_eq!(off["reverse"], false);
+    assert_eq!(off["frame_fingerprint"], home["frame_fingerprint"], "the page is back as it was");
+    assert!(!hear(json!({"signal":"steering","side":0,"step":3})), "off: nothing to draw");
+    Ok(())
+}
+
+/// What Settings > System > About says about this build: LIVI's credits and
+/// version from the crate, OpenP2000's own version (`OPENP2000_VERSION`, default
+/// 0.1.0), our commit and its date from `platform/p2000/build.sh`
+/// (`OPENP2000_BUILD_SHA`, `OPENP2000_BUILD_DATE`; "dev" and a dash without), and
+/// the placeholder source address (`OPENP2000_SOURCE_URL`, see `view.rs`).
+fn about_facts() -> livi_ui_model::settings::view::Facts {
+    let year = option_env!("OPENP2000_BUILD_DATE").and_then(|d| d.get(..4)).filter(|y| *y > "2025");
+    livi_ui_model::settings::view::Facts {
+        name: env!("CARGO_PKG_DESCRIPTION").into(),
+        homepage: livi_ui_model::settings::view::OPENP2000_SOURCE_URL.into(),
+        source: livi_ui_model::settings::view::OPENP2000_SOURCE_URL.into(),
+        copyright: year.map_or("© 2025 Lasse Heitgres".into(), |y| format!("© 2025–{y} Lasse Heitgres")),
+        license: env!("CARGO_PKG_LICENSE").into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        sha: option_env!("OPENP2000_BUILD_SHA").unwrap_or("dev").into(),
+        build_date: option_env!("OPENP2000_BUILD_DATE").unwrap_or_default().into(),
+        openp2000_version: option_env!("OPENP2000_VERSION").unwrap_or("0.1.0").into(),
+        openp2000_copyright: match year.filter(|y| *y > "2026") {
+            Some(y) => format!("© 2026–{y} Yoni Gozman (OpenP2000)"),
+            None => "© 2026 Yoni Gozman (OpenP2000)".into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// `--check`: a mock of the files About reads (`OPENP2000_INFO_ROOT`), written
+/// into the output directory the way the unit has them.
+fn info_test_files(output: &Path) -> std::io::Result<()> {
+    let dir = output.join("info-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    let put = |path: &str, content: &str| -> std::io::Result<()> {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(p, content)
+    };
+    put("proc/sys/kernel/osrelease", "6.12.118-p2000\n")?;
+    put("proc/device-tree/p2000,kernel-id", "eb99c8a1e4f992db7a3e6540bec54a2b97f8f3b7b58b5e003957c2a0028acde9\0")?;
+    put(
+        "newroot/etc/p2000-root-nand",
+        "variant=nand\nsource_sha256=896c25c4037999390826ca361bd2c739576ef5b53611d3981985ca53d91fc161\nmodules_sha256=8f1ced09\nkernel_ids=ae9ee292 eb99c8a1 \nmcu_ready=1\nstate_flash=1\n",
+    )?;
+    put(
+        "var/log/mcu.log",
+        "listening on /dev/ttyS2 (receive only), GPIO 5 reverse input off\n   2.047 rx 13/32 seq 00: fa 00 13 32 10 62 6d 77 43 af  version \"bmwCIC_250707B000..\"\n   2.100 rx 13/30 seq 01: fa 01 13 30 00 af  end of announcements\n",
+    )?;
+    put(
+        "dev/kmsg",
+        "6,120,5000000,-;Bluetooth: hci0: RTL: examining hci_ver=0a hci_rev=000b lmp_ver=0a lmp_subver=8761\n6,122,5200000,-;Bluetooth: hci0: RTL: loading rtl_bt/rtl8761b_fw.bin\n6,124,5400000,-;Bluetooth: hci0: RTL: fw version 0xdfc6d922\n6,200,9000000,-;rtw_8821cu 2-1:1.0: Firmware version 24.11.0, H2C version 12\n",
+    )?;
+    put("newroot/var/lib/dpkg/status", "Package: bluez\nStatus: install ok installed\nVersion: 5.82-1\n\n")?;
+    // a fake passphrase: shown only on Web interface after "Show Wi-Fi password"
+    put("carry/hostapd.conf", "interface=wlan0\nssid=OpenP2000-CIC\nwpa_passphrase=FAKE-not-shown-1234\n")?;
+    put("proc/uptime", "7512.31 14000.00\n")?;
+    std::fs::create_dir_all(dir.join("sys/class/net/wlan0/device"))?;
+    std::os::unix::fs::symlink(
+        "../../../../../bus/usb/drivers/rtw_8821cu",
+        dir.join("sys/class/net/wlan0/device/driver"),
+    )?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe { std::env::set_var("OPENP2000_INFO_ROOT", &dir) };
+    Ok(())
+}
+
+/// Settings > System > About on the mock tree: every value shown, the credits
+/// kept, then scrolled with the knob to the end.
+fn about_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
+    down_enter(ui, 1 + index_of("About").ok_or("About")?)?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "About");
+    let value = |label: &str| {
+        c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone())
+    };
+    assert_eq!(value("Kernel").as_deref(), Some("6.12.118-p2000"));
+    assert_eq!(value("Kernel image").as_deref(), Some("eb99c8a1"));
+    assert_eq!(value("Root image").as_deref(), Some("nand · 896c25c4"));
+    assert_eq!(value("MCU firmware").as_deref(), Some("bmwCIC_250707B000"));
+    assert_eq!(value("Bluetooth chip").as_deref(), Some("RTL8761B"));
+    assert_eq!(value("Bluetooth firmware").as_deref(), Some("0xdfc6d922"));
+    assert_eq!(value("BlueZ").as_deref(), Some("5.82"));
+    assert_eq!(value("Wi-Fi driver").as_deref(), Some("rtw_8821cu"));
+    assert_eq!(value("Wi-Fi firmware").as_deref(), Some("24.11.0"));
+    assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenP2000-CIC"));
+    assert_eq!(value("Uptime").as_deref(), Some("2 h 5 min"));
+    assert!(c.borrow().rows.iter().any(|r| r.value.contains("Lasse Heitgres")), "the LIVI credit stays");
+    assert_eq!(value("OpenP2000").map(|v| v.starts_with("0.1.0")), Some(true), "OpenP2000's own version");
+    assert_eq!(value("LIVI").as_deref(), Some(env!("CARGO_PKG_VERSION")), "LIVI's version beside it");
+    assert_eq!(value("Copyright").as_deref(), Some("© 2026 Yoni Gozman (OpenP2000)"));
+    assert!(value("LIVI copyright").is_some_and(|v| v.contains("Lasse Heitgres")));
+    assert_eq!(value("URL").as_deref(), Some("https://github.com/gozmanyoni/OpenP2000"), "OpenP2000's own (placeholder) address");
+    assert_eq!(value("Source code").as_deref(), Some("https://github.com/gozmanyoni/OpenP2000"));
+    assert_eq!(value("Based on").as_deref(), Some("LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)"));
+    assert_eq!(value("License").as_deref(), Some(env!("CARGO_PKG_LICENSE")));
+    assert!(c.borrow().rows.iter().all(|r| !r.value.contains("not-shown")), "no passphrase");
+    let top = capture("about-1")?;
+    let n = c.borrow().rows.len();
+    for _ in 0..n / 2 {
+        tap(ui, "Down")?;
+    }
+    let middle = capture("about-2")?;
+    for _ in 0..n {
+        tap(ui, "Down")?;
+    }
+    // Every row is a knob stop (Back is 0) and the list scrolls with the focus: the
+    // last row is reached and drawn (`focus-rows`), not left below the screen.
+    assert_eq!(ui.global::<Focus>().get_main_index(), n as i32, "the focus is on the last row");
+    assert_eq!(ui.global::<SettingsState>().get_focus_rows().row_count(), n, "one stop per row");
+    let end = capture("about-3")?;
+    assert_ne!(top["frame_fingerprint"], middle["frame_fingerprint"], "scrolled half way");
+    assert_ne!(middle["frame_fingerprint"], end["frame_fingerprint"], "scrolled to the end");
+    tap(ui, "Escape")?;
+    for _ in 0..n + 2 {
+        tap(ui, "Up")?;
+    }
+    tap(ui, "Escape")?;
+    Ok(())
+}
+
+/// `--check`: a fake `openp2000-services` (it writes the pairing code like the server) and a fake
+/// server file in the output directory, so that Settings > System > Web interface exists and its
+/// effects can be read back. The page is hidden where the server is not installed.
+fn web_setting_test_files(output: &Path) -> std::io::Result<()> {
+    let dir = output.join("web-setting-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let ctl = dir.join("openp2000-services");
+    std::fs::write(
+        &ctl,
+        "echo \"$@\" >> \"$0.calls\"\nif [ \"$1\" = start ]; then mkdir -p \"$0.run\"; echo 482913 > \"$0.run/pair-code\"; else rm -rf \"$0.run\"; fi\n",
+    )?;
+    std::fs::write(dir.join("openp2000-webui"), "")?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe {
+        std::env::set_var("OPENP2000_WEBUI_CTL", &ctl);
+        std::env::set_var("OPENP2000_WEBUI_BIN", dir.join("openp2000-webui"));
+        std::env::set_var("OPENP2000_WEBUI_FILE", dir.join("state/webui.conf"));
+        std::env::set_var("OPENP2000_WEBUI_PAIR", dir.join("openp2000-services.run/pair-code"));
+    }
+    Ok(())
+}
+
+/// Settings > System > Web interface: off by default with "-" for address and code, the switch
+/// writes the file and starts the server (the code and the addresses then show), off again, and
+/// a start that fails (the reason shows in the Status row).
+fn web_setting_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use livi_ui_model::settings::web_setting;
+    let dir = std::env::var_os("OPENP2000_WEBUI_CTL")
+        .map(PathBuf::from)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .ok_or("no web setting test files")?;
+    let file = dir.join("state/webui.conf");
+    let calls = || std::fs::read_to_string(dir.join("openp2000-services.calls")).unwrap_or_default();
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    // root -> System -> Web interface
+    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
+    down_enter(ui, 1 + index_of("Web interface").ok_or("no Web interface row (the server is there)")?)?;
+    assert_eq!(title(), "Web interface");
+    let labels: Vec<String> = c.borrow().rows.iter().filter(|r| r.kind != ModelRowKind::Info).map(|r| r.label.clone()).collect();
+    assert_eq!(labels, ["Web interface", "Show Wi-Fi password", "Status", "Address", "Or by number", "Pairing code"]);
+    assert!(c.borrow().rows.iter().all(|r| !r.value.contains("not-shown")), "no passphrase before the push");
+    assert_eq!(value_of("Status").as_deref(), Some("Off"));
+    assert_eq!(value_of("Address").as_deref(), Some("-"), "off by default: nothing to show");
+    assert_eq!(value_of("Pairing code").as_deref(), Some("-"));
+    assert!(!file.exists() && calls().is_empty(), "nothing written or started before a change");
+    capture("web-interface-off")?;
+    // the switch is the first row (Back is focus stop 0)
+    down_enter(ui, 1)?;
+    assert!(web_setting::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(std::fs::read_to_string(&file)?, web_setting::render(true));
+    assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
+    assert_eq!(calls(), "start web\n");
+    assert_eq!(value_of("Status").as_deref(), Some("On"));
+    assert_eq!(value_of("Address").as_deref(), Some("http://openp2000.local  (not https)"));
+    assert_eq!(value_of("Or by number").as_deref(), Some("http://192.168.43.1"));
+    assert_eq!(value_of("Pairing code").as_deref(), Some("482913"));
+    assert_eq!(title(), "Web interface", "no status text after a good start");
+    capture("web-interface-on")?;
+    tap(ui, "Enter")?;
+    assert!(web_setting::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(std::fs::read_to_string(&file)?, web_setting::render(false));
+    assert_eq!(calls(), "start web\nstop web\n");
+    assert_eq!(value_of("Pairing code").as_deref(), Some("-"), "the code goes with the server");
+    assert_eq!(value_of("Status").as_deref(), Some("Off"));
+    // a start that fails is shown with the script's reason (here the unit's of 2026-12-09)
+    std::fs::write(
+        dir.join("openp2000-services"),
+        "mkdir -p \"$0.run\"; echo 'nice: not found' > \"$0.run/error\"\necho \"openp2000-services: web: could not start: nice: not found (log /run/openp2000-webui.log)\" >&2; exit 1\n",
+    )?;
+    tap(ui, "Enter")?;
+    assert!(web_setting::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(title(), "Web interface - could not start");
+    assert_eq!(value_of("Status").as_deref(), Some("Failed: nice: not found"));
+    assert_eq!(value_of("Pairing code").as_deref(), Some("-"));
+    capture("web-interface-error")?;
+    // Show Wi-Fi password: a knob stop; the push shows the network and its passphrase
+    // (the fixture's fake one) until the page is left.
+    let show = index_of("Show Wi-Fi password").ok_or("no Show Wi-Fi password row")?;
+    ui.global::<Focus>().set_main_index(1 + show as i32);
+    capture("web-interface-wifi-hidden")?;
+    tap(ui, "Enter")?;
+    assert!(web_setting::wifi_shown());
+    assert_eq!(value_of("Wi-Fi network").as_deref(), Some("OpenP2000-CIC"));
+    assert_eq!(value_of("Wi-Fi password").as_deref(), Some("FAKE-not-shown-1234"));
+    assert_eq!(index_of("Hide Wi-Fi password"), Some(show), "the focus stays on the button, now Hide");
+    assert_eq!(ui.global::<Focus>().get_main_index(), 1 + show as i32);
+    capture("web-interface-wifi-shown")?;
+    // leaving the page hides it again; back in, the button is there again
+    tap(ui, "Escape")?;
+    assert!(!web_setting::wifi_shown(), "hidden once the page is left");
+    assert!(c.borrow().rows.iter().all(|r| !r.value.contains("not-shown")), "not on System");
+    down_enter(ui, 1 + index_of("Web interface").ok_or("Web interface")?)?;
+    assert_eq!(title(), "Web interface - could not start");
+    assert!(index_of("Show Wi-Fi password").is_some() && index_of("Wi-Fi password").is_none());
+    assert!(c.borrow().rows.iter().all(|r| !r.value.contains("not-shown")), "hidden on re-entry");
+    // leave: Back twice to the root
+    tap(ui, "Escape")?;
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    for _ in 0..12 {
+        tap(ui, "Up")?;
+    }
+    Ok(())
+}
+
+/// `--check`: a fake `p2000-mcu-ready` and the car settings files in the
+/// output directory, so that the Car Setting page exists and its effects can
+/// be read back. The page is hidden where the tool is not installed.
+fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = output.join("car-setting-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let tool = dir.join("p2000-mcu-ready");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --settings-file ] && f=$2; shift; done\ngrep '^0x' \"$f\" | tr '\\n' ' ' >> \"$0.calls\"; echo >> \"$0.calls\"\n",
+    )?;
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::write(
+        dir.join("etc-car-settings.conf"),
+        "0x83=1\n0x8A=2\n0x84=0\n0x87=0\n0x93=1\n0x94=1\n",
+    )?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe {
+        std::env::set_var("OPENP2000_MCU_READY", &tool);
+        std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
+        std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
+    }
+    Ok(())
+}
+
+/// Settings > Car > Car Setting: the six stock rows with the image's values,
+/// choose Gear Position -> Reverse State with the controller and Front camera
+/// time out -> 15S, then read back the file written (atomically, all six
+/// lines) and the tool's one call each (`--settings-only --send`).
+/// The P2000 tree has no such page: `car_rows_checks`.
+fn car_setting_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use livi_ui_model::settings::car_setting;
+    let dir = std::env::var_os("OPENP2000_MCU_READY")
+        .map(PathBuf::from)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .ok_or("no car setting test files")?;
+    let file = dir.join("state/car-settings.conf");
+    let calls = || std::fs::read_to_string(dir.join("p2000-mcu-ready.calls")).unwrap_or_default();
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let value_of = |label: &str| {
+        c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone())
+    };
+    let down = |ui: &AppWindow, n: usize| -> Result<(), String> {
+        for _ in 0..n {
+            tap(ui, "Down")?;
+        }
+        Ok(())
+    };
+    // root -> Car -> Car Setting
+    let car = index_of("Car").ok_or("no Car row")?;
+    assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+    down(ui, car + 1)?; // Back is focus stop 0
+    tap(ui, "Enter")?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
+    if Profile::detect().p2000 {
+        return car_rows_checks(ui, c, capture);
+    }
+    let page = index_of("Car Setting").ok_or("no Car Setting row (the tool is there)")?;
+    down(ui, page + 1)?; // Back is focus stop 0
+    tap(ui, "Enter")?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car Setting");
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let labels: Vec<String> = c.borrow().rows.iter().filter(|r| r.kind != ModelRowKind::Info).map(|r| r.label.clone()).collect();
+    assert_eq!(
+        labels,
+        ["Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
+    );
+    let shown: Vec<_> = labels.iter().map(|l| value_of(l).unwrap_or_default()).collect();
+    assert_eq!(
+        shown,
+        ["After loading Track", "Gear Position", "0S", "Off", "On", "On"],
+        "the image's default file is shown"
+    );
+    assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+    capture("car-setting")?;
+    // Reverse condition: open the list, Down to Reverse State (option 1), push
+    let cond = index_of("Reverse condition").ok_or("no Reverse condition row")?;
+    let focus = cond as i32 + 1;
+    down(ui, focus as usize)?;
+    tap(ui, "Enter")?;
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Reverse condition");
+    capture("car-setting-choice")?;
+    tap(ui, "Down")?; // option 0 is the first stop after Back
+    tap(ui, "Down")?; // Reverse State
+    tap(ui, "Enter")?;
+    assert!(title().starts_with("Car Setting"), "back on the list");
+    assert!(car_setting::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
+    assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
+        ["0x83=1", "0x8A=1", "0x84=0", "0x87=0", "0x93=1", "0x94=1"]);
+    assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
+    assert_eq!(calls().lines().count(), 2, "one call: argument line and its settings line");
+    assert!(calls().starts_with(&format!("--settings-only --send --settings-file {}\n", file.display())), "{}", calls());
+    assert_eq!(title(), "Car Setting - sent", "status in the title");
+    // Front camera time out: 15S is option 3 of 7
+    let t = index_of("Front camera time out").ok_or("no timeout row")?;
+    let to_row = (t as i32 + 1) - ui.global::<Focus>().get_main_index();
+    for _ in 0..(to_row.max(0)) {
+        tap(ui, "Down")?;
+    }
+    for _ in 0..(-to_row).max(0) {
+        tap(ui, "Up")?;
+    }
+    tap(ui, "Enter")?;
+    for _ in 0..4 {
+        tap(ui, "Down")?;
+    }
+    tap(ui, "Enter")?;
+    assert!(car_setting::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(value_of("Front camera time out").as_deref(), Some("15S"));
+    let text = std::fs::read_to_string(&file)?;
+    assert!(text.contains("0x84=3\n") && text.contains("0x8A=1\n") && text.ends_with("0x94=1\n"), "{text}");
+    assert_eq!(calls().lines().count(), 4, "a second call");
+    capture("car-setting-changed")?;
+    // a failing tool is shown, the choice stays saved
+    std::fs::write(dir.join("p2000-mcu-ready"), "#!/bin/sh\nexit 3\n")?;
+    let radar = index_of("Reverse radar").ok_or("no radar row")?;
+    let from = ui.global::<Focus>().get_main_index();
+    for _ in 0..((radar as i32 + 1) - from).max(0) {
+        tap(ui, "Down")?;
+    }
+    tap(ui, "Enter")?;
+    tap(ui, "Down")?; // Off
+    tap(ui, "Enter")?;
+    assert!(car_setting::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(value_of("Reverse radar").as_deref(), Some("Off"));
+    assert_eq!(title(), "Car Setting - not sent: the port cannot transmit");
+    capture("car-setting-error")?;
+    // leave: Back twice to the root
+    tap(ui, "Escape")?;
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    for _ in 0..12 {
+        tap(ui, "Up")?;
+    }
+    Ok(())
+}
+
+/// The P2000 tree, on Settings > Car: the camera's automatic switch and all
+/// six MCU rows with the image's values, no Car Setting page. The knob goes
+/// through the seven rows in order and stops on the last. Reverse condition,
+/// then Guidelines changed with the controller: the file holds all six lines
+/// and the tool is called once each; then a failing tool. Back on the root
+/// after.
+fn car_rows_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use livi_ui_model::settings::car_setting;
+    let dir = std::env::var_os("OPENP2000_MCU_READY")
+        .map(PathBuf::from)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .ok_or("no car setting test files")?;
+    let file = dir.join("state/car-settings.conf");
+    let calls = || std::fs::read_to_string(dir.join("p2000-mcu-ready.calls")).unwrap_or_default();
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    // Move to a row of the list (focus stop 0 is Back), open it, push choice `at`
+    // (the focus on the choice page starts on Back).
+    let choose = |label: &str, at: usize| -> Result<(), Box<dyn std::error::Error>> {
+        let row = index_of(label).ok_or("no such row")? as i32 + 1;
+        let from = ui.global::<Focus>().get_main_index();
+        for _ in 0..(row - from).max(0) {
+            tap(ui, "Down")?;
+        }
+        for _ in 0..(from - row).max(0) {
+            tap(ui, "Up")?;
+        }
+        tap(ui, "Enter")?;
+        assert_eq!(title(), label);
+        for _ in 0..=at {
+            tap(ui, "Down")?; // choice 0 is the first stop after Back
+        }
+        tap(ui, "Enter")?;
+        assert!(car_setting::wait_idle(Duration::from_secs(10)));
+        c.borrow_mut().redraw_settings(ui);
+        Ok(())
+    };
+    let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    assert_eq!(
+        labels,
+        ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
+    );
+    let shown: Vec<_> = labels[1..].iter().map(|l| value_of(l).unwrap_or_default()).collect();
+    assert_eq!(shown, ["After loading Track", "Gear Position", "0S", "Off", "On", "On"], "the image's default file is shown");
+    assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+    capture("car-setting")?;
+    // The knob: one stop a row after Back, in order, the last one the end.
+    for stop in 1..=labels.len() as i32 {
+        tap(ui, "Down")?;
+        assert_eq!(ui.global::<Focus>().get_main_index(), stop);
+        if stop == 1 {
+            capture("car-setting-first-row")?;
+        }
+    }
+    tap(ui, "Down")?;
+    assert_eq!(ui.global::<Focus>().get_main_index(), labels.len() as i32);
+    capture("car-setting-last-row")?;
+    choose("Reverse condition", 1)?;
+    assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
+    assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
+        ["0x83=1", "0x8A=1", "0x84=0", "0x87=0", "0x93=1", "0x94=1"]);
+    assert_eq!(calls().lines().count(), 2, "one call: argument line and its settings line");
+    choose("Reverse Guidelines", 0)?;
+    assert_eq!(value_of("Reverse Guidelines").as_deref(), Some("Off"));
+    assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
+        ["0x83=1", "0x8A=1", "0x84=0", "0x87=0", "0x93=0", "0x94=1"], "all six lines");
+    assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
+    assert_eq!(calls().lines().count(), 4, "a second call");
+    assert!(calls().starts_with(&format!("--settings-only --send --settings-file {}\n", file.display())), "{}", calls());
+    assert_eq!(title(), "Car - sent", "status in the title");
+    capture("car-setting-changed")?;
+    // a failing tool is shown, the choice stays saved
+    std::fs::write(dir.join("p2000-mcu-ready"), "#!/bin/sh\nexit 3\n")?;
+    choose("Reverse radar", 0)?;
+    assert_eq!(value_of("Reverse radar").as_deref(), Some("Off"));
+    assert!(std::fs::read_to_string(&file)?.ends_with("0x93=0\n0x94=0\n"));
+    assert_eq!(title(), "Car - not sent: the port cannot transmit");
+    capture("car-setting-error")?;
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    for _ in 0..12 {
+        tap(ui, "Up")?;
+    }
+    Ok(())
+}
+
+
+/// The Media page with the knob: the back chevron, previous, play/pause and next are the
+/// stops in that order, each push sends the phone's media command (`Controller::media`;
+/// without a core counted as not available), the turn stops at both ends, and the
+/// chevron goes Home. Touching a button sends the same command.
+fn media_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let index = || ui.global::<Focus>().get_main_index();
+    assert_eq!(ui.get_page(), Page::Media);
+    assert_eq!(c.borrow().target_count(ui), MEDIA_STOPS);
+    assert_eq!(index(), 0, "the page opens on the back chevron");
+    c.borrow_mut().media_sent.clear();
+    let mut prints = Vec::new();
+    for (i, name) in ["back", "prev", "play", "next"].into_iter().enumerate() {
+        assert_eq!(index(), i as i32);
+        prints.push(capture(&format!("media-focus-{name}"))?["frame_fingerprint"].clone());
+        tap(ui, "Right")?;
+    }
+    assert_eq!(index(), MEDIA_STOPS - 1, "the turn stops at Next");
+    prints.dedup();
+    assert_eq!(prints.len(), 4, "each stop is drawn focused: {prints:?}");
+    let missed = c.borrow().unavailable_actions;
+    for (at, want) in [(1, MediaControl::Prev), (2, MediaControl::PlayPause), (3, MediaControl::Next)] {
+        ui.global::<Focus>().set_main_index(at);
+        tap(ui, "Enter")?;
+        assert_eq!(c.borrow().media_sent.last(), Some(&want), "push on stop {at}");
+        assert_eq!(ui.get_page(), Page::Media, "a media button keeps the page");
+    }
+    assert_eq!(c.borrow().unavailable_actions, missed + 3, "no core here: counted, not lost silently");
+    ui.invoke_play_pause();
+    ui.invoke_next();
+    ui.invoke_prev();
+    assert_eq!(
+        c.borrow().media_sent,
+        [MediaControl::Prev, MediaControl::PlayPause, MediaControl::Next, MediaControl::PlayPause, MediaControl::Next, MediaControl::Prev],
+        "knob pushes, then touches"
+    );
+    for _ in 0..6 {
+        tap(ui, "Left")?;
+    }
+    assert_eq!(index(), 0, "the turn stops at Back");
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Home, "the chevron leads Home");
+    ui.global::<Focus>().set_main_index(1);
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Media);
+    ui.invoke_media_back();
+    assert_eq!(ui.get_page(), Page::Home, "touching the chevron as well");
+    ui.global::<Focus>().set_main_index(1);
+    tap(ui, "Enter")?;
+    tap(ui, "Escape")?;
+    assert_eq!(ui.get_page(), Page::Home, "and the Back key");
+    Ok(())
+}
+
+/// `--check`: a fake `openp2000-dsp` and the equalizer files in the output
+/// directory, so that the Equalizer page exists and its effects can be read
+/// back. Sending starts switched off (no enable file), as in the image.
+fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = output.join("dsp-eq-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let tool = dir.join("openp2000-dsp");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\ngrep '^EQ ' \"$f\" >> \"$0.calls\"\n",
+    )?;
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe {
+        std::env::set_var("OPENP2000_DSP_TOOL", &tool);
+        std::env::set_var("OPENP2000_DSP_FILE", dir.join("state/dsp-eq.conf"));
+        std::env::set_var("OPENP2000_DSP_ENABLE", dir.join("dsp-eq.enable"));
+        std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "100");
+    }
+    Ok(())
+}
+
+/// Settings > Audio > Equalizer, the graph: flat; a preset (Bass) with sending
+/// off (saved, nothing sent, the title says so); a band adjusted with the knob
+/// (push, turn, push) and clamped at +12 dB; a band set by touch; then with
+/// sending enabled the reset sends once, gains only; then a failing tool is
+/// shown. Screens: dsp-eq*.png.
+fn dsp_eq_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let tool = std::env::var_os("OPENP2000_DSP_TOOL").map(PathBuf::from).ok_or("no equalizer test files")?;
+    let dir = tool.parent().map(Path::to_path_buf).ok_or("no equalizer test dir")?;
+    let file = dir.join("state/dsp-eq.conf");
+    let calls = || std::fs::read_to_string(dir.join("openp2000-dsp.calls")).unwrap_or_default();
+    let saved = || std::fs::read_to_string(&file).unwrap_or_default();
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let s = ui.global::<SettingsState>();
+    let f = ui.global::<Focus>();
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let gains = || ui.global::<SettingsState>().get_eq_gains().iter().collect::<Vec<i32>>();
+    let text = |band: usize| ui.global::<SettingsState>().get_eq_texts().row_data(band).unwrap_or_default().to_string();
+    let preset = || ui.global::<SettingsState>().get_eq_preset().to_string();
+    let keys = |ui: &AppWindow, key: &str, n: usize| -> Result<(), String> {
+        for _ in 0..n {
+            tap(ui, key)?;
+        }
+        Ok(())
+    };
+    let band_stop = |b: usize| dsp_eq::stop_index(dsp_eq::Stop::Band(b)) as i32;
+    // root -> Audio -> Equalizer
+    down_enter(ui, 1 + index_of("Audio").ok_or("no Audio row")?)?;
+    assert_eq!(title(), "Audio");
+    down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
+    assert_eq!(title(), "Equalizer");
+    assert_eq!(s.get_kind(), ScreenKind::Equalizer, "drawn as the graph");
+    assert_eq!(gains(), vec![18; 16]);
+    assert_eq!(preset(), "Flat");
+    assert_eq!(s.get_eq_labels().row_count(), 16);
+    assert_eq!(s.get_eq_curve().as_str(), dsp_eq::curve(&[dsp_eq::FLAT_GAIN; dsp_eq::BANDS]));
+    assert_eq!(c.borrow().target_count(ui), dsp_eq::STOPS as i32, "Back, Preset, Reset, 16 bands");
+    assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+    assert_eq!(f.get_main_index(), 0, "on Back, as every page starts");
+    capture("dsp-eq-flat")?;
+    // Preset > Bass, with sending off: saved, not sent; back on the Preset stop
+    tap(ui, "Right")?;
+    assert_eq!(f.get_main_index(), 1);
+    tap(ui, "Enter")?;
+    assert_eq!(title(), "Preset");
+    capture("dsp-eq-presets")?;
+    down_enter(ui, 2)?; // Back, Flat, Bass
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(s.get_kind(), ScreenKind::Equalizer);
+    assert_eq!(title(), "Equalizer - preview, sending is off");
+    assert_eq!(f.get_main_index(), 1, "the focus returns to Preset");
+    assert_eq!(preset(), "Bass");
+    assert_eq!(gains()[..6], [25, 25, 23, 21, 19, 18]);
+    assert_eq!(text(1), "+4.7 dB");
+    assert!(saved().contains("preset=bass\nEQ 31,81,25 63,81,25 80,81,23 "));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(calls().is_empty(), "the tool is not run while sending is off");
+    capture("dsp-eq-bass-preview")?;
+    // 63 Hz with the knob: turn to it, push, turn clockwise twice and back once, push
+    keys(ui, "Right", 3)?;
+    assert_eq!((f.get_main_index(), f.get_editing()), (band_stop(1), false));
+    capture("dsp-eq-band-selected")?;
+    tap(ui, "Enter")?;
+    assert!(f.get_editing(), "a push on a band starts adjusting it");
+    keys(ui, "Right", 2)?;
+    tap(ui, "Left")?;
+    assert_eq!(f.get_main_index(), band_stop(1), "turning adjusts, it does not move");
+    assert_eq!(gains()[1], 26);
+    assert_eq!(text(1), "+5.3 dB");
+    assert_eq!(preset(), "Custom");
+    assert!(saved().contains("preset=custom\nEQ 31,81,25 63,81,26 "), "one step more");
+    capture("dsp-eq-adjust")?;
+    tap(ui, "Enter")?;
+    assert!(!f.get_editing(), "a second push ends adjusting");
+    // 31 Hz: up to the clamp at +12 dB; Back ends adjusting, not the page
+    tap(ui, "Left")?;
+    tap(ui, "Enter")?;
+    keys(ui, "Up", 15)?;
+    assert_eq!(gains()[0], 36, "clamped at +12 dB");
+    assert!(saved().contains("EQ 31,81,36 63,81,26 "));
+    assert_eq!(text(0), "+12 dB");
+    tap(ui, "Escape")?;
+    assert_eq!((f.get_editing(), title().starts_with("Equalizer")), (false, true));
+    tap(ui, "Enter")?;
+    keys(ui, "Down", 27)?;
+    tap(ui, "Enter")?;
+    assert_eq!(gains()[0], 9, "-6 dB");
+    // touch: a band touched is selected; dragged, it takes the value drawn there
+    s.invoke_eq_band(5);
+    assert_eq!((f.get_main_index(), f.get_editing()), (band_stop(5), false));
+    s.invoke_eq_drag(5, dsp_eq::gain_y(30) as f32);
+    assert_eq!(gains()[5], 30);
+    assert!(saved().contains(" 600,81,30 "));
+    let before = std::fs::metadata(&file)?.modified()?;
+    s.invoke_eq_drag(5, dsp_eq::gain_y(30) as f32 + 0.001);
+    assert_eq!(std::fs::metadata(&file)?.modified()?, before, "the same value is not written again");
+    assert_eq!(title(), "Equalizer - preview, sending is off");
+    capture("dsp-eq-touch")?;
+    // Sending enabled: Reset to flat (by touch) is sent once, gains only
+    std::fs::write(dir.join("dsp-eq.enable"), "")?;
+    s.invoke_eq_open(dsp_eq::RESET_CHILD as i32);
+    assert_eq!(title(), "Reset to flat");
+    down_enter(ui, 1)?;
+    assert_eq!(f.get_main_index(), 2, "the focus returns to Reset");
+    assert!(dsp_eq::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(title(), "Equalizer - sent");
+    assert_eq!(preset(), "Flat");
+    assert_eq!(gains(), vec![18; 16]);
+    assert!(saved().contains("preset=flat\nEQ 31,81,18 63,81,18 "));
+    let sent = calls();
+    assert!(sent.starts_with(&format!("--send --only gains --file {}\nEQ 31,81,18 ", file.display())), "{sent}");
+    assert_eq!(sent.lines().count(), 2, "exactly one call");
+    capture("dsp-eq-sent")?;
+    // a refusing tool is shown, the choice stays saved (Preset > Treble by knob)
+    std::fs::write(&tool, "#!/bin/sh\nexit 8\n")?;
+    tap(ui, "Left")?;
+    tap(ui, "Enter")?;
+    assert_eq!(title(), "Preset");
+    down_enter(ui, 3)?; // Back, Flat, Bass, Treble
+    assert!(dsp_eq::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(title(), "Equalizer - not sent: sending is off");
+    assert_eq!(preset(), "Treble");
+    capture("dsp-eq-error")?;
+    // leave: Back to Audio, then to the root
+    tap(ui, "Escape")?;
+    assert_eq!(title(), "Audio");
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    keys(ui, "Up", 12)?;
+    Ok(())
+}
+
+/// `--check`: a fake `/bin/p2000-ssh` answering like the real one (state in
+/// files next to it), so that Settings > System > SSH access exists.
+fn ssh_access_test_files(output: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = output.join("ssh-access-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let helper = dir.join("p2000-ssh");
+    std::fs::write(
+        &helper,
+        r#"#!/bin/sh
+d=$(dirname "$0"); echo "$*" >> "$d/calls"
+[ $# = 1 ] || exit 2
+en=$(cat "$d/en" 2>/dev/null || echo off); pw=$(cat "$d/pw" 2>/dev/null || echo none)
+case $1 in
+status) ;;
+on) [ "$pw" = none ] && { echo "p2000-ssh: on: refused, no login yet" >&2; exit 3; }; echo on > "$d/en" ;;
+off) echo off > "$d/en" ;;
+newpass) echo set > "$d/pw"; n=$(cat "$d/n" 2>/dev/null || echo 2); echo $((n + 1)) > "$d/n"; echo "abcd-efgh-ijkm-23$n$n"; exit 0 ;;
+*) exit 2 ;;
+esac
+en=$(cat "$d/en" 2>/dev/null || echo off); pw=$(cat "$d/pw" 2>/dev/null || echo none)
+r=no; [ "$en" = on ] && r=yes
+[ "$1" = status ] && printf 'enabled=%s\nrunning=%s\nreason=settings\nchoice=%s\nsaved=yes\npassword=%s\nkeys=0\npassword_login=yes\nhostkey=state\nfingerprint=SHA256:fakeFingerprint0123456789abcdefABCDEF01234\naddress=root@192.168.43.1\navailable=yes\n' "$en" "$r" "$en" "$pw"
+exit 0
+"#,
+    )?;
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe { std::env::set_var("OPENP2000_SSH_HELPER", &helper) };
+    Ok(())
+}
+
+/// Settings > System > SSH access, as on the unit: the status is read when
+/// the page opens ("Checking…", then the switch, host key and address, not
+/// "Not known yet"); switched on without a password, one is made and shown;
+/// Generate makes another; leaving the page forgets it.
+fn ssh_access_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let helper = std::env::var_os("OPENP2000_SSH_HELPER").map(PathBuf::from).ok_or("no SSH test files")?;
+    let dir = helper.parent().map(Path::to_path_buf).ok_or("no SSH test dir")?;
+    let calls = || std::fs::read_to_string(dir.join("calls")).unwrap_or_default();
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let settle = |c: &Rc<RefCell<Controller>>| {
+        assert!(ssh_access::wait_idle(Duration::from_secs(10)));
+        c.borrow_mut().redraw_settings(ui);
+    };
+    // root -> System -> SSH access
+    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
+    down_enter(ui, 1 + index_of("SSH access").ok_or("no SSH access row (the helper is there)")?)?;
+    assert_eq!(title(), "SSH access");
+    // the first draw: read in the background
+    let first = value_of("SSH access").unwrap_or_default();
+    assert!(first == "Checking…" || c.borrow().rows.len() > 1, "{first}");
+    settle(c);
+    assert_eq!(calls().lines().next(), Some("status"), "the status is read when the page opens");
+    let rows = c.borrow().rows.clone();
+    assert!(rows.iter().all(|r| r.value != "Not known yet" && r.value != "Checking…"));
+    assert_eq!(rows[0].kind, ModelRowKind::Switch);
+    assert!(!rows[0].checked && rows[0].enabled, "off by default, can be switched");
+    assert_eq!(value_of("Status").as_deref(), Some("Off"));
+    assert_eq!(value_of("Host key").as_deref(), Some("SHA256:fakeFingerprint0123456789abcdefABCDEF01234"));
+    assert_eq!(value_of("Log in as").as_deref(), Some("root@192.168.43.1"));
+    assert_eq!(value_of("Password").as_deref(), Some("None yet"));
+    capture("ssh-access")?;
+    // on, without a password: one is made first and shown once
+    down_enter(ui, 1)?;
+    settle(c);
+    assert_eq!(calls(), "status\nstatus\nnewpass\non\nstatus\n");
+    assert!(c.borrow().rows[0].checked);
+    assert_eq!(value_of("Status").as_deref(), Some("On"));
+    assert_eq!(value_of("Password").as_deref(), Some("abcd-efgh-ijkm-2322"));
+    assert_eq!(ui.global::<Focus>().get_main_index(), 1, "the focus stays on the switch");
+    capture("ssh-access-newpass")?;
+    // Hide (a button row): pushed with the knob, in place
+    let hide = index_of("Password on screen").ok_or("no Hide row")?;
+    for _ in 0..hide {
+        tap(ui, "Down")?;
+    }
+    tap(ui, "Enter")?;
+    assert_eq!(value_of("Password").as_deref(), Some("••••-••••-••••-••••"));
+    assert_eq!(title(), "SSH access", "the page stays");
+    // Generate (touch): another password replaces it, shown
+    let generate = index_of("New password").ok_or("no Generate row")?;
+    ui.global::<SettingsState>().invoke_press(generate as i32);
+    settle(c);
+    assert_eq!(value_of("Password").as_deref(), Some("abcd-efgh-ijkm-2333"));
+    assert_eq!(calls().matches("newpass").count(), 2);
+    capture("ssh-access-generate")?;
+    // leaving the page forgets the password; coming back only says it is set
+    tap(ui, "Escape")?;
+    assert_eq!(title(), "System");
+    assert_eq!(ssh_access::shown_password(), None, "forgotten when the page is left");
+    let again = index_of("SSH access").ok_or("SSH access")?;
+    down_enter(ui, 1 + again)?;
+    assert_eq!(value_of("Password").as_deref(), Some("Set (shown only right after it is made)"));
+    tap(ui, "Escape")?;
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    for _ in 0..12 {
+        tap(ui, "Up")?;
+    }
+    Ok(())
+}
+
+fn check(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    c: &Rc<RefCell<Controller>>,
+    out: &Path,
+    width: u32,
+    height: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut checks = Vec::new();
+    let mut capture = |name: &str| -> Result<Value, Box<dyn std::error::Error>> {
+        let result = snapshot(ui, window, &c.borrow(), out, width, height, Some(name))?;
+        checks.push(json!({"scenario":name,"state":result}));
+        Ok(result)
+    };
+    let zone = || ui.global::<Focus>().get_zone();
+    let index = || ui.global::<Focus>().get_main_index();
+    c.borrow_mut().home(ui);
+    let first = capture("home")?;
+    assert_eq!(ui.get_page(), Page::Home);
+    assert_eq!(
+        ui.get_home_tiles().iter().collect::<Vec<_>>(),
+        [HomeTile::Carplay, HomeTile::Media, HomeTile::Settings],
+        "one page of three tiles"
+    );
+    assert_eq!(index(), 0, "CarPlay has the focus");
+    assert_eq!(zone(), FocusZone::Main);
+    dispatch(ui, "Right", true)?;
+    assert_eq!(index(), 1, "Slint KeyPressed must move native focus");
+    dispatch(ui, "Right", false)?;
+    assert_eq!(index(), 1, "release must not activate navigation");
+    let media_focus = capture("home-media")?;
+    assert_ne!(media_focus["frame_fingerprint"], first["frame_fingerprint"]);
+    tap(ui, "Right")?;
+    assert_eq!(index(), 2);
+    tap(ui, "Right")?;
+    assert_eq!(index(), 2, "no second page: the focus stops at Settings");
+    assert_eq!(ui.get_page(), Page::Home);
+    for _ in 0..4 {
+        tap(ui, "Left")?;
+    }
+    assert_eq!(index(), 0);
+    tap(ui, "Down")?;
+    assert_eq!(index(), 1);
+    tap(ui, "Up")?;
+    assert_eq!(index(), 0);
+    // Back on Home does nothing (no side menu).
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), zone(), index()), (Page::Home, FocusZone::Main, 0));
+    assert_eq!(capture("home-back")?["frame_fingerprint"], first["frame_fingerprint"]);
+    tap(ui, "Right")?;
+    tap(ui, "Right")?;
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Settings);
+    capture("settings")?;
+    profile_checks(ui, c, &mut capture)?;
+    toggle_checks(ui, c, &mut capture)?;
+    car_setting_checks(ui, c, &mut capture)?;
+    dsp_eq_checks(ui, c, &mut capture)?;
+    if Profile::detect().p2000 {
+        about_checks(ui, c, &mut capture)?;
+    }
+    web_setting_checks(ui, c, &mut capture)?;
+    ssh_access_checks(ui, c, &mut capture)?;
+    tap(ui, "Down")?; // Back is focus stop 0; the first row
+    tap(ui, "Enter")?;
+    assert!(
+        !c.borrow().route.is_empty(),
+        "native settings model opens selected route"
+    );
+    capture("settings-nested")?;
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    settings_back_checks(ui, c, &mut capture, &first)?;
+    tap(ui, "Home")?;
+    assert_eq!((ui.get_page(), index()), (Page::Home, 0));
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Projection, "the CarPlay tile");
+    assert_eq!(ui.get_phone(), PhoneState::None);
+    capture("projection-disconnected")?;
+    // No phone: the back chevron is the one knob stop, and a push on it goes Home.
+    assert_eq!((index(), c.borrow().target_count(ui)), (0, 1), "CarPlay's page: Back only");
+    tap(ui, "Right")?;
+    assert_eq!(index(), 0);
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), index()), (Page::Home, 0), "the chevron leads Home");
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Projection);
+    ui.invoke_projection_back();
+    assert_eq!(ui.get_page(), Page::Home, "touching the chevron as well");
+    tap(ui, "Enter")?;
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), index()), (Page::Home, 0));
+    tap(ui, "Right")?;
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Media, "the Media tile");
+    capture("media-disconnected")?;
+    media_checks(ui, c, &mut capture)?;
+    tap(ui, "Home")?;
+    tap(ui, "Right")?;
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Media);
+    tap(ui, "Home")?;
+    dispatch(ui, "Enter", true)?;
+    let activations = c.borrow().activations;
+    dispatch(ui, "Enter", true)?;
+    assert_eq!(
+        c.borrow().activations,
+        activations,
+        "held select cannot repeatedly launch a destination"
+    );
+    dispatch(ui, "Enter", false)?;
+    for _ in 0..10 {
+        tap(ui, "Home")?;
+        tap(ui, "Right")?;
+        tap(ui, "Enter")?;
+        tap(ui, "Escape")?;
+    }
+    tap(ui, "Home")?;
+    let last = capture("home-final")?;
+    assert_eq!(
+        first["frame_fingerprint"], last["frame_fingerprint"],
+        "repeated enter/back leaves no stale image"
+    );
+    assert_eq!(
+        c.borrow().held.len(),
+        0,
+        "all key press/release pairs balanced"
+    );
+    // Touch: a tile opens its page by what it is, and the emblem's way
+    // back (page-chosen Home) leaves the focus on the first tile.
+    ui.invoke_home_open(HomeTile::Settings);
+    assert_eq!(ui.get_page(), Page::Settings);
+    ui.invoke_page_chosen(Page::Home);
+    assert_eq!((ui.get_page(), index()), (Page::Home, 0));
+    assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
+    artwork_checks(ui, c, &mut capture)?;
+    tap(ui, "Home")?;
+    reverse_checks(ui, &mut capture, &last)?;
+    reverse_auto_checks(ui, c, &mut capture, &last)?;
+    let report = json!({"result":"pass","width":width,"height":height,"input":"real Slint WindowEvent KeyPressed/KeyReleased through FocusScope and native keys::decide","checks":checks,"pressed_events":c.borrow().pressed,"released_events":c.borrow().released,"hardware_decode_qualified":false});
+    atomic(
+        &out.join("dpad-checks.json"),
+        &serde_json::to_vec_pretty(&report)?,
+    )?;
+    println!(
+        "{}",
+        json!({"ok":true,"check":"pass","report":out.join("dpad-checks.json")})
+    );
+    Ok(())
+}
+
+/// Album artwork: core's `nowPlaying.artwork` reaches the home Media tile and
+/// the Media page, goes with its album and is gone when core stops sending it.
+fn artwork_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let now = |art: Option<&str>, album: &str| {
+        json!({"nowPlaying": {"title": "Song", "artist": "Band", "album": album, "playing": true, "artwork": art}, "devices": []})
+    };
+    let cover = artwork::sample_png(600, 600);
+    let other = artwork::sample_png(500, 480);
+    let feed = |state: Value| c.borrow_mut().follow(ui, Some(&state));
+    let fingerprint = |v: Value| v["frame_fingerprint"].clone();
+    let show = |page_media: bool| {
+        if page_media {
+            ui.invoke_home_open(HomeTile::Media);
+        } else {
+            ui.invoke_page_chosen(Page::Home);
+        }
+        settle(ui);
+    };
+    // What a cover costs on this machine: decode and scale of a 600 px JPEG.
+    let jpeg = artwork::sample(600, 600, image::ImageFormat::Jpeg);
+    let started = std::time::Instant::now();
+    let decoded = artwork::decode_scaled(&jpeg).ok_or("the sample JPEG decodes")?;
+    eprintln!("[ui] artwork: 600x600 JPEG ({} bytes of text) decoded and scaled to {:?} in {} ms", jpeg.len(), decoded.size(), started.elapsed().as_millis());
+    tap(ui, "Home")?;
+    // The track without artwork: the placeholder on both.
+    feed(now(None, "Album"));
+    assert!(!ui.get_has_artwork());
+    assert_eq!(ui.get_album().as_str(), "Album");
+    let home_plain = fingerprint(capture("artwork-home-none")?);
+    show(true);
+    assert_eq!(ui.get_page(), Page::Media);
+    let media_plain = fingerprint(capture("artwork-media-none")?);
+    show(false);
+    // The cover arrives.
+    feed(now(Some(&cover), "Album"));
+    assert!(ui.get_has_artwork());
+    let (w, h) = {
+        let size = ui.get_artwork().size();
+        (size.width, size.height)
+    };
+    assert_eq!((w, h), (artwork::MAX_PX, artwork::MAX_PX), "the 600 px cover is scaled down");
+    let home_art = fingerprint(capture("artwork-home")?);
+    assert_ne!(home_art, home_plain, "the Media tile shows the cover");
+    show(true);
+    let media_art = fingerprint(capture("artwork-media")?);
+    assert_ne!(media_art, media_plain, "the Media page shows the cover");
+    show(false);
+    // The same cover again, a patch later: nothing is decoded or changed.
+    feed(now(Some(&cover), "Album"));
+    assert!(ui.get_has_artwork());
+    // Another album, old cover still published: back to the placeholder.
+    feed(now(Some(&cover), "Next album"));
+    assert!(!ui.get_has_artwork(), "a new album does not keep the old cover");
+    assert_eq!(fingerprint(capture("artwork-home-stale")?), home_plain);
+    // Its own cover arrives: shown, and a different picture.
+    feed(now(Some(&other), "Next album"));
+    assert!(ui.get_has_artwork());
+    assert_ne!(fingerprint(capture("artwork-home-other")?), home_art);
+    // Not an image: the placeholder.
+    feed(now(Some("AAAA"), "Next album"));
+    assert!(!ui.get_has_artwork());
+    show(true);
+    let media_next = fingerprint(capture("artwork-media-undecodable")?);
+    show(false);
+    // The cover is withdrawn: the placeholder again, as before the first one.
+    feed(now(Some(&cover), "Next album"));
+    assert!(ui.get_has_artwork());
+    feed(now(None, "Next album"));
+    assert!(!ui.get_has_artwork());
+    assert_eq!(fingerprint(capture("artwork-home-gone")?), home_plain);
+    show(true);
+    assert_eq!(fingerprint(capture("artwork-media-gone")?), media_next, "the placeholder as without any cover");
+    show(false);
+    // No core: the stand-alone track again.
+    c.borrow_mut().follow(ui, None);
+    assert!(!ui.get_has_artwork());
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut width = 1280;
+    let mut height = 480;
+    let mut output = PathBuf::from("/tmp/openp2000-ui");
+    let mut interactive = false;
+    let mut checking = false;
+    let mut partial = false;
+    let mut framebuffer = None;
+    let mut bake = None;
+    let mut with_core = false;
+    let mut raw_framebuffer = None;
+    let mut core_wait = core_link::CORE_WAIT;
+    let mut keep_black = false;
+    let mut full_repaint = false;
+    let mut headlight_night = true;
+    let mut telemetry = night_wire::TELEMETRY.to_string();
+    let mut reverse_cfg = reverse::Config::default();
+    trace::init(
+        std::env::var_os("OPENP2000_STARTUP_TRACE").is_some()
+            || std::env::args().any(|a| a == "--startup-trace"),
+    );
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--width" => width = args.next().ok_or("--width needs value")?.parse()?,
+            "--height" => height = args.next().ok_or("--height needs value")?.parse()?,
+            "--output" => output = args.next().ok_or("--output needs directory")?.into(),
+            "--framebuffer" => {
+                framebuffer = Some(PathBuf::from(
+                    args.next().ok_or("--framebuffer needs device path")?,
+                ))
+            }
+            "--interactive" => interactive = true,
+            // The real display's interactive repaint path (persistent buffer,
+            // changed regions only, no frame dumps) without a device, so that
+            // render cost can be measured off the unit.
+            "--partial-repaint" => partial = true,
+            "--check" => checking = true,
+            // Be a client of the running livi-core (its socket comes from
+            // LIVI_CORE_SOCKET or XDG_RUNTIME_DIR): follow which side has the
+            // screen, ask for the projection or the UI, and pass the phone
+            // its keys. stdin carries the MCU listener's key lines.
+            "--core" => with_core = true,
+            // `--core` start-up: how long the display is left untouched while
+            // core has not yet said which side is in front (0: do not wait).
+            "--core-wait" => {
+                let ms = args.next().ok_or("--core-wait needs milliseconds")?;
+                core_wait = Duration::from_millis(ms.parse()?)
+            }
+            // `--core`: the listener's headlight signal is passed to core as
+            // nightMode (lights on = night) unless this is given.
+            "--no-headlight-night" => headlight_night = false,
+            // Core's telemetry port for that.
+            "--telemetry" => telemetry = args.next().ok_or("--telemetry needs host:port")?,
+            // Reverse view (`openp2000/reverse.rs`); the defaults are the
+            // unproven assumptions, each flipped by one of these.
+            // The MCU steering side that means left (default 0).
+            "--steering-left-side" => {
+                reverse_cfg.left_side = match args.next().as_deref() {
+                    Some("0") => 0,
+                    Some("1") => 1,
+                    _ => return Err("--steering-left-side needs 0 or 1".into()),
+                }
+            }
+            // The first four radar bytes are the front zones (the default,
+            // seen on the unit); --radar-rear-first for the other way.
+            "--radar-front-first" => reverse_cfg.radar.front_first = true,
+            "--radar-rear-first" => reverse_cfg.radar.front_first = false,
+            // The zone position of each byte of a group (0 outer-left,
+            // 1 inner-left, 2 inner-right, 3 outer-right; default 0,1,3,2).
+            "--radar-order" => {
+                let text = args.next().ok_or("--radar-order needs four positions")?;
+                reverse_cfg.radar.order = reverse::parse_order(&text)
+                    .ok_or("--radar-order needs four distinct positions 0..3, e.g. 0,1,3,2")?;
+            }
+            // A larger radar value is closer (default smaller).
+            "--radar-larger-closer" => reverse_cfg.radar.smaller_is_closer = false,
+            // The far end of the radar scale (default 6: 2 red, 6+ green).
+            "--radar-max" => {
+                let max: u8 = args.next().ok_or("--radar-max needs a value")?.parse()?;
+                reverse_cfg.radar.max = max.max(1);
+            }
+            // Centimetres per radar step for the obstacles drawn on the
+            // ground (default 25).
+            "--radar-step-cm" => {
+                let cm: u8 = args.next().ok_or("--radar-step-cm needs a value")?.parse()?;
+                reverse_cfg.radar.step_cm = cm.max(1);
+            }
+            // Leave the camera area transparent (a camera on the video layer
+            // under the UI); default opaque black.
+            "--reverse-see-through" => reverse_cfg.see_through = true,
+            // `--core`: write near-black pixels as they are; by default they
+            // are kept off the UI layer's black colour key (`KEY_FLOOR`).
+            "--keep-black" => keep_black = true,
+            // Tests: draw every frame as a whole, as the reference for what
+            // the partial repaint of the same input must leave on the display.
+            "--full-repaint" => full_repaint = true,
+            // Tests: a plain file standing for a 32-bit BGRA framebuffer of
+            // the window's size, written exactly as the device would be.
+            "--raw-framebuffer" => {
+                raw_framebuffer = Some(PathBuf::from(
+                    args.next().ok_or("--raw-framebuffer needs a file")?,
+                ))
+            }
+            // Build-time tool: write the home artwork as ready pixels and exit.
+            "--bake-art" => {
+                bake = Some(PathBuf::from(args.next().ok_or("--bake-art needs a directory")?))
+            }
+            // Print monotonic start-up phase timestamps to stderr
+            // (also enabled by the environment variable OPENP2000_STARTUP_TRACE).
+            "--startup-trace" => {}
+            "--help" => {
+                println!(
+                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
+                );
+                return Ok(());
+            }
+            _ => return Err(format!("unknown argument {arg}").into()),
+        }
+    }
+    if width < 320 || height < 200 || width > 1920 || height > 1200 {
+        return Err("dimensions outside supported320x200 through1920x1200".into());
+    }
+    trace::mark("args parsed");
+    prefetch_baked_art();
+    std::fs::create_dir_all(&output)?;
+    // Connect to core before the UI is built, so that its state is usually
+    // there when the first frame is; until then nothing is written (`Hold`).
+    let link = if with_core {
+        let (tx, rx) = std::sync::mpsc::channel();
+        core_link::connect(livi_core_client::socket_path(), tx.clone())?;
+        if let Ok(mut wake) = WAKE.lock() {
+            *wake = Some(tx.clone());
+        }
+        Some((tx, rx))
+    } else {
+        None
+    };
+    let hold = core_link::Hold::new(
+        std::time::Instant::now(),
+        if with_core { core_wait } else { Duration::ZERO },
+    );
+    HOLD.with(|h| h.set(hold.held()));
+    let fast = (interactive || with_core)
+        && (framebuffer.is_some() || raw_framebuffer.is_some() || partial)
+        && !full_repaint;
+    OVER_VIDEO.with(|o| o.set(with_core && !keep_black));
+    DUMP_FRAMES.with(|dump| dump.set(!fast && !full_repaint));
+    FAST.with(|f| f.set(fast));
+    if let Some(path) = framebuffer {
+        FRAMEBUFFER.with(|fb| -> Result<(), Box<dyn std::error::Error>> {
+            *fb.borrow_mut() = Some(LinuxFramebuffer::open(&path, width, height)?);
+            Ok(())
+        })?;
+        trace::mark("framebuffer opened");
+    } else if let Some(path) = raw_framebuffer {
+        FRAMEBUFFER.with(|fb| -> std::io::Result<()> {
+            *fb.borrow_mut() = Some(LinuxFramebuffer::raw(&path, width, height)?);
+            Ok(())
+        })?;
+    }
+    // On the real display, repaint only what changed since the last frame; the
+    // diagnostic modes keep whole-frame repaints and whole-frame fingerprints.
+    let window = MinimalSoftwareWindow::new(if fast {
+        RepaintBufferType::ReusedBuffer
+    } else {
+        RepaintBufferType::NewBuffer
+    });
+    slint::platform::set_platform(Box::new(FramebufferPlatform(window.clone())))?;
+    trace::mark("platform and window created");
+    let ui = AppWindow::new()?;
+    trace::mark("AppWindow::new");
+    use_prescaled_art(&ui);
+    trace::mark("use_prescaled_art total");
+    window.set_size(PhysicalSize::new(width, height));
+    ui.set_product_name("OpenP2000".into());
+    ui.set_app("OpenP2000".into());
+    ui.set_clock("11:05".into());
+    ui.set_phone(PhoneState::None);
+    ui.set_track_title("No media playing".into());
+    ui.set_artist("".into());
+    ui.set_playing(false);
+    ui.set_can_seek(false);
+    // Every page but Home has the back chevron as its first knob stop.
+    ui.set_media_can_back(true);
+    ui.set_media_art_stop(false);
+    ui.set_projection_can_back(true);
+    ui.set_stream_width(width as i32);
+    ui.set_stream_height(height as i32);
+    setup_reverse(&ui, &reverse_cfg);
+    let mut reversing = reverse::Reverse::new(reverse_cfg);
+    trace::mark("window size and plain properties");
+    if checking {
+        car_setting_test_files(&output)?;
+        kept_test_files(&output)?;
+        dsp_eq_test_files(&output)?;
+        web_setting_test_files(&output)?;
+        ssh_access_test_files(&output)?;
+        info_test_files(&output)?;
+    }
+    let controller = Rc::new(RefCell::new(Controller::new()));
+    trace::mark("Controller::new (settings schema)");
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.on_platform_key(move |text, down| {
+        weak.upgrade()
+            .is_some_and(|ui| c.borrow_mut().key(&ui, text.as_str(), down))
+    });
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    // Touching a tile: the same route as the knob's push on it.
+    ui.on_home_open(move |tile| {
+        if let Some(ui) = weak.upgrade()
+            && let Some(at) = ui.get_home_tiles().iter().position(|t| t == tile)
+        {
+            ui.global::<Focus>().set_main_index(at as i32);
+            c.borrow_mut().activate(&ui);
+        }
+    });
+    // Touching the header's back chevron: the same way as the Back key
+    // (one page up; from the main settings page to Home).
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_back(move || {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().back(&ui);
+        }
+    });
+    // Touching a checkbox (SettingsRow's Switch) toggles it like a push.
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_toggle(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().toggle(&ui, i.max(0) as usize);
+        }
+    });
+    // Touching a button row with its own change (SSH access) presses it.
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_press(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().press(&ui, i.max(0) as usize);
+        }
+    });
+    // Touch on the Equalizer graph: a band selected, dragged to a value;
+    // Preset and Reset to flat open their pages.
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_eq_band(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().equalizer_touch(&ui, i.max(0) as usize, None);
+        }
+    });
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_eq_drag(move |i, y| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().equalizer_touch(&ui, i.max(0) as usize, Some(y));
+        }
+    });
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_eq_open(move |child| {
+        if let Some(ui) = weak.upgrade()
+            && ui.global::<SettingsState>().get_kind() == ScreenKind::Equalizer
+        {
+            c.borrow_mut().open_child(&ui, child.max(0) as usize);
+        }
+    });
+    // Media and CarPlay's page: a touch on the back chevron goes Home, as the Back key.
+    let back = |c: Rc<RefCell<Controller>>, weak: slint::Weak<AppWindow>| {
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                c.borrow_mut().back(&ui);
+            }
+        }
+    };
+    ui.on_media_back(back(controller.clone(), ui.as_weak()));
+    ui.on_projection_back(back(controller.clone(), ui.as_weak()));
+    // Media buttons touched: the same commands as the knob's push on them.
+    let media = |c: Rc<RefCell<Controller>>, control: MediaControl| move || c.borrow_mut().media(control);
+    ui.on_prev(media(controller.clone(), MediaControl::Prev));
+    ui.on_play_pause(media(controller.clone(), MediaControl::PlayPause));
+    ui.on_next(media(controller.clone(), MediaControl::Next));
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.on_page_chosen(move |page| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().open_page(&ui, page);
+        }
+    });
+    trace::mark("callbacks");
+    controller.borrow_mut().home(&ui);
+    trace::mark("controller.home");
+    ui.show()?;
+    trace::mark("show");
+    prerender_art(&ui);
+    trace::mark("prerender_art total");
+    if let Some(dir) = bake {
+        return bake_art(&ui, &dir);
+    }
+    if checking {
+        set_late_icons(&ui);
+        check(&ui, &window, &controller, &output, width, height)?;
+    }
+    let status = snapshot(
+        &ui,
+        &window,
+        &controller.borrow(),
+        &output,
+        width,
+        height,
+        None,
+    )?;
+    trace::mark("first snapshot() done");
+    println!("{}", json!({"ok":true,"ready":true,"state":status}));
+    std::io::stdout().flush()?;
+    trace::mark("ready printed");
+    if !checking {
+        set_late_icons(&ui);
+    }
+    trace::memory("after first frame");
+    if trace::enabled() {
+        // Attribution only: a second full render with every cache warm. The
+        // difference to the first render is the one-time work inside it
+        // (font loading, glyph rasterisation, lazily decoded images).
+        window.request_redraw();
+        let mut shadow = vec![PremultipliedRgbaColor::default(); width as usize * height as usize];
+        let mut painted = 0;
+        window.draw_if_needed(|r| {
+            r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            painted = r.render(&mut shadow, width as usize).iter().map(|(_, s)| s.width * s.height).sum::<u32>();
+        });
+        trace::mark(&format!("warm full re-render ({painted} px, trace only)"));
+    }
+    if let Some(link) = link {
+        let size = (width, height);
+        let night = if headlight_night {
+            night::Night::start(telemetry)?
+        } else {
+            night::Night::default()
+        };
+        let with = CoreRun {
+            link,
+            hold,
+            night,
+            reverse: reversing,
+        };
+        return run_with_core(&ui, &window, &controller, &output, size, with);
+    }
+    if interactive {
+        for line in std::io::stdin().lock().lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let result = (|| -> Result<Value, Box<dyn std::error::Error>> {
+                let command: Value = serde_json::from_str(&line)?;
+                if command["action"] == "quit" {
+                    return Ok(json!({"quit":true}));
+                }
+                if command["action"] == "home" {
+                    controller.borrow_mut().home(&ui);
+                }
+                if let Some(ms) = command["advance_ms"].as_u64() {
+                    advance(ms.min(10_000));
+                }
+                if let Some(path) = command["replay_frame"].as_str() {
+                    let protocol = match command["protocol"].as_str().unwrap_or("CarPlay") {
+                        "CarPlay" => "CarPlay",
+                        "Android Auto" | "AA" => "Android Auto",
+                        _ => return Err("protocol must be CarPlay or Android Auto".into()),
+                    };
+                    let image = image::open(path)?.into_rgba8();
+                    if image.width() == 0
+                        || image.height() == 0
+                        || image.width() > 1920
+                        || image.height() > 1200
+                    {
+                        return Err("replay image dimensions outside supported limit".into());
+                    }
+                    let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        image.as_raw(),
+                        image.width(),
+                        image.height(),
+                    );
+                    ui.set_simulator_replay_image(slint::Image::from_rgba8(pixels));
+                    ui.set_simulator_replay_label(format!("{protocol} · simulator replay").into());
+                    ui.set_page(Page::Projection);
+                    ui.set_simulator_replay_active(true);
+                }
+                // The connecting overlay, for screenshots:
+                // {"connecting":"iPhone","frame":2}; null hides it.
+                if let Some(obj) = command.get("connecting") {
+                    let frame = command["frame"].as_i64().unwrap_or(0) as i32;
+                    show_connecting(&ui, if obj.is_null() { 0.0 } else { 1.0 }, obj.as_str().unwrap_or(""), frame);
+                }
+                if let Some(key) = command["key"].as_str() {
+                    dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
+                }
+                // The listener's reversing lines, as `--core` takes them;
+                // the automatic switch as the settings pages now have it.
+                if let Some(signal) = reverse::signal(&command) {
+                    reversing.heard(signal);
+                }
+                reversing.set_auto(reverse_auto(&controller.borrow()));
+                apply_reverse(&ui, &mut reversing);
+                snapshot(
+                    &ui,
+                    &window,
+                    &controller.borrow(),
+                    &output,
+                    width,
+                    height,
+                    command["snapshot"].as_str(),
+                )
+            })();
+            match result {
+                Ok(value) => {
+                    let quit = value["quit"] == true;
+                    println!("{}", json!({"ok":true,"state":value}));
+                    std::io::stdout().flush()?;
+                    if quit {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    println!("{}", json!({"ok":false,"error":e.to_string()}));
+                    std::io::stdout().flush()?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What core says about the main screen, applied the way LIVI's desktop UI
+/// applies it (`livi-ui/src/main.rs`, `Update::Front`): the projection page
+/// follows `front.main`. A phone session that starts asks core for its
+/// picture (`core_link::Phone`); the page changes when core puts it in front.
+fn follow_core(
+    ui: &AppWindow,
+    controller: &RefCell<Controller>,
+    seen: &mut core_link::Seen,
+    shown: &mut core_link::Phone,
+    now: core_link::Seen,
+) {
+    use livi_core_proto::state::Front;
+    shown.follow(*seen, now);
+    let phone = match shown.look(now) {
+        core_link::Look::None => PhoneState::None,
+        core_link::Look::Connected => PhoneState::Connected,
+        core_link::Look::Streaming => PhoneState::Streaming,
+    };
+    if ui.get_phone() != phone {
+        ui.set_phone(phone);
+    }
+    if now.front != seen.front {
+        match (now.front, ui.get_page()) {
+            (Some(Front::Projection), Page::Projection) => {}
+            (Some(Front::Projection), _) => {
+                controller.borrow_mut().open_page(ui, Page::Projection)
+            }
+            (_, Page::Projection) => controller.borrow_mut().home(ui),
+            _ => {}
+        }
+    }
+    *seen = now;
+}
+
+/// What `main` hands the `--core` loop.
+struct CoreRun {
+    link: core_link::Channel,
+    hold: core_link::Hold,
+    night: night::Night,
+    reverse: reverse::Reverse,
+}
+
+/// The `--core` loop: key lines from stdin and core's state changes, one at
+/// a time; after each, core is told which side this UI now shows and the
+/// changed part of the screen is drawn.
+fn run_with_core(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    controller: &RefCell<Controller>,
+    output: &Path,
+    (width, height): (u32, u32),
+    with: CoreRun,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let CoreRun {
+        link: (tx, rx),
+        mut hold,
+        mut night,
+        reverse: mut reversing,
+    } = with;
+    use core_link::{Msg, Route};
+    use livi_core_proto::input::Input;
+    use livi_core_proto::state::{Front, Screen as CoreScreen};
+    use std::sync::mpsc::RecvTimeoutError;
+
+    std::thread::Builder::new().name("keys".into()).spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(Msg::Line(line)).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(Msg::InputClosed);
+    })?;
+
+    let mut client: Option<livi_core_client::Client> = None;
+    let mut keys = core_link::Keys::default();
+    let mut seen = core_link::Seen::default();
+    let mut phone = core_link::Phone::default();
+    let mut connecting = connecting::Connecting::default();
+    // True once this connection's state has been applied: only then may the
+    // UI say which side it shows, or it would take the screen from a
+    // projection that was in front before the UI started.
+    let mut welcomed = false;
+    let mut shown: Option<Front> = None;
+    let mut last_loss = String::new();
+    loop {
+        // Start-up: wait for core's first word at most until the hold ends.
+        let msg = match hold.left(std::time::Instant::now()) {
+            Some(left) => match rx.recv_timeout(left) {
+                Ok(msg) => msg,
+                Err(RecvTimeoutError::Timeout) => {
+                    eprintln!("openp2000-ui: no state from core yet; showing the UI");
+                    hold.release();
+                    HOLD.with(|h| h.set(false));
+                    let c = controller.borrow();
+                    snapshot(ui, window, &c, output, width, height, None)?;
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            // While the connecting overlay shows (or fades) the loop steps it.
+            None if connecting.active() => match rx.recv_timeout(connecting::TICK) {
+                Ok(msg) => msg,
+                Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(msg) => msg,
+                Err(_) => break,
+            },
+        };
+        if hold.ends_with(&msg) {
+            hold.release();
+            HOLD.with(|h| h.set(false));
+        }
+        match msg {
+            // No core to wait for: the hold has ended, draw.
+            Msg::Absent => {}
+            Msg::State => controller.borrow_mut().core_state_changed(ui),
+            Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
+            Msg::Tick => {
+                connecting.tick(std::time::Instant::now());
+            }
+            Msg::InputClosed => {
+                eprintln!("openp2000-ui: key input closed; running without keys");
+                continue;
+            }
+            Msg::Connected(c) => {
+                eprintln!("openp2000-ui: connected to core");
+                last_loss.clear();
+                controller.borrow_mut().core = Some(c.clone());
+                client = Some(c);
+                shown = None;
+            }
+            Msg::Gone(reason) => {
+                if reason != last_loss {
+                    eprintln!("openp2000-ui: core is gone: {reason}");
+                    last_loss = reason;
+                }
+                client = None;
+                welcomed = false;
+                let mut c = controller.borrow_mut();
+                c.core = None;
+                c.core_state_changed(ui);
+                drop(c);
+                follow_core(ui, controller, &mut seen, &mut phone, core_link::Seen::default());
+                connecting.follow(core_link::Look::None, std::time::Instant::now());
+            }
+            Msg::Seen(now) => {
+                if !welcomed {
+                    night.core_is_back();
+                }
+                welcomed = true;
+                follow_core(ui, controller, &mut seen, &mut phone, now);
+                connecting.follow(phone.look(now), std::time::Instant::now());
+            }
+            Msg::Line(line) => {
+                let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if let Some(on) = night::headlight(&event) {
+                    night.heard(on);
+                    continue;
+                }
+                // Reversing: a frame only when the view changes (never while
+                // reverse is off).
+                if let Some(signal) = reverse::signal(&event) {
+                    reversing.set_auto(reverse_auto(&controller.borrow()));
+                    reversing.heard(signal);
+                    if !apply_reverse(ui, &mut reversing) {
+                        continue;
+                    }
+                } else {
+                    // Other lines (other car signals) are not keys.
+                    let Some(name) = event["key"].as_str() else {
+                        continue;
+                    };
+                    let pressed = event["pressed"].as_bool().unwrap_or(true);
+                    // Back dismisses the connecting overlay (and still acts).
+                    if pressed && name == "Back" {
+                        connecting.dismiss();
+                    }
+                    let projection =
+                        ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming;
+                    let route = match &client {
+                        Some(c) => {
+                            let mirror = c.mirror();
+                            keys.route(name, pressed, projection, &mirror.json["config"], std::time::Instant::now())
+                        }
+                        None => keys.route(name, pressed, projection, &Value::Null, std::time::Instant::now()),
+                    };
+                    match route {
+                        // The reverse view covers the UI: no presses to the
+                        // page under it (releases still pass, to stay paired).
+                        Route::Ui(_) if pressed && reversing.on() => continue,
+                        Route::Ui(key) => {
+                            if let Err(e) = dispatch(ui, key, pressed) {
+                                eprintln!("openp2000-ui: {e}");
+                            }
+                        }
+                        Route::Leave => controller.borrow_mut().home(ui),
+                        Route::Core { code, down } => {
+                            if let Some(c) = &client {
+                                c.input(Input::Key { code, down });
+                            }
+                            continue;
+                        }
+                        Route::CoreTap(code) => {
+                            if let Some(c) = &client {
+                                c.input(Input::Key {
+                                    code: code.clone(),
+                                    down: true,
+                                });
+                                c.input(Input::Key { code, down: false });
+                            }
+                            continue;
+                        }
+                        Route::Drop => continue,
+                    }
+                }
+            }
+        }
+        // "Automatic on reverse gear" may have changed (core's state, or the
+        // settings page): the view goes down or up with it.
+        reversing.set_auto(reverse_auto(&controller.borrow()));
+        apply_reverse(ui, &mut reversing);
+        show_connecting(
+            ui,
+            connecting.alpha(),
+            &controller.borrow().status.phone,
+            connecting.frame(),
+        );
+        // What core is asked for: the page shown, or the projection a new
+        // session waits for while the home page stays up.
+        let on_projection = ui.get_page() == Page::Projection;
+        let front = if on_projection || phone.pending() {
+            Front::Projection
+        } else {
+            Front::Livi
+        };
+        if welcomed
+            && shown != Some(front)
+            && let Some(c) = &client
+        {
+            c.show(CoreScreen::Main, front);
+            shown = Some(front);
+        }
+        // Holes only on the page that shows the phone (never for a request),
+        // or, while reversing, only where a see-through camera area is.
+        show_video_through(if reversing.on() {
+            reversing.cfg.see_through
+        } else {
+            on_projection
+        });
+        snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
+    }
+    Ok(())
+}
+
+/// Channel values below this are raised to it on the layer over the video.
+///
+/// The ARK1668 UI layer (OSD1) has a colour key besides its per-pixel alpha:
+/// limited-range YCbCr black (16, 128, 128), enabled by the driver whenever
+/// the mode is set. An opaque UI pixel that converts to that value is a hole
+/// like a transparent one, and the phone's video shows through it while a
+/// session runs behind the UI. Which RGB values convert to it depends on the
+/// controller's rounding: with the usual integer BT.601 matrix, (1, 1, 1)
+/// does when it truncates and (0, 0, 1) when it rounds. Every value with all
+/// channels below 4 is therefore written as (4, 4, 4), which that matrix
+/// turns into Y = 19 either way.
+const KEY_FLOOR: u8 = 4;
+
+/// The colour of one rendered pixel as the display shall show it, or `None`
+/// for a hole through which the video layer shows.
+///
+/// `holes`: a pixel nothing was drawn on (alpha 0) is a hole; otherwise it is
+/// what the frame buffer was cleared to, opaque black. `over_video`: opaque
+/// pixels are kept off the layer's colour key (`KEY_FLOOR`).
+fn visible(p: &PremultipliedRgbaColor, holes: bool, over_video: bool) -> Option<(u8, u8, u8)> {
+    if holes && p.alpha == 0 {
+        None
+    } else if over_video && (p.red | p.green | p.blue) < KEY_FLOOR {
+        Some((KEY_FLOOR, KEY_FLOOR, KEY_FLOOR))
+    } else {
+        Some((p.red, p.green, p.blue))
+    }
+}
+
+/// Runs of consecutive set flags that are at most `thin` long, as
+/// (start, length).
+fn thin_runs(flags: &[bool], thin: usize) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (i, on) in flags.iter().copied().chain([false]).enumerate() {
+        match (on, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                if i - s <= thin {
+                    runs.push((s, i - s));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    runs
+}
+
+/// Pixel rows and columns that a partial repaint cleared and did not draw.
+///
+/// Slint's partial renderer clears the changed region rounded outwards to
+/// whole pixels, but redraws only the items that reach into the unrounded
+/// region. With a fractional scale an item can end between two pixels (the
+/// top bar is 49.6 px high on the P2000): when the page below it changes, the
+/// shared pixel row 49 is cleared and the bar is not drawn again. The row
+/// stayed transparent, a line of video across the whole screen while a
+/// session ran behind the UI (seen on the unit), black otherwise.
+///
+/// Returns the strips to draw again, each a seam at most two pixels thick
+/// with one pixel on either side, as (x, y, width, height). Areas a page
+/// really leaves empty are thicker and are left alone.
+fn seams(
+    pixels: &[PremultipliedRgbaColor],
+    width: usize,
+    height: usize,
+    rects: &[(usize, usize, usize, usize)],
+) -> Vec<(usize, usize, usize, usize)> {
+    let mut rows = vec![false; height];
+    let mut columns = vec![false; width];
+    for &(x, y, w, h) in rects {
+        for row in y..y + h {
+            let line = &pixels[row * width + x..row * width + x + w];
+            for (i, p) in line.iter().enumerate() {
+                if p.alpha == 0 {
+                    rows[row] = true;
+                    columns[x + i] = true;
+                }
+            }
+        }
+    }
+    let around = |start: usize, len: usize, limit: usize| {
+        let from = start.saturating_sub(1);
+        (from, (start + len + 1).min(limit) - from)
+    };
+    let mut strips = Vec::new();
+    for (start, len) in thin_runs(&rows, 2) {
+        let (y, h) = around(start, len, height);
+        strips.push((0, y, width, h));
+    }
+    for (start, len) in thin_runs(&columns, 2) {
+        let (x, w) = around(start, len, width);
+        strips.push((x, 0, w, height));
+    }
+    // The renderer keeps three rectangles; more would be merged into their
+    // bounding box, which is not worth a second pass.
+    if strips.len() > 3 {
+        strips.clear();
+    }
+    strips
+}
+
+/// `--core`: whether transparent pixels are holes for the video from now on.
+/// Only the page that shows the phone is one. Any other page is opaque as a
+/// whole, also where it draws nothing, or the video of a session running
+/// behind the UI would show there. A change rewrites the whole frame, since
+/// pixels that are transparent before and after are not redrawn.
+fn show_video_through(on: bool) {
+    if HOLES.with(|h| h.replace(on)) != on {
+        UNWRITTEN.with(|u| u.set(true));
+    }
+}
+
+// Linux UAPI layouts from include/uapi/linux/fb.h. c_ulong deliberately follows
+// the target ABI, so FBIOGET_FSCREENINFO works on both ARM32 and ARM64 guests.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FbBitfield {
+    offset: u32,
+    length: u32,
+    msb_right: u32,
+}
+#[derive(Default)]
+#[repr(C)]
+struct FbVar {
+    xres: u32,
+    yres: u32,
+    xres_virtual: u32,
+    yres_virtual: u32,
+    xoffset: u32,
+    yoffset: u32,
+    bits_per_pixel: u32,
+    grayscale: u32,
+    red: FbBitfield,
+    green: FbBitfield,
+    blue: FbBitfield,
+    transp: FbBitfield,
+    nonstd: u32,
+    activate: u32,
+    height: u32,
+    width: u32,
+    accel_flags: u32,
+    pixclock: u32,
+    left_margin: u32,
+    right_margin: u32,
+    upper_margin: u32,
+    lower_margin: u32,
+    hsync_len: u32,
+    vsync_len: u32,
+    sync: u32,
+    vmode: u32,
+    rotate: u32,
+    colorspace: u32,
+    reserved: [u32; 4],
+}
+#[derive(Default)]
+#[repr(C)]
+struct FbFix {
+    id: [u8; 16],
+    smem_start: libc::c_ulong,
+    smem_len: u32,
+    kind: u32,
+    type_aux: u32,
+    visual: u32,
+    xpanstep: u16,
+    ypanstep: u16,
+    ywrapstep: u16,
+    line_length: u32,
+    mmio_start: libc::c_ulong,
+    mmio_len: u32,
+    accel: u32,
+    capabilities: u16,
+    reserved: [u16; 2],
+}
+
+struct LinuxFramebuffer {
+    file: std::fs::File,
+    var: FbVar,
+    fix: FbFix,
+}
+impl LinuxFramebuffer {
+    #[cfg(target_os = "linux")]
+    fn open(path: &Path, width: u32, height: u32) -> Result<Self, Box<dyn std::error::Error>> {
+        use std::os::fd::AsRawFd;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        let mut var = FbVar::default();
+        let mut fix = FbFix::default();
+        // Read-only ioctls: never change global display mode, pan or blank it.
+        if unsafe { libc::ioctl(file.as_raw_fd(), 0x4600, &mut var) } < 0
+            || unsafe { libc::ioctl(file.as_raw_fd(), 0x4602, &mut fix) } < 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if var.xres != width || var.yres != height {
+            return Err(format!(
+                "framebuffer {}x{} differs from requested {width}x{height}",
+                var.xres, var.yres
+            )
+            .into());
+        }
+        if fix.kind != 0
+            || fix.visual != 2
+            || var.grayscale != 0
+            || var.nonstd != 0
+            || !matches!(var.bits_per_pixel, 16 | 24 | 32)
+        {
+            return Err(
+                "unsupported framebuffer format: expected packed truecolor16/24/32bpp".into(),
+            );
+        }
+        let mut used = 0u32;
+        for (channel, required) in [
+            (var.red, true),
+            (var.green, true),
+            (var.blue, true),
+            (var.transp, false),
+        ] {
+            if channel.msb_right != 0
+                || channel.length > 8
+                || (required && channel.length == 0)
+                || channel.offset + channel.length > var.bits_per_pixel
+            {
+                return Err("unsupported framebuffer color bitfield".into());
+            }
+            let mask = if channel.length == 0 {
+                0
+            } else {
+                ((1u32 << channel.length) - 1) << channel.offset
+            };
+            if used & mask != 0 {
+                return Err("overlapping framebuffer bitfields".into());
+            }
+            used |= mask;
+        }
+        let pixel_bytes = u64::from(var.bits_per_pixel / 8);
+        let row_end = u64::from(var.xoffset + width) * pixel_bytes;
+        let end = u64::from(var.yoffset + height - 1) * u64::from(fix.line_length) + row_end;
+        if row_end > u64::from(fix.line_length) || end > u64::from(fix.smem_len) {
+            return Err("framebuffer stride/offset exceeds mapped storage".into());
+        }
+        Ok(Self { file, var, fix })
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn open(_path: &Path, _width: u32, _height: u32) -> Result<Self, Box<dyn std::error::Error>> {
+        Err("--framebuffer requires Linux".into())
+    }
+    /// A plain file as a 32-bit framebuffer (blue, green, red, alpha), one
+    /// row after the other with no padding. Existing contents are kept.
+    fn raw(path: &Path, width: u32, height: u32) -> std::io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        let len = u64::from(width) * u64::from(height) * 4;
+        if file.metadata()?.len() < len {
+            file.set_len(len)?;
+        }
+        let field = |offset| FbBitfield {
+            offset,
+            length: 8,
+            msb_right: 0,
+        };
+        Ok(Self {
+            file,
+            var: FbVar {
+                xres: width,
+                yres: height,
+                bits_per_pixel: 32,
+                red: field(16),
+                green: field(8),
+                blue: field(0),
+                transp: field(24),
+                ..Default::default()
+            },
+            fix: FbFix {
+                line_length: width * 4,
+                ..Default::default()
+            },
+        })
+    }
+    #[cfg(test)]
+    fn write(&self, pixels: &[PremultipliedRgbaColor]) -> std::io::Result<()> {
+        let width = self.var.xres as usize;
+        self.write_rect(pixels, 0, 0, width, pixels.len() / width)
+    }
+    /// Convert and write one rectangle of a full-frame pixel slice.
+    fn write_rect(
+        &self,
+        pixels: &[PremultipliedRgbaColor],
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+    ) -> std::io::Result<()> {
+        use std::os::unix::fs::FileExt;
+        let width = self.var.xres as usize;
+        let bytes = (self.var.bits_per_pixel / 8) as usize;
+        let component = |v: u8, b: FbBitfield| -> u32 {
+            if b.length == 0 {
+                0
+            } else {
+                ((u32::from(v) * ((1u32 << b.length) - 1) + 127) / 255) << b.offset
+            }
+        };
+        // Bits no declared channel covers are written as ones. The ARK1668
+        // LCD driver reports 32bpp without a transparency field while its OSD
+        // layer blends per-pixel alpha from that byte, so zeros there made
+        // the whole UI invisible on the P2000 panel (2026-11-22).
+        let field = |b: FbBitfield| -> u32 {
+            if b.length == 0 { 0 } else { (((1u64 << b.length) - 1) as u32) << b.offset }
+        };
+        let all = ((1u64 << self.var.bits_per_pixel) - 1) as u32;
+        let padding = all
+            & !(field(self.var.red) | field(self.var.green) | field(self.var.blue) | field(self.var.transp));
+        // The common 32-bit layout (blue, green, red, then alpha or padding)
+        // needs no per-channel scaling.
+        let bgrx = bytes == 4
+            && (self.var.red.offset, self.var.red.length) == (16, 8)
+            && (self.var.green.offset, self.var.green.length) == (8, 8)
+            && (self.var.blue.offset, self.var.blue.length) == (0, 8)
+            && (self.var.transp.length == 0
+                || (self.var.transp.offset, self.var.transp.length) == (24, 8));
+        // `--core`: a pixel nothing was drawn on (alpha 0, as on the page that
+        // shows the phone) is written as zeros. On the ARK OSD layer that is
+        // transparent both by its alpha byte and by the black colour key, so
+        // the video layer under it shows.
+        let holes = HOLES.with(Cell::get);
+        let over_video = OVER_VIDEO.with(Cell::get);
+        let mut row = vec![0u8; w * bytes];
+        for line_y in y..y + h {
+            let line = &pixels[line_y * width + x..line_y * width + x + w];
+            if bgrx {
+                for (out, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+                    *out = match visible(p, holes, over_video) {
+                        Some((red, green, blue)) => [blue, green, red, 0xff],
+                        None => [0; 4],
+                    };
+                }
+            } else {
+                for (out, p) in row.chunks_exact_mut(bytes).zip(line) {
+                    let value = match visible(p, holes, over_video) {
+                        None => 0,
+                        Some((red, green, blue)) => {
+                            component(red, self.var.red)
+                                | component(green, self.var.green)
+                                | component(blue, self.var.blue)
+                                | component(255, self.var.transp)
+                                | padding
+                        }
+                    };
+                    out.copy_from_slice(&value.to_le_bytes()[..bytes]);
+                }
+            }
+            let offset = (u64::from(self.var.yoffset) + line_y as u64)
+                * u64::from(self.fix.line_length)
+                + (u64::from(self.var.xoffset) + x as u64) * bytes as u64;
+            self.file.write_all_at(&row, offset)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod framebuffer_tests {
+    use super::*;
+
+    #[test]
+    fn linux_framebuffer_uapi_layouts_follow_target_word_size() {
+        assert_eq!(std::mem::size_of::<FbBitfield>(), 12);
+        assert_eq!(std::mem::size_of::<FbVar>(), 160);
+        assert_eq!(
+            std::mem::size_of::<FbFix>(),
+            if std::mem::size_of::<libc::c_ulong>() == 8 {
+                80
+            } else {
+                68
+            }
+        );
+    }
+
+    #[test]
+    fn framebuffer_writes_honor_visible_offset_stride_and_rgb565_fields() {
+        let path = std::env::temp_dir().join(format!("openp2000-fb-{}.bin", std::process::id()));
+        std::fs::write(&path, [0xcc; 64]).unwrap();
+        let fb = LinuxFramebuffer {
+            file: std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap(),
+            var: FbVar {
+                xres: 2,
+                yres: 2,
+                xoffset: 1,
+                yoffset: 1,
+                bits_per_pixel: 16,
+                red: FbBitfield {
+                    offset: 11,
+                    length: 5,
+                    msb_right: 0,
+                },
+                green: FbBitfield {
+                    offset: 5,
+                    length: 6,
+                    msb_right: 0,
+                },
+                blue: FbBitfield {
+                    offset: 0,
+                    length: 5,
+                    msb_right: 0,
+                },
+                ..Default::default()
+            },
+            fix: FbFix {
+                line_length: 12,
+                ..Default::default()
+            },
+        };
+        fb.write(&[
+            PremultipliedRgbaColor {
+                red: 255,
+                green: 0,
+                blue: 0,
+                alpha: 255,
+            },
+            PremultipliedRgbaColor {
+                red: 0,
+                green: 255,
+                blue: 0,
+                alpha: 255,
+            },
+            PremultipliedRgbaColor {
+                red: 0,
+                green: 0,
+                blue: 255,
+                alpha: 255,
+            },
+            PremultipliedRgbaColor {
+                red: 255,
+                green: 255,
+                blue: 255,
+                alpha: 255,
+            },
+        ])
+        .unwrap();
+        let actual = std::fs::read(&path).unwrap();
+        let mut expected = [0xcc; 64];
+        expected[14..18].copy_from_slice(&[0x00, 0xf8, 0xe0, 0x07]);
+        expected[26..30].copy_from_slice(&[0x1f, 0x00, 0xff, 0xff]);
+        assert_eq!(actual, expected);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn with_core_untouched_pixels_are_holes_for_the_video_layer() {
+        let path = std::env::temp_dir().join(format!("openp2000-fb-holes-{}.bin", std::process::id()));
+        std::fs::write(&path, [0xcc; 8]).unwrap();
+        let field = |offset| FbBitfield {
+            offset,
+            length: 8,
+            msb_right: 0,
+        };
+        let fb = LinuxFramebuffer {
+            file: std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap(),
+            var: FbVar {
+                xres: 2,
+                yres: 1,
+                bits_per_pixel: 32,
+                red: field(16),
+                green: field(8),
+                blue: field(0),
+                ..Default::default()
+            },
+            fix: FbFix {
+                line_length: 8,
+                ..Default::default()
+            },
+        };
+        let frame = [
+            PremultipliedRgbaColor::default(),
+            PremultipliedRgbaColor {
+                red: 1,
+                green: 2,
+                blue: 3,
+                alpha: 255,
+            },
+        ];
+        // Without --core every pixel is opaque, as the stand-alone UI needs.
+        fb.write(&frame).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0, 0, 0, 0xff, 3, 2, 1, 0xff]);
+        HOLES.with(|h| h.set(true));
+        fb.write(&frame).unwrap();
+        HOLES.with(|h| h.set(false));
+        assert_eq!(std::fs::read(&path).unwrap(), [0, 0, 0, 0, 3, 2, 1, 0xff]);
+        // Over the video, opaque pixels on the colour key are raised off it;
+        // a hole stays a hole only while the phone's page is up.
+        OVER_VIDEO.with(|o| o.set(true));
+        fb.write(&frame).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        assert_eq!(written, [4, 4, 4, 0xff, 4, 4, 4, 0xff]);
+        HOLES.with(|h| h.set(true));
+        fb.write(&frame).unwrap();
+        HOLES.with(|h| h.set(false));
+        OVER_VIDEO.with(|o| o.set(false));
+        assert_eq!(std::fs::read(&path).unwrap(), [0, 0, 0, 0, 4, 4, 4, 0xff]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// The integer BT.601 conversion a display controller typically uses,
+    /// with and without rounding.
+    fn ycbcr(r: u8, g: u8, b: u8, round: i32) -> (i32, i32, i32) {
+        let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+        (
+            ((66 * r + 129 * g + 25 * b + round) >> 8) + 16,
+            ((-38 * r - 74 * g + 112 * b + round) >> 8) + 128,
+            ((112 * r - 94 * g - 18 * b + round) >> 8) + 128,
+        )
+    }
+
+    #[test]
+    fn opaque_pixels_over_the_video_stay_off_the_black_colour_key() {
+        let key = (16, 128, 128);
+        let px = |red, green, blue, alpha| PremultipliedRgbaColor {
+            red,
+            green,
+            blue,
+            alpha,
+        };
+        // Pure black and its neighbours do sit on the key as rendered.
+        assert_eq!(ycbcr(0, 0, 0, 128), key);
+        assert_eq!(ycbcr(1, 1, 1, 0), key);
+        assert_eq!(ycbcr(0, 0, 1, 128), key);
+        // No opaque pixel does once written, whatever was rendered.
+        for red in 0..=8 {
+            for green in 0..=8 {
+                for blue in 0..=8 {
+                    let (r, g, b) = visible(&px(red, green, blue, 255), true, true).unwrap();
+                    for round in [0, 128] {
+                        assert_ne!(ycbcr(r, g, b, round), key, "{red} {green} {blue}");
+                    }
+                    // Colours at or above the floor are written unchanged.
+                    if red >= KEY_FLOOR || green >= KEY_FLOOR || blue >= KEY_FLOOR {
+                        assert_eq!((r, g, b), (red, green, blue));
+                    }
+                }
+            }
+        }
+        // A transparent pixel is a hole only on the phone's page; elsewhere
+        // it is opaque, and off the key as well.
+        assert_eq!(visible(&px(0, 0, 0, 0), true, true), None);
+        assert_eq!(visible(&px(0, 0, 0, 0), false, true), Some((4, 4, 4)));
+        // Stand-alone (no video below): pixels are written as rendered.
+        assert_eq!(visible(&px(0, 0, 0, 255), false, false), Some((0, 0, 0)));
+        assert_eq!(visible(&px(0, 0, 0, 0), false, false), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn a_cleared_pixel_row_or_column_is_found_and_an_empty_area_is_not() {
+        let flags = [true, false, true, true, false, true, true, true];
+        assert_eq!(thin_runs(&flags, 2), [(0, 1), (2, 2)]);
+        assert_eq!(thin_runs(&[false, false, true], 2), [(2, 1)]);
+        assert_eq!(thin_runs(&[], 2), []);
+
+        let (width, height) = (8, 6);
+        let opaque = PremultipliedRgbaColor {
+            red: 9,
+            green: 9,
+            blue: 9,
+            alpha: 255,
+        };
+        let all = [(0, 0, width, height)];
+        let mut frame = vec![opaque; width * height];
+        assert_eq!(seams(&frame, width, height, &all), []);
+        // The seam under the top bar: one whole row, redrawn with its neighbours.
+        frame[3 * width..4 * width].fill(PremultipliedRgbaColor::default());
+        assert_eq!(seams(&frame, width, height, &all), [(0, 2, width, 3)]);
+        // Only what this frame repainted is looked at.
+        assert_eq!(seams(&frame, width, height, &[(0, 0, width, 3)]), []);
+        // At the edge of the frame the strip is clipped.
+        frame.fill(opaque);
+        frame[5 * width..].fill(PremultipliedRgbaColor::default());
+        assert_eq!(seams(&frame, width, height, &all), [(0, 4, width, 2)]);
+        // A column.
+        frame.fill(opaque);
+        for row in 0..height {
+            frame[row * width] = PremultipliedRgbaColor::default();
+        }
+        assert_eq!(seams(&frame, width, height, &all), [(0, 0, 2, height)]);
+        // An area a page leaves empty is no seam.
+        frame.fill(opaque);
+        frame[2 * width..5 * width].fill(PremultipliedRgbaColor::default());
+        assert_eq!(seams(&frame, width, height, &all), []);
+    }
+
+    #[test]
+    fn switching_holes_on_or_off_rewrites_the_whole_frame() {
+        UNWRITTEN.with(|u| u.set(false));
+        show_video_through(false);
+        assert!(!UNWRITTEN.with(Cell::get), "no change, nothing to rewrite");
+        show_video_through(true);
+        assert!(UNWRITTEN.with(|u| u.replace(false)));
+        show_video_through(true);
+        assert!(!UNWRITTEN.with(Cell::get));
+        show_video_through(false);
+        assert!(UNWRITTEN.with(|u| u.replace(false)));
+    }
+
+    #[test]
+    fn a_raw_framebuffer_file_is_bgra_rows_and_keeps_what_was_there() {
+        let name = format!("openp2000-fb-raw-{}.bin", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, [0xaa; 6]).unwrap();
+        let fb = LinuxFramebuffer::raw(&path, 2, 2).unwrap();
+        let mut expected = vec![0u8; 16];
+        expected[..6].fill(0xaa);
+        // Grown to the frame's size, not cleared.
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+        let mut frame = [PremultipliedRgbaColor::default(); 4];
+        frame[3] = PremultipliedRgbaColor {
+            red: 1,
+            green: 2,
+            blue: 3,
+            alpha: 255,
+        };
+        // Only the rectangle asked for is written: the last pixel.
+        fb.write_rect(&frame, 1, 1, 1, 1).unwrap();
+        expected[12..].copy_from_slice(&[3, 2, 1, 0xff]);
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+        std::fs::remove_file(path).unwrap();
+    }
+}

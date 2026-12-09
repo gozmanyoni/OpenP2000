@@ -1,0 +1,251 @@
+# OpenP2000 software platform
+
+This example runs the existing native Slint screens without winit, Wayland,
+phone services or vehicle services. The default target is the BMW CIC wide
+1280×480 profile; `--width` and `--height` select another explicit size.
+
+```sh
+cargo build --offline --manifest-path native/Cargo.toml -p livi-ui \
+  --example openp2000_simulator --no-default-features
+./openp2000_simulator --width 1280 --height 480 --output /tmp/openp2000 --check
+./openp2000_simulator --width 1280 --height 480 --output /tmp/openp2000 --interactive
+```
+
+Use the repository's pinned Rust toolchain. The root build harness supplies the
+Slint resource-embedding setting and compatible runtime. Settings/tab icons use
+the existing generated embedded SVG table, so the guest needs no source checkout
+or staged icon directory.
+
+Each stdin line is a JSON command. Stdout returns one JSON result per command:
+
+```json
+{"key":"Right","pressed":true}
+{"key":"Right","pressed":false}
+{"snapshot":"home-right"}
+{"advance_ms":160}
+{"replay_frame":"/tmp/decoded-frame.png","protocol":"CarPlay"}
+{"replay_frame":"/tmp/decoded-frame.png","protocol":"Android Auto"}
+{"action":"home"}
+{"action":"quit"}
+```
+
+Keys are Left, Right, Up, Down, Enter/Return/Select, Escape/Back and Home.
+They become real Slint `WindowEvent::KeyPressed`/`KeyReleased` events, routed
+through the platform FocusScope and LIVI's existing `keys::decide` model.
+Repeated directions move focus, held Enter cannot repeatedly activate a page,
+and key release does not duplicate navigation.
+
+## Home screen
+
+One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
+(the phone's status under the globe; opens the projection page), **Media**
+(now playing; the Media page, with its DAB+ source tabs where a DAB receiver
+exists) and **Settings**. The knob (Left/Right, also Up/Down) moves across the
+three tiles and stops at either end; Enter opens the focused tile, which is
+routed by what it is (`tile_page`), not by its position. Back on Home does
+nothing (there is no side menu); Back elsewhere and the Home key return Home
+with the focus on CarPlay. With touch, a tile opens its page and the
+emblem returns Home from any other page (it does nothing on Home). The top
+bar shows the source or product name, the Bluetooth glyph and the clock.
+
+Every settings page has the back chevron in its header, as its first focus
+stop (a page opens with the focus on it): pushed or touched, it leads one page
+up, and from the main Settings page to Home, the same way as the Back key.
+
+## Settings on the P2000
+
+On the P2000 (`p2000-mcu-ready` installed, or `OPENP2000_PROFILE=p2000`) the
+settings tree is LIVI's rewritten by `livi-ui-model/src/settings/profile.rs`
+(fork only; LIVI's schema files are unchanged): rows for windows, screens,
+the cluster, Wi-Fi, Android Auto, GPS, gauges, brightness and colour, audio
+devices, software update and power off are hidden; developer rows (key
+bindings, main video, MFi, camera mirror/rotation, sampling frequency, logs,
+UI colours and icon, car maker theme, car data, UI name, ...) move to a
+Developer page shown only when `/etc/openp2000/developer.enable` or
+`/var/lib/openp2000/developer.enable` exists or `OPENP2000_DEVELOPER=1`; the
+reverse camera's "Automatic on reverse gear" moves to Car. Hidden rows keep
+their configuration keys. `OPENP2000_PROFILE=full` shows LIVI's whole tree.
+`--check` (where it installs a test `p2000-mcu-ready`, so the P2000 tree is
+the one shown) compares the full, P2000 and Developer trees and draws each
+section (`settings-*.png`).
+
+Diagnostic mode atomically exports `frame.png`, packed RGB24 `frame.rgb`,
+BGRA32 `frame.bgra`, little-endian RGB565 `frame.rgb565`, and `state.json`.
+Named snapshots add PNG and JSON pairs. `--check` captures native focus
+across the three home tiles (stopping at the ends), Back on Home doing
+nothing, each tile's page by knob and by touch, nested settings, the main
+Settings page's back chevron (push, touch and the Back key lead Home),
+disconnected projection/media, held-select behavior and repeated Home/Back
+transitions into `dpad-checks.json`. It also verifies returning Home restores
+the same rendered image.
+
+`--framebuffer /dev/fb0` reads the current Linux framebuffer mode and writes
+the rendered UI using its channel bitfields, stride and visible offsets. It
+accepts packed truecolor 16/24/32bpp only and refuses a resolution mismatch.
+It does not change mode, pan, blank or alter device configuration. In interactive
+framebuffer mode, idle commands do not force redraw or dump frame files. An
+explicit snapshot still captures diagnostics, and state is saved only when it
+changes. The framebuffer layout and RGB565 offset/stride conversion have unit
+checks in this example's test target.
+
+`--interactive --partial-repaint` uses the same repaint path as interactive
+framebuffer mode (persistent buffer, only changed regions rendered, no frame
+dumps) without a device, so `frame_timing` (`render_us`, `changed_pixels`)
+can be measured off the unit, natively or under `qemu-arm`. Such numbers are
+relative indicators, not Cortex-A5 timings.
+
+The home screen's SVG artwork (backdrop, tile glyphs, media note, emblem) is
+drawn from bitmaps at its drawn size, passed through the `Art` global, because
+Slint's software renderer would otherwise re-run resvg for it on every frame.
+For the P2000's 1280x480 these bitmaps are made at build time and embedded as
+raw pixels (`p2000-art/*.omart`, drawn in place from the executable with no
+decode or copy; see `baked_image` in the example): `sh platform/p2000/build.sh
+art` re-rasterises the SVGs (pinned in `p2000-art/svg-sources.sha256`),
+`art-check` verifies the committed files, and `p2000-art/prescale.py` does the
+same for the globe and gear PNGs. The three tiles keep the earlier first page's positions and
+sizes, so the baked sizes are unchanged. Any other `--width/--height` falls
+back to rasterising at start-up. The desktop build keeps the vector sources, and
+`Art`'s defaults are bindings, so a platform that replaces them never loads them.
+
+`--startup-trace` (or the environment variable `OPENP2000_STARTUP_TRACE=1`) prints
+monotonic phase timestamps to stderr, plus the process's age at `main`, the
+resident set after the first frame and a second, warm full-frame render for
+comparison. It costs one atomic load per phase when off.
+
+Replay accepts an already decoded PNG and labels it as simulator replay. The
+phone remains disconnected and hardware acceleration remains unqualified in
+state. Home, Back or leaving projection clears the replay surface. This is a
+rendering seam for the parent simulator's H.264 replay checks, not a simulated
+successful phone session or an ARK accelerator result.
+
+## As a client of livi-core (`--core`)
+
+`--core` makes this the P2000's real UI: a client of a running `livi-core`
+on its socket (`LIVI_CORE_SOCKET`, else `$XDG_RUNTIME_DIR/livi/core.sock`),
+speaking the protocol LIVI's desktop UI speaks. It reconnects when core
+restarts and runs as a stand-alone UI while there is no core.
+
+```sh
+./openp2000_simulator --width 1280 --height 480 --output /tmp/openp2000 \
+  --framebuffer /dev/fb0 --core <> /run/p2000-keys
+```
+
+- The page that shows the phone is left transparent and written to the
+  framebuffer as zeros, so the video layer under the UI layer shows.
+- The projection page follows core's `front.main`: a starting phone session
+  and the home screen's CarPlay tile bring the phone's picture up; the phone's own
+  "car" icon, the Home/Menu key and Back held for 0.7 s return to the UI.
+  A starting session only asks core for the projection: the home page stays
+  on the screen (phone shown as connected) until core puts the projection in
+  front, which it does once the phone's video stream exists. Before, the
+  transparent page went up at once and the screen showed the empty video
+  layer (black) until the first picture.
+- With no core running at start the UI draws its home page at once and
+  connects whenever core's socket appears, so it can be started before the
+  services and before core.
+- stdin carries the MCU listener's key lines, as for `openp2000-keys`, which
+  must not run beside it (a FIFO has one reader). With the phone in front the
+  keys go to core under the user's bindings; otherwise they drive the UI,
+  except next, previous and voice, which always go to core.
+- Nothing is written to the framebuffer until core has sent its state (or
+  the first connection attempt has failed, or `--core-wait` milliseconds,
+  3000 by default, have passed), so the first frame is the right one when
+  the UI starts beside a running phone session. A session that already runs
+  behind the UI when it starts stays behind it.
+- Only the page that shows the phone has holes for the video. Every other
+  page is written opaque as a whole, and near-black pixels are kept off the
+  UI layer's black colour key (every channel below 4 becomes 4);
+  `--keep-black` writes them as rendered. Pixel rows the partial repaint
+  leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
+  frame.
+- The settings pages show core's state (`openp2000/core_state.rs`): Settings >
+  Devices lists the paired phones, choosing one asks core for its session,
+  and what is changed on a page goes to core as `setConfig`. The home page's
+  track title follows `nowPlaying`. Without a core the stand-alone state is
+  shown.
+- The listener's `{"signal":"headlight","on":bool}` lines are passed to core
+  as `nightMode` (one POST to its telemetry port, `--telemetry HOST:PORT`,
+  default `127.0.0.1:4000`; repeated when core has come back), as
+  `openp2000-keys --headlight-night` did. `--no-headlight-night` turns it off.
+- A key's release goes to the side its press went to, also when the page
+  changed in between.
+- The listener's reversing lines show the reverse view over everything,
+  the phone's page included (`openp2000/reverse.rs`, `ui/reverse.slint`); see
+  below. While it is shown, key presses for the UI are dropped. Only while
+  "Automatic on reverse gear" (core's `autoSwitchOnReverse`, default on) is
+  on: off, reverse gear leaves the page as it is, and turning it off while
+  the view is up takes it down.
+
+## Reverse view
+
+```json
+{"signal":"reverse","on":true}
+{"signal":"steering","side":0,"step":12}
+{"signal":"radar","d":[0,0,0,0,6,6,0,0]}
+```
+
+`reverse` shows or hides the view, laid out like a parking display of the
+2000s: the camera area on the left, the car from above (front up, an
+original vector drawing of a generic mid-size sedan) on the
+right with the parking-sensor zones as curved bands round both bumpers.
+
+- `steering` (side 0|1, step 0..20 = full lock, scaled by the MCU) bends the
+  two guidelines (red to 1 m, yellow to 2 m, green to 3.5 m behind the
+  camera, from a bicycle model of the car and a pitched pinhole camera).
+- `radar` is the raw 8 bytes of MCU frame 16/10: bytes 0..3 the front zones,
+  4..7 the rear (seen on the unit, 2026-12-07). Each zone has four bands; it
+  fills inwards from its outer band to the band of the obstacle's distance,
+  all in that distance's colour (green, yellow, orange, red). Each rear zone
+  that sees something also draws a bar on the ground of the camera area at
+  the estimated distance (the guidelines' projection, along the zone's
+  arc), so the obstacle shows against the lines; nothing is drawn over the
+  camera area while the rear zones are all 0.
+
+The same lines work in `--interactive` mode (simulator injection) and in
+`--core` mode (from the listener's FIFO).
+
+The view costs nothing while reverse is off: it does not exist, and steering
+or radar lines then draw nothing; they are applied when it comes on. On, a
+frame is drawn only when the guidelines, a zone or an obstacle actually
+change, and only those paths' boxes are redrawn: every computed path is
+sent in a tight box (`PathBox` in `openp2000/reverse.rs`), as the software
+renderer rasterises a path over its whole box.
+
+Radar values seen near a wall behind the car: bytes 4..7 `03 02 03 02`,
+`04 03 04 03`, `00 06 00 06`, `00 05 00 05`, `00 02 03 02`, `05 04 00 04`;
+front now and then `05 00 00 00`, `00 00 04 04`. Values 2..6, 0 nothing,
+smaller closer. Bytes 1 and 3 of a group are equal and the closer: taken as
+the inner zones (a flat wall is nearest the inner sensors), 0 and 2 as the
+outer ones.
+
+Flags (defaults in brackets); the unproven ones are marked:
+
+- `--steering-left-side 0|1`: the MCU side that means the wheel is turned
+  left [0, seen].
+- `--radar-rear-first`: the first four radar bytes are the rear zones
+  [front first, seen]; `--radar-front-first` states the default.
+- `--radar-order A,B,C,D`: the zone of each byte of a group, 0 outer-left,
+  1 inner-left, 2 inner-right, 3 outer-right [0,1,3,2; unproven: inner/outer
+  from the wall patterns, left/right a guess]. One table for both groups.
+- `--radar-larger-closer`: a larger nonzero byte is closer [smaller is
+  closer, very likely]; 0 is always "nothing".
+- `--radar-max N`: the far end of the scale [6]: steps 1..N split evenly
+  into the four colours, nearest first; with 6: 1..2 red, 3 orange, 4..5
+  yellow, 6 and more green.
+- `--radar-step-cm N`: centimetres per step for the obstacles drawn on the
+  ground [25: 2 = 0.5 m, 6 = 1.5 m; a guess].
+- `--reverse-see-through`: the camera area is transparent (a hole to the
+  video layer, for an analogue camera shown there later) [opaque black].
+
+`--check` covers it: off, the lines draw nothing; on, the view covers the
+page with no obstacle drawn; a close rear obstacle lights the inner rear
+zones red and draws two bars; steering changes the path and the frame, a
+repeat draws nothing; front values light only front zones and draw no
+obstacle; the two patterns seen on the unit; cleared, the first frame
+again; off again, the page is drawn exactly as before (`reverse-*.png`);
+"Automatic on reverse gear" turned off with the knob keeps the view down in
+reverse, turned on again in reverse brings it up (`reverse-auto-*.png`).
+
+Test aids: `--raw-framebuffer FILE` writes a plain BGRA file exactly as the
+device would be written; `--full-repaint` draws every frame as a whole, the
+reference for what the partial repaint must leave on the display.
