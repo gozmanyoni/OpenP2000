@@ -71,3 +71,19 @@ assets/livi-link/imx6ul/u-boot.bin
 assets/livi-os/**/*.lfwb
 assets/livi-link/*/MANIFEST.md5
 native/crates/livi-link-provision/assets/bindshell/*
+# Local session state and language caches
+.omx/
+__pycache__/
+*.py[cod]
+.build/
+.swiftpm/
+xcuserdata/
+
+# Private local test identities and generated access files
+certificate.p7b
+identity.pk8
+access.json
+START-HERE.txt
+
+# Dependencies retained from the archived Electron checkout
+node_modules/

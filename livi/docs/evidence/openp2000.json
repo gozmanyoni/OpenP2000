@@ -1,0 +1,228 @@
+{
+  "format": 1,
+  "date": "2026-11-05",
+  "naming_note": "Recorded under the earlier working name MrLIVI (later OpenMMI, now OpenP2000). Paths, artifact names, markers and hashes below are as observed then.",
+  "status": "first_arm32_simulator_prototype_passed_hardware_and_live_phone_integration_pending",
+  "source": {
+    "local_repository": ".local/mrlivi",
+    "branch": "codex/mrlivi-p2000",
+    "base_commit": "1041ca40a7297ec76c5510e022dd09302db5b4a1",
+    "commit": "468a55f57691f629855499bef5d9e1b4c1acb133",
+    "files": [
+      {
+        "path": ".local/mrlivi/README.md",
+        "bytes": 23880,
+        "sha256": "d15033733a0d7f39cdc17e7749fa28668ff97df81efdb724b2d9a275eca36cf8"
+      },
+      {
+        "path": ".local/mrlivi/docs/MRLIVI.md",
+        "bytes": 2358,
+        "sha256": "d620cc3fd304e891c3e396da0c9bd6011482af197a8c76352cefbab172b12f07"
+      },
+      {
+        "path": ".local/mrlivi/native/Cargo.lock",
+        "bytes": 221281,
+        "sha256": "d3510330b4c53e459b8825e6dac614ce0d77731efc3f97ae48b28f74f2a3e529"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/livi-ui/Cargo.toml",
+        "bytes": 1621,
+        "sha256": "1711337cd18cf9eae96c0730f195ee96f07ce3d4a12115ee0d5fa24fd66802f3"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/livi-ui/examples/mrlivi_simulator.md",
+        "bytes": 2921,
+        "sha256": "d389c7bc297adf39e63eba8416763469f5011d9f1846b8a37aa570eeac5690b0"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/livi-ui/examples/mrlivi_simulator.rs",
+        "bytes": 42175,
+        "sha256": "768f3ac65778b9e99c80df499cb31db00b38d10760ba91b53304689687cb373f"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/livi-ui/ui/app.slint",
+        "bytes": 13766,
+        "sha256": "2e6e43df4ce38b07d70278cada82fc2770a0bca5eab44a88deed676abccb6a7c"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/Cargo.toml",
+        "bytes": 226,
+        "sha256": "4dd488fbd488c08f780d094577511df26ec49de57ca6e3bd88ed190ceee09cf2"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/bin/mrlivi-h264.rs",
+        "bytes": 5819,
+        "sha256": "cf59561569ebff62c6a45fee06d2d9305ebd5b1bda62469a33fae96d46e38fe8"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/framing.rs",
+        "bytes": 11741,
+        "sha256": "70e31c17b298230c01e79affcbf3ad7c74bc227f84a4075f5b52a03c93f4d483"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/legacy.rs",
+        "bytes": 19244,
+        "sha256": "2e6fd4c26d48dbf27b47b0971e0c3ea942b514f79a4b4d2a41e0cd2394904099"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/lib.rs",
+        "bytes": 5884,
+        "sha256": "3544f106d5e99e6db16e604a0f0270e65d3341190f942826890c2f0353fe612a"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/pool.rs",
+        "bytes": 6186,
+        "sha256": "e3ed4584f9d1120e6de0b4920701a3c2be0729d9bfd4984ed014c74c3824d40a"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/presentation.rs",
+        "bytes": 4445,
+        "sha256": "57a879c85f2259eadf7ecff377ba35e92ceb69dfca71eda0958172bf25b32dba"
+      },
+      {
+        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/tests/cli.rs",
+        "bytes": 3090,
+        "sha256": "d2624af1272d0e95a73e958cd710fc7b7319efa8a607dc2b35f0dc925bfa02bc"
+      }
+    ],
+    "portable_patch": {
+      "path": ".local/mrlivi-build/artifacts/native-port.patch",
+      "bytes": 117128,
+      "sha256": "36e266cb4baf138b329fac5c8d1dc59974aecf662ee22dae534e07e58dad62c9"
+    }
+  },
+  "binaries": [
+    {
+      "path": ".local/mrlivi-build/artifacts/mrlivi-ui-armv7",
+      "bytes": 13831844,
+      "sha256": "3e6355e3496aeab1bd03479512e4e9aa390bc9bf7b503fe66b393886f92a8e0f",
+      "elf_class": 32,
+      "elf_machine": 40
+    },
+    {
+      "path": ".local/mrlivi-build/artifacts/mrlivi-h264-armv7",
+      "bytes": 330920,
+      "sha256": "e66423c894d3dd0ce0e43f5554d8b4c8a498f83df837526ae9961e62bea22678",
+      "elf_class": 32,
+      "elf_machine": 40
+    },
+    {
+      "path": ".local/mrlivi-build/artifacts/mrlivi-activate-virtual-fb",
+      "bytes": 705360,
+      "sha256": "7a5fb349be1b66fe5af7805fc703fe7bd8fc1679167bc04b7d76cdc345e27023",
+      "elf_class": 64,
+      "elf_machine": 183
+    }
+  ],
+  "target": {
+    "width": 1280,
+    "height": 480,
+    "profile": "BMW CIC wide, supported by retained firmware profiles5/16; not recovered current-unit mode",
+    "physical_kernel_retained": "Linux3.4.0",
+    "physical_device_accessed": false,
+    "firmware_modified": false,
+    "original_rust_fork_modified": false
+  },
+  "checks": {
+    "rust_video_units": 19,
+    "rust_video_cli": 3,
+    "rust_framebuffer_units": 2,
+    "native_core_protocol_units": 39,
+    "native_ui_model_units": 90,
+    "python_simulator_guard_units": 4,
+    "unit_guard_total": 157,
+    "strict_clippy_host": true,
+    "strict_clippy_arm32_hardware_module": true,
+    "pinned_rust_formatting": true,
+    "inherited_native_ui_pointer_checks": true,
+    "arm32_dpad": {
+      "result": "pass",
+      "scenarios": 8,
+      "pressed_events": 85,
+      "released_events": 84,
+      "held_keys_at_end": 0,
+      "input": "real Slint WindowEvent KeyPressed/KeyReleased through FocusScope and native keys::decide"
+    },
+    "h264_software_replay": {
+      "sources": [
+        "CarPlay AVCC",
+        "Android Auto AnnexB"
+      ],
+      "frames_per_source": 12,
+      "decoded_pixels_equal": true,
+      "pixel_sha256": "7505f86009bc0ff609b7ba3a557f2e9b46f79e73a7a53437abec849a46cb8b07",
+      "hardware_executed": false
+    },
+    "original_loader": {
+      "video_cli_runs": true,
+      "pinned_libmfc_verified": true,
+      "maximum_required_glibc": "2.16",
+      "stat64_bytes": 104,
+      "stat_fstat_known_file_match": true,
+      "thread_local_storage_isolated": true
+    }
+  },
+  "simulator": {
+    "source": {
+      "image": "<P2000 repository>/firmware/modified/system/native_ui_call_quality_dpad_20261104/rootfs.img",
+      "image_sha256": "61270adad7ab76299b1cc8978efaaed022630e6f2745042e33bf8e544921c4cc",
+      "binary": "<P2000 repository>/.local/mrlivi-build/artifacts/mrlivi-ui-armv7",
+      "binary_sha256": "3e6355e3496aeab1bd03479512e4e9aa390bc9bf7b503fe66b393886f92a8e0f",
+      "binary_bytes": 13831844,
+      "elf_class": 32,
+      "machine": "ARM",
+      "hard_float": true,
+      "width": 1280,
+      "height": 480,
+      "hardware_acceleration_emulated": false
+    },
+    "kernel": "5.15.0-198-generic",
+    "markers": {
+      "P2000_ARM32_EXEC_OK": true,
+      "MRLIVI_VENDOR_INIT_COMPLETED": true,
+      "MRLIVI_VIRTUAL_FRAMEBUFFER_ACTIVATED": true,
+      "MRLIVI_ARM32_CP_AA_INGRESS_PASS": true,
+      "MRLIVI_NO_ASIC_CORRECTLY_REJECTED": true,
+      "MRLIVI_ARM_EXECUTABLE_STARTING": true
+    },
+    "framebuffer": {
+      "bits_per_pixel": 32,
+      "height": 480,
+      "line_length": 5120,
+      "width": 1280,
+      "xoffset": 0,
+      "yoffset": 0
+    },
+    "both_replay_labels_observed": true,
+    "back_restores_home": true,
+    "viewer": "http://127.0.0.1:8770/",
+    "output": "validation/mrlivi/vm-final",
+    "hardware_accelerator_emulated": false
+  },
+  "visual": {
+    "score": 95,
+    "verdict": "pass",
+    "preview": "validation/mrlivi/preview-home.png",
+    "settings": "validation/mrlivi/preview-settings.png",
+    "carplay_replay": "validation/mrlivi/preview-carplay-replay.png",
+    "aa_replay": "validation/mrlivi/preview-aa-replay.png"
+  },
+  "limits": [
+    "Standalone UI uses transient settings and does not yet connect the full native phone/core lifecycle.",
+    "No live phone session, physical D-pad/MCU/audio/wireless handoff or Hantro ASIC/scanout test.",
+    "Generic ARM64 simulator kernel with ARM32 userspace does not qualify physical Linux3.4 syscall behavior or180MiB RAM/CPU limits.",
+    "Replay controls display labelled software-decoded fixture frames; they are not phone or ASIC output.",
+    "Legacy hardware bridge retains one compressed input copy; actual cache/completion and surface lifetime need device qualification."
+  ],
+  "exploratory_isolation": {
+    "branch": "codex/mrlivi-p2000",
+    "merged_to_main": false,
+    "tools": "platform/p2000",
+    "reports": "docs",
+    "p2000_reference": "<P2000 repository>",
+    "relocated_guard_tests_passed": 4,
+    "relocated_video_build_passed": true,
+    "relocated_container_entrypoint_checked": true,
+    "relocated_video_binary_sha256": "e66423c894d3dd0ce0e43f5554d8b4c8a498f83df837526ae9961e62bea22678"
+  }
+}

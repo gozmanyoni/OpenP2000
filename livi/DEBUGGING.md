@@ -41,6 +41,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
 | --------- | ---------------------------------------------------------- |
 | `DEBUG=1` | General debug logging. Also enables the helper debug flag. |
 | `TRACE=1` | Trace level logging.                                       |
+| `LIVI_LOG_UPTIME=1` | Add the time since boot to every line of the core log (`[uptime 12.345]`, helper lines included), next to the wall clock. |
+| `TOKIO_WORKER_THREADS=<n>` | Tokio worker threads for core (and the helper, which inherits the environment); read by tokio, default one per CPU. On a one-core machine `2` keeps one blocking task from holding every other one. |
+| `LIVI_UPDATE=0` | No update checker: the update actions answer that updates are not available. Without it the checker runs but builds its HTTP client (and loads the system certificates) only on the first check. |
 
 ### Video and GStreamer
 
@@ -50,6 +53,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
 | `LIVI_GST_SWDEC=1`          | Force software decoding (avdec_*), bypassing the hardware decoder. Use it to tell a broken hardware decoder apart from a broken stream.                                                                                                                           |
 | `LIVI_GST_SINK=<element>`   | Override the video sink (default `waylandsink` on Linux, `glimagesink` on macOS, which gets GL memory).                                                                                                                                                           |
 | `LIVI_GST_PRELOAD=<lib.so>` | LD_PRELOAD a library into the livi-output child only.                                                                                                                                                                                                             |
+| `LIVI_GST_CODECS=<json>` | Use this decoder list instead of running `livi-gst-host --probe` at start, in the probe's format, e.g. `{"h264":{"hw":true,"sw":true}}`; codecs left out count as absent. |
+| `LIVI_AUDIO_DEVICE_MONITOR=0` | Do not run `gst-device-monitor-1.0` (the audio device lists stay empty). |
+| `LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=<s>` | Start `gst-device-monitor-1.0` that many seconds after core starts. |
 
 ### Compositor and Wayland
 
@@ -58,6 +64,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
 | `LIVI_WLR_DEBUG=1`     | Raise the compositor log level to debug.                                                |
 | `LIVI_DEBUG_BG=1`      | Paint a magenta debug background in the compositor, to see the layout and video planes. |
 | `LIVI_NO_COMPOSITOR=1` | Start without the nested compositor.                                                    |
+| `LIVI_HOST_DISPLAYS=0` | Do not ask the desktop (GNOME Mutter) for its monitors at start; `=1` always asks. By default the question is skipped only with `LIVI_NO_COMPOSITOR=1` and neither `WAYLAND_DISPLAY` nor `DISPLAY` set. |
 
 ### UI
 
@@ -76,6 +83,12 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
 | Flag              | Effect                                                          |
 | ----------------- | --------------------------------------------------------------- |
 | `LIVI_CP_DEBUG=1` | Verbose CarPlay and helper logging (also enabled by `DEBUG=1`). |
+| `LIVI_DONGLE=0` | No LIVI dongle: neither core (status poll every 1.5 s, radio switches, link speed) nor the helper watches for one. |
+| `LIVI_HELPER_FIRST=1` | Start the helper as soon as core listens, before core's other start work (device and Wi-Fi watchers, setup checks, the display query, the UI). |
+| `LIVI_WIFI_AP_EXTERNAL=1` | The access point is managed outside LIVI (an image's own hostapd): core leaves `livi-wifi-ap.service` alone and does not poll `livi-helperd --wifi-ap-status`. Keep the Wi-Fi settings equal to what it runs. |
+| `LIVI_BT_PAGE_AT_ONCE=1` | Page the first reconnect target as soon as the adapter is up (no first 1 s wait), and as soon as core names one while there is none. A look that could not page because BlueZ does not know the phone yet or the access point has no link-local address yet is repeated after 200 ms (up to 25 times in a row) and logged once per reason. The 1 s interval and the backoff between paging attempts stay. |
+| `LIVI_BT_POWER_FIRST=1` | Power the adapter alongside the agent and profile registration instead of after it. A phone reconnecting on its own may find no profile for that moment. |
+| `LIVI_WIREPLUMBER_ROLES_SHIPPED=1` | The image ships the WirePlumber Bluetooth roles (`bluez5.roles = [ a2dp_sink a2dp_source ]`): core does not write `~/.config/wireplumber/wireplumber.conf.d/99-livi-hfp.conf` nor run `systemctl --user restart wireplumber`. |
 
 ## Common workflows
 
