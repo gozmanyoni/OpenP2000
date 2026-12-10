@@ -63,6 +63,7 @@ fn config(path: &str) -> LiviSockConfig {
             on_cable: None,
             start_again: None,
             theme: None,
+            arbiter: None,
         },
         disconnect: None,
         targets: None,

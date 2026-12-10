@@ -19,6 +19,8 @@ pub struct HelperState {
     vehicle: Vehicle,
     wired: Mutex<HashMap<String, Wired>>,
     redo: Mutex<HashSet<String>>,
+    on_usb: Mutex<HashSet<String>>,
+    wireless_tunnels: Mutex<HashMap<String, usize>>,
 }
 
 struct Wired {
@@ -107,6 +109,69 @@ impl HelperState {
             .get(&mac.to_uppercase())
             .inspect(|again| again.notify_one())
             .is_some()
+    }
+
+    /// The phones on the cable that wired CarPlay is still working on (usbmux, lockdown,
+    /// carkit). Bluetooth holds its start while one of them has no wired session yet.
+    pub fn set_on_usb(&self, serials: impl IntoIterator<Item = String>) {
+        *self.on_usb.lock().unwrap() = serials.into_iter().collect();
+    }
+
+    pub fn on_usb(&self) -> Vec<String> {
+        self.on_usb.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn wired_setting_up(&self) -> bool {
+        let wired = self.wired.lock().unwrap();
+        self.on_usb
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|serial| !wired.contains_key(serial))
+    }
+
+    /// A wireless CarPlay session runs for this phone (its iAP2 tunnel is up).
+    pub fn wireless_up(&self, bt_mac: &str) {
+        *self
+            .wireless_tunnels
+            .lock()
+            .unwrap()
+            .entry(bt_mac.to_uppercase())
+            .or_default() += 1;
+    }
+
+    /// The phone's wireless session ended; wired sessions that held their start for it
+    /// are asked again.
+    pub fn wireless_down(&self, bt_mac: &str) {
+        let key = bt_mac.to_uppercase();
+        let last = {
+            let mut wireless = self.wireless_tunnels.lock().unwrap();
+            match wireless.get_mut(&key) {
+                Some(n) if *n > 1 => {
+                    *n -= 1;
+                    false
+                }
+                Some(_) => {
+                    wireless.remove(&key);
+                    true
+                }
+                None => false,
+            }
+        };
+        if last {
+            for w in self.wired.lock().unwrap().values() {
+                w.again.notify_one();
+            }
+        }
+    }
+
+    pub fn wireless_active(&self, bt_mac: &str) -> bool {
+        !bt_mac.is_empty()
+            && self
+                .wireless_tunnels
+                .lock()
+                .unwrap()
+                .contains_key(&bt_mac.to_uppercase())
     }
 
     pub fn take_redo(&self, serial: &str) -> bool {
@@ -237,6 +302,39 @@ mod tests {
         assert!(!state.carkit_claims("AA:BB:CC:DD:EE:FF"));
         state.carkit_ended(&unidentified);
         assert!(!state.carkit_claims("0c:6a:c4:4e:f3:2a"));
+    }
+
+    #[test]
+    fn bluetooth_waits_only_while_a_phone_on_the_cable_has_no_wired_session() {
+        let state = HelperState::default();
+        assert!(!state.wired_setting_up());
+        state.set_on_usb(["00008120".to_string()]);
+        assert!(state.wired_setting_up());
+        let (restart, again) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        state.wired_started("00008120", restart, again);
+        assert!(!state.wired_setting_up());
+        state.wired_ended("00008120");
+        assert!(state.wired_setting_up());
+        state.set_on_usb([]);
+        assert!(!state.wired_setting_up());
+    }
+
+    #[tokio::test]
+    async fn the_last_wireless_session_ending_asks_the_wired_ones_again() {
+        let state = HelperState::default();
+        let (restart, again) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        state.wired_started("00008120", restart, again.clone());
+        assert!(!state.wireless_active("0c:6a:c4:4e:f3:2a"));
+        assert!(!state.wireless_active(""));
+        state.wireless_up("0c:6a:c4:4e:f3:2a");
+        state.wireless_up("0C:6A:C4:4E:F3:2A");
+        assert!(state.wireless_active("0C:6A:C4:4E:F3:2A"));
+        state.wireless_down("0c:6a:c4:4e:f3:2a");
+        assert!(state.wireless_active("0c:6a:c4:4e:f3:2a"));
+        state.wireless_down("0c:6a:c4:4e:f3:2a");
+        assert!(!state.wireless_active("0c:6a:c4:4e:f3:2a"));
+        again.notified().await;
+        state.wireless_down("0c:6a:c4:4e:f3:2a");
     }
 
     #[tokio::test]

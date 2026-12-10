@@ -15,7 +15,7 @@ use iap2_usbmux::{MuxRegistry, find_iphones};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use iap2_wired::open_carkit;
 use livi_core_proto::helper_events::{DeviceSource, HelperEvent, HelperKind};
-use livi_helper_stack::bringup::{CpConfig, run_accessory};
+use livi_helper_stack::bringup::{Arbiter, CpConfig, run_accessory};
 use livi_helper_stack::driver::spawn_link_stream;
 use livi_helper_stack::ident::Identity;
 use livi_helper_stack::livi_sock::{Broadcaster, SharedTag, pump_artwork, pump_events_for};
@@ -62,6 +62,24 @@ pub async fn watch(wired: Wired) {
             .map(|d| d.serial)
             .collect();
         failed.retain(|serial, _| present.contains(serial));
+        let setting_up: Vec<String> = if wired.link.is_present() {
+            present
+                .iter()
+                .filter(|s| failed.get(*s).is_none_or(|n| *n < GIVE_UP_ATTEMPTS))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for serial in &setting_up {
+            if !seen.contains(serial) {
+                println!(
+                    "[wired] {}: on the cable; a Bluetooth start for a phone waits for wired CarPlay",
+                    short(serial)
+                );
+            }
+        }
+        wired.state.set_on_usb(setting_up);
         for serial in std::mem::replace(&mut seen, present.clone()) {
             if !present.contains(&serial) {
                 println!("[wired] {} unplugged", short(&serial));
@@ -94,9 +112,16 @@ pub async fn watch(wired: Wired) {
                     *n += 1;
                     if *n >= GIVE_UP_ATTEMPTS {
                         eprintln!(
-                            "[wired] {}: giving up after {n} attempts ({e}) — ignored until replug",
+                            "[wired] {}: giving up after {n} attempts ({e}) — ignored until replug; Bluetooth may start CarPlay",
                             short(&serial)
                         );
+                        let left: Vec<String> = wired
+                            .state
+                            .on_usb()
+                            .into_iter()
+                            .filter(|s| *s != serial)
+                            .collect();
+                        wired.state.set_on_usb(left);
                     } else {
                         eprintln!("[wired] {}: usbmux failed: {e}", short(&serial));
                     }
@@ -400,6 +425,7 @@ async fn run_wired_session<S>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let mut cp = ctx.cp;
+    cp.arbiter = Some(Arbiter(ctx.state.clone()));
     if let Some(name) = ncm.ifname() {
         cp.av_iface = Some(name.to_string());
     }

@@ -46,6 +46,82 @@ pub struct CpConfig {
     pub on_cable: Option<OnCable>,
     pub start_again: Option<Arc<Notify>>,
     pub theme: Option<Theme>,
+    pub arbiter: Option<Arbiter>,
+}
+
+/// Which transport starts CarPlay for a phone that is on the cable and on Bluetooth.
+/// Bluetooth holds its start while wired CarPlay is still being set up for a phone on the
+/// cable (the cable wins); the cable holds its start while the phone already runs a
+/// wireless session (the running session stays) and sends it once that session ends.
+#[derive(Clone)]
+pub struct Arbiter(pub Arc<crate::state::HelperState>);
+
+impl core::fmt::Debug for Arbiter {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Arbiter")
+    }
+}
+
+/// How long Bluetooth holds its start for a wired setup before it starts anyway.
+const CABLE_WAIT: Duration = Duration::from_secs(20);
+const CABLE_POLL: Duration = Duration::from_millis(250);
+/// Starts sent again at most per session, on top of the first: a phone that did not
+/// come after that many is not asked once a second until the cable goes.
+const RESTARTS: u32 = 3;
+const RESTARTS_ANEW: Duration = Duration::from_secs(60);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Pick {
+    Start,
+    Cable(String),
+    Hold(String),
+}
+
+fn offered_phone(frame: &[u8]) -> Option<String> {
+    CarPlayAvailability::decode(frame)
+        .ok()?
+        .wireless_attributes?
+        .bluetooth_transport_identifier
+        .filter(|p| !p.is_empty())
+}
+
+async fn arbitrate(cp: &CpConfig, frame: &[u8]) -> Pick {
+    let Some(Arbiter(state)) = cp.arbiter.as_ref() else {
+        return Pick::Start;
+    };
+    let phone = offered_phone(frame).unwrap_or_default();
+    if cp.transport == Transport::Wired {
+        if state.wireless_active(&phone) {
+            println!(
+                "[cp] wired: {phone} already runs CarPlay over Wi-Fi; that session stays, the cable holds its start until it ends"
+            );
+            return Pick::Hold(phone);
+        }
+        println!("[cp] wired: the cable starts CarPlay for {phone} (no wireless session runs)");
+        return Pick::Start;
+    }
+    if !state.wired_setting_up() {
+        return Pick::Start;
+    }
+    println!("[cp] bt: a phone on the cable is being set up for wired CarPlay; {phone} waits for it");
+    let deadline = Instant::now() + CABLE_WAIT;
+    loop {
+        tokio::time::sleep(CABLE_POLL).await;
+        if let Some(phone) = on_cable(cp, frame) {
+            return Pick::Cable(phone);
+        }
+        if !state.wired_setting_up() {
+            println!("[cp] bt: wired CarPlay gave up or the cable went; {phone} starts over Wi-Fi");
+            return Pick::Start;
+        }
+        if Instant::now() >= deadline {
+            println!(
+                "[cp] bt: wired CarPlay still not up after {} s; {phone} starts over Wi-Fi",
+                CABLE_WAIT.as_secs()
+            );
+            return Pick::Start;
+        }
+    }
 }
 
 const START_FRESH: Duration = Duration::from_secs(10);
@@ -500,7 +576,10 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
 
     let mut location_types = LocationTypes::default();
     let mut status_wanted = false;
-    let mut started: Option<Instant> = None;
+    let mut offered = false;
+    let mut held: Option<String> = None;
+    let mut last_start = Instant::now();
+    let mut restarts = 0u32;
     let mut phone_bt_mac: Option<String> = None;
     let again = cp.start_again.clone();
     loop {
@@ -510,18 +589,42 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
                 None => break,
             },
             _ = asked(again.as_deref()) => {
-                let Some(last) = started else {
-                    continue;
-                };
-                if cp.transport == Transport::Wireless && last.elapsed() < START_FRESH {
+                if let Some(phone) = held.as_deref() {
+                    if cp.arbiter.as_ref().is_some_and(|a| a.0.wireless_active(phone)) {
+                        println!("[cp] wired: {phone} still runs CarPlay over Wi-Fi, the start stays held");
+                        continue;
+                    }
+                    println!("[cp] wired: the wireless session of {phone} ended, the cable sends its start");
+                    held = None;
+                    if !send_start(&mut ch, &cp, None, mutual, &events, None).await {
+                        break;
+                    }
+                    (offered, last_start) = (true, Instant::now());
                     continue;
                 }
-                println!("[cp] the phone hears the start once more");
+                if !offered
+                    || (cp.transport == Transport::Wireless && last_start.elapsed() < START_FRESH)
+                {
+                    continue;
+                }
+                // A phone that comes back to the Wi-Fi much later on the same link counts anew.
+                if cp.transport == Transport::Wireless && last_start.elapsed() >= RESTARTS_ANEW {
+                    restarts = 0;
+                }
+                if restarts >= RESTARTS {
+                    println!(
+                        "[cp] another start asked for {} ms after the last one; {restarts} sent again already, not sent",
+                        last_start.elapsed().as_millis()
+                    );
+                    continue;
+                }
+                restarts += 1;
+                println!("[cp] the phone hears the start once more ({restarts}/{RESTARTS})");
                 let live = announced_ap(&cp).await;
                 if !send_start(&mut ch, &cp, live, mutual, &events, None).await {
                     break;
                 }
-                started = Some(Instant::now());
+                last_start = Instant::now();
                 continue;
             }
             changed = vehicle.location.changed() => {
@@ -610,6 +713,43 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
                     println!("[cp] {phone} runs iAP2 over the cable, no start over Bluetooth");
                     break;
                 }
+                let skip = if held.is_some() {
+                    println!("[cp] the phone offers CarPlay again; the start stays held");
+                    true
+                } else if offered {
+                    let skip = restarts >= RESTARTS;
+                    if skip {
+                        println!(
+                            "[cp] the phone offers CarPlay again {} ms after the last start; {restarts} sent again already, not sent",
+                            last_start.elapsed().as_millis()
+                        );
+                    } else {
+                        restarts += 1;
+                    }
+                    skip
+                } else {
+                    match arbitrate(&cp, &frame).await {
+                        Pick::Start => false,
+                        Pick::Cable(phone) => {
+                            println!("[cp] {phone} came up on the cable while Bluetooth waited, no start over Bluetooth");
+                            break;
+                        }
+                        Pick::Hold(phone) => {
+                            held = Some(phone);
+                            true
+                        }
+                    }
+                };
+                if skip {
+                    if events
+                        .send(BringupEvent::Incoming { msg_id, frame })
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
                 if cp.transport == Transport::Wired && cp.av_iface.is_none() {
                     cp.av_iface = late_av_iface(&cp).await;
                 }
@@ -617,7 +757,7 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
                 if !send_start(&mut ch, &cp, live, mutual, &events, Some(&frame)).await {
                     break;
                 }
-                started = Some(Instant::now());
+                (offered, last_start) = (true, Instant::now());
             }
             _ => {}
         }
@@ -843,7 +983,86 @@ mod tests {
             on_cable: None,
             start_again: None,
             theme: None,
+            arbiter: None,
         }
+    }
+
+    fn offered_by(phone: &str) -> Vec<u8> {
+        CarPlayAvailability {
+            wired_attributes: None,
+            wireless_attributes: Some(CarPlayAvailabilityWirelessAttributes {
+                available: Some(true),
+                bluetooth_transport_identifier: Some(phone.to_string()),
+            }),
+        }
+        .encode()
+    }
+
+    fn arbitrated(transport: Transport, state: &Arc<crate::state::HelperState>) -> CpConfig {
+        CpConfig {
+            transport,
+            arbiter: Some(Arbiter(state.clone())),
+            on_cable: Some(OnCable::dropping(state.clone(), |_| {})),
+            ..dongle_ap(|| None)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_cable_holds_its_start_while_the_phone_runs_wireless() {
+        let state = Arc::new(crate::state::HelperState::default());
+        let cp = arbitrated(Transport::Wired, &state);
+        let offer = offered_by("0c:6a:c4:4e:f3:2a");
+        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
+        state.wireless_up("0C:6A:C4:4E:F3:2A");
+        assert_eq!(
+            arbitrate(&cp, &offer).await,
+            Pick::Hold("0c:6a:c4:4e:f3:2a".into())
+        );
+        assert_eq!(arbitrate(&cp, &offered_by("aa:bb:cc:dd:ee:ff")).await, Pick::Start);
+        assert_eq!(arbitrate(&dongle_ap(|| None), &offer).await, Pick::Start);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bluetooth_waits_for_a_wired_setup_and_gives_way_when_it_comes_up() {
+        let state = Arc::new(crate::state::HelperState::default());
+        let cp = arbitrated(Transport::Wireless, &state);
+        let offer = offered_by("0c:6a:c4:4e:f3:2a");
+        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
+
+        state.set_on_usb(["00008120".to_string()]);
+        let later = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            later.carkit_started(Default::default());
+            let (restart, again) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+            later.wired_started("00008120", restart, again);
+        });
+        assert_eq!(
+            arbitrate(&cp, &offer).await,
+            Pick::Cable("0c:6a:c4:4e:f3:2a".into())
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bluetooth_starts_when_the_wired_setup_gives_up_or_takes_too_long() {
+        let state = Arc::new(crate::state::HelperState::default());
+        let cp = arbitrated(Transport::Wireless, &state);
+        let offer = offered_by("0c:6a:c4:4e:f3:2a");
+
+        state.set_on_usb(["00008120".to_string()]);
+        let later = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            later.set_on_usb([]);
+        });
+        let begun = Instant::now();
+        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
+        assert!(begun.elapsed() < CABLE_WAIT);
+
+        state.set_on_usb(["00008120".to_string()]);
+        let begun = Instant::now();
+        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
+        assert!(begun.elapsed() >= CABLE_WAIT);
     }
 
     #[test]

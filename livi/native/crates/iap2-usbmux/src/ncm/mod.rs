@@ -21,7 +21,7 @@ use livi_netstack::host::{Host, Kind, LinkPort, Mac};
 use nusb::descriptors::TransferType;
 use nusb::descriptors::language_id::US_ENGLISH;
 use nusb::transfer::{
-    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Interrupt, Out, Recipient, TransferError,
+    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError,
 };
 use nusb::{Device, Endpoint, Interface, MaybeFuture};
 
@@ -34,7 +34,7 @@ const NCM_DATA_CLASS: u8 = 0x0a;
 const CS_INTERFACE: u8 = 0x24;
 const ETHERNET_FUNCTIONAL: u8 = 0x0f;
 const USB_READ_BUF: usize = 32768;
-const READS_IN_FLIGHT: usize = 4;
+const READS_IN_FLIGHT: usize = 2;
 const POLL: Duration = Duration::from_millis(500);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -82,14 +82,12 @@ impl NcmBridge {
             ep: usb.ep_out,
             seq: 0,
             ntb_out: usb.ntb_out,
+            run: run.clone(),
         };
-        let mut threads = vec![
+        let threads = vec![
             spawn_from_phone(usb.ep_in, port.clone(), run.clone()),
             spawn_to_phone(port.clone(), out, run.clone()),
         ];
-        if let Some(ep) = usb.ep_notify {
-            threads.push(spawn_notifications(ep, run.clone()));
-        }
         Self {
             address: port.address(),
             scope: port.scope(),
@@ -200,7 +198,6 @@ struct Usb {
     ntb_out: NtbOut,
     ep_in: Endpoint<Bulk, In>,
     ep_out: Endpoint<Bulk, Out>,
-    ep_notify: Option<Endpoint<Interrupt, In>>,
 }
 
 fn claim(device: &Device, number: u8) -> Result<Interface, Error> {
@@ -233,15 +230,17 @@ fn open_usb(device: &Device, func: &NcmFunction) -> Result<Usb, Error> {
     let ep_out = data
         .endpoint::<Bulk, Out>(func.ep_out)
         .map_err(Error::usb("NCM out endpoint"))?;
-    let ep_notify = func
-        .ep_notify
-        .and_then(|a| control.endpoint::<Interrupt, In>(a).ok());
+    // The notification endpoint (link up, speed) is left alone: the bridge needs only the
+    // two bulk endpoints, and a host controller with few endpoints (MUSB gives every
+    // interrupt endpoint one of its own) may have none left for it.
+    if let Some(ep) = func.ep_notify {
+        println!("[ncm] notification endpoint 0x{ep:02x} not used, bulk endpoints only");
+    }
     Ok(Usb {
         control,
         ntb_out,
         ep_in,
         ep_out,
-        ep_notify,
     })
 }
 
@@ -310,6 +309,7 @@ struct Sender {
     ep: Endpoint<Bulk, Out>,
     seq: u16,
     ntb_out: NtbOut,
+    run: Arc<AtomicBool>,
 }
 
 impl Sender {
@@ -317,24 +317,36 @@ impl Sender {
         let blocks = build_ntbs(frames, &self.ntb_out, self.seq);
         self.seq = self.seq.wrapping_add(blocks.len() as u16);
         for ntb in blocks {
-            let mut out = Buffer::new(ntb.len());
-            out.extend_from_slice(&ntb);
-            self.ep.transfer_blocking(out, WRITE_TIMEOUT).status?;
+            self.write(&ntb)?;
         }
         Ok(())
     }
-}
 
-fn spawn_notifications(mut ep: Endpoint<Interrupt, In>, run: Arc<AtomicBool>) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        while run.load(Ordering::SeqCst) {
-            let len = ep.max_packet_size().max(1);
-            match ep.transfer_blocking(Buffer::new(len), POLL).status {
-                Ok(()) | Err(TransferError::Cancelled) => {}
-                Err(_) => return,
+    /// Sends one block and waits for it without a timeout that cancels it: cancelling a
+    /// bulk transfer the controller has started is what upsets the MUSB host
+    /// (`Could not flush host TX fifo`). The wait ends when the bridge stops.
+    fn write(&mut self, ntb: &[u8]) -> Result<(), TransferError> {
+        let mut out = Buffer::new(ntb.len());
+        out.extend_from_slice(ntb);
+        self.ep.submit(out);
+        let mut waited = Duration::ZERO;
+        loop {
+            if let Some(done) = self.ep.wait_next_complete(POLL) {
+                return done.status;
+            }
+            if !self.run.load(Ordering::SeqCst) {
+                self.ep.cancel_all();
+                return Err(TransferError::Cancelled);
+            }
+            waited += POLL;
+            if waited == WRITE_TIMEOUT {
+                eprintln!(
+                    "[ncm] the phone has not taken a frame for {} s, still waiting",
+                    WRITE_TIMEOUT.as_secs()
+                );
             }
         }
-    })
+    }
 }
 
 fn spawn_from_phone(

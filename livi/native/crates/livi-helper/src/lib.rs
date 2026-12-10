@@ -77,6 +77,7 @@ pub fn carplay(start: &HelperStart, transport: Transport) -> (Identity, CpConfig
         on_cable: None,
         start_again: None,
         theme: theme.clone(),
+        arbiter: None,
     };
     let identity = Identity {
         name: name.clone(),

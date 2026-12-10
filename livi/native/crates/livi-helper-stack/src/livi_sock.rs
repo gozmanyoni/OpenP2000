@@ -16,12 +16,11 @@ use iap2_link::LinkConfig;
 use livi_core_proto::helper_events::{HelperKind, NowPlayingPatch};
 use livi_core_proto::helper_requests::CpRequest;
 
-use crate::bringup::{BringupEvent, CpConfig, run_accessory};
+use crate::bringup::{Arbiter, BringupEvent, CpConfig, run_accessory};
 use crate::driver::{ArtworkRx, LinkChannel, spawn_link};
 use crate::ident::Identity;
 use crate::shared_sock::{action, bind, err_json, ok_json, read_line, reply, run_subscriber};
 use crate::state::HelperState;
-use crate::vehicle::VehicleFeed;
 use crate::{AsyncAuth, BtError, events};
 
 #[derive(Clone, Default)]
@@ -143,6 +142,7 @@ where
                 return Ok(());
             }
             println!("[cp-sock] tunnel up (cid={cid}, btMac={shown})");
+            let phone = bt_mac.clone().unwrap_or_default();
             let bt_mac = match &bluez {
                 Some(bluez) => Some(bluez.bt_mac),
                 None => cfg.bt_mac_live.and_then(|ask| ask()),
@@ -157,7 +157,7 @@ where
                 },
                 None => cfg,
             };
-            run_tunnel(stream, auth, cfg, bcast, cid, state.vehicle_feed());
+            run_tunnel(stream, auth, cfg, bcast, cid, state, phone);
             return Ok(());
         }
         CpRequest::Certificate => {
@@ -249,10 +249,12 @@ fn run_tunnel<A>(
     cfg: LiviSockConfig,
     bcast: Broadcaster,
     cid: String,
-    vehicle: VehicleFeed,
+    state: Arc<HelperState>,
+    phone: String,
 ) where
     A: AsyncAuth + Clone + Send + 'static,
 {
+    let vehicle = state.vehicle_feed();
     let Ok(std_stream) = stream.into_std() else {
         return;
     };
@@ -273,7 +275,14 @@ fn run_tunnel<A>(
                 .unwrap_or(base),
             None => base,
         };
+        // The tunnel runs inside a wireless CarPlay session: while it is up a cable
+        // plugged in for the same phone holds its start (see `bringup::Arbiter`).
+        state.wireless_up(&phone);
         run_accessory(channel, auth, identity, cp, tx, vehicle).await;
+        state.wireless_down(&phone);
+        if !phone.is_empty() {
+            println!("[cp-sock] tunnel down (btMac={phone}), its wireless session ended");
+        }
     });
     let ident: SharedTag = Arc::new(Mutex::new(events::EventTag {
         cid: (!cid.is_empty()).then_some(cid),
@@ -305,6 +314,10 @@ pub fn run_bluetooth<A>(
         return;
     }
     println!("[bt] phone connected mac={peer}");
+    let cp = CpConfig {
+        arbiter: Some(Arbiter(state.clone())),
+        ..cp
+    };
     let (channel, art_rx) = link(LinkConfig {
         max_outstanding: 4,
         control_version: 2,
