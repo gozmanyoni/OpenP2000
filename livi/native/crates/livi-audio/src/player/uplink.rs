@@ -5,12 +5,16 @@
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 
-use crate::uplink::{Counters, RTP_HEADER_LEN, UplinkCodec, seal_packet, to_wire_pcm};
+use crate::uplink::{
+    Counters, Gaps, LateGate, RTP_HEADER_LEN, UplinkCodec, Verdict, seal_packet, skip_frames,
+    to_wire_pcm,
+};
 use gst::prelude::*;
 use livi_crypto::ChaCha;
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 pub struct UplinkConfig {
     pub codec: UplinkCodec,
@@ -143,8 +147,63 @@ pub fn pipeline_desc(cfg: &UplinkConfig) -> String {
     }
 }
 
+/// Upper bound of the microphone audio the uplink may send late, from
+/// `LIVI_UPLINK_MAX_DELAY_MS` (unset: no bound, as before). After the capture
+/// chain has stalled (a busy CPU at call start), what the audio server kept
+/// for it arrives in one burst, and the audio it let go leaves the sample
+/// count behind the clock for the rest of the call. Sent unchanged, the RTP
+/// timestamps then run that far behind real time and a phone that plays by
+/// them hears the driver that much late. With a bound (`LateGate`): audio
+/// older than `ms` is not sent, time the capture lost moves the RTP
+/// timestamps and sequence numbers on by as much (the phone conceals the gap
+/// as packet loss), and so does a gap in the capture's own timestamps.
+fn uplink_max_delay(wanted: Option<&str>) -> Option<Duration> {
+    wanted
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+}
+
+/// `SCHED_FIFO` priority for the uplink's streaming threads (capture reader,
+/// converter and encoder), from `LIVI_UPLINK_THREAD_PRIO` (1 to 99; unset:
+/// the process's policy, as before). Keep it at or below the low-latency
+/// outputs' `LIVI_AUDIO_REALTIME_THREAD_PRIO` and under the audio server.
+fn uplink_thread_prio(wanted: Option<&str>) -> Option<i32> {
+    wanted
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .filter(|p| (1..=99).contains(p))
+}
+
+/// How long lateness above the bound must last before it counts as time
+/// the capture lost rather than a backlog still draining (a backlog drains
+/// at the speed of the CPU, in tens of milliseconds).
+const LOST_TIME_SETTLE: Duration = Duration::from_millis(200);
+
+fn raise_threads(pipeline: &gst::Pipeline, label: &str, prio: Option<i32>) {
+    let (Some(prio), Some(bus)) = (prio, pipeline.bus()) else {
+        return;
+    };
+    let label = label.to_owned();
+    let refused = AtomicBool::new(false);
+    bus.set_sync_handler(move |_, msg| {
+        let gst::MessageView::StreamStatus(status) = msg.view() else {
+            return gst::BusSyncReply::Pass;
+        };
+        // Posted synchronously from the new streaming thread.
+        if status.get().0 == gst::StreamStatusType::Enter
+            && !super::raise_current_thread(prio)
+            && !refused.swap(true, Ordering::Relaxed)
+        {
+            eprintln!("[cp_mic:{label}] SCHED_FIFO {prio} refused, normal priority");
+        }
+        gst::BusSyncReply::Drop
+    });
+}
+
 pub struct Uplink {
     pipeline: gst::Pipeline,
+    label: String,
+    stale: std::sync::Arc<AtomicU64>,
 }
 
 impl Uplink {
@@ -177,6 +236,17 @@ impl Uplink {
             return None;
         };
         let socket = livi_netstack::SyncDatagram::bind_any(0).ok()?;
+        raise_threads(
+            &pipeline,
+            &cfg.label,
+            uplink_thread_prio(std::env::var("LIVI_UPLINK_THREAD_PRIO").ok().as_deref()),
+        );
+        let bound = uplink_max_delay(std::env::var("LIVI_UPLINK_MAX_DELAY_MS").ok().as_deref());
+        let stale = std::sync::Arc::new(AtomicU64::new(0));
+        let dropped = stale.clone();
+        let weak = pipeline.downgrade();
+        let uplink_label = cfg.label.clone();
+        let late_label = cfg.label.clone();
         let label = cfg.label.clone();
         let send_failed = AtomicBool::new(false);
         let send = move |pkt: &[u8]| {
@@ -188,7 +258,15 @@ impl Uplink {
         };
         let samples = cfg.samples_per_packet();
         let frame_bytes = (samples * u32::from(cfg.channels) * 2) as usize;
-        let state = Mutex::new((Counters::default(), Vec::<u8>::new()));
+        let frame_ns = u64::from(samples) * 1_000_000_000 / u64::from(cfg.sample_rate.max(1));
+        let gate = bound.map(|b| {
+            LateGate::new(
+                b.as_nanos() as u64,
+                LOST_TIME_SETTLE.as_nanos() as u64,
+                frame_ns,
+            )
+        });
+        let state = Mutex::new((Counters::default(), Vec::<u8>::new(), Gaps::default(), gate));
         let key = ChaCha::new(&cfg.key);
 
         sink.set_callbacks(
@@ -206,7 +284,45 @@ impl Uplink {
                     let Ok(mut guard) = state.lock() else {
                         return Ok(gst::FlowSuccess::Ok);
                     };
-                    let (counters, pending) = &mut *guard;
+                    let (counters, pending, gaps, gate) = &mut *guard;
+                    if let Some(gate) = gate.as_mut()
+                        && let Some(pts) = buffer.pts()
+                    {
+                        let pts = pts.nseconds();
+                        let end = pts + buffer.duration().map_or(frame_ns, |d| d.nseconds());
+                        let mut missing = 0;
+                        let now = weak.upgrade().and_then(|p| p.current_running_time());
+                        if let Some(now) = now {
+                            match gate.judge(now.nseconds(), end) {
+                                Verdict::Send => {}
+                                Verdict::Drop => {
+                                    let ms = (end - pts) / 1_000_000;
+                                    if dropped.fetch_add(ms, Ordering::Relaxed) == 0 {
+                                        eprintln!(
+                                            "[cp_mic:{late_label}] microphone audio {} ms late, dropped instead of sent (bound {} ms)",
+                                            (now.nseconds().saturating_sub(end)) / 1_000_000,
+                                            bound.map_or(0, |b| b.as_millis())
+                                        );
+                                    }
+                                    return Ok(gst::FlowSuccess::Ok);
+                                }
+                                Verdict::Resync(frames) => {
+                                    eprintln!(
+                                        "[cp_mic:{late_label}] the capture lost {} ms; RTP time moved on by as much",
+                                        u64::from(frames) * frame_ns / 1_000_000
+                                    );
+                                    missing += frames;
+                                }
+                            }
+                        }
+                        // a gap in the capture's timestamps, the dropped packets included
+                        missing += gaps.missing(pts, end, frame_ns);
+                        if missing > 0 {
+                            // a partial PCM frame before the gap is not sent
+                            pending.clear();
+                            skip_frames(counters, missing, samples);
+                        }
+                    }
 
                     match cfg.codec {
                         UplinkCodec::Opus => {
@@ -238,7 +354,11 @@ impl Uplink {
                 .build(),
         );
 
-        Some(Self { pipeline })
+        Some(Self {
+            pipeline,
+            label: uplink_label,
+            stale,
+        })
     }
 
     pub fn start(&self) {
@@ -249,6 +369,67 @@ impl Uplink {
 impl Drop for Uplink {
     fn drop(&mut self) {
         let _ = self.pipeline.set_state(gst::State::Null);
+        let stale = self.stale.load(Ordering::Relaxed);
+        if stale > 0 {
+            eprintln!(
+                "[cp_mic:{}] {stale} ms of late microphone audio dropped",
+                self.label
+            );
+        }
+    }
+}
+
+/// Builds the microphone uplink's capture and encoder once and runs it for
+/// `run`, then tears it down, so that the first Siri request or call of a
+/// session finds the capture device open, the encoder's code loaded and the
+/// audio server's capture path set up. Nothing is sent anywhere. Blocks for
+/// about `run`; call it from a thread of its own.
+pub fn prewarm(sample_rate: u32, device: Option<&str>, run: Duration) {
+    super::ensure_init();
+    let channels = 1;
+    let desc = format!(
+        "{} name={SOURCE_NAME} ! {front}audioconvert ! {resample} ! \
+         audio/x-raw,rate={sample_rate},channels={channels} ! \
+         opusenc bitrate=48000 frame-size=20{extra} ! fakesink sync=false",
+        source_element(),
+        front = mic_front_from_env(channels),
+        resample = super::resampler_from_env(),
+        extra = opus_encoder_args(),
+    );
+    let Ok(pipeline) = gst::parse::launch(&desc).map(|p| p.downcast::<gst::Pipeline>()) else {
+        eprintln!("[cp_mic:prewarm] pipeline failed");
+        return;
+    };
+    let Ok(pipeline) = pipeline else {
+        return;
+    };
+    if let Some(source) = pipeline.by_name(SOURCE_NAME) {
+        if let Some(device) = device {
+            source.set_property(source_device_property(), device);
+        }
+        // Periods of 40 ms, not a call's 10 ms, so that this run does not
+        // shrink the audio server's period under the music playing now.
+        if source.has_property("latency-time") {
+            source.set_property("latency-time", 40_000i64);
+        }
+    }
+    let started = std::time::Instant::now();
+    let _ = pipeline.set_state(gst::State::Playing);
+    std::thread::sleep(run);
+    let _ = pipeline.set_state(gst::State::Null);
+    eprintln!(
+        "[cp_mic:prewarm] microphone path built and run once ({} ms)",
+        started.elapsed().as_millis()
+    );
+}
+
+/// `LIVI_UPLINK_PREWARM`: unset or "0" off; "1" warms the default capture
+/// device; any other value names the device.
+pub fn prewarm_device(wanted: Option<&str>) -> Option<Option<String>> {
+    match wanted.map(str::trim) {
+        None | Some("" | "0") => None,
+        Some("1") => Some(None),
+        Some(device) => Some(Some(device.to_owned())),
     }
 }
 
@@ -456,6 +637,29 @@ mod tests {
         assert!(mic_front(1, Some("right"), None).contains("<<(float)0.0, (float)1.0>>"));
         // a stereo uplink keeps both channels
         assert_eq!(mic_front(2, Some("left"), None), "");
+    }
+
+    #[test]
+    fn late_microphone_audio_is_bounded_only_when_asked() {
+        assert_eq!(uplink_max_delay(None), None);
+        assert_eq!(uplink_max_delay(Some("0")), None);
+        assert_eq!(uplink_max_delay(Some("x")), None);
+        assert_eq!(
+            uplink_max_delay(Some(" 150 ")),
+            Some(Duration::from_millis(150))
+        );
+        assert_eq!(uplink_thread_prio(None), None);
+        assert_eq!(uplink_thread_prio(Some(" 5 ")), Some(5));
+        assert_eq!(uplink_thread_prio(Some("0")), None);
+        assert_eq!(uplink_thread_prio(Some("100")), None);
+
+        assert_eq!(prewarm_device(None), None);
+        assert_eq!(prewarm_device(Some("0")), None);
+        assert_eq!(prewarm_device(Some(" 1 ")), Some(None));
+        assert_eq!(
+            prewarm_device(Some("ark_adc")),
+            Some(Some("ark_adc".into()))
+        );
     }
 
     #[test]

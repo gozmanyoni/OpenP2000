@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 use livi_audio::file::FileDecoder;
-use livi_audio::player::uplink::{SocketTap, Uplink, UplinkConfig as UplinkPipeline};
+use livi_audio::player::uplink::{self, SocketTap, Uplink, UplinkConfig as UplinkPipeline};
 use livi_audio::player::{Config as AudioPipeline, Player as AudioPipelinePlayer};
 use livi_audio::stream::AudioSink;
 use livi_output_proto::{Decoders, Probe};
@@ -187,6 +187,10 @@ impl Outside for Gst {
                     .as_deref(),
             );
             let device = cfg.device.clone();
+            // OpenP2000: LIVI_UPLINK_PREWARM=1 (or a device name) also runs the
+            // microphone path once, after the outputs (livi_audio uplink::prewarm).
+            let mic = uplink::prewarm_device(std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref());
+            let mic_rate = rates.first().copied().unwrap_or(24000);
             PREWARM.call_once(|| {
                 std::thread::spawn(move || {
                     for clock_rate in rates {
@@ -202,6 +206,13 @@ impl Outside for Gst {
                             label: "Opus".into(),
                             codec_data: Vec::new(),
                         });
+                    }
+                    if let Some(device) = mic {
+                        uplink::prewarm(
+                            mic_rate,
+                            device.as_deref(),
+                            std::time::Duration::from_secs(1),
+                        );
                     }
                 });
             });

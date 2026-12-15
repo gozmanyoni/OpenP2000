@@ -468,16 +468,64 @@ impl RtpSeries {
 /// (and the whole of its start chime), which then arrives late and is lost.
 static WARM: Mutex<Vec<Player>> = Mutex::new(Vec::new());
 const WARM_MAX: usize = 2;
+/// The most outputs `LIVI_AUDIO_WARM_MAX` may keep parked.
+const WARM_LIMIT: usize = 4;
+
+/// How many outputs are kept parked: `LIVI_AUDIO_WARM_MAX` (1 to 4), else 2.
+/// One more than the shapes in use (Siri, a call, a navigation prompt) keeps
+/// one from pushing another out; each parked output is one more stream in
+/// the audio server.
+fn warm_max(wanted: Option<&str>) -> usize {
+    wanted
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| (1..=WARM_LIMIT).contains(n))
+        .unwrap_or(WARM_MAX)
+}
+
+fn warm_max_from_env() -> usize {
+    warm_max(std::env::var("LIVI_AUDIO_WARM_MAX").ok().as_deref())
+}
+
+/// Whether one parked output serves every low-latency stream type of its
+/// shape (main audio 100, alternate audio 101: navigation prompts) and every
+/// `audioLatencyMs` that gives the same pipeline. The stream type only names
+/// the RTP payload type, which a reused output rewrites to its own; the
+/// latency only matters through the jitter buffer depth, which is in the
+/// pipeline description. On with `LIVI_AUDIO_WARM_ACROSS_TYPES=1`; unset,
+/// they are keyed apart, as before.
+fn warm_across_types(wanted: Option<&str>) -> bool {
+    wanted.is_some_and(|v| v.trim() == "1")
+}
 
 /// Identity of an output that can serve another stream unchanged: a
-/// low-latency Opus stream (Siri, calls) with the same pipeline, caps and
-/// device. `LIVI_AUDIO_WARM_REALTIME=0` turns the reuse off.
+/// low-latency Opus stream (Siri, calls, navigation) with the same pipeline,
+/// caps and device. `LIVI_AUDIO_WARM_REALTIME=0` turns the reuse off.
 fn warm_key(cfg: &Config, desc: &str) -> Option<String> {
+    warm_key_with(
+        cfg,
+        desc,
+        warm_across_types(
+            std::env::var("LIVI_AUDIO_WARM_ACROSS_TYPES")
+                .ok()
+                .as_deref(),
+        ),
+    )
+}
+
+fn warm_key_with(cfg: &Config, desc: &str, across_types: bool) -> Option<String> {
     if !(cfg.realtime && cfg.codec == Codec::Opus) {
         return None;
     }
     if std::env::var("LIVI_AUDIO_WARM_REALTIME").is_ok_and(|v| v.trim() == "0") {
         return None;
+    }
+    if across_types {
+        return Some(format!(
+            "{desc}|{}|{}|{:?}",
+            opus_sender_clock_rate(cfg),
+            cfg.channels,
+            cfg.device
+        ));
     }
     Some(format!(
         "{desc}|{}|{}|{}|{}|{:?}",
@@ -500,10 +548,13 @@ pub fn prewarm(cfg: &Config) {
     let Some(key) = warm_key(cfg, &pipeline_desc(cfg)) else {
         return;
     };
-    if WARM
-        .lock()
-        .is_ok_and(|w| !room_to_prewarm(w.iter().map(|p| p.warm_key.as_deref()), &key))
-    {
+    if WARM.lock().is_ok_and(|w| {
+        !room_to_prewarm(
+            w.iter().map(|p| p.warm_key.as_deref()),
+            &key,
+            warm_max_from_env(),
+        )
+    }) {
         return;
     }
     let Some(player) = Player::new(cfg) else {
@@ -528,7 +579,11 @@ pub fn prewarm(cfg: &Config) {
 }
 
 /// Whether an output with `key` may be built ahead, given what is parked.
-fn room_to_prewarm<'a>(parked: impl Iterator<Item = Option<&'a str>>, key: &str) -> bool {
+fn room_to_prewarm<'a>(
+    parked: impl Iterator<Item = Option<&'a str>>,
+    key: &str,
+    max: usize,
+) -> bool {
     let mut count = 0;
     for parked_key in parked {
         if parked_key == Some(key) {
@@ -536,20 +591,25 @@ fn room_to_prewarm<'a>(parked: impl Iterator<Item = Option<&'a str>>, key: &str)
         }
         count += 1;
     }
-    count < WARM_MAX
+    count < max
 }
 
 /// The low-latency Opus shapes to build ahead (`prewarm`), as the rates the
 /// phone encodes at: CarPlay's Siri stream is 24 kHz, a telephony stream
 /// 16 kHz. `LIVI_AUDIO_PREWARM_OPUS_RATES` lists them ("24000,16000"); unset
-/// it is the speech stream alone. At most as many as the pool holds.
+/// it is the speech stream alone. At most as many as the pool holds
+/// (`LIVI_AUDIO_WARM_MAX`).
 pub fn prewarm_opus_rates(wanted: Option<&str>) -> Vec<u32> {
+    prewarm_opus_rates_max(wanted, warm_max_from_env())
+}
+
+fn prewarm_opus_rates_max(wanted: Option<&str>, max: usize) -> Vec<u32> {
     let mut rates = Vec::new();
     for rate in wanted.unwrap_or("24000").split(',') {
         if let Ok(rate) = rate.trim().parse::<u32>()
             && opus_timestamp_scale(rate) * rate == OPUS_RTP_CLOCK_RATE
             && !rates.contains(&rate)
-            && rates.len() < WARM_MAX
+            && rates.len() < max
         {
             rates.push(rate);
         }
@@ -575,7 +635,8 @@ fn realtime_thread_prio(cfg: &Config, wanted: Option<&str>) -> Option<i32> {
 }
 
 /// Gives the calling thread `SCHED_FIFO` at `prio`; false where not allowed.
-fn raise_current_thread(prio: i32) -> bool {
+pub(crate) fn raise_current_thread(prio: i32) -> bool {
+    // SAFETY: an all-zero sched_param is valid.
     let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
     param.sched_priority = prio;
     // SAFETY: plain call on the calling thread with an initialised parameter.
@@ -938,7 +999,8 @@ impl Player {
                     .as_deref(),
             );
             let refused = AtomicBool::new(false);
-            let promote = promotes_threads(std::env::var("LIVI_AUDIO_PROMOTE_THREADS").ok().as_deref());
+            let promote =
+                promotes_threads(std::env::var("LIVI_AUDIO_PROMOTE_THREADS").ok().as_deref());
             bus.set_sync_handler(move |_, msg| {
                 match msg.view() {
                     gst::MessageView::Error(e) => eprintln!(
@@ -951,8 +1013,7 @@ impl Player {
                         if status.get().0 == gst::StreamStatusType::Enter =>
                     {
                         if let Some(prio) = prio {
-                            if !raise_current_thread(prio)
-                                && !refused.swap(true, Ordering::Relaxed)
+                            if !raise_current_thread(prio) && !refused.swap(true, Ordering::Relaxed)
                             {
                                 eprintln!(
                                     "[cp_audio:{label}] SCHED_FIFO {prio} refused, normal priority"
@@ -1051,6 +1112,9 @@ impl Player {
                     && let Ok(mut series) = self.series.lock()
                 {
                     series.apply(&mut packet, std::time::Instant::now());
+                    // A warm output may serve another stream type (payload
+                    // type) than the one its caps were built for.
+                    own_payload_type(&mut packet, self.payload_type);
                 }
                 packet
             }
@@ -1219,10 +1283,7 @@ impl Drop for Player {
                 units: Mutex::new(UnitClock {
                     next: None,
                     frame: self.units.lock().map(|u| u.frame).unwrap_or_default(),
-                    headroom: self
-                        .units
-                        .lock()
-                        .map_or(UNIT_HEADROOM, |u| u.headroom),
+                    headroom: self.units.lock().map_or(UNIT_HEADROOM, |u| u.headroom),
                 }),
                 newest: self.newest.clone(),
                 played: self.played.clone(),
@@ -1241,7 +1302,7 @@ impl Drop for Player {
             let mut evicted = match WARM.lock() {
                 Ok(mut warm) => {
                     warm.push(parked);
-                    (warm.len() > WARM_MAX).then(|| warm.remove(0))
+                    (warm.len() > warm_max_from_env()).then(|| warm.remove(0))
                 }
                 Err(_) => None,
             };
@@ -1252,6 +1313,13 @@ impl Drop for Player {
             return;
         }
         let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+/// Sets the RTP payload type of `rtp` to `payload_type`, keeping the marker bit.
+fn own_payload_type(rtp: &mut [u8], payload_type: u8) {
+    if let Some(b) = rtp.get_mut(1) {
+        *b = (*b & 0x80) | (payload_type & 0x7f);
     }
 }
 
@@ -1446,18 +1514,78 @@ mod tests {
 
     #[test]
     fn outputs_are_built_ahead_only_into_free_room_and_for_listed_rates() {
-        assert!(room_to_prewarm([].into_iter(), "call"));
-        assert!(room_to_prewarm([Some("speech")].into_iter(), "call"));
-        assert!(!room_to_prewarm([Some("call")].into_iter(), "call"));
+        assert!(room_to_prewarm([].into_iter(), "call", WARM_MAX));
+        assert!(room_to_prewarm(
+            [Some("speech")].into_iter(),
+            "call",
+            WARM_MAX
+        ));
+        assert!(!room_to_prewarm(
+            [Some("call")].into_iter(),
+            "call",
+            WARM_MAX
+        ));
         let full = [Some("speech"), Some("other")];
         assert_eq!(full.len(), WARM_MAX);
-        assert!(!room_to_prewarm(full.into_iter(), "call"));
+        assert!(!room_to_prewarm(full.into_iter(), "call", WARM_MAX));
+        assert!(room_to_prewarm(full.into_iter(), "call", 3));
 
-        assert_eq!(prewarm_opus_rates(None), [24000]);
-        assert_eq!(prewarm_opus_rates(Some("24000, 16000")), [24000, 16000]);
-        assert_eq!(prewarm_opus_rates(Some("16000,16000,44100,x")), [16000]);
-        assert_eq!(prewarm_opus_rates(Some("")), [] as [u32; 0]);
-        assert!(prewarm_opus_rates(Some("48000,24000,16000,12000,8000")).len() <= WARM_MAX);
+        let rates = |w| prewarm_opus_rates_max(w, WARM_MAX);
+        assert_eq!(rates(None), [24000]);
+        assert_eq!(rates(Some("24000, 16000")), [24000, 16000]);
+        assert_eq!(rates(Some("16000,16000,44100,x")), [16000]);
+        assert_eq!(rates(Some("")), [] as [u32; 0]);
+        assert!(rates(Some("48000,24000,16000,12000,8000")).len() <= WARM_MAX);
+        assert_eq!(
+            prewarm_opus_rates_max(Some("24000,16000,48000"), 3),
+            [24000, 16000, 48000]
+        );
+    }
+
+    #[test]
+    fn the_pool_size_is_two_unless_set_within_bounds() {
+        assert_eq!(warm_max(None), 2);
+        assert_eq!(warm_max(Some(" 3 ")), 3);
+        assert_eq!(warm_max(Some("4")), 4);
+        assert_eq!(warm_max(Some("0")), 2);
+        assert_eq!(warm_max(Some("5")), 2);
+        assert_eq!(warm_max(Some("many")), 2);
+    }
+
+    #[test]
+    fn one_warm_output_serves_every_stream_type_of_its_shape_when_asked() {
+        assert!(!warm_across_types(None));
+        assert!(!warm_across_types(Some("0")));
+        assert!(warm_across_types(Some(" 1 ")));
+        // Siri at 80 ms and a prompt at 60 ms both get the 100 ms jitter buffer.
+        let mut speech = cfg(Codec::Opus, true);
+        speech.latency_ms = 80;
+        let mut nav = cfg(Codec::Opus, true);
+        nav.payload_type = 101;
+        nav.latency_ms = 60;
+        let (ds, dn) = (
+            desc_bounded(&speech, SINK_CAPS, "audioresample", None, None),
+            desc_bounded(&nav, SINK_CAPS, "audioresample", None, None),
+        );
+        assert_eq!(
+            warm_key_with(&speech, &ds, true),
+            warm_key_with(&nav, &dn, true)
+        );
+        assert_ne!(
+            warm_key_with(&speech, &ds, false),
+            warm_key_with(&nav, &dn, false)
+        );
+        let mut slow = cfg(Codec::Opus, true);
+        slow.clock_rate = speech.clock_rate / 2;
+        assert_ne!(
+            warm_key_with(&speech, &ds, true),
+            warm_key_with(&slow, &ds, true)
+        );
+
+        let mut rtp = [0x80, 0x80 | 101, 0, 1];
+        own_payload_type(&mut rtp, 100);
+        assert_eq!(rtp[1], 0x80 | 100, "the marker bit stays");
+        own_payload_type(&mut [0x80], 100);
     }
 
     #[test]
