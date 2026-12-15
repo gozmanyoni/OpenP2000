@@ -79,5 +79,12 @@ pub fn schema() -> Node {
     {
         children.push(ssh);
     }
+    // OpenP2000 (fork only): the first-start setup's page, where the setup exists
+    // (the in-car Wi-Fi table of the P2000's NAND kernel).
+    if let (Some(setup), Kind::Route { children, .. }) =
+        (crate::settings::first_setup::node(), &mut page.kind)
+    {
+        children.push(setup);
+    }
     page
 }

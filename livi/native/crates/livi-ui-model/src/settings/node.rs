@@ -152,6 +152,9 @@ pub enum CustomPage {
     /// OpenP2000 (fork only): the Wi-Fi network and its password on
     /// Settings > System > Web interface, shown on request (`settings::web_setting`).
     WifiPassword,
+    /// OpenP2000 (fork only): Settings > System > Setup on the P2000, the
+    /// Wi-Fi country and "Run again" (`settings::first_setup`).
+    FirstSetup,
 }
 
 #[derive(Debug, Clone, PartialEq)]

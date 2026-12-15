@@ -72,6 +72,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
         CustomPage::EqProfiles => eq::profiles(state, t),
         CustomPage::SshAccess => crate::settings::ssh_access::rows(),
         CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
+        CustomPage::FirstSetup => crate::settings::first_setup::rows(),
         _ => return None,
     })
 }

@@ -22,8 +22,9 @@ import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint
 import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
 import { HomePage, HomeTile } from "home.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
+import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
 
-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
+export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -371,6 +372,15 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // OpenP2000: the first-start setup, over the pages and under the volume,
+    // the connecting overlay and the reverse view.
+    if SetupState.shown && !root.reversing: SetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
     }
 
     LevelOverlay {

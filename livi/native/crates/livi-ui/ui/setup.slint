@@ -1,0 +1,251 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the first-start setup (examples/openp2000/setup.rs
+// holds the flow and every text; this only draws it). Over the whole window,
+// under the reverse view. The knob's stop is SetupState.focus: a button, or a
+// row of the country list. Touch: the buttons, the rows, the letters beside
+// the list and the back chevron.
+
+import { Art, Theme, Ui } from "theme.slint";
+
+export enum SetupStep { welcome, country, time, done }
+
+export struct SetupRow {
+    name: string,
+    detail: string,
+}
+
+export global SetupState {
+    in property <bool> shown;
+    in property <SetupStep> step;
+    in property <string> step-text;
+    in property <string> title;
+    in property <[string]> lines;
+    in property <string> note;
+    in property <[string]> buttons;
+    in property <bool> can-back;
+    in property <int> focus;
+    in property <[SetupRow]> rows;
+    in property <[string]> letters;
+    callback button(int);
+    callback choose(int);
+    callback letter(int);
+    callback back();
+}
+
+component SetupButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    callback clicked();
+    property <float> s: Ui.nbt-scale;
+    property <bool> lit: root.focused || touch.pressed;
+    height: 72px * root.s;
+    background: root.lit ? Theme.selection : Theme.panel;
+    border-width: 1px;
+    border-color: root.lit ? Theme.selection-edge : #555555;
+    if root.lit: Rectangle {
+        x: 0px;
+        width: 5px * root.s;
+        background: #ff7138;
+    }
+    Text {
+        text: root.text;
+        color: root.lit ? #ffffff : Theme.text;
+        font-size: 28px * root.s;
+        letter-spacing: 0.4px;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component CountryList inherits Rectangle {
+    property <float> s: Ui.nbt-scale;
+    property <length> row-h: 60px * root.s;
+    property <length> strip-w: SetupState.letters.length > 0 ? 52px * root.s : 0px;
+    property <int> at: SetupState.focus;
+
+    function reveal() {
+        if (root.at * root.row-h + flick.content-y < 0) {
+            flick.content-y = -root.at * root.row-h;
+        } else if ((root.at + 1) * root.row-h + flick.content-y > flick.height) {
+            flick.content-y = flick.height - (root.at + 1) * root.row-h;
+        }
+    }
+    changed at => { root.reveal(); }
+    init => { root.reveal(); }
+
+    Rectangle {
+        width: root.width - root.strip-w;
+        x: 0px;
+        border-width: 1px;
+        border-color: #72727a66;
+        background: Theme.dark ? #0b0b0ec0 : Theme.paper;
+        flick := Flickable {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            content-width: self.width;
+            content-height: SetupState.rows.length * root.row-h;
+            for r[i] in SetupState.rows: Rectangle {
+                property <bool> lit: i == root.at || touch.pressed;
+                y: i * root.row-h;
+                height: root.row-h;
+                background: self.lit ? Theme.selection : transparent;
+                border-width: self.lit ? 1px : 0px;
+                border-color: Theme.selection-edge;
+                if i == root.at || touch.pressed: Rectangle {
+                    x: 0px;
+                    width: 5px * root.s;
+                    background: #ff7138;
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.hairline;
+                }
+                Text {
+                    x: 22px * root.s;
+                    width: parent.width * 0.62;
+                    text: r.name;
+                    color: parent.lit ? #ffffff : Theme.text;
+                    font-size: 26px * root.s;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: parent.width * 0.62;
+                    width: parent.width * 0.38 - 20px * root.s;
+                    text: r.detail;
+                    color: parent.lit ? #ffffff : Theme.text-secondary;
+                    font-size: 21px * root.s;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                touch := TouchArea {
+                    clicked => { SetupState.choose(i); }
+                }
+            }
+        }
+    }
+    // The letters: a touch jumps to the first country of that letter.
+    if SetupState.letters.length > 0: VerticalLayout {
+        x: root.width - root.strip-w;
+        width: root.strip-w;
+        for l[i] in SetupState.letters: Rectangle {
+            Text {
+                text: l;
+                color: Theme.text-secondary;
+                font-size: 19px * root.s;
+            }
+            TouchArea {
+                clicked => { SetupState.letter(i); }
+            }
+        }
+    }
+}
+
+export component SetupPage inherits Rectangle {
+    property <float> s: Ui.nbt-scale;
+    property <length> head-h: 62px * root.s;
+    property <length> pad: 40px * root.s;
+    property <length> left-w: root.width * 0.46;
+    background: Theme.backdrop;
+    // Nothing under the page takes a touch.
+    TouchArea {}
+
+    // The header: the emblem, the step and the way back.
+    Rectangle {
+        y: 0px;
+        height: root.head-h;
+        background: Theme.dark ? @linear-gradient(180deg, #18181d, #08080d 58%, #030306) : @linear-gradient(180deg, #eeeeee, #d4d4d8);
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: @linear-gradient(90deg, #ffffff80 0%, #77777760 70%, transparent 100%);
+        }
+        if SetupState.can-back: Rectangle {
+            x: 12px * root.s;
+            width: 88px * root.s;
+            Image {
+                width: 30px * root.s;
+                height: self.width;
+                source: @image-url("icons/ArrowBackIosOutlined.svg");
+                colorize: back-touch.pressed ? Theme.primary : Theme.text;
+            }
+            back-touch := TouchArea {
+                clicked => { SetupState.back(); }
+            }
+        }
+        if !SetupState.can-back: Image {
+            x: 24px * root.s;
+            y: 7px * root.s;
+            width: Art.emblem-size;
+            height: self.width;
+            source: Art.emblem;
+        }
+        Text {
+            x: root.width - self.width - root.pad;
+            width: 400px * root.s;
+            text: SetupState.step-text;
+            color: Theme.text-secondary;
+            font-size: 25px * root.s;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+
+    // Left: what the step is about.
+    VerticalLayout {
+        x: root.pad;
+        y: root.head-h + 26px * root.s;
+        width: root.left-w - root.pad;
+        height: root.height - self.y - 24px * root.s;
+        spacing: 16px * root.s;
+        Text {
+            text: SetupState.title;
+            color: Theme.text;
+            font-size: 40px * root.s;
+            font-weight: 400;
+            wrap: word-wrap;
+        }
+        for line in SetupState.lines: Text {
+            text: line;
+            color: Theme.text-secondary;
+            font-size: 23px * root.s;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; }
+        if SetupState.note != "": Text {
+            text: SetupState.note;
+            color: Theme.text-disabled;
+            font-size: 19px * root.s;
+            wrap: word-wrap;
+        }
+    }
+
+    // Right: the buttons, or the country list.
+    if SetupState.step == SetupStep.country: CountryList {
+        x: root.left-w + root.pad;
+        y: root.head-h + 20px * root.s;
+        width: root.width - self.x - root.pad;
+        height: root.height - self.y - 20px * root.s;
+    }
+    if SetupState.step != SetupStep.country: VerticalLayout {
+        x: root.left-w + root.pad * 2;
+        y: root.head-h;
+        width: root.width - self.x - root.pad * 2;
+        height: root.height - root.head-h;
+        alignment: center;
+        spacing: 20px * root.s;
+        for b[i] in SetupState.buttons: SetupButton {
+            text: b;
+            focused: i == SetupState.focus;
+            clicked => { SetupState.button(i); }
+        }
+    }
+}

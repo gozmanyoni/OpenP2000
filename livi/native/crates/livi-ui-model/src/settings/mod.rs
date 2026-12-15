@@ -8,6 +8,7 @@ pub mod color;
 pub mod custom;
 pub mod mask;
 pub mod dsp_eq;
+pub mod first_setup;
 pub mod kept;
 pub mod node;
 pub mod profile;
@@ -18,6 +19,7 @@ pub mod sysinfo;
 pub mod value;
 pub mod view;
 pub mod web_setting;
+pub mod wifi_country;
 
 use node::{Label, Node};
 
