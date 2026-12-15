@@ -39,6 +39,25 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const MFI_RETRY: Duration = Duration::from_secs(1);
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const GIVE_UP_ATTEMPTS: u32 = 3;
+/// A wired session whose USB network has carried nothing from the phone for this long is
+/// given up: CarPlay runs over that network, so it cannot start, and the phone would
+/// otherwise be offered it again and again while Bluetooth waits for the cable.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const NCM_SILENT_GIVE_UP: Duration = Duration::from_secs(30);
+/// A phone given up on stays ignored while it is on the cable, and for this long after it
+/// leaves the bus (a phone that resets its USB comes back within seconds).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const GIVEN_UP_FORGET: Duration = Duration::from_secs(60);
+
+/// Ends (with a log line) once `limit` has passed without the phone sending anything over
+/// the USB network; never ends if it has.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+async fn ncm_silent(heard: Arc<std::sync::atomic::AtomicBool>, limit: Duration) {
+    tokio::time::sleep(limit).await;
+    if heard.load(std::sync::atomic::Ordering::SeqCst) {
+        std::future::pending::<()>().await;
+    }
+}
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub async fn watch(wired: Wired) {
@@ -47,12 +66,18 @@ pub async fn watch(wired: Wired) {
     let mut cancels: HashMap<String, Arc<Notify>> = HashMap::new();
     let mut seen: Vec<String> = Vec::new();
     let rescan = Arc::new(Notify::new());
+    // serial -> when it was last on the bus, for phones whose cable session was given up
+    let mut given_up: HashMap<String, std::time::Instant> = HashMap::new();
+    let (gave_up, mut gave_up_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
     loop {
         tokio::select! {
             _ = tokio::time::sleep(SCAN_INTERVAL) => {}
             _ = wired.link.changed().notified() => {}
             _ = rescan.notified() => {}
+        }
+        while let Ok(serial) = gave_up_rx.try_recv() {
+            given_up.insert(serial, std::time::Instant::now());
         }
 
         let present: Vec<String> = tokio::task::spawn_blocking(find_iphones)
@@ -62,10 +87,18 @@ pub async fn watch(wired: Wired) {
             .map(|d| d.serial)
             .collect();
         failed.retain(|serial, _| present.contains(serial));
+        let now = std::time::Instant::now();
+        for (serial, last) in given_up.iter_mut() {
+            if present.contains(serial) {
+                *last = now;
+            }
+        }
+        given_up.retain(|_, last| now.duration_since(*last) < GIVEN_UP_FORGET);
         let setting_up: Vec<String> = if wired.link.is_present() {
             present
                 .iter()
                 .filter(|s| failed.get(*s).is_none_or(|n| *n < GIVE_UP_ATTEMPTS))
+                .filter(|s| !given_up.contains_key(*s))
                 .cloned()
                 .collect()
         } else {
@@ -102,6 +135,9 @@ pub async fn watch(wired: Wired) {
             if failed.get(&serial).is_some_and(|n| *n >= GIVE_UP_ATTEMPTS) {
                 continue;
             }
+            if given_up.contains_key(&serial) {
+                continue;
+            }
             let dev = match registry.ensure(&serial).await {
                 Ok(dev) => {
                     failed.remove(&serial);
@@ -133,7 +169,7 @@ pub async fn watch(wired: Wired) {
             let ctx = wired.clone();
             let cancel = Arc::new(Notify::new());
             cancels.insert(serial.clone(), cancel.clone());
-            let (registry, rescan) = (registry.clone(), rescan.clone());
+            let (registry, rescan, gave_up) = (registry.clone(), rescan.clone(), gave_up.clone());
             tokio::spawn(async move {
                 let ncm = {
                     let (serial, wired) = (dev.serial.clone(), ctx.clone());
@@ -142,13 +178,34 @@ pub async fn watch(wired: Wired) {
                         .unwrap_or(LocalNcm::System(None))
                 };
                 let serial = dev.serial.clone();
+                // no bridge at all (no NCM function in the phone's configuration): CarPlay
+                // has no network on this cable either, so the same give-up applies
+                let heard = ncm.heard_from_phone().or_else(|| {
+                    ncm.ifname()
+                        .is_none()
+                        .then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+                });
                 match open_carkit(&dev, &ctx.lockdown).await {
                     Ok(stream) => {
                         println!(
                             "[wired] {}: carkit channel up, starting iAP2",
                             short(&serial)
                         );
-                        run_wired_session(serial.clone(), stream, ncm, ctx, cancel).await;
+                        let session = run_wired_session(serial.clone(), stream, ncm, ctx, cancel);
+                        match heard {
+                            Some(heard) => tokio::select! {
+                                _ = session => {}
+                                _ = ncm_silent(heard, NCM_SILENT_GIVE_UP) => {
+                                    eprintln!(
+                                        "[wired] {}: the phone sent nothing over the USB network in {} s; wired CarPlay given up until the cable is replugged, Bluetooth may start CarPlay",
+                                        short(&serial),
+                                        NCM_SILENT_GIVE_UP.as_secs()
+                                    );
+                                    let _ = gave_up.send(serial.clone());
+                                }
+                            },
+                            None => session.await,
+                        }
                     }
                     Err(e) => {
                         eprintln!("[wired] {}: carkit failed: {e}", short(&serial));
@@ -533,6 +590,16 @@ enum LocalNcm {
 }
 
 impl LocalNcm {
+    /// The bridge's "heard from the phone" flag; None when the system's NCM driver carries
+    /// the link (nothing to watch here).
+    fn heard_from_phone(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        match self {
+            #[cfg(all(any(target_os = "linux", target_os = "android"), not(livi_os)))]
+            LocalNcm::Local(b) => Some(b.heard_from_phone()),
+            LocalNcm::System(_) => None,
+        }
+    }
+
     fn ifname(&self) -> Option<&str> {
         match self {
             #[cfg(all(any(target_os = "linux", target_os = "android"), not(livi_os)))]

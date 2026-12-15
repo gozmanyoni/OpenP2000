@@ -21,7 +21,7 @@ use livi_netstack::host::{Host, Kind, LinkPort, Mac};
 use nusb::descriptors::TransferType;
 use nusb::descriptors::language_id::US_ENGLISH;
 use nusb::transfer::{
-    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError,
+    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Interrupt, Out, Recipient, TransferError,
 };
 use nusb::{Device, Endpoint, Interface, MaybeFuture};
 
@@ -37,6 +37,11 @@ const USB_READ_BUF: usize = 32768;
 const READS_IN_FLIGHT: usize = 2;
 const POLL: Duration = Duration::from_millis(500);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// NCM notifications (CDC 1.2, 6.3): NetworkConnection and ConnectionSpeedChange.
+const NOTIFY_NETWORK_CONNECTION: u8 = 0x00;
+const NOTIFY_SPEED_CHANGE: u8 = 0x2a;
+/// At most this many notifications are logged per bridge.
+const NOTIFY_LOG_MAX: u32 = 8;
 
 const GET_NTB_PARAMETERS: u8 = 0x80;
 const NTB_PARAMETERS_LEN: u16 = 28;
@@ -52,6 +57,8 @@ pub struct NcmBridge {
     pub address: Ipv6Addr,
     pub scope: u32,
     run: Arc<AtomicBool>,
+    /// Set once the phone has sent a transfer with data on the bulk IN endpoint.
+    heard: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     _port: Arc<LinkPort>,
     _control: Interface,
@@ -84,18 +91,30 @@ impl NcmBridge {
             ntb_out: usb.ntb_out,
             run: run.clone(),
         };
-        let threads = vec![
-            spawn_from_phone(usb.ep_in, port.clone(), run.clone()),
+        let heard = Arc::new(AtomicBool::new(false));
+        let mut threads = vec![
+            spawn_from_phone(usb.ep_in, port.clone(), run.clone(), heard.clone()),
             spawn_to_phone(port.clone(), out, run.clone()),
         ];
+        if let Some(ep) = usb.ep_notify {
+            threads.push(spawn_notifications(ep, run.clone()));
+        }
         Self {
             address: port.address(),
             scope: port.scope(),
             run,
+            heard,
             threads,
             _port: port,
             _control: usb.control,
         }
+    }
+}
+
+impl NcmBridge {
+    /// True once the phone has sent anything over the USB network.
+    pub fn heard_from_phone(&self) -> Arc<AtomicBool> {
+        self.heard.clone()
     }
 }
 
@@ -198,6 +217,7 @@ struct Usb {
     ntb_out: NtbOut,
     ep_in: Endpoint<Bulk, In>,
     ep_out: Endpoint<Bulk, Out>,
+    ep_notify: Option<Endpoint<Interrupt, In>>,
 }
 
 fn claim(device: &Device, number: u8) -> Result<Interface, Error> {
@@ -230,17 +250,22 @@ fn open_usb(device: &Device, func: &NcmFunction) -> Result<Usb, Error> {
     let ep_out = data
         .endpoint::<Bulk, Out>(func.ep_out)
         .map_err(Error::usb("NCM out endpoint"))?;
-    // The notification endpoint (link up, speed) is left alone: the bridge needs only the
-    // two bulk endpoints, and a host controller with few endpoints (MUSB gives every
-    // interrupt endpoint one of its own) may have none left for it.
-    if let Some(ep) = func.ep_notify {
-        println!("[ncm] notification endpoint 0x{ep:02x} not used, bulk endpoints only");
-    }
+    // The notification endpoint (link up, speed) is read as a host's NCM driver does:
+    // the phone may keep its network closed until its notification has been taken. On a
+    // host controller with few endpoints (MUSB gives every interrupt endpoint one of its
+    // own) the read may fail; the bulk link then runs without it.
+    let ep_notify = func.ep_notify.and_then(|a| {
+        control
+            .endpoint::<Interrupt, In>(a)
+            .map_err(|e| eprintln!("[ncm] notification endpoint 0x{a:02x} not opened: {e}"))
+            .ok()
+    });
     Ok(Usb {
         control,
         ntb_out,
         ep_in,
         ep_out,
+        ep_notify,
     })
 }
 
@@ -349,10 +374,62 @@ impl Sender {
     }
 }
 
+/// Keeps one notification read queued (never cancelled while the bridge runs: cancelling
+/// a transfer the MUSB host has started can wedge it) and logs what the phone reports.
+fn spawn_notifications(mut ep: Endpoint<Interrupt, In>, run: Arc<AtomicBool>) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let len = ep.max_packet_size().max(16);
+        ep.submit(Buffer::new(len));
+        let mut logged = 0u32;
+        while run.load(Ordering::SeqCst) {
+            let Some(completion) = ep.wait_next_complete(POLL) else {
+                continue;
+            };
+            match completion.status {
+                Ok(()) => {}
+                Err(TransferError::Cancelled) => {
+                    ep.submit(Buffer::new(len));
+                    continue;
+                }
+                Err(e) => {
+                    if run.load(Ordering::SeqCst) {
+                        eprintln!("[ncm] notification read ended: {e}");
+                    }
+                    return;
+                }
+            }
+            if logged < NOTIFY_LOG_MAX {
+                logged += 1;
+                println!(
+                    "[ncm] phone notification: {}",
+                    describe_notification(&completion.buffer)
+                );
+            }
+            ep.submit(Buffer::new(len));
+        }
+        ep.cancel_all();
+    })
+}
+
+fn describe_notification(n: &[u8]) -> String {
+    match (n.get(1).copied(), n.get(2).copied()) {
+        (Some(NOTIFY_NETWORK_CONNECTION), Some(v)) => {
+            format!(
+                "network {}",
+                if v != 0 { "connected" } else { "disconnected" }
+            )
+        }
+        (Some(NOTIFY_SPEED_CHANGE), _) => "connection speed".to_string(),
+        (Some(code), _) => format!("code 0x{code:02x}, {} bytes", n.len()),
+        (None, _) => format!("{} bytes", n.len()),
+    }
+}
+
 fn spawn_from_phone(
     mut ep_in: Endpoint<Bulk, In>,
     port: Arc<LinkPort>,
     run: Arc<AtomicBool>,
+    heard: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         while ep_in.pending() < READS_IN_FLIGHT {
@@ -363,6 +440,15 @@ fn spawn_from_phone(
             let Some(mut completion) = ep_in.wait_next_complete(POLL) else {
                 continue;
             };
+            if completion.status.is_ok()
+                && !completion.buffer.is_empty()
+                && !heard.swap(true, Ordering::SeqCst)
+            {
+                println!(
+                    "[ncm] first data from the phone ({} bytes)",
+                    completion.buffer.len()
+                );
+            }
             if let Err(e) = completion.status {
                 if run.load(Ordering::SeqCst) {
                     eprintln!("[ncm] usb read ended: {e}");
@@ -400,6 +486,20 @@ fn spawn_to_phone(port: Arc<LinkPort>, mut out: Sender, run: Arc<AtomicBool>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notifications_read_as_cdc_ncm_says() {
+        let up = [0xa1, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00];
+        assert_eq!(describe_notification(&up), "network connected");
+        let down = [0xa1, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00];
+        assert_eq!(describe_notification(&down), "network disconnected");
+        assert_eq!(
+            describe_notification(&[0xa1, 0x2a, 0, 0]),
+            "connection speed"
+        );
+        assert_eq!(describe_notification(&[0xa1, 0x05]), "code 0x05, 2 bytes");
+        assert_eq!(describe_notification(&[]), "0 bytes");
+    }
 
     #[test]
     fn the_mac_string_reads_as_six_bytes() {
