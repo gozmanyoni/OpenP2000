@@ -946,6 +946,31 @@ mod tests {
         assert!(sc.info.cluster.is_none());
     }
 
+    /// OpenP2000: the default picture of the phone's button back to the car is
+    /// the OpenP2000 ring (kernel-boot/k612/branding, `make-brand.py
+    /// carplay-icons` in the P2000 tree), an RGBA PNG of each size; the web
+    /// interface's own pictures (config `carplayIcon*`) replace it.
+    #[test]
+    fn the_default_icons_are_rgba_pngs_of_their_size_and_own_ones_win() {
+        let sc = stack_config(&defaults(), &panels(), None, true, &addresses(), &livi_theme());
+        let sizes: Vec<_> = sc.info.icons.iter().map(|i| i.width_pixels).collect();
+        assert_eq!(sizes, [120, 180, 256]);
+        for icon in &sc.info.icons {
+            let png = &icon.png;
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+            assert_eq!(&png[12..16], b"IHDR");
+            let side = |at: usize| u64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+            assert_eq!((side(16), side(20)), (icon.width_pixels, icon.height_pixels));
+            assert_eq!((png[24], png[25]), (8, 6), "8-bit RGBA");
+            assert!(png.len() < 24 * 1024, "{}", png.len());
+        }
+        let mut cfg = defaults();
+        cfg.carplay_icon180 = Some(STANDARD.encode(b"\x89PNG own"));
+        let sc = stack_config(&cfg, &panels(), None, true, &addresses(), &livi_theme());
+        assert_eq!(sc.info.icons[1].png, b"\x89PNG own");
+        assert_ne!(sc.info.icons[0].png, sc.info.icons[1].png);
+    }
+
     #[test]
     fn a_missed_answer_keeps_the_address_last_told_there() {
         let mut told = HashMap::new();
