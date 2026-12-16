@@ -13,7 +13,7 @@
 //!   of a few hundred sampled bytes, taken from the state value in place;
 //! - the picture is decoded when the key changes, once, and scaled down to
 //!   `MAX_PX` (the largest box any page draws it in, measured at 1280x480: the
-//!   home Media tile's 187 px, the Media page's 154 px) before it
+//!   home Media preview's 200 px, the Media page's 336 px) before it
 //!   becomes a Slint image, so a 1400 px cover costs neither memory nor
 //!   per-frame scaling;
 //! - covers are opaque in practice and are kept as RGB (the renderer copies
@@ -33,7 +33,7 @@ use serde_json::Value;
 use slint::{Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 /// Longest side of the decoded picture, in pixels.
-pub const MAX_PX: u32 = 200;
+pub const MAX_PX: u32 = 336;
 
 /// Identity of a published cover: its length in text and a hash of sampled
 /// bytes. `len == 0` is "no cover". Cheap enough to take on every patch;
@@ -237,11 +237,11 @@ mod tests {
 
     #[test]
     fn png_and_jpeg_decode_and_big_covers_are_scaled_down_with_their_aspect() {
-        for (text, w, h) in [(png(600, 600), 200, 200), (jpeg(600, 600), 200, 200)] {
+        for (text, w, h) in [(png(600, 600), MAX_PX, MAX_PX), (jpeg(600, 600), MAX_PX, MAX_PX)] {
             assert_eq!(decode_scaled(&text).unwrap().size(), (w, h));
         }
-        assert_eq!(decode_scaled(&png(900, 450)).unwrap().size(), (200, 100));
-        assert_eq!(decode_scaled(&png(450, 900)).unwrap().size(), (100, 200));
+        assert_eq!(decode_scaled(&png(900, 450)).unwrap().size(), (MAX_PX, MAX_PX / 2));
+        assert_eq!(decode_scaled(&png(450, 900)).unwrap().size(), (MAX_PX / 2, MAX_PX));
         // A small cover is not enlarged.
         assert_eq!(decode_scaled(&png(64, 48)).unwrap().size(), (64, 48));
         assert_eq!(decode_scaled(&jpeg(200, 200)).unwrap().size(), (200, 200));

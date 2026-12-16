@@ -1,4 +1,18 @@
-# OpenP2000 ID6 visual assets
+# OpenP2000 visual assets
+
+## Amber launcher
+
+`ridge.png` is a decorative illustration generated for OpenP2000 on 2026-12-16,
+scaled to 768 × 320 for the 1280 × 480 screen. It depicts a winding road
+through copper contour lines. It has no connection to navigation or GPS.
+The globe, gear and ID6 backdrop below are legacy sources.
+
+The 22 PNGs under `amber/` are original decorative sprites extracted from
+the OpenP2000 concept sheets generated on 2026-12-16. The dark theme draws
+them behind or beside real controls. The phone illustration and silver
+vehicle are generic. No camera picture, sensor readings, controls, text,
+phone artwork or credentials are supplied by a screenshot. Live album art
+still comes from core. Camera and sensor geometry stays in the reverse model.
 
 ## Emblem
 

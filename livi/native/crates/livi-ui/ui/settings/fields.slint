@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+import { Amber } from "../amber.slint";
 import { Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { RowFrame } from "row.slint";
@@ -19,12 +20,17 @@ component OptionRow inherits RowFrame {
     clickable: true;
     Rectangle {
         y: (parent.height - self.height) / 2;
-        width: clamp(Metrics.row-h * 0.25, 8px, 12px);
+        width: Metrics.row-icon;
         height: self.width;
-        border-radius: self.width / 2;
-        border-width: 1px;
-        border-color: root.highlighted ? #ffffff : Theme.text-secondary;
-        background: root.selected ? (root.highlighted ? #ffffff : Theme.text) : transparent;
+        if root.selected: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 2 12 L 9 19 L 22 5";
+            stroke: Theme.text;
+            stroke-width: 3px;
+        }
     }
 }
 
@@ -435,6 +441,7 @@ export component ColorBody inherits VerticalLayout {
 }
 
 export component SliderBody inherits VerticalLayout {
+    in property <string> title;
     in property <bool> focused;
     in property <float> level;
     in property <string> text;
@@ -442,16 +449,38 @@ export component SliderBody inherits VerticalLayout {
     callback released(float);
 
     alignment: center;
+    spacing: 8px;
+    if Amber.illustrated(root.title) && Theme.dark: Rectangle {
+        height: Ui.height * 0.24;
+        Image {
+            width: parent.height * 1.75;
+            height: parent.height;
+            image-fit: contain;
+            source: Amber.illustration(root.title);
+        }
+    }
+    Text {
+        height: Ui.height * 0.19;
+        text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
+        font-size: 84px * Ui.nbt-scale;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: Ui.width * 0.07;
+        padding-right: Ui.width * 0.07;
+        spacing: 24px;
+        Text { text: "−"; color: Theme.text; font-size: 48px * Ui.nbt-scale; vertical-alignment: center; }
         Slider {
+            standalone: true;
             focused: root.focused;
             level: root.level;
-            text: root.text;
             moved(v) => { root.moved(v); }
             released(v) => { root.released(v); }
         }
+        Text { text: "+"; color: Theme.text; font-size: 48px * Ui.nbt-scale; vertical-alignment: center; }
     }
 }
 

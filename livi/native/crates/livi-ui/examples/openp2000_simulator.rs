@@ -276,12 +276,6 @@ macro_rules! omart {
     }};
 }
 
-/// The pre-scaled raster artwork: globe, gear (see `prescale.py`).
-static BAKED_RASTER: [&[u8]; 2] = [
-    omart!("p2000-art/id6-globe-268x268.omart"),
-    omart!("p2000-art/id6-gear-210x210.omart"),
-];
-
 /// Wrap baked pixels in a `slint::Image` without copying or converting them:
 /// the image is a Slint static texture that points into the executable's
 /// read-only data (the same representation `SLINT_EMBED_TEXTURES` produces),
@@ -371,20 +365,18 @@ struct ArtJob {
 /// Baked SVG renderings, matching `art_jobs` by name. Regenerate them with
 /// `sh platform/p2000/build.sh art` after changing the SVGs or the geometry.
 static BAKED_SVG: &[(&str, &[u8])] = &[
-    ("backdrop", omart!("p2000-art/svg-backdrop.omart")),
     ("media-note", omart!("p2000-art/svg-media-note.omart")),
     ("emblem", omart!("p2000-art/svg-emblem.omart")),
-    ("tile-bluetooth", omart!("p2000-art/svg-tile-bluetooth.omart")),
-    ("glyph-music", omart!("p2000-art/svg-glyph-music.omart")),
-    ("glyph-call", omart!("p2000-art/svg-glyph-call.omart")),
-    ("glyph-flag", omart!("p2000-art/svg-glyph-flag.omart")),
-    ("glyph-car", omart!("p2000-art/svg-glyph-car.omart")),
-    ("glyph-public", omart!("p2000-art/svg-glyph-public.omart")),
-    ("glyph-settings", omart!("p2000-art/svg-glyph-settings.omart")),
+    ("preview-emblem", omart!("p2000-art/svg-preview-emblem.omart")),
 ];
 
-/// The artwork list for this window, in the order of `Art.tile-glyphs` for the
-/// six glyphs (they come last). Sizes follow the renderer's own rounding.
+/// Baked art that is not on the home page, left out of the start-up readahead.
+const LATE_ART: &[&str] = &["preview-emblem"];
+
+/// Only the emblem and placeholder note survive from the tiled launcher; the
+/// large emblem is the Settings preview of pages without an illustration,
+/// which the renderer's SVG cache does not keep (too many pixels), so as an
+/// SVG it would be rasterised again on every frame that shows it.
 fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
     let scale = ui.window().scale_factor();
     // The renderer rasterises at the drawn rectangle's rounded edges and keeps
@@ -392,19 +384,11 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
     // positions that is the whole-pixel part of the logical size.
     let px = |length: f32| (length * scale + 0.001).floor() as u32;
     let art = ui.global::<Art>();
-    // Centred at a fractional position, the note's rounded edges span the
-    // nearest whole size rather than the whole-pixel part.
+    // The note box rounds to 118 pixels on the P2000.
     let note = (ui.get_home_media_note_size() * scale).round() as u32;
     let emblem = px(art.get_emblem_size());
-    let bluetooth = px(art.get_tile_bluetooth_size());
-    let glyph = px(art.get_tile_glyph_size());
-    let mut jobs = vec![
-        ArtJob {
-            name: "backdrop",
-            svg: include_bytes!("../ui/assets/id6-backdrop.svg"),
-            width: px(ui.get_home_width()),
-            height: px(ui.get_home_height()),
-        },
+    let preview = px(ui.get_settings_preview_size());
+    vec![
         ArtJob {
             name: "media-note",
             svg: include_bytes!("../ui/assets/id6-note.svg"),
@@ -417,22 +401,13 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
             width: emblem,
             height: emblem,
         },
-    ];
-    let icons = [
-        ("tile-bluetooth", icon_bytes("BluetoothOutlined"), bluetooth),
-        ("glyph-music", icon_bytes("MusicNoteOutlined"), glyph),
-        ("glyph-call", icon_bytes("CallOutlined"), glyph),
-        ("glyph-flag", Some(&include_bytes!("../ui/assets/id6-flag.svg")[..]), glyph),
-        ("glyph-car", icon_bytes("DirectionsCarOutlined"), glyph),
-        ("glyph-public", icon_bytes("PublicOutlined"), glyph),
-        ("glyph-settings", icon_bytes("SettingsOutlined"), glyph),
-    ];
-    for (name, svg, size) in icons {
-        if let Some(svg) = svg {
-            jobs.push(ArtJob { name, svg, width: size, height: size });
-        }
-    }
-    jobs
+        ArtJob {
+            name: "preview-emblem",
+            svg: include_bytes!("../ui/assets/emblem.svg"),
+            width: preview,
+            height: preview,
+        },
+    ]
 }
 
 /// The image for one job: the baked pixels if they were made for this size,
@@ -458,37 +433,15 @@ fn prerender_art(ui: &AppWindow) {
     let art = ui.global::<Art>();
     let jobs = art_jobs(ui);
     let image = |name: &str| jobs.iter().find(|j| j.name == name).and_then(art_image);
-    if let Some(image) = image("backdrop") {
-        art.set_backdrop(image);
-    }
     if let Some(image) = image("media-note") {
         art.set_media_note(image);
     }
     if let Some(image) = image("emblem") {
         art.set_emblem(image);
     }
-    if let Some(image) = image("tile-bluetooth") {
-        art.set_tile_bluetooth(image);
+    if let Some(image) = image("preview-emblem") {
+        art.set_preview_emblem(image);
     }
-    // Same order as Art.tile-glyphs; keep the vector source if one fails (the
-    // default is only evaluated, and so parsed, in that case).
-    let glyphs: Vec<slint::Image> = [
-        "glyph-music",
-        "glyph-call",
-        "glyph-flag",
-        "glyph-car",
-        "glyph-public",
-        "glyph-settings",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, name)| {
-        image(name)
-            .or_else(|| art.get_tile_glyphs().row_data(i))
-            .unwrap_or_default()
-    })
-    .collect();
-    art.set_tile_glyphs(ModelRc::from(Rc::new(VecModel::from(glyphs))));
 }
 
 /// `--bake-art DIR`: rasterise the home artwork for this window size and write
@@ -506,25 +459,6 @@ fn bake_art(ui: &AppWindow, dir: &Path) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
-/// Install the raster artwork (globe, gear) from the build-time
-/// pre-scaled copies in `examples/p2000-art` (`prescale.py` scales the
-/// full-size shared assets, 1254 px and ~13 MB decoded, to the size this
-/// fixed 1280x480 screen draws them at, and writes them as `.omart` pixels).
-/// The desktop build never calls this and keeps the originals through the
-/// `Art` defaults, which are not even loaded here (see `Art` in theme.slint).
-fn use_prescaled_art(ui: &AppWindow) {
-    let art = ui.global::<Art>();
-    let [globe, gear] = BAKED_RASTER;
-    if let Some(image) = baked_image(globe, 268, 268) {
-        art.set_globe(image);
-    }
-    trace::mark("art globe 268x268 [baked]");
-    if let Some(image) = baked_image(gear, 210, 210) {
-        art.set_gear(image);
-    }
-    trace::mark("art gear 210x210 [baked]");
-}
-
 /// Ask the kernel to start reading the baked pixels from the executable now.
 /// They are drawn straight from the file mapping, so otherwise the first
 /// render takes a page fault per few pages, in a random order, on flash. This
@@ -532,7 +466,7 @@ fn use_prescaled_art(ui: &AppWindow) {
 /// start-up.
 fn prefetch_baked_art() {
     #[cfg(target_os = "linux")]
-    for bytes in BAKED_RASTER.into_iter().chain(BAKED_SVG.iter().map(|(_, b)| *b)) {
+    for bytes in BAKED_SVG.iter().filter(|(name, _)| !LATE_ART.contains(name)).map(|(_, b)| *b) {
         // The pixels are page aligned (see `omart!`); round the length up.
         let len = bytes.len().div_ceil(4096) * 4096;
         // SAFETY: a hint on memory this process owns; MADV_WILLNEED changes no contents.
@@ -816,6 +750,10 @@ impl Controller {
                 s.set_title(title.into());
                 s.set_kind(ScreenKind::List);
                 self.rows = rows;
+                // Read the saved curve on entry, never on each knob detent.
+                if self.route.is_empty() && self.rows.iter().any(|row| row.label == "Audio") {
+                    show_graph(&s, &dsp_eq::graph(&dsp_eq::load()));
+                }
                 // One knob stop per row, in order: the list scrolls to the row that has the
                 // focus (SettingsView reveals the row a stop holds), so every row of a long
                 // page (About) can be reached.
@@ -831,6 +769,17 @@ impl Controller {
                 ))));
             }
             Screen::Select { title, options } => {
+                // Preview only. Selection still goes through the existing DSP model.
+                if title == "Preset" {
+                    let curves: Vec<slint::SharedString> = options.iter().map(|choice| {
+                        dsp_eq::PRESETS.iter()
+                            .find(|(_, label, _)| *label == choice.label.as_str())
+                            .and_then(|(id, _, _)| dsp_eq::preset_gains(id))
+                            .map(|g| dsp_eq::curve(&g).into())
+                            .unwrap_or_else(|| s.get_eq_curve())
+                    }).collect();
+                    s.set_preset_curves(ModelRc::from(Rc::new(VecModel::from(curves))));
+                }
                 self.rows.clear();
                 s.set_title(title.into());
                 s.set_kind(ScreenKind::Select);
@@ -2213,6 +2162,26 @@ fn profile_checks(
         down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
         capture(name)?;
+        // Visit read-only choice and level pages without activating any option.
+        if matches!(label, "Car" | "CarPlay") {
+            let children: Vec<_> = c.borrow().rows.iter().enumerate()
+                .filter(|(_, row)| row.enabled && matches!(row.label.as_str(),
+                    "Phone Appearance" | "Music volume" | "Navigation volume" |
+                    "Voice assistant volume" | "Call volume" | "Driving side" |
+                    "Reverse camera" | "Reverse condition" | "Front camera time out" |
+                    "Dedicated right view" | "Reverse Guidelines" | "Reverse radar"))
+                .map(|(i, row)| (i, row.label.to_ascii_lowercase().replace(' ', "-")))
+                .collect();
+            for (index, slug) in children {
+                ui.global::<Focus>().set_main_index((index + 1) as i32);
+                tap(ui, "Enter")?;
+                assert!(matches!(ui.global::<SettingsState>().get_kind(), ScreenKind::Select | ScreenKind::Slider));
+                ui.global::<Focus>().set_main_index(1);
+                capture(&format!("amber-{slug}"))?;
+                c.borrow_mut().back(ui);
+                assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
+            }
+        }
         tap(ui, "Escape")?;
         assert!(c.borrow().route.is_empty());
         for _ in 0..12 {
@@ -2982,7 +2951,13 @@ fn dsp_eq_checks(
     };
     let band_stop = |b: usize| dsp_eq::stop_index(dsp_eq::Stop::Band(b)) as i32;
     // root -> Audio -> Equalizer
-    down_enter(ui, 1 + index_of("Audio").ok_or("no Audio row")?)?;
+    for _ in 0..=index_of("Audio").ok_or("no Audio row")? {
+        tap(ui, "Down")?;
+    }
+    assert_eq!(gains(), vec![18; 16], "preview reads all saved bands");
+    assert_eq!(preset(), "Flat");
+    capture("settings-audio-preview")?;
+    tap(ui, "Enter")?;
     assert_eq!(title(), "Audio");
     down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
     assert_eq!(title(), "Equalizer");
@@ -3000,6 +2975,12 @@ fn dsp_eq_checks(
     assert_eq!(f.get_main_index(), 1);
     tap(ui, "Enter")?;
     assert_eq!(title(), "Preset");
+    let curves = s.get_preset_curves();
+    assert_eq!(curves.row_count(), dsp_eq::PRESETS.len() + 1);
+    assert_eq!(curves.row_data(dsp_eq::PRESETS.len()).unwrap(), s.get_eq_curve());
+    for (i, (id, _, _)) in dsp_eq::PRESETS.iter().enumerate() {
+        assert_eq!(curves.row_data(i).unwrap().as_str(), dsp_eq::curve(&dsp_eq::preset_gains(id).unwrap()));
+    }
     capture("dsp-eq-presets")?;
     down_enter(ui, 2)?; // Back, Flat, Bass
     c.borrow_mut().redraw_settings(ui);
@@ -3493,6 +3474,7 @@ fn check(
     assert_eq!(index(), 2);
     tap(ui, "Right")?;
     assert_eq!(index(), 2, "no second page: the focus stops at Settings");
+    capture("home-settings")?;
     assert_eq!(ui.get_page(), Page::Home);
     for _ in 0..4 {
         tap(ui, "Left")?;
@@ -3629,6 +3611,7 @@ fn artwork_checks(
             ui.invoke_home_open(HomeTile::Media);
         } else {
             ui.invoke_page_chosen(Page::Home);
+            ui.global::<Focus>().set_main_index(1);
         }
         settle(ui);
     };
@@ -3638,6 +3621,7 @@ fn artwork_checks(
     let decoded = artwork::decode_scaled(&jpeg).ok_or("the sample JPEG decodes")?;
     eprintln!("[ui] artwork: 600x600 JPEG ({} bytes of text) decoded and scaled to {:?} in {} ms", jpeg.len(), decoded.size(), started.elapsed().as_millis());
     tap(ui, "Home")?;
+    tap(ui, "Right")?;
     // The track without artwork: the placeholder on both.
     feed(now(None, "Album"));
     assert!(!ui.get_has_artwork());
@@ -3687,10 +3671,35 @@ fn artwork_checks(
     show(true);
     assert_eq!(fingerprint(capture("artwork-media-gone")?), media_next, "the placeholder as without any cover");
     show(false);
+    tap(ui, "Home")?;
     // No core: the stand-alone track again.
     c.borrow_mut().follow(ui, None);
     assert!(!ui.get_has_artwork());
     Ok(())
+}
+
+fn accent(value: &str) -> Option<slint::Color> {
+    let hex = match value {
+        "amber" => "ff922f",
+        "ice" => "69d7ff",
+        "red" => "ff5145",
+        "white" => "eeeeee",
+        other => other.strip_prefix('#').unwrap_or(other),
+    };
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some(slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
+}
+
+#[test]
+fn accent_presets_and_invalid_inputs() {
+    assert_eq!(accent("ice"), accent("#69D7ff"));
+    assert_eq!(accent("amber"), Some(slint::Color::from_rgb_u8(255, 146, 47)));
+    for bad in ["", "fff", "notrgb", "00000000", "+aa123"] {
+        assert_eq!(accent(bad), None);
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -3865,8 +3874,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     trace::mark("platform and window created");
     let ui = AppWindow::new()?;
     trace::mark("AppWindow::new");
-    use_prescaled_art(&ui);
-    trace::mark("use_prescaled_art total");
+    let theme = ui.global::<Theme>();
+    // Deterministic captures compare final states, independent of input timing.
+    theme.set_motion(!checking && std::env::var("OPENP2000_MOTION").as_deref() != Ok("0"));
+    if let Ok(value) = std::env::var("OPENP2000_ACCENT") {
+        if let Some(color) = accent(&value) {
+            theme.set_primary_override(color);
+            theme.set_highlight_override(color);
+        } else {
+            eprintln!("OPENP2000_ACCENT expects amber, ice, red, white or RRGGBB");
+        }
+    }
     window.set_size(PhysicalSize::new(width, height));
     ui.set_product_name("OpenP2000".into());
     ui.set_app("OpenP2000".into());
@@ -4256,6 +4274,23 @@ fn run_with_core(
                 Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
                 Err(RecvTimeoutError::Disconnected) => break,
             },
+            // Animate only the menu. Input preempts each wait, and the
+            // connecting overlay above keeps its independent 100 ms cadence.
+            None if !reversing.on()
+                && matches!(ui.get_page(), Page::Home | Page::Settings | Page::Media)
+                && ui.window().has_active_animations() =>
+            {
+                match rx.recv_timeout(Duration::from_millis(24)) {
+                    Ok(msg) => msg,
+                    Err(RecvTimeoutError::Timeout) => {
+                        // snapshot() already advances the virtual clock by 16 ms.
+                        advance(8);
+                        snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
             // Otherwise until the clock's next minute at the latest.
             None => match rx.recv_timeout(clock::until_next_minute(clock::now_ms())) {
                 Ok(msg) => msg,

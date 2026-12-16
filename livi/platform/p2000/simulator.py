@@ -22,7 +22,6 @@ PORT_ROOT = Path(__file__).resolve().parent
 FORK_ROOT = PORT_ROOT.parent.parent
 REPO = Path(os.environ.get("OPENP2000_P2000_REPO", str(FORK_ROOT.parent.parent))).resolve()
 sys.path.insert(0, str(REPO / "scripts"))
-from rootfs_ui_live import ppm_to_png  # noqa: E402
 
 KEYS = {"Left", "Right", "Up", "Down", "Return", "Escape", "Home"}
 
@@ -209,6 +208,9 @@ class Session:
             return reply
 
     def run(self) -> None:
+        # Only the legacy VM capture needs the external frame converter.
+        from rootfs_ui_live import ppm_to_png
+
         command = ["docker", "run", "--rm", "--name", self.name, "--network", "none",
                    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
                    "--tmpfs", "/tmp:rw,exec,size=2g", "-v", f"{REPO}:/repo:ro", "-v", f"{PORT_ROOT}:/port:ro",

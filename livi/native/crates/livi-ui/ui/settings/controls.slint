@@ -45,6 +45,7 @@ export global SliderGrab {
 }
 
 export component Slider inherits Rectangle {
+    in property <bool> standalone;
     in property <float> level;
     in property <bool> enabled: true;
     in property <bool> focused;
@@ -68,7 +69,7 @@ export component Slider inherits Rectangle {
     horizontal-stretch: 1;
 
     Rectangle {
-        y: parent.height - 6px;
+        y: root.standalone ? (parent.height - 6px) / 2 : parent.height - 6px;
         height: 6px;
         border-radius: 0px;
         background: Theme.track;
@@ -82,16 +83,25 @@ export component Slider inherits Rectangle {
         y: (parent.height - self.height) / 2;
         border-radius: self.width / 2;
         background: root.active ? Theme.text.with-alpha(0.2) : root.tint.with-alpha(0.3);
-        opacity: root.focused ? 1 : 0;
-        animate opacity, background { duration: 140ms; }
+        opacity: root.focused && !root.standalone ? 1 : 0;
+        animate opacity, background { duration: Theme.motion ? 96ms : 0ms; }
     }
     Rectangle {
         x: 0;
-        y: parent.height - 6px;
+        y: root.standalone ? (parent.height - 6px) / 2 : parent.height - 6px;
         width: root.fill;
         height: 6px;
         border-radius: 0px;
         background: root.tint;
+    }
+    if root.standalone: Rectangle {
+        x: root.shown * (parent.width - self.width);
+        width: 22px;
+        height: self.width;
+        border-radius: 11px;
+        background: Theme.text;
+        border-width: root.focused ? 3px : 0px;
+        border-color: Theme.primary;
     }
     if root.has-icon: Image {
         x: root.pill * 0.4;
@@ -106,7 +116,7 @@ export component Slider inherits Rectangle {
         y: 0px;
         text: root.text;
         font-size: root.small ? Metrics.pill-font-small : Metrics.pill-font;
-        font-weight: 400;
+        font-weight: 500;
         color: Theme.text;
     }
     touch := TouchArea {

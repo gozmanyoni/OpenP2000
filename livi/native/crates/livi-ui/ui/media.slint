@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme } from "theme.slint";
+import { Theme, Ui } from "theme.slint";
 import { Focus } from "focus.slint";
 import { MediaGeometry, MediaSource, MediaText, Press, SourceData, Spectrum, Transport } from "media_parts.slint";
 import { DabPage, DabState, StationData } from "dab.slint";
@@ -156,7 +156,98 @@ component PhonePlayer inherits Rectangle {
     init => { Focus.media-art = root.art-shown; }
     changed art-shown => { Focus.media-art = root.art-shown; }
 
-    VerticalLayout {
+    // P2000 phone playback keeps the same three transport stops. Other
+    // source types and small displays retain the upstream layout below.
+    property <bool> wide-phone: !root.art-stop && !root.extras && !root.has-placeholder && root.width > 800px && root.height > 300px;
+    if root.wide-phone: Rectangle {
+        cover := Rectangle {
+            x: root.width * 0.065;
+            y: root.height * 0.16;
+            height: min(root.height * 0.78, root.width * 0.30);
+            width: self.height;
+            clip: true;
+            border-radius: 10px;
+            border-width: root.has-artwork ? 0px : 1px;
+            border-color: Theme.divider;
+            if !root.show-spectrum: Image {
+                width: parent.width * (root.has-artwork ? 1 : 0.46);
+                height: self.width;
+                source: root.has-artwork ? root.artwork : @image-url("icons/MusicNoteOutlined.svg");
+                colorize: root.has-artwork ? transparent : Theme.text;
+                image-fit: contain;
+            }
+            if root.show-spectrum: Spectrum {
+                width: parent.width * 0.92;
+                height: parent.height * 0.84;
+                bands: root.bands;
+            }
+            TouchArea {
+                clicked => {
+                    root.show-spectrum = !root.show-spectrum;
+                    root.spectrum-changed(root.show-spectrum);
+                }
+            }
+        }
+        Rectangle {
+            x: cover.x + cover.width + root.width * 0.052;
+            width: root.width * 0.946 - self.x;
+            height: root.height;
+            Text {
+                y: root.height * 0.13;
+                height: root.height * 0.17;
+                width: parent.width;
+                text: root.track-title == "" ? "No media playing" : root.track-title;
+                color: Theme.text;
+                font-size: 56px * Ui.nbt-scale;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                y: root.height * 0.31;
+                height: root.height * 0.11;
+                width: parent.width;
+                text: root.artist;
+                font-size: 38px * Ui.nbt-scale;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+            Text {
+                y: root.height * 0.425;
+                height: root.height * 0.09;
+                width: parent.width;
+                text: root.album;
+                font-size: 26px * Ui.nbt-scale;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+            Transport {
+                y: root.height * 0.54;
+                width: parent.width;
+                height: self.size;
+                focus-base: root.off;
+                playing: root.playing;
+                size: root.height * 0.225;
+                gap: parent.width * 0.09;
+                prev => { root.prev(); }
+                play-pause => { root.play-pause(); }
+                next => { root.next(); }
+            }
+            Progress {
+                y: root.height * 0.84;
+                width: parent.width;
+                focused: root.can-seek && Focus.main(root.off + 3);
+                progress: root.progress;
+                can-seek: root.can-seek;
+                total-ms: root.total-ms;
+                elapsed-ms: root.elapsed-ms;
+                bar-height: 6px;
+                seek(f) => { root.seek(f); }
+            }
+        }
+    }
+
+    if !root.wide-phone: VerticalLayout {
         padding-top: geo.page-pad * 1px;
         padding-left: geo.page-pad * 1px;
         padding-right: geo.page-pad * 1px;
@@ -369,8 +460,30 @@ export component MediaPage inherits Rectangle {
         show-spectrum <=> root.show-spectrum;
         spectrum-changed(on) => { root.spectrum-changed(on); }
     }
+    property <bool> phone-heading: root.can-back && !DabState.can-pick && DabState.view == MediaSource.phone;
+    if root.phone-heading && !DabState.picking: Rectangle {
+        x: Metrics.pad-x;
+        y: Metrics.pad-top;
+        height: Metrics.header-h;
+        width: root.width * 0.4;
+        Image {
+            x: 24px;
+            width: Metrics.icon-px;
+            height: self.width;
+            source: @image-url("icons/ArrowBackIosOutlined.svg");
+            colorize: Focus.main(0) ? Theme.primary : Theme.text;
+        }
+        Text {
+            x: Metrics.slot-left + 8px;
+            text: "Media";
+            color: Theme.text;
+            font-size: Metrics.title-px;
+            vertical-alignment: center;
+        }
+        TouchArea { width: Metrics.slot-left; x: 0px; clicked => { root.back(); } }
+    }
     header := SourceHeader {
-        visible: !DabState.picking;
+        visible: !DabState.picking && !root.phone-heading;
         can-back: root.can-back;
         back => { root.back(); }
         x: Metrics.pad-x + 0.5rem;

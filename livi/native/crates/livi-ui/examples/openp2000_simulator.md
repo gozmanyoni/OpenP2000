@@ -16,6 +16,14 @@ Slint resource-embedding setting and compatible runtime. Settings/tab icons use
 the existing generated embedded SVG table, so the guest needs no source checkout
 or staged icon directory.
 
+The default launcher uses amber focus and a 96 ms highlight. Set
+`OPENP2000_ACCENT` to `ice`, `red`, `white`, `amber` or six RGB hex digits
+to change the UI accent. The landscape and emblem retain their original
+colours. Set `OPENP2000_MOTION=0` to disable menu motion. The `--check`
+path disables it for repeatable frame comparisons. In interactive mode,
+advance the clock explicitly. The core loop wakes only during active menu
+motion or the existing connecting overlay.
+
 Each stdin line is a JSON command. Stdout returns one JSON result per command:
 
 ```json
@@ -94,9 +102,11 @@ dumps) without a device, so `frame_timing` (`render_us`, `changed_pixels`)
 can be measured off the unit, natively or under `qemu-arm`. Such numbers are
 relative indicators, not Cortex-A5 timings.
 
-The home screen's SVG artwork (backdrop, tile glyphs, media note, emblem) is
+The home screen's SVG artwork (backdrop, tile glyphs, media note, emblem), and
+the large emblem that Settings previews for pages without an illustration, is
 drawn from bitmaps at its drawn size, passed through the `Art` global, because
-Slint's software renderer would otherwise re-run resvg for it on every frame.
+Slint's software renderer would otherwise re-run resvg for it on every frame
+(its SVG cache keeps only pictures up to 256x256 pixels).
 For the P2000's 1280x480 these bitmaps are made at build time and embedded as
 raw pixels (`p2000-art/*.omart`, drawn in place from the executable with no
 decode or copy; see `baked_image` in the example): `sh platform/p2000/build.sh

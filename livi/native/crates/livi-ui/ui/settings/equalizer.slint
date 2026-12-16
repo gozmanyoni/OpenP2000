@@ -155,14 +155,14 @@ export component EqualizerBody inherits Rectangle {
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: root.gy(36);
-            width: 4px;
+            width: parent.on ? parent.width * 0.58 : 1px;
             height: root.gy(0) - root.gy(36);
-            background: Theme.text.with-alpha(0.10);
+            background: parent.on ? Theme.primary.with-alpha(0.23) : Theme.text.with-alpha(0.10);
         }
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: min(root.gy(g), root.zero-y);
-            width: parent.on ? 10px : 8px;
+            width: parent.on ? 4px : 1px;
             height: abs(root.gy(g) - root.zero-y);
             background: parent.on ? Theme.primary : Theme.primary.with-alpha(0.38);
         }
@@ -172,8 +172,8 @@ export component EqualizerBody inherits Rectangle {
             height: root.label-h;
             text: root.labels[i];
             color: parent.on ? Theme.primary : Theme.text-secondary;
-            font-size: 14px;
-            font-weight: parent.on ? 700 : 400;
+            font-size: 17px;
+            font-weight: parent.on ? 700 : 500;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -190,7 +190,7 @@ export component EqualizerBody inherits Rectangle {
         fit: fill;
         commands: root.curve;
         stroke: Theme.primary;
-        stroke-width: 2px;
+        stroke-width: 3px;
     }
 
     // The dots, the selected one larger (white-edged while adjusting).
@@ -202,7 +202,7 @@ export component EqualizerBody inherits Rectangle {
         width: self.size;
         height: self.size;
         border-radius: self.size / 2;
-        background: self.on ? Theme.primary : #050506;
+        background: self.on ? Theme.primary : Theme.text;
         border-width: 2px;
         border-color: self.on && root.adjusting ? #ffffff : Theme.primary;
     }
@@ -216,7 +216,7 @@ export component EqualizerBody inherits Rectangle {
         height: 20px;
         text: root.texts[root.sel];
         color: #ffffff;
-        font-size: 14px;
+        font-size: 17px;
         font-weight: 600;
         horizontal-alignment: center;
     }

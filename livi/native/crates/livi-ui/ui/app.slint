@@ -7,6 +7,7 @@ import "fonts/Roboto-400.ttf";
 import "fonts/Roboto-500.ttf";
 import "fonts/Roboto-700.ttf";
 import { Art, Theme, Ui } from "theme.slint";
+import { Amber } from "amber.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { Page, PhoneState, TabData } from "nav.slint";
 import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
@@ -48,9 +49,10 @@ export component AppWindow inherits Window {
     // The home tiles in screen order; the knob's focus index is a position here.
     in property <[HomeTile]> home-tiles: [HomeTile.carplay, HomeTile.media, HomeTile.settings];
     // Sizes at which home artwork is drawn (see the Art global).
-    out property <length> home-width: home.width;
-    out property <length> home-height: home.height;
     out property <length> home-media-note-size: home.media-note-size;
+    // The Settings preview (settings/view.slint) fills the page right of
+    // Amber.split; a square picture with image-fit contain gets this side.
+    out property <length> settings-preview-size: min(page-area.width - page-area.width * Amber.split, page-area.height);
     in property <bool> home-media-enabled: true;
     callback home-open(HomeTile);
     // There is no side menu; the desktop's key model still reads its list.
@@ -142,6 +144,7 @@ export component AppWindow inherits Window {
 
     title: root.product-name;
     default-font-family: "Roboto";
+    default-font-weight: 500;
     preferred-width: 1600px;
     preferred-height: 600px;
     min-width: 320px;
@@ -188,7 +191,7 @@ export component AppWindow inherits Window {
     if !root.nav-hidden && !root.reversing: Rectangle {
         y: 0px;
         height: root.chrome-height;
-        background: Theme.dark ? @linear-gradient(180deg, #18181d, #08080d 58%, #030306) : @linear-gradient(180deg, #eeeeee, #d4d4d8);
+        background: Theme.background;
         Image {
             x: 24px * Ui.nbt-scale;
             y: 7px * Ui.nbt-scale;
@@ -208,12 +211,12 @@ export component AppWindow inherits Window {
             }
         }
         Text {
-            x: root.width - 500px * Ui.nbt-scale;
-            width: 260px * Ui.nbt-scale;
+            x: 85px * Ui.nbt-scale;
+            width: min(root.width * 0.56, 580px * Ui.nbt-scale);
             text: root.app != "" ? root.app : root.product-name;
             color: Theme.text-secondary;
-            font-size: 25px * Ui.nbt-scale;
-            horizontal-alignment: right;
+            font-size: 32px * Ui.nbt-scale;
+            horizontal-alignment: left;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -237,7 +240,7 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         y: root.chrome-height;
         height: root.height - root.chrome-height;
-        Rectangle {
+        page-area := Rectangle {
             horizontal-stretch: 1;
             visible: !root.reversing;
             home := HomePage {
@@ -400,6 +403,9 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
+    if !root.reversing && OverlayState.connect-alpha > 0: Rectangle {
+        background: #00000066;
+    }
     ConnectOverlay {
         window-width: root.width;
         visible: !root.reversing && OverlayState.connect-alpha > 0;
@@ -423,6 +429,7 @@ export component SecondaryWindow inherits Window {
     title: root.window-title;
     in property <string> empty-label: "No content on this screen";
     default-font-family: "Roboto";
+    default-font-weight: 500;
     background: root.has-dashboard ? transparent : #000000;
 
     property <bool> banded: root.has-dashboard && DashState.enabled && DashState.strip;

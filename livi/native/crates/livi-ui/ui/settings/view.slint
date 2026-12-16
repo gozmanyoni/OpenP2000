@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+import { Amber } from "../amber.slint";
 import { Art, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { SettingsHeader } from "header.slint";
@@ -68,6 +69,7 @@ export global SettingsState {
     in property <[string]> eq-labels;
     in property <string> eq-curve;
     in property <string> eq-preset;
+    in property <[string]> preset-curves;
     out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
 
     callback back();
@@ -101,27 +103,81 @@ export global SettingsState {
 
 export component SettingsView inherits Rectangle {
     background: Theme.backdrop;
-    property <bool> preview-shown: root.width > 700px && (SettingsState.kind == ScreenKind.list || SettingsState.kind == ScreenKind.select);
-
+    property <bool> top-menu: SettingsState.kind == ScreenKind.list && SettingsState.title == "Settings";
+    property <int> stop-index: root.focus-index - SettingsState.focus-base;
+    property <int> row-index: stop-index >= 0 && stop-index < SettingsState.focus-rows.length ? SettingsState.focus-rows[stop-index] : -1;
+    property <string> category: root.top-menu && root.row-index >= 0 && root.row-index < SettingsState.rows.length ? SettingsState.rows[root.row-index].label : SettingsState.title;
+    property <bool> presets: SettingsState.kind == ScreenKind.select && SettingsState.title == "Preset" && SettingsState.preset-curves.length > 0;
+    property <bool> saved-eq: root.top-menu && root.category == "Audio" && SettingsState.eq-curve != "";
+    // Full width for long values (About's links and credits), active credentials and any page without artwork.
+    property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
+        (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
+        (SettingsState.kind == ScreenKind.list && (root.category == "Audio" || root.category == "System" ||
+         root.category == "Developer" || root.category == "Devices" ||
+         (root.category == "SSH access" && SettingsState.rows.length <= 3) ||
+         (root.category == "Web interface" && SettingsState.rows.length <= 3))));
     if root.preview-shown: Rectangle {
-        x: parent.width * 0.75;
-        y: parent.height * 0.26;
-        width: parent.width * 0.20;
-        height: self.width;
-        background: Theme.panel;
-        border-width: 1px;
-        border-color: #666666;
-        Rectangle {
-            x: 1px;
-            y: 1px;
-            width: parent.width - 2px;
-            height: 1px;
-            background: #c6c6c660;
+        x: parent.width * Amber.split;
+        width: parent.width - self.x;
+        height: parent.height;
+        if !root.saved-eq && !root.presets: Image {
+            width: parent.width;
+            height: root.category == "System" ? parent.height * 0.70 : parent.height;
+            y: root.category == "System" ? parent.height * 0.06 : 0px;
+            // Pages without an illustration show the emblem, a bitmap the
+            // framebuffer build substitutes (Art.preview-emblem). It is chosen
+            // here, not in Amber.illustration, so that constant calls of that
+            // function still compile to plain images.
+            source: Amber.illustrated(root.category) ? Amber.illustration(root.category) : Art.preview-emblem;
+            image-fit: contain;
         }
-        Image {
-            width: parent.width * 0.56;
-            height: self.width;
-            source: Art.gear;
+        if root.category == "System": Text {
+            y: parent.height * 0.80;
+            height: parent.height * 0.17;
+            width: parent.width;
+            text: "OpenP2000";
+            horizontal-alignment: center;
+            color: Theme.text;
+            font-size: 46px * Ui.nbt-scale;
+        }
+        if root.saved-eq || root.presets: Rectangle {
+            width: parent.width * 0.94;
+            height: parent.height * 0.82;
+            if root.saved-eq: Text {
+                y: 0px;
+                height: parent.height * 0.18;
+                text: "Equalizer";
+                font-size: 48px * Ui.nbt-scale;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            if root.saved-eq: Text {
+                y: parent.height * 0.21;
+                height: parent.height * 0.12;
+                text: SettingsState.eq-preset;
+                font-size: 32px * Ui.nbt-scale;
+                color: Theme.text-secondary;
+            }
+            Rectangle {
+                y: parent.height * (root.saved-eq ? 0.39 : 0.12);
+                height: parent.height - self.y;
+                for i in 5: Rectangle {
+                    y: i * (parent.height - 1px) / 4;
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1600;
+                    viewbox-height: 400;
+                    fit: fill;
+                    commands: root.presets && root.stop-index >= 0 && root.stop-index < SettingsState.preset-curves.length ?
+                        SettingsState.preset-curves[root.stop-index] : SettingsState.eq-curve;
+                    stroke: Theme.primary;
+                    stroke-width: 3px;
+                }
+            }
         }
     }
 
@@ -162,7 +218,7 @@ export component SettingsView inherits Rectangle {
 
     VerticalLayout {
         padding-left: Metrics.pad-x;
-        padding-right: root.preview-shown ? root.width * 0.30 : Metrics.pad-x;
+        padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Metrics.pad-x;
         padding-top: Metrics.pad-top;
         padding-bottom: Metrics.pad-bottom;
 
@@ -349,7 +405,8 @@ export component SettingsView inherits Rectangle {
                     }
                     if SettingsState.kind == ScreenKind.slider: SliderBody {
                         focused: Focus.main(SettingsState.focus-base);
-                        min-height: 160px;
+                        min-height: min(300px, Ui.height * 0.61);
+                        title: SettingsState.title;
                         level: SettingsState.level;
                         text: SettingsState.level-text;
                         moved(v) => { SettingsState.level-moved(v); }

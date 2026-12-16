@@ -368,8 +368,8 @@ fn check_interactions(ui: &AppWindow, window: &MinimalSoftwareWindow) {
     let record = opened.clone();
     ui.on_home_open(move |tile| record.borrow_mut().push(tile));
     render();
-    for x in [333.0, 832.0, 1331.0] {
-        click(ui, x, 330.0);
+    for y in [183.0, 331.0, 478.0] {
+        click(ui, 320.0, y);
     }
     assert_eq!(
         *opened.borrow(),
@@ -380,7 +380,7 @@ fn check_interactions(ui: &AppWindow, window: &MinimalSoftwareWindow) {
     assert_eq!(opened.borrow().len(), 3, "no paging arrow right of the tiles");
     ui.set_home_media_enabled(false);
     render();
-    click(ui, 832.0, 330.0);
+    click(ui, 320.0, 331.0);
     assert_eq!(opened.borrow().len(), 3, "disabled media must not activate");
     ui.set_home_media_enabled(true);
 

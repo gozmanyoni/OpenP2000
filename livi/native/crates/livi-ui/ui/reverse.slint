@@ -59,7 +59,7 @@ global Pdc {
     public pure function colour(level: int) -> color {
         return level >= 4 ? #e8332b : level == 3 ? #ff8a1f : level == 2 ? #f5c400 : #3ccf4e;
     }
-    out property <color> unlit: #ffffff14;
+    out property <color> unlit: #ffffff25;
 }
 
 // A path in a tight box of a view (k: length per view unit; the stroke is
@@ -77,68 +77,6 @@ component BoxPath inherits Path {
     fit: fill;
     visible: self.box.commands != "";
     commands: self.box.commands;
-}
-
-// One part of the car drawing, in the car's own box (centimetres: x 0..220
-// with the centre line at 110, y 0 front bumper .. 453 rear bumper).
-component Part inherits Path {
-    in property <length> k;
-    in property <float> bx;
-    in property <float> by;
-    in property <float> bw;
-    in property <float> bh;
-    x: self.bx * self.k;
-    y: self.by * self.k;
-    width: self.bw * self.k;
-    height: self.bh * self.k;
-    viewbox-x: self.bx;
-    viewbox-y: self.by;
-    viewbox-width: self.bw;
-    viewbox-height: self.bh;
-    fit: fill;
-}
-
-// The car from above, front up: an original drawing of a mid-size sedan
-// (4.53 m x 1.82 m, wheelbase 2.76 m, short front and long rear overhang).
-// Static: drawn when the view appears and where a band next to it changes.
-// Drawn as symmetric halves; parts in drawing order (tyres under the
-// body, then the body, glass, roof, mirrors, lights and the shut lines).
-// Few parts on purpose: each path costs a parse and a rasterisation of its
-// whole box when it is redrawn (cutting the long shapes into end pieces was
-// measured: no gain on a sensor change, a slower first frame).
-component CarTop {
-    // Length per centimetre.
-    in property <length> k;
-    // tyres
-    Part { k: root.k; bx: 13.5; by: 45; bw: 193; bh: 342; fill: #101114;
-        commands: "M 182 47 L 200 46 C 204 46 205.5 50 205.5 54 L 205.5 102 C 205.5 106 204 110 200 110 L 182 109 Z M 38 47 L 20 46 C 16 46 14.5 50 14.5 54 L 14.5 102 C 14.5 106 16 110 20 110 L 38 109 Z M 182 323 L 200 322 C 204 322 205.5 326 205.5 330 L 205.5 378 C 205.5 382 204 386 200 386 L 182 385 Z M 38 323 L 20 322 C 16 322 14.5 326 14.5 330 L 14.5 378 C 14.5 382 16 386 20 386 L 38 385 Z"; }
-    // body
-    Part { k: root.k; bx: 17.5; by: -0.5; bw: 185; bh: 454.5; fill: #474c56; stroke: #8f96a3; stroke-width: 1px;
-        commands: "M 110 1 C 140 0.5 162 2 176 7 C 190 12 198 22 200 40 C 201.5 58 201 80 201 104 L 200 200 C 199.5 250 200.5 300 201 340 C 201.5 380 201 410 197 428 C 193 443 182 449 162 451.5 C 144 453 126 453 110 453 C 94 453 76 453 58 451.5 C 38 449 27 443 23 428 C 19 410 18.5 380 19 340 C 19.5 300 20.5 250 20 200 L 19 104 C 19 80 18.5 58 20 40 C 22 22 30 12 44 7 C 58 2 80 0.5 110 1 Z"; }
-    // highlight
-    Part { k: root.k; bx: 43; by: 7; bw: 134; bh: 440; fill: #ffffff0d;
-        commands: "M 110 8 C 140 8 160 11 168 18 C 174 26 176 60 176 110 L 176 400 C 176 430 166 444 110 446 C 54 444 44 430 44 400 L 44 110 C 44 60 46 26 52 18 C 60 11 80 8 110 8 Z"; }
-    // glass
-    Part { k: root.k; bx: 31; by: 149; bw: 158; bh: 241; fill: #15181e;
-        commands: "M 110 150 C 146 150 172 153 181 160 C 186 166 188 185 188 205 L 188 325 C 188 352 185 372 177 381 C 162 387 136 389 110 389 C 84 389 58 387 43 381 C 35 372 32 352 32 325 L 32 205 C 32 185 34 166 39 160 C 48 153 74 150 110 150 Z"; }
-    // roof
-    Part { k: root.k; bx: 37; by: 202; bw: 146; bh: 137; fill: #555b66; stroke: #6c7380; stroke-width: 1px;
-        commands: "M 110 204 C 146 203 170 205 178 211 C 181 214 182 225 182 240 L 182 318 C 182 328 179 334 170 336 C 152 338 130 338 110 338 C 90 338 68 338 50 336 C 41 334 38 328 38 318 L 38 240 C 38 225 39 214 42 211 C 50 205 74 203 110 204 Z"; }
-    // roof-light
-    Part { k: root.k; bx: 59; by: 217; bw: 102; bh: 110; fill: #ffffff0a;
-        commands: "M 110 218 C 138 218 156 219 160 224 L 160 320 C 156 325 138 326 110 326 C 82 326 64 325 60 320 L 60 224 C 64 219 82 218 110 218 Z"; }
-    // mirrors
-    Part { k: root.k; bx: 8; by: 162; bw: 204; bh: 18; fill: #3d424b; stroke: #8f96a3; stroke-width: 1px;
-        commands: "M 186 168 C 194 164 204 163 209 166 C 211 168 211 174 208 177 C 202 179 192 179 187 178 Z M 34 168 C 26 164 16 163 11 166 C 9 168 9 174 12 177 C 18 179 28 179 33 178 Z"; }
-    // headlights
-    Part { k: root.k; bx: 23; by: 4.5; bw: 174; bh: 27.5; fill: #c9d2de8c;
-        commands: "M 156 5.5 C 170 7 184 11 192 19 C 195 23 196 28 195 31 C 184 27 170 19 156 12 Z M 64 5.5 C 50 7 36 11 28 19 C 25 23 24 28 25 31 C 36 27 50 19 64 12 Z"; }
-    // taillights
-    Part { k: root.k; bx: 21; by: 409; bw: 178; bh: 40; fill: #b3242ccc;
-        commands: "M 166 448 C 180 446 190 440 195 430 C 197 424 198 416 198 410 C 194 418 186 432 166 442 Z M 54 448 C 40 446 30 440 25 430 C 23 424 22 416 22 410 C 26 418 34 432 54 442 Z"; }
-    // lines
-    Part { k: root.k; bx: 25; by: 13; bw: 170; bh: 418; stroke: #ffffff26; stroke-width: 1px;
-        commands: "M 142 22 C 148 60 150 110 148 150 M 78 22 C 72 60 70 110 72 150 M 48 14 C 80 20 140 20 172 14 M 38 392 C 80 397 140 397 182 392 M 182 392 C 190 400 194 416 194 430 M 38 392 C 30 400 26 416 26 430"; }
 }
 
 export component ReverseView inherits Rectangle {
@@ -194,8 +132,8 @@ export component ReverseView inherits Rectangle {
             x: 24 * root.u;
             y: 18 * root.u;
             text: "Check the surroundings";
-            color: #ffffffa6;
-            font-size: 15 * root.u;
+            color: #ffffff;
+            font-size: 21 * root.u;
             font-weight: 300;
         }
     }
@@ -205,13 +143,22 @@ export component ReverseView inherits Rectangle {
         y: 0px;
         width: root.panel-width;
         height: root.height;
-        background: #0b0d12;
+        background: #000000;
         Rectangle {
             x: 0px;
             y: 0px;
             width: 1px;
             height: parent.height;
             background: #2a2e36;
+        }
+        // Keep sensor coordinates independent of the body artwork.
+        Image {
+            source: @image-url("assets/amber/sedan.png");
+            image-fit: contain;
+            x: (ReverseState.panel-view-width / 2 - 1.10 * ReverseState.px-per-m) * root.u;
+            y: (ReverseState.panel-view-height / 2 - 2.265 * ReverseState.px-per-m) * root.u;
+            width: 2.20 * ReverseState.px-per-m * root.u;
+            height: 4.53 * ReverseState.px-per-m * root.u;
         }
         for b in ReverseState.unlit: BoxPath {
             box: b;
@@ -226,13 +173,6 @@ export component ReverseView inherits Rectangle {
             kx: root.u;
             ky: root.u;
             fill: Pdc.colour(z.level);
-        }
-        CarTop {
-            k: root.u * ReverseState.px-per-m / 100;
-            x: (ReverseState.panel-view-width / 2 - 1.10 * ReverseState.px-per-m) * root.u;
-            y: (ReverseState.panel-view-height / 2 - 2.265 * ReverseState.px-per-m) * root.u;
-            width: 2.20 * ReverseState.px-per-m * root.u;
-            height: 4.53 * ReverseState.px-per-m * root.u;
         }
     }
 }

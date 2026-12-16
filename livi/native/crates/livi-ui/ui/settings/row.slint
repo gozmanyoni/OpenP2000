@@ -86,16 +86,17 @@ export component RowFrame inherits Rectangle {
     out property <bool> lit: root.active && (root.clickable || root.focused);
     in property <bool> on-paper;
     out property <bool> highlighted: root.lit;
+    // Room left for a value after the whole label: labels are never cut short.
+    out property <length> value-room: max(0px, root.width - Metrics.row-inset - label-text.preferred-width - 2 * Metrics.row-pad - Metrics.row-gap);
     callback clicked();
 
     height: Metrics.row-h;
     background: root.highlighted ? Theme.selection : transparent;
-    border-width: root.highlighted ? 1px : 0px;
-    border-color: Theme.selection-edge;
     Rectangle {
         x: 0px;
         width: 4px;
-        background: root.highlighted ? #ff7138 : transparent;
+        background: root.highlighted ? Theme.selection-edge : transparent;
+        animate background { duration: Theme.motion ? 96ms : 0ms; }
     }
     opacity: root.enabled ? 1 : 0.45;
 
@@ -105,16 +106,7 @@ export component RowFrame inherits Rectangle {
         border-top-right-radius: root.border-top-right-radius;
         border-bottom-left-radius: root.border-bottom-left-radius;
         border-bottom-right-radius: root.border-bottom-right-radius;
-        animate background { duration: 120ms; }
-    }
-
-    if root.focused: Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: parent.height * 0.5;
-        border-radius: 1.5px;
-        background: Theme.primary;
+        animate background { duration: Theme.motion ? 96ms : 0ms; }
     }
 
     touch := TouchArea {
@@ -133,7 +125,7 @@ export component RowFrame inherits Rectangle {
                 width: Metrics.row-icon;
                 height: Metrics.row-icon;
                 source: root.icon;
-                colorize: root.highlighted ? #ffffff : root.icon-tint;
+                colorize: root.highlighted ? Theme.text : root.icon-tint;
             }
             if root.has-badge: StationBadge {
                 size: Metrics.row-icon + 4px;
@@ -148,10 +140,11 @@ export component RowFrame inherits Rectangle {
             opacity: root.dimmed ? 0.45 : 1;
             padding-left: Metrics.row-pad;
             padding-right: Metrics.row-pad;
-            Text {
+            label-text := Text {
                 text: root.label;
-                color: root.highlighted ? #ffffff : root.alert ? #f44336 : Theme.text;
+                color: root.highlighted ? Theme.text : root.alert ? #f44336 : Theme.text;
                 font-size: Metrics.row-font;
+                font-weight: root.highlighted ? 700 : 500;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -164,7 +157,7 @@ export component RowFrame inherits Rectangle {
         y: parent.height - 1px;
         width: parent.width - Metrics.row-inset - Metrics.row-inset-r;
         height: 1px;
-        background: transparent;
+        background: Theme.hairline;
     }
 }
 
@@ -235,13 +228,13 @@ export component SettingsRow inherits RowFrame {
     }
     if root.data.value != "" && root.data.kind != RowKind.slider: Text {
         text: root.data.value;
-        color: root.highlighted ? #ffffff : Theme.text;
+        color: Theme.text;
         font-family: root.data.mono ? "monospace" : "Roboto";
         font-size: Metrics.row-font;
         vertical-alignment: center;
         horizontal-alignment: right;
         overflow: elide;
-        max-width: Ui.width * (root.data.kind == RowKind.info ? 0.55 : 0.3);
+        max-width: root.data.kind == RowKind.info ? root.value-room : min(Ui.width * 0.3, root.value-room);
     }
     if root.data.has-swatch: Rectangle {
         y: (parent.height - self.height) / 2;

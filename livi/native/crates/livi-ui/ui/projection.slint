@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme } from "theme.slint";
+import { Amber } from "amber.slint";
+import { Theme, Ui } from "theme.slint";
 import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
 import { VideoControls, VideoHeld } from "video_controls.slint";
 import { Focus } from "focus.slint";
@@ -93,7 +94,46 @@ export component ProjectionPage inherits Rectangle {
         }
     }
 
-    if !root.streaming: VerticalLayout {
+    if !root.streaming && root.can-back: Rectangle {
+        if Theme.dark: Image {
+            x: parent.width * 0.46;
+            width: parent.width - self.x;
+            height: parent.height;
+            image-fit: fill;
+            source: Amber.illustration("CarPlay");
+        }
+        Text {
+            x: Metrics.pad-x + Metrics.slot-left + 8px;
+            y: Metrics.pad-top;
+            height: Metrics.header-h;
+            text: "CarPlay";
+            font-size: Metrics.title-px;
+            vertical-alignment: center;
+            color: Theme.text;
+        }
+        Text {
+            x: parent.width * 0.055;
+            width: parent.width * 0.40;
+            y: parent.height * 0.31;
+            height: parent.height * 0.22;
+            text: root.waiting ? "Connecting…" : "Connect iPhone";
+            font-size: min(58px * Ui.nbt-scale, root.width * 0.045);
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+            color: Theme.text;
+        }
+        Text {
+            x: parent.width * 0.055;
+            width: parent.width * 0.40;
+            y: parent.height * 0.55;
+            height: parent.height * 0.28;
+            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Devices";
+            font-size: min(34px * Ui.nbt-scale, root.width * 0.03);
+            color: Theme.text-secondary;
+        }
+    }
+    if !root.streaming && !root.can-back: VerticalLayout {
         alignment: center;
         spacing: root.height < 300px ? 10px : 22px;
         Rectangle {

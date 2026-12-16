@@ -48,7 +48,7 @@ component SetupButton inherits Rectangle {
     if root.lit: Rectangle {
         x: 0px;
         width: 5px * root.s;
-        background: #ff7138;
+        background: Theme.selection-edge;
     }
     Text {
         text: root.text;
@@ -100,7 +100,7 @@ component CountryList inherits Rectangle {
                 if i == root.at || touch.pressed: Rectangle {
                     x: 0px;
                     width: 5px * root.s;
-                    background: #ff7138;
+                    background: Theme.selection-edge;
                 }
                 Rectangle {
                     y: parent.height - 1px;
@@ -210,7 +210,7 @@ export component SetupPage inherits Rectangle {
             text: SetupState.title;
             color: Theme.text;
             font-size: 40px * root.s;
-            font-weight: 400;
+            font-weight: 500;
             wrap: word-wrap;
         }
         for line in SetupState.lines: Text {

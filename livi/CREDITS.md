@@ -80,6 +80,11 @@ Roboto is licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
 
 https://github.com/googlefonts/roboto
 
+OpenP2000 changed only the names in `Roboto-300.ttf` and `Roboto-500.ttf`
+(family "Roboto", styles "Light" and "Medium", instead of the families
+"Roboto Light" and "Roboto Medium") so that weights 300 and 500 find them;
+the outlines are unchanged.
+
 ### Material Icons
 
 This application bundles icons from Google's **Material Icons**.

@@ -1,4 +1,16 @@
-# Session handoff — updated 2026-10-31
+# Session handoff
+
+## Amber UI experiment, 2026-12-16
+
+The isolated P2000 branch changes the Slint launcher, menu focus, and
+settings preview. Run the offline tests in `platform/p2000/tests` with
+`AMBER_SIM` pointing at a native simulator or a QEMU command for the ARM UI.
+Nine resource and simulator-tool tests ran on macOS. The refreshed branch includes the first-run UI and driving side from main. Docker access was denied
+before the Rust build, so native rendering, animation timing and interaction
+remain unverified. No physical tests. Dropping patch 0017 returns
+to the previous launcher.
+
+## Earlier handoff, 2026-10-31
 
 _Naming note: the project was called OpenNBT, then OpenMMI, and is now OpenP2000. Section headings and links to renamed files use the current name; the record itself is kept as written._
 
