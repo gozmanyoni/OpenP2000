@@ -2110,7 +2110,7 @@ fn kept_checks(
     };
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume"]);
+    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
     assert!(kept::wait_idle(Duration::from_secs(5)));
     let on = c.borrow().rows[auto].checked;
     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
@@ -2173,7 +2173,7 @@ fn profile_checks(
     assert!(full.find(&["video", "clusterVideo"]).is_some());
     assert_eq!(root_labels(&p2000), sections);
     assert!(p2000.find(&["general"]).is_none() && p2000.find(&["appearance"]).is_none());
-    for key in ["autoConn", "appearanceMode", "audioVolume", "navVolume", "voiceAssistantVolume", "callVolume"] {
+    for key in ["autoConn", "appearanceMode", "audioVolume", "navVolume", "voiceAssistantVolume", "callVolume", "hand"] {
         assert!(p2000.find(&["carplay", key]).is_some(), "{key} is on the CarPlay page");
     }
     assert!(p2000.find(&["car", "autoSwitchOnReverse"]).is_some());
@@ -2190,7 +2190,8 @@ fn profile_checks(
     assert_eq!(root_labels(&developer), [&sections[..], &["Developer"][..]].concat());
     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "keyBindings"]).is_some());
     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "video", "mainVideo"]).is_some());
-    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "car", "hand"]).is_some());
+    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "car", "hand"]).is_none(), "the driving side is on the CarPlay page");
+    assert!(developer.find(&["carplay", "hand"]).is_some());
     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "connections", "carName"]).is_some());
 
     // On the screen: the tree this system has.
@@ -2229,10 +2230,10 @@ fn profile_checks(
     down_enter(ui, 1 + index_of("Car").ok_or("no Developer > Car row")?)?;
     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
     let car: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    for label in ["Fuel Type", "Steering Wheel Position", "CarPlay Dock"] {
+    for label in ["Fuel Type", "CarPlay Dock"] {
         assert!(car.iter().any(|l| l == label), "{label} is on Developer > Car: {car:?}");
     }
-    for label in ["Car Setting", "Reverse camera", "Reverse condition"] {
+    for label in ["Car Setting", "Reverse camera", "Reverse condition", "Steering Wheel Position", "Driving side"] {
         assert!(car.iter().all(|l| l != label), "{label} is not on Developer > Car: {car:?}");
     }
     capture("settings-developer-car")?;

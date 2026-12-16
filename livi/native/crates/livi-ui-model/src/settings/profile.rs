@@ -16,13 +16,14 @@
 //   exists or `OPENP2000_DEVELOPER=1`. The page mirrors where each row came
 //   from (Developer > General > Key Bindings, ...).
 // - MOVE: shown elsewhere (the reverse camera's automatic switch and the six
-//   MCU reverse rows, under Car; what the phone's session uses, on the unit's own CarPlay page).
+//   MCU reverse rows, under Car; what the phone's session uses, the driving
+//   side among it, on the unit's own CarPlay page).
 // - PAGES: the unit's own top-level pages (CarPlay), filled by MOVE.
 // - LAST and LABELS: a row put last on its page; a row named differently.
 //
 // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
-// in the P2000 tree): Devices; CarPlay (auto connect, phone appearance, four
-// volumes); Car (camera on reverse gear, then the six rows of the stock Car
+// in the P2000 tree; the driving side since 2026-12-16): Devices; CarPlay (auto
+// connect, phone appearance, four volumes, driving side); Car (camera on reverse gear, then the six rows of the stock Car
 // Setting page); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
 // Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
 //
@@ -112,11 +113,11 @@ pub const DROP: &[&str] = &[
 /// Moved to the Developer page.
 pub const DEVELOPER: &[&str] = &[
     "general/connections:oemName",
-    // Set once for the car (the boot script writes the dock, the hand and the
-    // name into core's configuration at every start).
+    // Set once for the car (the boot script writes the dock and the name into
+    // core's configuration at every start; the driving side is on the CarPlay
+    // page and kept, settings::kept).
     "general/connections:carName",
     "car:carType",
-    "car:hand",
     "car:carPlayDockPosition",
     "general/tabSettings/camera:cameraMirror",
     "general/tabSettings/camera:cameraRotation",
@@ -148,6 +149,9 @@ pub const MOVE: &[(&str, &str)] = &[
     ("audio:navVolume", "carplay"),
     ("audio:voiceAssistantVolume", "carplay"),
     ("audio:callVolume", "carplay"),
+    // Where the phone puts its side dock (the driver's side). A change ends
+    // the session (core's restart list); the phone connects again.
+    ("car:hand", "carplay"),
     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
     // The stock Car Setting rows, all of them, in the stock order.
     ("car/carSetting:mcuCar.reverseCamera", "car"),
@@ -168,6 +172,7 @@ pub const LABELS: &[(&str, &str)] = &[
     ("audio:navVolume", "Navigation volume"),
     ("audio:voiceAssistantVolume", "Voice assistant volume"),
     ("audio:callVolume", "Call volume"),
+    ("car:hand", "Driving side"),
 ];
 
 /// Choices not offered: (row, option values). None now (the start page, the
@@ -418,6 +423,7 @@ mod tests {
         "carplay:navVolume",
         "carplay:voiceAssistantVolume",
         "carplay:callVolume",
+        "carplay:hand",
         "car:autoSwitchOnReverse",
         "system/about:page=About",
         "system/restart:page=Restart",
@@ -561,8 +567,8 @@ mod tests {
         }
     }
 
-    /// The CarPlay page is the unit's own: six of LIVI's rows, unchanged but
-    /// for the volumes' names.
+    /// The CarPlay page is the unit's own: seven of LIVI's rows, unchanged but
+    /// for the volumes' and the driving side's names.
     #[test]
     fn the_carplay_page_has_the_session_rows_with_volume_names() {
         let tree = apply_as(raw_schema(), P2000);
@@ -578,13 +584,28 @@ mod tests {
                 "Music volume",
                 "Navigation volume",
                 "Voice assistant volume",
-                "Call volume"
+                "Call volume",
+                "Driving side"
             ]
         );
-        for row in &page.children()[2..] {
+        for row in &page.children()[2..6] {
             assert!(matches!(row.kind, Kind::Slider));
             assert_eq!(row.page_title.map(|l| l.text), Some(row.label.text));
         }
+        let hand = &page.children()[6];
+        assert_eq!(hand.path, "hand");
+        assert_eq!(hand.page_title.map(|l| l.text), Some("Driving side"));
+        let Kind::Select { options, .. } = &hand.kind else {
+            panic!("the driving side is a choice: {:?}", hand.kind);
+        };
+        let choices: Vec<_> = options.iter().map(|o| (o.label.text, o.value.clone())).collect();
+        assert_eq!(
+            choices,
+            [
+                ("Left-Hand Drive", OptionValue::Number(0.0)),
+                ("Right-Hand Drive", OptionValue::Number(1.0))
+            ]
+        );
         // LIVI's own tree keeps its names.
         let full = apply_as(raw_schema(), Profile::FULL);
         let audio = full.children().iter().find(|c| c.route_key() == Some("audio")).unwrap();
@@ -645,7 +666,6 @@ mod tests {
             rows,
             [
                 "car:carType",
-                "car:hand",
                 "car:carPlayDockPosition",
                 "car:page=CarReadings",
                 "car/theme:carPlayTheme",

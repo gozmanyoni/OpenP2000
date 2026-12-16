@@ -8,7 +8,7 @@
 // access point's passphrase and is deliberately not in the NAND state), so a
 // row changed on a settings page was back at its default after the next
 // start. The rows of the P2000 tree that are core's (`settings::profile`:
-// CarPlay, and the camera's automatic switch on Car) are therefore also
+// CarPlay with the driving side, and the camera's automatic switch on Car) are therefore also
 // written here, to a small file of their own:
 //
 //   $OPENP2000_UI_SETTINGS_FILE     /newroot/var/lib/openp2000/ui-settings.conf on the unit
@@ -19,6 +19,11 @@
 // the same ranges, so nothing else can get into core's configuration this
 // way. The file is in the NAND state (`NAND_STATE_COPY`).
 //
+// The driving side (`hand`) is also the boot stick's `CP_HAND`: the script
+// takes this file's `hand=` line when it is valid, the stick's value only when
+// the file has none. The web interface (Settings > Driving side) rewrites only
+// that line of the file.
+//
 // Without the environment variable (a desktop, the simulator: core keeps its
 // own config.json there) nothing is read or written.
 //
@@ -26,6 +31,12 @@
 // after the last change (DEBOUNCE: turning a volume is one write, not one
 // per step), only if its text differs from the file's, with a temporary
 // file, a flush and a rename. No command is run.
+//
+// The file has another writer, the web interface (its hand= line), so this
+// process keeps only the keys changed on its pages since its last write and
+// lays them over the file as it is at the moment of writing: a line the web
+// interface wrote in the meantime stays. Only two writes within the same few
+// milliseconds can still lose one of them (both rename over the file).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -53,17 +64,20 @@ pub enum Form {
     Appearance,
     /// 0.00 to 1.00, two decimals.
     Level,
+    /// The driving side: `0` (left-hand drive) or `1` (right-hand drive).
+    Hand,
 }
 
 /// Core's configuration keys that are kept, and what a value looks like.
 /// The same list, in the same order, is in `carplay-config.sh`.
-pub const KEYS: [(&str, Form); 7] = [
+pub const KEYS: [(&str, Form); 8] = [
     ("autoConn", Form::Switch),
     ("appearanceMode", Form::Appearance),
     ("audioVolume", Form::Level),
     ("navVolume", Form::Level),
     ("voiceAssistantVolume", Form::Level),
     ("callVolume", Form::Level),
+    ("hand", Form::Hand),
     ("autoSwitchOnReverse", Form::Switch),
 ];
 
@@ -80,6 +94,7 @@ pub fn text_of(form: Form, value: &Value) -> Option<String> {
             .as_f64()
             .filter(|v| (0.0..=1.0).contains(v))
             .map(|v| format!("{v:.2}")),
+        Form::Hand => value.as_u64().filter(|v| *v <= 1).map(|v| v.to_string()),
     }
 }
 
@@ -88,6 +103,7 @@ pub fn valid(form: Form, text: &str) -> bool {
     match form {
         Form::Switch => text == "true" || text == "false",
         Form::Appearance => ["auto", "day", "night"].contains(&text),
+        Form::Hand => text == "0" || text == "1",
         Form::Level => {
             let b = text.as_bytes();
             let digits = |d: &[u8]| !d.is_empty() && d.len() <= 2 && d.iter().all(u8::is_ascii_digit);
@@ -102,7 +118,7 @@ pub fn valid(form: Form, text: &str) -> bool {
 }
 
 /// One value per key, `None` where the file has none.
-pub type Values = [Option<String>; 7];
+pub type Values = [Option<String>; 8];
 
 /// The valid lines of a file; anything else in it is left out (as the boot
 /// script ignores it). The last valid line of a key counts.
@@ -152,8 +168,8 @@ fn debounce() -> Duration {
 }
 
 struct Pending {
-    /// What the file is to hold; read from the file at the first change.
-    values: Option<Values>,
+    /// The keys changed on a page since the last write, with their new text.
+    changes: Values,
     /// When to write; `None`: nothing to write.
     due: Option<Instant>,
     /// A thread is waiting to write.
@@ -161,7 +177,7 @@ struct Pending {
 }
 
 static PENDING: Mutex<Pending> = Mutex::new(Pending {
-    values: None,
+    changes: [None, None, None, None, None, None, None, None],
     due: None,
     waiting: false,
 });
@@ -202,13 +218,8 @@ pub fn observe(changes: &[Change]) {
     let Ok(mut pending) = PENDING.lock() else {
         return;
     };
-    let values = pending.values.get_or_insert_with(|| {
-        std::fs::read_to_string(&path)
-            .map(|text| parse(&text))
-            .unwrap_or_default()
-    });
     for (i, text) in found {
-        values[i] = Some(text);
+        pending.changes[i] = Some(text);
     }
     pending.due = Some(Instant::now() + debounce());
     if pending.waiting {
@@ -239,10 +250,10 @@ fn write_when_due(path: &Path) {
                 Some(due) if due > now => due - now,
                 _ => {
                     pending.due = None;
-                    let values = pending.values.clone().unwrap_or_default();
+                    let changes = std::mem::take(&mut pending.changes);
                     // Written under the lock: a change that comes meanwhile
                     // waits and starts a thread of its own after.
-                    save(path, &values);
+                    save(path, &changes);
                     pending.waiting = false;
                     return;
                 }
@@ -252,10 +263,18 @@ fn write_when_due(path: &Path) {
     }
 }
 
-/// Writes the file unless it already has this text.
-fn save(path: &Path, values: &Values) {
-    let text = render(values);
-    if std::fs::read_to_string(path).is_ok_and(|now| now == text) {
+/// Lays the changes over the file's valid lines as they are now and writes
+/// the result unless the file already has this text.
+fn save(path: &Path, changes: &Values) {
+    let now = std::fs::read_to_string(path).ok();
+    let mut values = now.as_deref().map(parse).unwrap_or_default();
+    for (value, change) in values.iter_mut().zip(changes) {
+        if change.is_some() {
+            value.clone_from(change);
+        }
+    }
+    let text = render(&values);
+    if now.is_some_and(|now| now == text) {
         return;
     }
     match write_atomic(path, &text) {
@@ -316,7 +335,7 @@ mod tests {
             let text = text_of(form, value).unwrap_or_else(|| panic!("{key}: {value}"));
             assert!(valid(form, &text), "{key}={text}");
         }
-        // and a row of the P2000 tree: CarPlay's six and Car's switch, nothing else of core's
+        // and a row of the P2000 tree: CarPlay's seven and Car's switch, nothing else of core's
         let tree = apply_as(
             crate::settings::raw_schema(),
             Profile {
@@ -357,19 +376,28 @@ mod tests {
         }
         assert!(!valid(Form::Switch, "True") && !valid(Form::Switch, "1"));
         assert!(!valid(Form::Appearance, "Auto"));
+        assert_eq!(text_of(Form::Hand, &json!(0)).as_deref(), Some("0"));
+        assert_eq!(text_of(Form::Hand, &json!(1)).as_deref(), Some("1"));
+        for bad in [json!(2), json!(-1), json!(0.5), json!("1"), json!("rhd"), json!(true)] {
+            assert_eq!(text_of(Form::Hand, &bad), None, "{bad}");
+        }
+        assert!(valid(Form::Hand, "0") && valid(Form::Hand, "1"));
+        for bad in ["", "2", "01", "1.0", "rhd", "1 ", "1\r", "true"] {
+            assert!(!valid(Form::Hand, bad), "{bad:?}");
+        }
     }
 
     #[test]
     fn a_file_keeps_only_valid_lines_of_listed_keys() {
-        let text = "# c\n\nautoConn=false\nwifiPassword=x\ncallVolume=7\nnavVolume=0.4\nnavVolume=0.30\nappearanceMode=night\"\nhand=1\n";
+        let text = "# c\n\nautoConn=false\nwifiPassword=x\ncallVolume=7\nnavVolume=0.4\nnavVolume=0.30\nappearanceMode=night\"\nhand=rhd\nhand=1\nhand=2\n";
         let v = parse(text);
         assert_eq!(
             v,
-            [Some("false".into()), None, None, Some("0.30".into()), None, None, None]
+            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None]
         );
         assert_eq!(
             render(&v).lines().skip(2).collect::<Vec<_>>(),
-            ["autoConn=false", "navVolume=0.30"]
+            ["autoConn=false", "navVolume=0.30", "hand=1"]
         );
         assert_eq!(parse(&render(&v)), v);
         assert_eq!(parse(&"autoConn=false\n".repeat(200)), Values::default(), "too long: not ours");
@@ -378,6 +406,7 @@ mod tests {
                 Form::Switch => "false".to_string(),
                 Form::Appearance => "night".to_string(),
                 Form::Level => "0.00".to_string(),
+                Form::Hand => "1".to_string(),
             })
         });
         assert!(render(&all).len() < 400, "{}", render(&all).len());
@@ -436,6 +465,31 @@ mod tests {
             ["autoConn=false", "appearanceMode=night", "audioVolume=0.60", "autoSwitchOnReverse=false"]
         );
         assert!(text.len() <= MAX_BYTES);
+
+        // another writer (the web interface) changes the file between two writes
+        // of this process: its line stays, this process's own lines are laid over
+        std::fs::write(&path, "# by hand\nhand=0\naudioVolume=0.10\n").unwrap();
+        observe(&config(json!({"callVolume": 0.4})));
+        assert!(wait_idle(Duration::from_secs(5)));
+        assert_eq!(writes(), 3);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text.lines().skip(2).collect::<Vec<_>>(),
+            ["audioVolume=0.10", "callVolume=0.40", "hand=0"],
+            "the file's own values, not the ones this process wrote before"
+        );
+        std::fs::write(&path, render(&parse("autoConn=false\nappearanceMode=night\naudioVolume=0.60\nautoSwitchOnReverse=false\n"))).unwrap();
+
+        // the driving side; a value core does not take is not written
+        observe(&config(json!({"hand": 2})));
+        observe(&config(json!({"hand": 1})));
+        assert!(wait_idle(Duration::from_secs(5)));
+        assert_eq!(writes(), 4);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text.lines().skip(2).collect::<Vec<_>>(),
+            ["autoConn=false", "appearanceMode=night", "audioVolume=0.60", "hand=1", "autoSwitchOnReverse=false"]
+        );
         unsafe {
             std::env::remove_var(FILE_ENV);
             std::env::remove_var(DEBOUNCE_ENV);
