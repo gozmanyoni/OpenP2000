@@ -84,7 +84,14 @@ case "$mode" in
         fi
         mkdir -p "$cache/sysroot"
         lib=/sysroot/usr/lib/arm-linux-gnueabihf
+        # AWS_LC_SYS_NO_JITTER_ENTROPY=1: aws-lc seeds its random generator from the kernel
+        # (getrandom, which blocks until the kernel's pool is ready, ~5 s into a boot) and
+        # not also from CPU jitter. The jitter collector ran on core's first random draw, the
+        # phone's pair-verify M1 (X25519 key), and held that reply 2-8 s on the Cortex-A5
+        # under the start-up load (car logs 2026-12-16/17); offline it is ~490 ms of qemu-arm
+        # time against 2.4 ms for the M2 crypto itself.
         "$@" -v "$cache/stickroot:/stickroot:ro" -v "$cache/sysroot:/sysroot" \
+            -e AWS_LC_SYS_NO_JITTER_ENTROPY=1 \
             -e CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
             -e CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++ \
             -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
