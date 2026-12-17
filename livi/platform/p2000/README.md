@@ -23,7 +23,13 @@ Builds run offline after restoring the fork's existing locked dependencies.
 They never replace the firmware's libc, libstdc++ or kernel.
 
 `build.sh ui` creates a static musl UI, with embedded Slint assets and optional
-runtime system-font discovery. `build.sh video` links a separate GNU ARM32
+runtime system-font discovery. It links the code the UI runs up to its first
+frame first, in the order it runs (`ui-link-order.ld`, written by `build.sh
+order` with `ui_order.py` from a qemu-arm trace), so that the P2000 reads far
+fewer squashfs blocks from NAND before the first frame. Only the layout
+changes. `ui` prints how many of the listed sections it found and warns when
+the file no longer fits the toolchain or dependencies; run `build.sh order`
+then. `build.sh video` links a separate GNU ARM32
 executable to original glibc through app-local `stat64`/`fstat64` and Cortex-A5
 TLS compatibility functions. Dynamic vendor libraries cannot be loaded from
 the static musl process; these executables deliberately have separate roles.

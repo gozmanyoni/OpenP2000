@@ -30,13 +30,55 @@ set -- docker run --rm --network none \
     -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src
 case "$mode" in
     ui)
+        # The code the UI runs up to its first frame is linked first, in the
+        # order it runs (ui-link-order.ld, made by `order`): read from the
+        # NAND's squashfs in 64 KiB blocks, it then takes about 25 blocks
+        # instead of over 100. Only the layout changes; a section the file
+        # names that the link does not have is skipped. The link map says
+        # whether the file still fits this toolchain and these dependencies.
         "$@" -e CC_armv7_unknown_linux_musleabihf=arm-linux-gnueabihf-gcc \
             -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=arm-linux-gnueabihf-gcc \
             -e 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-C target-cpu=cortex-a5 -C link-self-contained=yes -C target-feature=+crt-static' \
             mrlivi-builder:0.1 sh -c 'set -e
-                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded
+                # Cargo does not see the order file: its hash in the map name
+                # (an argument) links again when it changes. The map stays
+                # beside the build, as an unchanged build is not linked again.
+                order=none
+                if [ -f /port/ui-link-order.ld ]; then order=$(sha256sum /port/ui-link-order.ld | cut -c1-16); fi
+                map=/target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui-order-$order.map
+                link="-C link-arg=-Wl,-Map=$map"
+                if [ -f /port/ui-link-order.ld ]; then link="$link -C link-arg=-Wl,--section-ordering-file=/port/ui-link-order.ld"; fi
+                cargo +beta-2026-10-18 rustc --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded -- $link
+                if [ -f /port/ui-link-order.ld ] && ! python3 /port/ui_order.py check $map /port/ui-link-order.ld; then
+                    echo "WARNING: platform/p2000/ui-link-order.ld no longer fits this build (slower start on the P2000): run build.sh order" >&2
+                fi
                 cp /target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator /artifacts/openp2000-ui-armv7
                 gcc -static -Os -Wall -Wextra -Werror /port/activate_virtual_fb.c -o /artifacts/openp2000-activate-virtual-fb'
+        ;;
+    order)
+        # Rewrite ui-link-order.ld: link without it, run that binary under
+        # qemu-arm as the P2000 starts it (no core yet; first frame, a few
+        # knob turns on Home), and list the functions it ran, in that order;
+        # then, if `app` was built (core and the stick root's libraries are
+        # in the cache), the functions it adds as core's client, after them.
+        # Needed after a toolchain or dependency update (`ui` warns then).
+        mkdir -p "$cache/stickroot"
+        "$@" -v "$cache/stickroot:/stickroot:ro" \
+            -e CC_armv7_unknown_linux_musleabihf=arm-linux-gnueabihf-gcc \
+            -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=arm-linux-gnueabihf-gcc \
+            -e 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-C target-cpu=cortex-a5 -C link-self-contained=yes -C target-feature=+crt-static' \
+            mrlivi-builder:0.1 sh -c 'set -e
+                cargo +beta-2026-10-18 rustc --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded -- -C link-arg=-Wl,-Map=/target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui-unordered.map
+                ui=/target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator
+                python3 /port/ui_order.py trace $ui /tmp/start.trace
+                traces=/tmp/start.trace
+                if [ -x /artifacts/openp2000-app/livi-core ] && [ -d /stickroot/usr/lib/arm-linux-gnueabihf ]; then
+                    python3 /port/ui_order.py trace $ui /tmp/core.trace /artifacts/openp2000-app/livi-core /stickroot
+                    traces="$traces /tmp/core.trace"
+                else
+                    echo "no livi-core app build in the cache: the order covers the start-up only" >&2
+                fi
+                python3 /port/ui_order.py order /target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui-unordered.map platform/p2000/ui-link-order.ld $traces'
         ;;
     art|art-check)
         # Rasterise the home SVGs at the P2000 screen's sizes with the same code
@@ -122,5 +164,5 @@ case "$mode" in
             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-video-player --features arkfb-sink --lib --examples
             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features'
         ;;
-    *) echo "usage: $0 ui|art|art-check|video|app|tests" >&2; exit 2 ;;
+    *) echo "usage: $0 ui|order|art|art-check|video|app|tests" >&2; exit 2 ;;
 esac
