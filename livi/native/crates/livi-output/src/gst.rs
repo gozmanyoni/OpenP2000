@@ -82,7 +82,19 @@ pub struct Gst;
 
 impl Outside for Gst {
     fn prepare(&self) {
-        livi_video_player::prepare();
+        // On a thread of its own: loading the plugins reads megabytes from slow storage, and
+        // the commands behind this one (the phone's screen receiver, which is answered
+        // within a time limit) must not wait for it. GStreamer loads plugins under its own
+        // lock, so a pipeline built meanwhile is safe. Without the thread, load here.
+        if std::thread::Builder::new()
+            .name("gst-prepare".into())
+            .spawn(|| {
+                livi_video_player::prepare();
+            })
+            .is_err()
+        {
+            livi_video_player::prepare();
+        }
     }
 
     type Plane = platform::Plane;
