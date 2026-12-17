@@ -386,9 +386,26 @@ fn powers_first(var: Option<String>) -> bool {
     var.is_some_and(|v| v.trim() == "1")
 }
 
+/// Whether a Bluetooth radio may be soft-blocked, from `/sys/class/rfkill` (`root`). A
+/// system whose radios cannot be read is taken as blocked, so `rfkill` still runs there.
+fn bluetooth_soft_blocked(root: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return true;
+    };
+    entries.flatten().any(|e| {
+        let read = |name: &str| std::fs::read_to_string(e.path().join(name)).unwrap_or_default();
+        read("type").trim() == "bluetooth" && read("soft").trim() != "0"
+    })
+}
+
 /// Lifts a soft block of the radio. Runs as a child process the async worker waits on
 /// without blocking.
 async fn unblock_radio() {
+    // Starting the tool costs a process start on a slow single-core unit at a busy moment,
+    // and a radio that is not blocked has nothing to unblock.
+    if !bluetooth_soft_blocked(std::path::Path::new("/sys/class/rfkill")) {
+        return;
+    }
     let _ = tokio::process::Command::new(livi_base::sys::tool("rfkill"))
         .args(["unblock", "bluetooth"])
         .stdin(std::process::Stdio::null())
@@ -463,6 +480,7 @@ pub async fn start(
         )?;
     } else {
         register(&conn, adapter, wireless, pairing, tx).await?;
+        println!("[bt] profiles registered");
         wait_for_adapter(&conn, &adapter_path).await?;
     }
     let held = hold(&conn, adapter, alias).await;
@@ -478,6 +496,7 @@ pub async fn start(
     }
     if !first {
         power_up(&conn, &adapter_path).await?;
+        println!("[bt] {adapter} powered");
     }
     set_prop(
         &conn,
@@ -1105,6 +1124,26 @@ pub fn on_cable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rfkill_runs_only_for_a_blocked_or_unknown_bluetooth_radio() {
+        let root = std::env::temp_dir().join(format!("livi-rfkill-{}", std::process::id()));
+        let radio = |name: &str, kind: &str, soft: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("type"), format!("{kind}\n")).unwrap();
+            std::fs::write(dir.join("soft"), format!("{soft}\n")).unwrap();
+        };
+        assert!(bluetooth_soft_blocked(&root), "no rfkill directory");
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(!bluetooth_soft_blocked(&root), "no radio at all");
+        radio("rfkill0", "wlan", "1");
+        radio("rfkill1", "bluetooth", "0");
+        assert!(!bluetooth_soft_blocked(&root), "only Wi-Fi is blocked");
+        radio("rfkill2", "bluetooth", "1");
+        assert!(bluetooth_soft_blocked(&root), "a blocked Bluetooth radio");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn powering_first_is_asked_for_with_one() {
