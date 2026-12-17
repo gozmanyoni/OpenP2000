@@ -16,6 +16,22 @@ pub const PING_TIMEOUT: Duration = Duration::from_secs(1);
 const FAST_INTERVAL: Duration = Duration::from_secs(1);
 const FAST_ATTEMPTS: u32 = 15;
 const SLOW_INTERVAL: Duration = Duration::from_secs(30);
+/// The longest wait between pages of a phone that keeps failing. (OpenP2000.)
+const SLOWEST_INTERVAL: Duration = Duration::from_secs(120);
+
+/// The wait before the next page after `failed` failed pages in a row (at least
+/// `FAST_ATTEMPTS`): `SLOW_INTERVAL`, doubled for each further run of `FAST_ATTEMPTS`
+/// failures, at most `SLOWEST_INTERVAL`. A phone that answered pages is paged again at once,
+/// and a phone coming into range connects by itself. On the P2000 (RTL8761B over UART) a
+/// quarter of an hour of pages to a phone that refused them every time left the controller
+/// taking no incoming connection until Bluetooth was switched off and on (2026-12-17); paging
+/// less often is meant to make that less likely, it is not shown to prevent it. (OpenP2000.)
+fn slow_wait(failed: u32) -> Duration {
+    let runs = failed.saturating_sub(FAST_ATTEMPTS) / FAST_ATTEMPTS;
+    SLOW_INTERVAL
+        .saturating_mul(1u32 << runs.min(8))
+        .min(SLOWEST_INTERVAL)
+}
 const STALE: Duration = Duration::from_secs(10);
 
 /// `LIVI_BT_PAGE_AT_ONCE=1`: page the first reconnect target as soon as the adapter is up
@@ -128,6 +144,12 @@ pub trait Paging {
     fn disconnect(&self, _mac: &str) -> impl Future<Output = ()> + Send {
         async {}
     }
+
+    /// The phone has a pairing request waiting for the user: it is neither paged nor
+    /// dropped meanwhile. (OpenP2000.)
+    fn pairing(&self, _mac: &str) -> bool {
+        false
+    }
 }
 
 pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
@@ -170,6 +192,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         if state.link_active(mac) || radio.served(mac, wake) {
             attempts.remove(mac);
             next_try.remove(mac);
+            stale_since.remove(mac);
+            continue;
+        }
+        if radio.pairing(mac) {
             stale_since.remove(mac);
             continue;
         }
@@ -225,7 +251,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         let n = attempts.entry(mac.clone()).or_insert(0);
         *n += 1;
         if *n >= FAST_ATTEMPTS {
-            next_try.insert(mac.clone(), Instant::now() + SLOW_INTERVAL);
+            next_try.insert(mac.clone(), Instant::now() + slow_wait(*n));
         }
     }
 }
@@ -235,6 +261,8 @@ pub struct Bluez {
     pub conn: Connection,
     pub adapter: String,
     pub ap_iface: String,
+    /// The agent's open pairing requests (`Paging::pairing`). (OpenP2000.)
+    pub pairing: crate::pairing::Pairing,
 }
 
 #[cfg(feature = "bluez")]
@@ -281,6 +309,10 @@ impl Paging for Bluez {
 
     async fn disconnect(&self, mac: &str) {
         let _ = disconnect(&self.conn, &device_path(&self.adapter, mac)).await;
+    }
+
+    fn pairing(&self, mac: &str) -> bool {
+        self.pairing.pending(mac)
     }
 }
 
@@ -354,6 +386,93 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use super::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn a_phone_that_keeps_failing_is_paged_less_and_less_often() {
+        assert_eq!(slow_wait(FAST_ATTEMPTS), SLOW_INTERVAL);
+        assert_eq!(slow_wait(2 * FAST_ATTEMPTS - 1), SLOW_INTERVAL);
+        assert_eq!(slow_wait(2 * FAST_ATTEMPTS), SLOW_INTERVAL * 2);
+        assert_eq!(slow_wait(3 * FAST_ATTEMPTS), SLOW_INTERVAL * 4);
+        assert_eq!(slow_wait(4 * FAST_ATTEMPTS), SLOWEST_INTERVAL);
+        assert_eq!(slow_wait(u32::MAX), SLOWEST_INTERVAL);
+    }
+
+    /// A radio whose phone is out of reach; it counts pages and drops.
+    struct Fake {
+        looks: AtomicU32,
+        pairing: bool,
+        paged: Mutex<Vec<String>>,
+        dropped: AtomicU32,
+    }
+
+    impl Paging for Fake {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn alive(&self) -> bool {
+            self.looks.fetch_sub(1, Ordering::SeqCst) > 0
+        }
+        async fn page(&self, mac: &str, _wake: Option<&str>) -> Option<bool> {
+            self.paged.lock().unwrap().push(mac.to_string());
+            Some(false)
+        }
+        async fn link(&self, _mac: &str) -> Link {
+            Link::Down
+        }
+        async fn disconnect(&self, _mac: &str) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+        fn pairing(&self, _mac: &str) -> bool {
+            self.pairing
+        }
+    }
+
+    async fn looks(pairing: bool) -> (usize, u32) {
+        let state = Arc::new(HelperState::default());
+        state.set_reconnect_targets(vec![("AA:BB:CC:DD:EE:FF".into(), None)]);
+        let fake = Arc::new(Fake {
+            looks: AtomicU32::new(5),
+            pairing,
+            paged: Mutex::default(),
+            dropped: AtomicU32::new(0),
+        });
+        struct Shared(Arc<Fake>);
+        impl Paging for Shared {
+            fn ready(&self) -> bool {
+                self.0.ready()
+            }
+            fn alive(&self) -> bool {
+                self.0.alive()
+            }
+            async fn page(&self, mac: &str, wake: Option<&str>) -> Option<bool> {
+                self.0.page(mac, wake).await
+            }
+            async fn link(&self, mac: &str) -> Link {
+                self.0.link(mac).await
+            }
+            async fn disconnect(&self, mac: &str) {
+                self.0.disconnect(mac).await
+            }
+            fn pairing(&self, mac: &str) -> bool {
+                self.0.pairing(mac)
+            }
+        }
+        run(Shared(fake.clone()), state).await;
+        let paged = fake.paged.lock().unwrap().len();
+        (paged, fake.dropped.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phone_that_is_pairing_is_left_alone() {
+        // Without a pairing the loop pages the phone; with one waiting for the user it does
+        // nothing to it at all (no page, no drop) until the pairing is answered.
+        let (paged, dropped) = looks(false).await;
+        assert!(paged > 0, "paged without a pairing");
+        assert_eq!(dropped, 0);
+        assert_eq!(looks(true).await, (0, 0));
+    }
 
     #[derive(Clone, Default)]
     struct Radio {

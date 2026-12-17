@@ -28,7 +28,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -42,6 +42,10 @@ pub const ROUTE: &str = "sshAccess";
 /// The config object the page's rows patch (taken by `take`, never sent to core).
 pub const CONFIG_KEY: &str = "sshAccess";
 const RUN_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the output of a helper that has exited is still waited for. A program it started
+/// and left running can keep its pipes open for good (Dropbear did, and the page stayed on
+/// "working"); what the helper itself wrote has arrived by then. (OpenP2000.)
+const DRAIN: Duration = Duration::from_millis(500);
 /// A status older than this is read again when the page is drawn.
 const STALE: Duration = Duration::from_secs(5);
 
@@ -196,23 +200,44 @@ pub fn forget() {
     });
 }
 
+/// Reads a pipe to its end in a thread: what came so far, and a signal once it is closed.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> (Arc<Mutex<Vec<u8>>>, mpsc::Receiver<()>) {
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let (closed, done) = mpsc::channel();
+    let into = got.clone();
+    std::thread::spawn(move || {
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0u8; 512];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                into.lock().unwrap().extend_from_slice(&chunk[..n]);
+            }
+        }
+        let _ = closed.send(());
+    });
+    (got, done)
+}
+
+/// What a drained pipe gave, once it is closed or `DRAIN` has passed.
+fn drained(got: &Mutex<Vec<u8>>, done: &mpsc::Receiver<()>) -> String {
+    let _ = done.recv_timeout(DRAIN);
+    String::from_utf8_lossy(&got.lock().unwrap()).into_owned()
+}
+
 /// Runs the helper once (bounded) and returns its stdout. Never logs stdout.
 fn run(cmd: &'static str) -> Result<String, String> {
-    let mut child = Command::new(helper())
+    run_with(&helper(), cmd)
+}
+
+fn run_with(helper: &std::path::Path, cmd: &'static str) -> Result<String, String> {
+    let mut child = Command::new(helper)
         .arg(cmd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start p2000-ssh: {e}"))?;
-    let mut out = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(o) = out.as_mut() {
-            let _ = o.read_to_string(&mut s);
-        }
-        s
-    });
+    let (out, out_done) = drain(child.stdout.take());
+    let (err_got, err_done) = drain(child.stderr.take());
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -228,14 +253,11 @@ fn run(cmd: &'static str) -> Result<String, String> {
             Err(e) => return Err(format!("p2000-ssh: {e}")),
         }
     };
-    let stdout = reader.join().unwrap_or_default();
+    let stdout = drained(&out, &out_done);
     if status.success() {
         return Ok(stdout);
     }
-    let mut err = String::new();
-    if let Some(mut s) = child.stderr.take() {
-        let _ = s.read_to_string(&mut err);
-    }
+    let err = drained(&err_got, &err_done);
     // the helper's stderr has no secret in it (install/ssh-access-test.sh checks)
     let line = err.lines().last().unwrap_or("").trim().to_string();
     if !line.is_empty() {
@@ -597,6 +619,28 @@ mod tests {
 
     /// A fake helper, the page's rows and changes end to end: one test only
     /// (the process environment and the page state are shared).
+    #[test]
+    fn a_program_the_helper_leaves_running_does_not_hold_the_page() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("ssh-access-drain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("p2000-ssh");
+        // like "on" before the fix: a background program keeps the helper's stdout open
+        std::fs::write(&tool, "#!/bin/sh\nsleep 30 &\necho enabled=on\nexit 0\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let start = Instant::now();
+        let out = run_with(&tool, "on");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(out.as_deref(), Ok("enabled=on\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_page_drives_the_helper() {
         use std::os::unix::fs::PermissionsExt;

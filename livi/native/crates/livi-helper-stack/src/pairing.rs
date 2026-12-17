@@ -10,7 +10,10 @@ use livi_core_proto::aa_events::AaHelperEvent;
 
 use crate::livi_sock::Broadcaster;
 
-pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// How long a pairing request waits for the user. 25 s, not 10: a driver needs a moment to
+/// find the prompt on the car's screen and the code on the phone, and BlueZ waits longer than
+/// this for its agent. (OpenP2000.)
+pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
 const PIN_WAIT: Duration = Duration::from_secs(50);
 
 type Answer = Box<dyn FnOnce(bool) + Send>;
@@ -24,7 +27,8 @@ pub struct Pairing {
 #[derive(Default)]
 struct Inner {
     next: u32,
-    waiting: HashMap<u32, Answer>,
+    /// The open requests: the phone's address and what answers it.
+    waiting: HashMap<u32, (String, Answer)>,
     dialing: Option<String>,
     pin: Option<tokio::sync::oneshot::Sender<String>>,
 }
@@ -52,7 +56,7 @@ impl Pairing {
             let mut inner = self.inner.lock().unwrap();
             inner.next = inner.next.wrapping_add(1);
             let id = inner.next;
-            inner.waiting.insert(id, Box::new(then));
+            inner.waiting.insert(id, (mac.to_string(), Box::new(then)));
             id
         };
         println!("[pairing] {mac} asks to pair, waiting for the user");
@@ -82,8 +86,20 @@ impl Pairing {
         }
     }
 
+    /// A pairing request from this phone waits for the user. The reconnect loop leaves such a
+    /// phone alone: its link has no session yet, and dropping it would end the pairing.
+    /// (OpenP2000.)
+    pub fn pending(&self, mac: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .waiting
+            .values()
+            .any(|(m, _)| m.eq_ignore_ascii_case(mac))
+    }
+
     pub fn answer(&self, id: u32, accept: bool) -> bool {
-        let Some(then) = self.inner.lock().unwrap().waiting.remove(&id) else {
+        let Some((_, then)) = self.inner.lock().unwrap().waiting.remove(&id) else {
             return false;
         };
         println!(
@@ -199,6 +215,27 @@ mod tests {
                 code: "004521".into()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn a_request_is_pending_for_its_phone_until_answered() {
+        let events = Broadcaster::default();
+        let mut feed = events.subscribe();
+        let pairing = Pairing::new(events);
+        assert!(!pairing.pending("AA:BB:CC:DD:EE:FF"));
+        let asking = {
+            let pairing = pairing.clone();
+            tokio::spawn(async move { pairing.asked("AA:BB:CC:DD:EE:FF", "Phone", None).await })
+        };
+        let asked: AaHelperEvent = serde_json::from_str(&feed.recv().await.unwrap()).unwrap();
+        let AaHelperEvent::Pairing { id, .. } = asked else {
+            panic!("{asked:?}");
+        };
+        assert!(pairing.pending("aa:bb:cc:dd:ee:ff"), "any case");
+        assert!(!pairing.pending("11:22:33:44:55:66"), "only that phone");
+        assert!(pairing.answer(id, true));
+        assert!(asking.await.unwrap());
+        assert!(!pairing.pending("AA:BB:CC:DD:EE:FF"));
     }
 
     #[tokio::test(start_paused = true)]

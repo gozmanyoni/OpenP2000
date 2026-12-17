@@ -55,6 +55,9 @@ mod reverse;
 // The first-start setup (welcome, Wi-Fi country, clock) over the UI.
 #[path = "openp2000/setup.rs"]
 mod setup;
+
+#[path = "openp2000/pairing.rs"]
+mod pairing;
 // `--core`: the top bar's clock, from the phone's time and offset.
 #[path = "openp2000/clock.rs"]
 mod clock;
@@ -556,6 +559,12 @@ struct Controller {
     setup_band: String,
     /// The clock as the top bar shows it, and the phone's last offset.
     clock: (String, Option<i32>),
+    /// A phone's pairing request while it is shown (`pairing`), the page it
+    /// covers, and the last request answered here (not shown again while
+    /// core still has it open).
+    pairing: Option<pairing::Prompt>,
+    pairing_over: Option<Page>,
+    pairing_answered: Option<u32>,
 }
 
 impl Controller {
@@ -582,6 +591,9 @@ impl Controller {
             wifi_apply: std::sync::Arc::default(),
             setup_band: String::new(),
             clock: (String::new(), None),
+            pairing: None,
+            pairing_over: None,
+            pairing_answered: None,
             held: HashSet::new(),
             pressed: 0,
             released: 0,
@@ -682,11 +694,125 @@ impl Controller {
             }
             self.status = status;
         }
+        self.follow_pairing(ui, core_state);
         let changed = state != self.state;
         if changed {
             self.state = state;
         }
         changed
+    }
+
+    /// Core's pairing request (`pairing`): shown over the page in front and
+    /// closed when core closes it. Not over a phone's picture: CarPlay has the
+    /// screen and the keys then, and the request is declined when the agent's
+    /// wait runs out, as before. The setup, if open, waits behind it.
+    fn follow_pairing(&mut self, ui: &AppWindow, core_state: Option<&Value>) {
+        let Some(ask) = core_state.and_then(pairing::asked) else {
+            self.pairing_answered = None;
+            if self.pairing.is_some() {
+                self.close_pairing(ui);
+            }
+            return;
+        };
+        let prompt = pairing::Prompt::new(&ask);
+        let shown = self.pairing.as_ref().map(|p| p.id);
+        if shown == Some(prompt.id) || self.pairing_answered == Some(prompt.id) {
+            return;
+        }
+        if ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming {
+            return;
+        }
+        println!("[ui] pairing: a phone asks to pair, shown");
+        if shown.is_none() {
+            self.pairing_over = Some(ui.get_page());
+        }
+        self.pairing = Some(prompt);
+        ui.global::<SetupState>().set_shown(false);
+        ui.set_page(Page::Interaction);
+        self.show_pairing(ui);
+    }
+
+    fn show_pairing(&self, ui: &AppWindow) {
+        let Some(p) = &self.pairing else { return };
+        let v = &p.view;
+        let s = ui.global::<InteractionState>();
+        s.set_title(v.title.as_str().into());
+        s.set_message(v.message.as_str().into());
+        s.set_code(v.code.as_str().into());
+        s.set_has_progress(false);
+        s.set_progress(0.0);
+        s.set_detail(v.detail.as_str().into());
+        s.set_hint(v.hint.as_str().into());
+        s.set_alert(v.alert);
+        let mut at = 0;
+        let choices: Vec<InteractionChoice> = v
+            .choices
+            .iter()
+            .map(|c| InteractionChoice {
+                label: c.label.as_str().into(),
+                outlined: c.outlined,
+                enabled: c.enabled,
+                focus_at: if c.enabled {
+                    at += 1;
+                    at - 1
+                } else {
+                    -1
+                },
+            })
+            .collect();
+        s.set_choices(ModelRc::from(Rc::new(VecModel::from(choices))));
+        let f = ui.global::<Focus>();
+        f.set_editing(false);
+        f.set_zone(FocusZone::Main);
+        f.set_main_index(p.focus as i32);
+    }
+
+    /// The request is gone (answered, or closed by core): back to the page it covered.
+    fn close_pairing(&mut self, ui: &AppWindow) {
+        self.pairing = None;
+        let back = self.pairing_over.take().unwrap_or(Page::Home);
+        if ui.get_page() == Page::Interaction {
+            if back == Page::Settings {
+                ui.set_page(Page::Settings);
+                self.settings_screen(ui);
+                self.enter_main(ui);
+            } else {
+                self.open_page(ui, back);
+            }
+        }
+        if let Some(flow) = &self.setup {
+            ui.global::<SetupState>().set_shown(!flow.hidden);
+        }
+    }
+
+    fn pairing_outcome(&mut self, ui: &AppWindow, outcome: pairing::Outcome) {
+        match outcome {
+            pairing::Outcome::Nothing => {}
+            pairing::Outcome::Moved => self.show_pairing(ui),
+            pairing::Outcome::Answer(action) => {
+                if let Action::AnswerPairing { id, accept } = &action {
+                    println!("[ui] pairing: {}", if *accept { "accepted" } else { "declined" });
+                    self.pairing_answered = Some(*id);
+                }
+                match &self.core {
+                    Some(core) => core.act(action),
+                    None => eprintln!("openp2000-ui: no core to answer the pairing request"),
+                }
+                self.close_pairing(ui);
+            }
+        }
+    }
+
+    /// A touch on the pairing request's buttons.
+    fn pairing_touch(&mut self, ui: &AppWindow, choice: usize) {
+        if ui.global::<ReverseState>().get_shown() {
+            return;
+        }
+        let outcome = self
+            .pairing
+            .as_ref()
+            .map_or(pairing::Outcome::Nothing, |p| p.touch(choice));
+        self.pairing_outcome(ui, outcome);
     }
 
     /// A settings helper thread is done (Car Setting, Equalizer, Web
@@ -1369,6 +1495,17 @@ impl Controller {
         }
         self.pressed += 1;
         let repeat = !self.held.insert(code.into());
+        if self.pairing.is_some() && ui.get_page() == Page::Interaction {
+            // A pairing request takes the knob until it is answered or gone.
+            if ui.global::<ReverseState>().get_shown() || (repeat && code == "Enter") {
+                return true;
+            }
+            if let (Some(key), Some(prompt)) = (setup::Key::of(code), self.pairing.as_mut()) {
+                let outcome = prompt.key(key);
+                self.pairing_outcome(ui, outcome);
+            }
+            return true;
+        }
         if self.setup_shown() {
             // The reverse view covers the setup: its keys wait (the `--core`
             // loop drops them before they come here). Home stays on the setup.
@@ -3575,6 +3712,7 @@ fn check(
     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
     artwork_checks(ui, c, &mut capture)?;
+    pairing_checks(ui, c, &mut capture)?;
     tap(ui, "Home")?;
     reverse_checks(ui, &mut capture, &last)?;
     reverse_auto_checks(ui, c, &mut capture, &last)?;
@@ -3589,6 +3727,69 @@ fn check(
         "{}",
         json!({"ok":true,"check":"pass","report":out.join("dpad-checks.json")})
     );
+    Ok(())
+}
+
+/// A phone asks to pair (core's `interaction`, `pairing`): the prompt covers
+/// the page with the phone's name and code, the knob moves between Decline
+/// and Pair and chooses, Back declines, and the page it covered comes back.
+/// An answered request is not shown again while core still has it; a request
+/// core closes by itself (the agent's wait ran out) closes the prompt.
+fn pairing_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let feed = |state: Value| {
+        c.borrow_mut().follow(ui, Some(&state));
+        settle(ui);
+    };
+    let asking = |id: u32| {
+        json!({"devices": [], "interaction": {"kind": "pairing", "id": id, "name": "iPhone", "mac": "AA:BB:CC:DD:EE:FF", "passkey": 123456}})
+    };
+    let closed = || json!({"devices": [], "interaction": null});
+    let index = || ui.global::<Focus>().get_main_index();
+    tap(ui, "Home")?;
+    feed(asking(1));
+    assert_eq!(ui.get_page(), Page::Interaction, "the request covers the page");
+    let s = ui.global::<InteractionState>();
+    assert!(s.get_message().contains("iPhone"), "{}", s.get_message());
+    assert_eq!(s.get_code().chars().filter(char::is_ascii_digit).collect::<String>(), "123456");
+    assert_eq!(s.get_choices().row_count(), 2);
+    assert_eq!(index(), 0, "Decline has the focus first");
+    capture("pairing-request")?;
+    tap(ui, "Right")?;
+    assert_eq!(index(), 1, "turning moves to Pair");
+    capture("pairing-request-pair")?;
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Home, "back to the page it covered");
+    assert_eq!(c.borrow().pairing_answered, Some(1));
+    assert!(c.borrow().pairing.is_none());
+    feed(asking(1));
+    assert_eq!(ui.get_page(), Page::Home, "an answered request is not shown again");
+    feed(closed());
+    // Back declines.
+    feed(asking(2));
+    assert_eq!(ui.get_page(), Page::Interaction);
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), c.borrow().pairing_answered), (Page::Home, Some(2)));
+    feed(closed());
+    // Core closes the request by itself: the prompt goes, the page comes back.
+    feed(asking(3));
+    assert_eq!(ui.get_page(), Page::Interaction);
+    feed(closed());
+    assert_eq!(ui.get_page(), Page::Home);
+    assert!(c.borrow().pairing.is_none());
+    // From Settings: back to the same settings page.
+    ui.invoke_home_open(HomeTile::Settings);
+    let title = ui.global::<SettingsState>().get_title().to_string();
+    feed(asking(4));
+    assert_eq!(ui.get_page(), Page::Interaction);
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), ui.global::<SettingsState>().get_title().to_string()), (Page::Settings, title));
+    feed(json!({"devices": []}));
+    tap(ui, "Home")?;
+    assert_eq!(c.borrow().held.len(), 0, "all key press/release pairs balanced");
     Ok(())
 }
 
@@ -4020,6 +4221,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     s.on_letter(setup_touch(controller.clone(), ui.as_weak(), |i| SetupTouch::Letter(i.max(0) as usize)));
     let back = setup_touch(controller.clone(), ui.as_weak(), |_| SetupTouch::Back);
     s.on_back(move || back(0));
+    // A phone's pairing request: its buttons (`Controller::pairing_touch`).
+    let (c, weak) = (controller.clone(), ui.as_weak());
+    ui.global::<InteractionState>().on_choose(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().pairing_touch(&ui, i.max(0) as usize);
+        }
+    });
     trace::mark("callbacks");
     controller.borrow_mut().home(&ui);
     if !checking {

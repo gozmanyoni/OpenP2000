@@ -15,6 +15,7 @@
 //! the same lines `openp2000-keys` reads, so this UI takes that bridge's place
 //! while it runs (a FIFO has one reader).
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
@@ -24,6 +25,15 @@ use livi_core_proto::state::Front;
 use serde_json::Value;
 
 use super::core_state::{Status, redraws_settings};
+use super::pairing;
+
+/// A change of these top-level keys is the controller's to follow
+/// (`Msg::State`): what the settings pages draw, and a pairing request, which
+/// is shown over whatever page is in front. Without the second the request
+/// waited, unseen, until a page that reads the whole state (Settings) opened.
+fn follows_change(keys: &BTreeSet<String>) -> bool {
+    redraws_settings(keys) || pairing::changed(keys)
+}
 
 /// Back held this long leaves the projection for the car's own UI.
 pub const LONG_BACK: Duration = Duration::from_millis(700);
@@ -346,7 +356,7 @@ pub fn connect(socket: PathBuf, tx: Sender<Msg>) -> std::io::Result<()> {
                     if let Event::Welcome { .. } | Event::Changed(_) = &event {
                         let now = Status::of(state);
                         let pages = match &event {
-                            Event::Changed(keys) => redraws_settings(keys),
+                            Event::Changed(keys) => follows_change(keys),
                             _ => true,
                         };
                         if pages || status.as_ref() != Some(&now) {
@@ -400,6 +410,14 @@ mod tests {
             code: code.into(),
             down,
         }
+    }
+
+    #[test]
+    fn a_pairing_request_reaches_the_controller_on_any_page() {
+        let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
+        assert!(follows_change(&keys(&["interaction"])));
+        assert!(follows_change(&keys(&["telemetry", "interaction"])));
+        assert!(!follows_change(&keys(&["telemetry"])));
     }
 
     #[test]

@@ -186,6 +186,24 @@ restarts and runs as a stand-alone UI while there is no core.
   on: off, reverse gear leaves the page as it is, and turning it off while
   the view is up takes it down.
 
+## A phone asks to pair
+
+When a phone pairs, BlueZ asks the helper's agent, the helper asks core, and
+core publishes the request as `interaction` (`pairing`: the phone's name and
+the six-digit code) until it gets `AnswerPairing` back. The UI shows LIVI's
+own pairing page over the page in front (`openp2000/pairing.rs`, words and
+choices from `livi_ui_model::interaction`): turning the knob moves between
+Decline and Pair, pushing chooses, Back declines, touch takes the buttons. It
+closes when it is answered or when core closes the request, and the page it
+covered comes back. It is not shown over a phone's picture in projection
+(CarPlay has the screen and keys then). The helper waits 25 s for the answer,
+then declines; while a request is open the reconnect loop leaves that phone
+alone. `--check` covers the knob, Back, a request core closes and the return to
+Settings.
+
+Before this the UI drew no prompt, so every request went unanswered and was
+declined after 10 s: no phone could pair from the screen.
+
 ## Reverse view
 
 ```json
