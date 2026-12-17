@@ -118,9 +118,19 @@ back to rasterising at start-up. The desktop build keeps the vector sources, and
 `Art`'s defaults are bindings, so a platform that replaces them never loads them.
 
 `--startup-trace` (or the environment variable `OPENP2000_STARTUP_TRACE=1`) prints
-monotonic phase timestamps to stderr, plus the process's age at `main`, the
-resident set after the first frame and a second, warm full-frame render for
-comparison. It costs one atomic load per phase when off.
+monotonic phase timestamps to stderr, plus the process's age at `main`, its CPU
+time and major page faults at each phase, the resident set after the first
+frame and a second, warm full-frame render for comparison. It costs one atomic
+load per phase when off.
+
+`OPENP2000_FRAME_LOG=1` prints one stderr line per frame drawn or written,
+for as long as the UI runs:
+`frame up=12.345 reason=core-state render_us=1234 cpu_us=1100 majflt=2 write_us=210 px=60180 rects=3`
+(uptime as in the boot logs; what the frame was drawn for; the render's wall
+time, and the thread's CPU time and major page faults during it; the
+framebuffer write; the pixels and rectangles written; `held` while start-up
+holds the display). A render whose wall time is far above its CPU time waited
+for the CPU or for the flash. Off, it costs one atomic load per frame.
 
 Replay accepts an already decoded PNG and labels it as simulator replay. The
 phone remains disconnected and hardware acceleration remains unqualified in

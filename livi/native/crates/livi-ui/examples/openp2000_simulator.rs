@@ -139,17 +139,23 @@ mod trace {
         mark("main-entry");
     }
 
-    /// Print `name` with the time since `main` (t) and since the previous mark (d).
+    /// Print `name` with the time since `main` (t) and since the previous mark (d),
+    /// and the process's CPU time and major page faults so far: a phase whose
+    /// d is much longer than its CPU time waited (for the CPU or for the
+    /// flash), and its major faults count the reads of code and data from the
+    /// file system (on the P2000, 64 KiB squashfs blocks from NAND).
     pub fn mark(name: &str) {
         if !enabled() {
             return;
         }
         let now = START.get().map_or(0, |s| s.elapsed().as_micros() as u64);
         let last = LAST_US.swap(now, Ordering::Relaxed);
+        let (cpu_us, majflt) = super::frame_log::process_usage();
         eprintln!(
-            "startup-trace t={:.1}ms d={:.1}ms {name}",
+            "startup-trace t={:.1}ms d={:.1}ms cpu={:.1}ms majflt={majflt} {name}",
             now as f64 / 1000.0,
-            (now - last) as f64 / 1000.0
+            (now - last) as f64 / 1000.0,
+            cpu_us as f64 / 1000.0
         );
     }
 
@@ -178,6 +184,126 @@ mod trace {
             field("VmRSS:"),
             field("VmHWM:")
         );
+    }
+}
+
+/// Per-frame log. Off unless the environment variable `OPENP2000_FRAME_LOG`
+/// is set; then every frame that is drawn or written prints one line to
+/// stderr:
+///
+/// `frame up=12.345 reason=core-state render_us=1234 cpu_us=1100 majflt=2 write_us=210 px=60180 rects=3`
+///
+/// `up` is the uptime (CLOCK_BOOTTIME, the clock of the boot and core logs)
+/// when the frame was done; `reason` what made the loop draw; `render_us`
+/// the wall time of the render, `cpu_us` and `majflt` this thread's CPU time
+/// and major page faults during it (wall much above CPU: the CPU was busy
+/// elsewhere or the code waited for the flash); `write_us` the framebuffer
+/// write; `px` and `rects` what was written (`held`: rendered while the
+/// display is held at start-up, nothing written yet; the first write after
+/// the hold is the whole frame). Disabled cost: one relaxed atomic load per
+/// frame.
+mod frame_log {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+
+    thread_local! {
+        static REASON: Cell<&'static str> = const { Cell::new("frame") };
+    }
+
+    pub fn init(on: bool) {
+        ENABLED.store(on, Ordering::Relaxed);
+    }
+
+    pub fn enabled() -> bool {
+        ENABLED.load(Ordering::Relaxed)
+    }
+
+    /// What the next frame is drawn for (kept until set again).
+    pub fn reason(why: &'static str) {
+        REASON.with(|r| r.set(why));
+    }
+
+    /// This thread's CPU time (µs) and major page faults so far.
+    #[cfg(target_os = "linux")]
+    pub fn thread_usage() -> (u64, i64) {
+        // SAFETY: plain syscalls writing into the zeroed structs passed.
+        unsafe {
+            let mut ts: libc::timespec = std::mem::zeroed();
+            libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts);
+            let mut ru: libc::rusage = std::mem::zeroed();
+            libc::getrusage(libc::RUSAGE_THREAD, &mut ru);
+            (ts.tv_sec as u64 * 1_000_000 + ts.tv_nsec as u64 / 1000, ru.ru_majflt as i64)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn thread_usage() -> (u64, i64) {
+        (0, 0)
+    }
+
+    /// The whole process's CPU time (µs, user and system) and major page faults.
+    #[cfg(target_os = "linux")]
+    pub fn process_usage() -> (u64, i64) {
+        // SAFETY: a plain syscall writing into the zeroed struct passed.
+        unsafe {
+            let mut ru: libc::rusage = std::mem::zeroed();
+            libc::getrusage(libc::RUSAGE_SELF, &mut ru);
+            let us = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
+            (us(ru.ru_utime) + us(ru.ru_stime), ru.ru_majflt as i64)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn process_usage() -> (u64, i64) {
+        (0, 0)
+    }
+
+    /// Seconds since boot, as in the boot and core logs.
+    #[cfg(target_os = "linux")]
+    fn uptime() -> f64 {
+        // SAFETY: a plain syscall writing into the zeroed struct passed.
+        unsafe {
+            let mut ts: libc::timespec = std::mem::zeroed();
+            libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts);
+            ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn uptime() -> f64 {
+        0.0
+    }
+
+    /// The text of one frame's line (`usage` from `thread_usage` before and
+    /// after the render).
+    pub fn format(
+        up: f64,
+        why: &str,
+        render_us: u32,
+        usage: ((u64, i64), (u64, i64)),
+        write_us: u32,
+        px: usize,
+        rects: usize,
+        held: bool,
+    ) -> String {
+        let ((cpu0, flt0), (cpu1, flt1)) = usage;
+        format!(
+            "frame up={up:.3} reason={why} render_us={render_us} cpu_us={} majflt={} write_us={write_us} px={px} rects={rects}{}",
+            cpu1.saturating_sub(cpu0),
+            (flt1 - flt0).max(0),
+            if held { " held" } else { "" }
+        )
+    }
+
+    pub fn line(
+        render_us: u32,
+        usage: ((u64, i64), (u64, i64)),
+        write_us: u32,
+        px: usize,
+        rects: usize,
+        held: bool,
+    ) {
+        let why = REASON.with(Cell::get);
+        eprintln!("{}", format(uptime(), why, render_us, usage, write_us, px, rects, held));
     }
 }
 
@@ -1871,6 +1997,7 @@ fn snapshot(
         shadow.fill(PremultipliedRgbaColor::default());
     }
     trace::mark("snapshot: settle and buffer alloc");
+    let usage_before = frame_log::enabled().then(frame_log::thread_usage);
     let started = std::time::Instant::now();
     let mut region = None;
     window.draw_if_needed(|r| {
@@ -1928,6 +2055,7 @@ fn snapshot(
         }
     }
     let pixels = &shadow;
+    let usage = usage_before.map(|before| (before, frame_log::thread_usage()));
     let mut result: Result<(), Box<dyn std::error::Error>> = Ok(());
     if rendered || flush {
         let write_started = std::time::Instant::now();
@@ -1941,9 +2069,13 @@ fn snapshot(
             }
             Ok(())
         });
-        let write_ms = write_started.elapsed().as_millis() as u32;
+        let write_us = write_started.elapsed().as_micros() as u32;
+        let write_ms = write_us / 1000;
         trace::mark("snapshot: framebuffer write");
         let dirty: usize = rects.iter().map(|r| r.2 * r.3).sum();
+        if let Some(usage) = usage {
+            frame_log::line(render_us, usage, write_us, dirty, rects.len(), held);
+        }
         LAST_FRAME_TIMING.with(|t| t.set((render_us, write_ms, dirty as u32, rects.len() as u32)));
         let fold = |h: u64, p: &PremultipliedRgbaColor| {
             [p.red, p.green, p.blue]
@@ -3924,6 +4056,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var_os("OPENP2000_STARTUP_TRACE").is_some()
             || std::env::args().any(|a| a == "--startup-trace"),
     );
+    frame_log::init(std::env::var_os("OPENP2000_FRAME_LOG").is_some());
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -4245,6 +4378,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         set_late_icons(&ui);
         check(&ui, &window, &controller, &output, width, height)?;
     }
+    frame_log::reason("first");
     let status = snapshot(
         &ui,
         &window,
@@ -4347,6 +4481,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 reversing.set_auto(reverse_auto(&controller.borrow()));
                 apply_reverse(&ui, &mut reversing);
+                frame_log::reason("command");
                 snapshot(
                     &ui,
                     &window,
@@ -4470,6 +4605,7 @@ fn run_with_core(
                     eprintln!("openp2000-ui: no state from core yet; showing the UI");
                     hold.release();
                     HOLD.with(|h| h.set(false));
+                    frame_log::reason("hold-timeout");
                     let c = controller.borrow();
                     snapshot(ui, window, &c, output, width, height, None)?;
                     continue;
@@ -4493,6 +4629,7 @@ fn run_with_core(
                     Err(RecvTimeoutError::Timeout) => {
                         // snapshot() already advances the virtual clock by 16 ms.
                         advance(8);
+                        frame_log::reason("animation");
                         snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
                         continue;
                     }
@@ -4509,6 +4646,19 @@ fn run_with_core(
         if hold.ends_with(&msg) {
             hold.release();
             HOLD.with(|h| h.set(false));
+        }
+        if frame_log::enabled() {
+            frame_log::reason(match &msg {
+                Msg::Absent => "no-core",
+                Msg::State => "core-state",
+                Msg::Redraw => "redraw",
+                Msg::Tick => "tick",
+                Msg::InputClosed => "input-closed",
+                Msg::Connected(_) => "core-connected",
+                Msg::Gone(_) => "core-gone",
+                Msg::Seen(_) => "core-seen",
+                Msg::Line(_) => "input",
+            });
         }
         match msg {
             // No core to wait for: the hold has ended, draw.
@@ -5027,6 +5177,23 @@ impl LinuxFramebuffer {
 #[cfg(test)]
 mod framebuffer_tests {
     use super::*;
+
+    #[test]
+    fn the_frame_log_is_off_by_default_and_says_one_line_per_frame() {
+        // Nothing turns it on but OPENP2000_FRAME_LOG (`main`).
+        assert!(!frame_log::enabled());
+        let usage = ((5_000, 7), (6_100, 9));
+        let line = frame_log::format(12.3456, "core-state", 1234, usage, 210, 60_180, 3, false);
+        assert_eq!(
+            line,
+            "frame up=12.346 reason=core-state render_us=1234 cpu_us=1100 majflt=2 write_us=210 px=60180 rects=3"
+        );
+        let held = frame_log::format(5.0, "first", 10, ((0, 0), (0, 0)), 0, 614_400, 1, true);
+        assert!(held.ends_with("px=614400 rects=1 held"), "{held}");
+        // The thread's own counters only move forward.
+        let (a, b) = (frame_log::thread_usage(), frame_log::thread_usage());
+        assert!(b.0 >= a.0 && b.1 >= a.1);
+    }
 
     #[test]
     fn the_wifi_switchs_answer_is_said_in_one_line() {
