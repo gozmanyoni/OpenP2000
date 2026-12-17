@@ -28,12 +28,13 @@ base64.workspace = true
 serde_json.workspace = true
 socket2 = { workspace = true, features = ["all"] }
 zbus = { workspace = true, features = ["tokio", "service"], optional = true }
+futures-util = { workspace = true, optional = true }
 livi-hfp.workspace = true
 thiserror.workspace = true
 
 [features]
 default = ["bluez", "nm"]
-bluez = ["dep:zbus"]
+bluez = ["dep:zbus", "dep:futures-util"]
 nm = ["dep:zbus"]
 
 [dev-dependencies]

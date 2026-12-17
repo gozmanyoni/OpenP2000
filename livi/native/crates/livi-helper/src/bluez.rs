@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use livi_core_proto::helper::HelperSockets;
+use livi_helper_stack::bluez_wait::{self, Owner};
 use livi_helper_stack::bringup::CpConfig;
 use livi_helper_stack::bt;
 use livi_helper_stack::driver::spawn_link;
@@ -92,18 +93,112 @@ async fn adapter(chosen: &str) -> String {
     }
 }
 
+/// OpenP2000: the system bus and bluetoothd may come after the helper (the start-up runs
+/// core before Bluetooth is up). Both are waited for, without a limit, instead of Bluetooth
+/// being given up for good; a start that fails because bluetoothd left the bus meanwhile
+/// starts over on a new connection. Returns the started BlueZ side and a follower of
+/// bluetoothd's name made before the start, for its restarts.
+async fn start_when_there(
+    adapter: &str,
+    alias: &str,
+    wireless: bt::Wireless,
+    pairing: &Pairing,
+) -> Result<(BtStarted, Owner), Box<dyn Error>> {
+    loop {
+        let conn = bluez_wait::system_bus().await;
+        Owner::follow(&conn, bluez_wait::BLUEZ)
+            .await?
+            .owned("bluetoothd")
+            .await?;
+        let _ = tokio::task::spawn_blocking(move || livi_helper_stack::bluetoothd::setup(wireless))
+            .await;
+        // made after setup, which restarts bluetoothd where systemd runs it: this follower
+        // starts from the owner that the registration below meets
+        let mut restarts = Owner::follow(&conn, bluez_wait::BLUEZ).await?;
+        let before = restarts.owned("bluetoothd").await?;
+        println!(
+            "[helper] starting BlueZ profile on {adapter} (wireless CarPlay {}, wireless Android Auto {})",
+            if wireless.carplay { "on" } else { "off" },
+            if wireless.android_auto { "on" } else { "off" }
+        );
+        match bt::start_on(conn.clone(), adapter, alias, wireless, pairing.clone()).await {
+            Ok(started) => return Ok((started, restarts)),
+            Err(e) => {
+                let now = Owner::follow(&conn, bluez_wait::BLUEZ).await?;
+                if now.current() == Some(before.as_str()) {
+                    return Err(e.into());
+                }
+                println!(
+                    "[bt] bluetoothd left the system bus during the start ({e}), starting over"
+                );
+            }
+        }
+    }
+}
+
+type BtStarted = (
+    bluez_wait::Connection,
+    mpsc::UnboundedReceiver<bt::IncomingConn>,
+    bt::Held,
+);
+
+/// What a bluetoothd that restarted is told again: the agent, the profiles, the adapter's
+/// state, HFP, the media player and (when on) Android Auto. The objects stay served on the
+/// same connection, so connections still arrive where they did. (OpenP2000.)
+struct Again {
+    conn: bluez_wait::Connection,
+    adapter: String,
+    alias: String,
+    wireless: bt::Wireless,
+    hfp: livi_helper_stack::hfp::Hfp,
+    events: Broadcaster,
+}
+
+impl Again {
+    async fn follow(self, mut owner: Owner) {
+        loop {
+            match owner.changed().await {
+                Err(e) => {
+                    eprintln!("[bt] bluetoothd is no longer followed: {e}");
+                    return;
+                }
+                Ok(None) => {
+                    println!("[bt] bluetoothd left the system bus, Bluetooth waits for it");
+                }
+                Ok(Some(_)) => {
+                    println!("[bt] bluetoothd is back on the system bus, registering again");
+                    self.register().await;
+                }
+            }
+        }
+    }
+
+    async fn register(&self) {
+        let (conn, adapter) = (&self.conn, self.adapter.as_str());
+        if let Err(e) = bt::register_again(conn, adapter, &self.alias, self.wireless).await {
+            eprintln!("[bt] registering again failed: {e}");
+            return;
+        }
+        if let Err(e) = bt::start_hfp(conn, adapter, self.hfp.clone()).await {
+            eprintln!("[hfp] profile registration failed: {e}");
+        }
+        if self.wireless.android_auto
+            && let Err(e) = bt::register_aa(conn).await
+        {
+            eprintln!("[aa] profile registration failed: {e}");
+        }
+        if let Err(e) = bt::start_media_player(conn, adapter, self.events.clone()).await {
+            eprintln!("[bt] media player failed: {e}");
+        }
+        println!("[helper] adapter on {adapter} up again");
+    }
+}
+
 pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), Box<dyn Error>> {
     let wireless = b.wireless;
     let adapter = adapter(&b.adapter).await;
-    let _ =
-        tokio::task::spawn_blocking(move || livi_helper_stack::bluetoothd::setup(wireless)).await;
-    println!(
-        "[helper] starting BlueZ profile on {adapter} (wireless CarPlay {}, wireless Android Auto {})",
-        if wireless.carplay { "on" } else { "off" },
-        if wireless.android_auto { "on" } else { "off" }
-    );
-    let (conn, mut incoming, held) =
-        bt::start(&adapter, &b.identity.name, wireless, b.pairing.clone()).await?;
+    let ((conn, mut incoming, held), restarts) =
+        start_when_there(&adapter, &b.identity.name, wireless, &b.pairing).await?;
     let bt_mac = bt::adapter_address(&conn, &adapter).await?;
     println!(
         "[helper] adapter {} up (RFCOMM ch {})",
@@ -136,7 +231,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
 
     let hfp = livi_helper_stack::hfp::Hfp::default();
     hfp.set_events(b.aa_events.clone());
-    if let Err(e) = bt::start_hfp(&conn, &adapter, hfp).await {
+    if let Err(e) = bt::start_hfp(&conn, &adapter, hfp.clone()).await {
         eprintln!("[hfp] profile registration failed: {e}");
     }
     livi_helper_stack::sco::serve(
@@ -228,6 +323,19 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
         });
     }
 
+    let again = tokio::spawn(
+        Again {
+            conn: conn.clone(),
+            adapter: adapter.clone(),
+            alias: b.identity.name.clone(),
+            wireless,
+            hfp,
+            events: b.pairing.events(),
+        }
+        .follow(restarts),
+    );
+    let _again = AbortOnDrop(again);
+
     let bus = conn.clone();
     loop {
         tokio::select! {
@@ -279,5 +387,13 @@ async fn watch_android_auto(
                 Err(e) => eprintln!("[aa] {mac}: {e}"),
             }
         });
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

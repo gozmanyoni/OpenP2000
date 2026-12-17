@@ -438,7 +438,16 @@ async fn register(
         )
         .await?;
     if wireless.carplay {
-        start_carplay(conn, adapter, tx).await?;
+        serve_carplay(conn, adapter, tx).await?;
+    }
+    announce(conn, wireless).await
+}
+
+/// The registrations with bluetoothd itself, for objects already served on `conn`: what a
+/// bluetoothd that comes back after a restart has forgotten. (OpenP2000.)
+async fn announce(conn: &Connection, wireless: Wireless) -> Result<(), BtError> {
+    if wireless.carplay {
+        register_carplay(conn).await?;
     }
 
     conn.call_method(
@@ -466,7 +475,25 @@ pub async fn start(
     wireless: Wireless,
     pairing: Pairing,
 ) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
-    let conn = Connection::system().await?;
+    start_on(
+        Connection::system().await?,
+        adapter,
+        alias,
+        wireless,
+        pairing,
+    )
+    .await
+}
+
+/// `start` on a connection the caller made (OpenP2000: one that waited for the system bus
+/// and for bluetoothd, `crate::bluez_wait`).
+pub async fn start_on(
+    conn: Connection,
+    adapter: &str,
+    alias: &str,
+    wireless: Wireless,
+    pairing: Pairing,
+) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
     let (tx, rx) = mpsc::unbounded_channel();
     let adapter_path = format!("/org/bluez/{adapter}");
     let first = powers_first(std::env::var("LIVI_BT_POWER_FIRST").ok());
@@ -484,33 +511,63 @@ pub async fn start(
         wait_for_adapter(&conn, &adapter_path).await?;
     }
     let held = hold(&conn, adapter, alias).await;
-    set_prop(&conn, &adapter_path, "Alias", Variant::from(alias)).await?;
+    settle(&conn, adapter, alias, wireless, !first).await?;
+
+    Ok((conn, rx, held))
+}
+
+/// After a restart of bluetoothd: the agent and the profiles that `start_on` serves on `conn`
+/// registered again, and the adapter named, powered and made discoverable and pairable as at
+/// the start. The objects stay as they are, so incoming connections still reach the receiver
+/// that `start_on` returned. (OpenP2000.)
+pub async fn register_again(
+    conn: &Connection,
+    adapter: &str,
+    alias: &str,
+    wireless: Wireless,
+) -> Result<(), BtError> {
+    announce(conn, wireless).await?;
+    println!("[bt] profiles registered again");
+    wait_for_adapter(conn, &format!("/org/bluez/{adapter}")).await?;
+    settle(conn, adapter, alias, wireless, true).await
+}
+
+/// The adapter's name, discoverable timeout, power (when `power`), discoverable and
+/// pairable state.
+async fn settle(
+    conn: &Connection,
+    adapter: &str,
+    alias: &str,
+    wireless: Wireless,
+    power: bool,
+) -> Result<(), BtError> {
+    let adapter_path = format!("/org/bluez/{adapter}");
+    set_prop(conn, &adapter_path, "Alias", Variant::from(alias)).await?;
     if wireless.any() {
         set_prop(
-            &conn,
+            conn,
             &adapter_path,
             "DiscoverableTimeout",
             Variant::from(0u32),
         )
         .await?;
     }
-    if !first {
-        power_up(&conn, &adapter_path).await?;
+    if power {
+        power_up(conn, &adapter_path).await?;
         println!("[bt] {adapter} powered");
     }
     set_prop(
-        &conn,
+        conn,
         &adapter_path,
         "Discoverable",
         Variant::from(wireless.any()),
     )
     .await?;
-    set_prop(&conn, &adapter_path, "Pairable", Variant::from(true)).await?;
-
-    Ok((conn, rx, held))
+    set_prop(conn, &adapter_path, "Pairable", Variant::from(true)).await?;
+    Ok(())
 }
 
-async fn start_carplay(
+async fn serve_carplay(
     conn: &Connection,
     adapter: &str,
     tx: mpsc::UnboundedSender<IncomingConn>,
@@ -543,7 +600,10 @@ async fn start_carplay(
             },
         )
         .await?;
+    Ok(())
+}
 
+async fn register_carplay(conn: &Connection) -> Result<(), BtError> {
     let mut iap_opts: HashMap<&str, Variant> = HashMap::new();
     iap_opts.insert("Role", Variant::from("server"));
     iap_opts.insert("Channel", Variant::from(IAP_CHANNEL));
@@ -662,7 +722,13 @@ pub async fn start_aa(
             },
         )
         .await?;
+    register_aa(conn).await?;
+    Ok(rx)
+}
 
+/// The Android Auto profile's registration with bluetoothd, for the object `start_aa`
+/// serves (OpenP2000: again after a restart of bluetoothd).
+pub async fn register_aa(conn: &Connection) -> Result<(), BtError> {
     let mut opts: HashMap<&str, Variant> = HashMap::new();
     opts.insert("Role", Variant::from("server"));
     opts.insert("Channel", Variant::from(AA_CHANNEL));
@@ -671,7 +737,7 @@ pub async fn start_aa(
     opts.insert("RequireAuthorization", Variant::from(false));
     register_profile(conn, AA_PATH, AA_UUID, opts).await?;
     println!("[aa] profile registered (RFCOMM ch {AA_CHANNEL})");
-    Ok(rx)
+    Ok(())
 }
 
 pub async fn offer_network(conn: Connection, adapter: String, mut offered: watch::Receiver<bool>) {
