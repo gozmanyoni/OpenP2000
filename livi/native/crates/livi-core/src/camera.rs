@@ -47,6 +47,13 @@ fn wanted(s: &State) -> Option<CameraOrder> {
     })
 }
 
+/// `LIVI_CAMERAS=0`: no camera that GStreamer could show (the P2000's reverse camera has its own
+/// driver and view), so the media host does not start its device monitor and list the video
+/// devices every 3 s. The camera list stays empty, as it is when none is found.
+fn watched(var: Option<String>) -> bool {
+    var.is_none_or(|v| v.trim() != "0")
+}
+
 pub async fn run(
     hub: Arc<Hub>,
     gst: Output,
@@ -55,6 +62,18 @@ pub async fn run(
     settings: mpsc::UnboundedSender<Value>,
     mut host_ready: watch::Receiver<bool>,
 ) {
+    if !watched(std::env::var("LIVI_CAMERAS").ok()) {
+        // The watch's first command was also what started the media host early. Without it the
+        // host started only at the phone's screen SETUP, too late to answer within the media
+        // answer timeout: dataPort=0, no picture, and the phone dropped the session (seen on the
+        // P2000, 2026-12-17). So the host is still started here, at the same moment.
+        println!("[core] cameras: not watched");
+        if host_ready.wait_for(|ready| *ready).await.is_ok() {
+            gst.warm_up();
+            println!("[core] media host started ahead of any session");
+        }
+        return;
+    }
     if host_ready.wait_for(|ready| *ready).await.is_err() {
         return;
     }
@@ -114,6 +133,14 @@ mod tests {
                 name: format!("cam {id}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn only_zero_turns_the_camera_watch_off() {
+        assert!(watched(None));
+        assert!(watched(Some(String::new())));
+        assert!(watched(Some("1".into())));
+        assert!(!watched(Some("0".into())));
     }
 
     #[test]

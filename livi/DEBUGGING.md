@@ -84,6 +84,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
 | ----------------- | --------------------------------------------------------------- |
 | `LIVI_CP_DEBUG=1` | Verbose CarPlay and helper logging (also enabled by `DEBUG=1`). |
 | `LIVI_DONGLE=0` | No LIVI dongle: neither core (status poll every 1.5 s, radio switches, link speed) nor the helper watches for one. |
+| `LIVI_CAMERAS=0` | No camera watch: the media host does not start GStreamer's device monitor for cameras nor list the video devices every 3 s. LIVI's camera page then has no camera. The media host is still started at the same moment, before any session. |
 | `LIVI_HELPER_FIRST=1` | Start the helper as soon as core listens, before core's other start work (device and Wi-Fi watchers, setup checks, the display query, the UI). |
 | `LIVI_WIFI_AP_EXTERNAL=1` | The access point is managed outside LIVI (an image's own hostapd): core leaves `livi-wifi-ap.service` alone and does not poll `livi-helperd --wifi-ap-status`. Keep the Wi-Fi settings equal to what it runs. |
 | `LIVI_BT_PAGE_AT_ONCE=1` | Page the first reconnect target as soon as the adapter is up (no first 1 s wait), and as soon as core names one while there is none. A look that could not page because BlueZ does not know the phone yet or the access point has no link-local address yet is repeated after 200 ms (up to 25 times in a row) and logged once per reason. The 1 s interval and the backoff between paging attempts stay. |

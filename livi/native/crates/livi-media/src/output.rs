@@ -571,6 +571,12 @@ impl Output {
         }
     }
 
+    /// Start the media host now, before anything is asked of it: its start (GStreamer's plugin
+    /// scan) can take longer than a phone waits for an answer to its first stream.
+    pub fn warm_up(&self) {
+        self.start();
+    }
+
     pub fn watch_cameras(&self) {
         let connected = {
             let mut st = self.state();
@@ -840,6 +846,19 @@ mod tests {
 
     fn host(dir: &TempDir) -> Output {
         Output::new(dir.0.join("gst.sock"))
+    }
+
+    #[tokio::test]
+    async fn warm_up_starts_the_host_before_any_command() {
+        let dir = TempDir::new();
+        let gst = host(&dir);
+        assert!(!gst.state().running);
+        gst.warm_up();
+        assert!(gst.state().running);
+        assert!(dir.0.join("gst.sock").exists());
+        let mut fake = FakeHost::connect(&gst).await;
+        gst.stop(0x7a00_0001);
+        assert_eq!(fake.next().await.op, OP_STOP);
     }
 
     #[tokio::test]
