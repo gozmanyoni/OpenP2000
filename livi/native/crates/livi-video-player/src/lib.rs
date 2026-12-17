@@ -87,6 +87,68 @@ pub fn registry_summary() -> String {
     }
 }
 
+/// OpenP2000: the elements a CarPlay session's first streams are built from (screen: H.264 parser,
+/// the hardware decoder found first; media audio: AAC over RTP; Siri and calls: Opus), whose
+/// plugins `prepare` loads ahead. Loading a plugin maps its libraries and runs its init (what
+/// GStreamer's scan did at every boot before the image carried a registry); no element is made
+/// and no device is opened for streaming.
+const PREPARE: [&str; 15] = [
+    "appsrc",
+    "queue",
+    "h264parse",
+    "rtpjitterbuffer",
+    "rtpmp4gdepay",
+    "rtpopusdepay",
+    "aacparse",
+    "faad",
+    "opusdec",
+    "audioconvert",
+    "audioresample",
+    "volume",
+    "clocksync",
+    "pulsesink",
+    "capsfilter",
+];
+
+/// OpenP2000: load, once, the plugins of [`PREPARE`] and of the first registered hardware or
+/// software H.264 decoder. `LIVI_GST_PREPARE=0` turns it off. Returns the log line.
+pub fn prepare() -> Option<String> {
+    static ONCE: Once = Once::new();
+    let mut said = None;
+    ONCE.call_once(|| {
+        if std::env::var("LIVI_GST_PREPARE").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        ensure_init();
+        let started = std::time::Instant::now();
+        let sw_only = std::env::var_os("LIVI_GST_SWDEC").is_some();
+        let decoder = candidates(VideoCodec::H264, sw_only)
+            .into_iter()
+            .find(|name| gst::ElementFactory::find(name).is_some());
+        let mut missing = Vec::new();
+        let mut loaded = 0;
+        for name in PREPARE.iter().copied().chain(decoder.as_deref()) {
+            match gst::ElementFactory::find(name).map(|f| f.load()) {
+                Some(Ok(_)) => loaded += 1,
+                _ => missing.push(name),
+            }
+        }
+        let line = stamped(&format!(
+            "[gst_video] prepared {loaded} elements in {} ms (decoder {}){}",
+            started.elapsed().as_millis(),
+            decoder.as_deref().unwrap_or("none"),
+            if missing.is_empty() {
+                String::new()
+            } else {
+                format!(", not available: {}", missing.join(" "))
+            }
+        ));
+        eprintln!("{line}");
+        said = Some(line);
+    });
+    said
+}
+
 static NAMING: Mutex<bool> = Mutex::new(false);
 static NAMED: Condvar = Condvar::new();
 const NAMING_WAIT: Duration = Duration::from_secs(1);

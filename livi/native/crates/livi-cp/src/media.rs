@@ -80,4 +80,7 @@ pub trait Media: Send + Sync + 'static {
     fn stop_video(&self);
     fn set_video_shown(&self, shown: bool);
     fn video_status(&self) -> Option<VideoStatus>;
+    /// OpenP2000: a phone opened its control connection; its stream SETUPs follow within
+    /// seconds. Lets the media side do its one-time loading now instead of in the first SETUP.
+    fn prepare(&self) {}
 }

@@ -32,6 +32,9 @@ pub const OP_CAMERAS_WATCH: u8 = 27;
 pub const OP_AUDIO_MUTE: u8 = 28;
 pub const OP_AUDIO_EQ: u8 = 29;
 pub const OP_FILE_OPEN: u8 = 30;
+/// OpenP2000: a session is coming, load the plugins its first streams use (no body, no reply,
+/// at most once per host). Numbered away from upstream's range.
+pub const OP_PREPARE: u8 = 0xf0;
 
 pub const REPLY_PORT: u8 = 1;
 pub const REPLY_CONFIG: u8 = 2;

@@ -81,6 +81,10 @@ impl crate::FilePlay for FileDecoder {
 pub struct Gst;
 
 impl Outside for Gst {
+    fn prepare(&self) {
+        livi_video_player::prepare();
+    }
+
     type Plane = platform::Plane;
     type UrlPlayer = platform::Url;
     type FilePlayer = FileDecoder;

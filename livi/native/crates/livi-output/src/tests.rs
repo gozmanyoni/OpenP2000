@@ -238,6 +238,7 @@ struct World {
     refuse_url: bool,
     cameras: Vec<(u32, CameraOrder)>,
     camera_watches: usize,
+    prepared: usize,
 }
 
 type SharedMediaSink = Rc<RefCell<Box<dyn MediaSink>>>;
@@ -258,6 +259,9 @@ impl FilePlay for FakeFile {
 }
 
 impl Outside for Fake {
+    fn prepare(&self) {
+        self.0.borrow_mut().prepared += 1;
+    }
     type Plane = FakePlane;
     type UrlPlayer = FakeUrlPlayer;
     type FilePlayer = FakeFile;
@@ -2135,4 +2139,18 @@ fn a_tap_message_short_of_its_device_opens_nothing() {
     let mut f = Fixture::new();
     f.send(OP_TAP_OPEN, 0x7c01, &[0, 0, 0, 0, 1, 9]);
     assert!(f.world.0.borrow().taps.is_empty());
+}
+
+#[test]
+fn prepare_reaches_the_outside_and_answers_nothing() {
+    let mut f = Fixture::new();
+    f.send(OP_PREPARE, 0, &[]);
+    assert_eq!(f.world.0.borrow().prepared, 1);
+    assert!(
+        f.sent.0.lock().unwrap().is_empty(),
+        "OP_PREPARE has no reply"
+    );
+    // the next command is served as before
+    f.send(OP_LISTEN, 0x7b00_0001, &listen_body(0x7a00_0001, false, 1));
+    assert_eq!(f.sent.0.lock().unwrap().len(), 1);
 }

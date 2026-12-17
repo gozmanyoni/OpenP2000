@@ -109,6 +109,8 @@ pub trait FilePlay: 'static {
 }
 
 pub trait Outside: 'static {
+    /// OpenP2000: OP_PREPARE, load what a session's first streams need (once).
+    fn prepare(&self) {}
     type Plane: Plane;
     type UrlPlayer: UrlPlay;
     type FilePlayer: FilePlay;
@@ -472,6 +474,7 @@ impl<O: Outside> Host<O> {
             }
             OP_PLAY_URL => self.play_url(id, rest),
             OP_FILE_OPEN => self.open_file(id, rest),
+            OP_PREPARE => self.outside.prepare(),
             OP_CAMERA_OPEN => self.open_camera(id, rest),
             OP_CAMERAS_WATCH => self.watch_cameras(),
             OP_PLAY_RATE => {

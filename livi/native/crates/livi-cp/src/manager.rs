@@ -345,6 +345,7 @@ impl<M: Media> Manager<M> {
         let peer = sock.peer_addr().map(|a| host_of(&a)).unwrap_or_default();
         let local = sock.local_addr().map(|a| host_of(&a)).unwrap_or_default();
         println!("[CpManager] control connection from {peer}");
+        self.ctx.media.prepare();
         let _ = sock.set_tcp_keepalive(&socket2::TcpKeepalive::new().with_time(KEEPALIVE_IDLE));
         if let Some(udid) = self.cable_udid(&local) {
             self.came_over(&udid);

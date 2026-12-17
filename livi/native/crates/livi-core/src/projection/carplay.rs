@@ -106,6 +106,10 @@ impl Media for GstMedia {
         self.gst.set_active_feeder(receiver, active);
     }
 
+    fn prepare(&self) {
+        self.gst.prepare();
+    }
+
     fn close_screen(&self, receiver: u32) {
         self.gst.close_video_receiver(receiver);
     }

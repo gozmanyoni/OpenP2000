@@ -107,6 +107,7 @@ struct State {
     // the log lines of the answers core waits for (the phone's screen SETUP waits with them).
     host_started: Option<Instant>,
     host_connected: bool,
+    prepared: bool,
 }
 
 /// How far the media host's start had come, for the log.
@@ -309,6 +310,7 @@ impl Output {
     fn reset(&self, st: &mut State) {
         st.running = false;
         st.host_connected = false;
+        st.prepared = false;
         st.out = None;
         st.feed_path = None;
         if let Some(waiter) = st.feed_waiter.take() {
@@ -634,6 +636,20 @@ impl Output {
         }
     }
 
+    /// OpenP2000: a session is coming (a phone's control connection): the host loads the plugins
+    /// of its first streams now, once, not while the phone waits for its stream SETUPs. Sent at
+    /// most once per host start.
+    pub fn prepare(&self) {
+        {
+            let mut st = self.state();
+            if st.prepared {
+                return;
+            }
+            st.prepared = true;
+        }
+        self.send(frame(OP_PREPARE, 0, &[]));
+    }
+
     /// Start the media host now, before anything is asked of it: its start (GStreamer's plugin
     /// scan) can take longer than a phone waits for an answer to its first stream.
     pub fn warm_up(&self) {
@@ -943,6 +959,31 @@ mod tests {
         let mut st = gst.state();
         gst.reset(&mut st);
         assert!(!st.host_connected);
+    }
+
+    #[tokio::test]
+    async fn prepare_goes_to_the_host_once_per_start() {
+        let dir = TempDir::new();
+        let gst = host(&dir);
+        gst.prepare();
+        gst.prepare();
+        let mut fake = FakeHost::connect(&gst).await;
+        gst.stop(0x7a00_0001);
+        assert_eq!(fake.next().await.op, OP_PREPARE);
+        assert_eq!(
+            fake.next().await.op,
+            OP_STOP,
+            "a second prepare is not sent"
+        );
+        // a restarted host is prepared again
+        drop(fake);
+        {
+            let mut st = gst.state();
+            gst.reset(&mut st);
+        }
+        gst.prepare();
+        let mut again = FakeHost::connect(&gst).await;
+        assert_eq!(again.next().await.op, OP_PREPARE);
     }
 
     #[tokio::test]
