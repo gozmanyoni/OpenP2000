@@ -23,6 +23,7 @@ use gstreamer_video as gst_video;
 use openp2000_arkfb::device::FbLayer;
 use openp2000_arkfb::format::{CapsFields, Geometry, PlaneInput, Planes, parse_caps, plane_layout};
 use openp2000_arkfb::presenter::Presenter;
+use openp2000_arkfb::vstats;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -137,8 +138,10 @@ pub fn attach(pipeline: &gst::Pipeline) -> Option<ArkFb> {
         }
     };
     let owner = device.is_some();
+    let mut presenter = Presenter::new(device, screen, Box::new(log));
+    presenter.defer_reports();
     let glue = Arc::new(Mutex::new(Glue {
-        presenter: Presenter::new(device, screen, Box::new(log)),
+        presenter,
         caps: None,
         geometry: None,
         info: None,
@@ -155,7 +158,18 @@ pub fn attach(pipeline: &gst::Pipeline) -> Option<ArkFb> {
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
                 let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
-                handle(&mut lock(&on_sample), sample);
+                // Arrival, before the lock: waiting for the reaper counts.
+                let arrived = vstats::mono_now();
+                let reports = {
+                    let mut glue = lock(&on_sample);
+                    glue.presenter.frame_arrived(arrived);
+                    handle(&mut glue, sample);
+                    glue.presenter.take_reports()
+                };
+                // Written with the lock released.
+                for report in reports.into_iter().flatten() {
+                    log(&report.line());
+                }
                 Ok(gst::FlowSuccess::Ok)
             })
             .eos(move |_| lock(&on_eos).presenter.stop())

@@ -17,6 +17,7 @@ pub mod abi;
 pub mod format;
 pub mod hold;
 pub mod presenter;
+pub mod vstats;
 
 #[cfg(target_os = "linux")]
 pub mod device;
@@ -24,3 +25,4 @@ pub mod device;
 pub use format::{CapsFields, FormatError, Geometry, LayoutError, PlaneInput, Planes, Window};
 pub use hold::HoldQueue;
 pub use presenter::{Device, Presenter, Stats};
+pub use vstats::{Report, Summary, VideoStats};
