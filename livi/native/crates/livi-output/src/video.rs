@@ -152,6 +152,10 @@ impl<O: Outside> Host<O> {
 
         self.receivers.insert(id, Receiver { state, _ears: ears });
         self.wire.reply(REPLY_PORT, id, &port.to_le_bytes());
+        eprintln!(
+            "[output] screen receiver 0x{id:x} answered: port {port} (uptime {})",
+            crate::startlog::uptime()
+        );
     }
 
     pub(super) fn route_feed(&mut self, id: u32, rest: &[u8]) {

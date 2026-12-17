@@ -45,16 +45,34 @@ impl Wire for SocketWire {
 }
 
 pub fn run(sock_path: &str, crash_log: &str) {
+    use crate::startlog::{registry_change, registry_files, snapshot, uptime};
+    eprintln!(
+        "[output] up (uptime {}, pid {})",
+        uptime(),
+        std::process::id()
+    );
     #[cfg(target_os = "linux")]
     livi_netstack::client::from_env();
     glib::set_prgname(Some(livi_output_proto::VIDEO_APP_ID));
+    // OpenP2000: GStreamer's start (the plugin registry) comes before the connection to core, so
+    // every answer core waits for comes after it; say how long it took and what it did.
+    let before = snapshot(&registry_files());
+    let started = std::time::Instant::now();
     livi_video_player::ensure_init();
+    eprintln!(
+        "[output] GStreamer initialised in {:.2} s (uptime {}): registry {}; {}",
+        started.elapsed().as_secs_f64(),
+        uptime(),
+        registry_change(&before, &snapshot(&registry_files())),
+        livi_video_player::registry_summary()
+    );
     arm_crash_handler(crash_log);
 
     let Ok(sock) = UnixStream::connect(sock_path) else {
         eprintln!("[output] connect to {sock_path} failed");
         std::process::exit(1);
     };
+    eprintln!("[output] connected to core (uptime {})", uptime());
     let _sources = attach(sock, || std::process::exit(0));
     glib::MainLoop::new(None, false).run();
 }

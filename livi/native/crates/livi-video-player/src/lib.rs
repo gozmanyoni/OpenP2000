@@ -67,6 +67,26 @@ pub fn ensure_init() {
     });
 }
 
+/// OpenP2000: what GStreamer knows after its start, for the media host's log: how many plugins
+/// its registry holds and whether the hardware H.264 decoder is among the elements (a registry
+/// written where the decoder's device was missing would leave it out).
+pub fn registry_summary() -> String {
+    if gst::init().is_err() {
+        return "GStreamer did not initialise".into();
+    }
+    let plugins = gst::Registry::get().plugins().len();
+    let hw = ["v4l2slh264dec", "v4l2h264dec"]
+        .iter()
+        .filter(|name| gst::ElementFactory::find(name).is_some())
+        .copied()
+        .collect::<Vec<_>>();
+    if hw.is_empty() {
+        format!("{plugins} plugins, NO hardware H.264 decoder")
+    } else {
+        format!("{plugins} plugins, hardware H.264: {}", hw.join(" "))
+    }
+}
+
 static NAMING: Mutex<bool> = Mutex::new(false);
 static NAMED: Condvar = Condvar::new();
 const NAMING_WAIT: Duration = Duration::from_secs(1);
@@ -584,13 +604,17 @@ impl Player {
         };
 
         let desc = describe(with_cal);
+        // OpenP2000: stamped, to line up the pipeline's build with core's log
         eprintln!(
-            "[gst_video] window={handle:#x} codec={codec} decoder={decoder} ({}) | {desc}",
-            if livi_video::codec::is_hw_decoder(decoder) {
-                "hw"
-            } else {
-                "sw"
-            }
+            "{}",
+            stamped(&format!(
+                "[gst_video] window={handle:#x} codec={codec} decoder={decoder} ({}) | {desc}",
+                if livi_video::codec::is_hw_decoder(decoder) {
+                    "hw"
+                } else {
+                    "sw"
+                }
+            ))
         );
 
         match gst::parse::launch(&desc) {

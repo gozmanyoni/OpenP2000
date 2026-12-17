@@ -29,6 +29,7 @@ pub mod process;
 #[cfg(in_process)]
 mod shown;
 mod spectrum;
+pub mod startlog;
 pub mod ui_plane;
 mod video;
 
