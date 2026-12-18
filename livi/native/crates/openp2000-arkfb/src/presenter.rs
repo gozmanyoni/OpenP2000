@@ -65,6 +65,8 @@ pub struct Presenter<D: Device, T> {
     video: VideoStats,
     /// Arrival time of the picture being handled (see `frame_arrived`).
     arrival: Option<u64>,
+    /// OpenP2000: when it went into the pipeline (see `frame_input`).
+    input: Option<u64>,
     /// Pictures that reached the layer after a (re)start: the nth is logged.
     starts: u32,
     /// Reports go to `pending` for the caller to write after it released its
@@ -99,6 +101,7 @@ impl<D: Device, T> Presenter<D, T> {
             clocks,
             video: VideoStats::new(vstats::process_budget()),
             arrival: None,
+            input: None,
             starts: 0,
             deferred: false,
             pending: [None; 2],
@@ -119,7 +122,17 @@ impl<D: Device, T> Presenter<D, T> {
     /// before `present`/`drop_frame` for it, ideally before taking any lock.
     pub fn frame_arrived(&mut self, at_us: u64) {
         self.arrival = Some(at_us);
+        self.input = None;
         self.video.arrived(at_us);
+    }
+
+    /// OpenP2000: the picture of `frame_arrived` went into the pipeline at
+    /// `in_us` (same clock, before parsing and decoding). Optional.
+    pub fn frame_input(&mut self, in_us: u64) {
+        if let Some(at) = self.arrival {
+            self.input = Some(in_us);
+            self.video.input(in_us, at);
+        }
     }
 
     fn begin_frame(&mut self) -> u64 {
@@ -127,6 +140,7 @@ impl<D: Device, T> Presenter<D, T> {
             Some(t) => t,
             None => {
                 let t = (self.clocks.mono)();
+                self.input = None;
                 self.video.arrived(t);
                 t
             }
@@ -217,6 +231,7 @@ impl<D: Device, T> Presenter<D, T> {
     /// done with it. Returns whether the picture went to the layer.
     pub fn present(&mut self, fd: RawFd, planes: Planes, item: T) -> bool {
         let arrived = self.begin_frame();
+        let input = self.input.take();
         if self.device.is_none() || self.phase == Phase::Failed {
             self.refuse(item);
             return false;
@@ -286,6 +301,7 @@ impl<D: Device, T> Presenter<D, T> {
                 show_us: done.saturating_sub(arrived),
                 width: g.width,
                 height: g.height,
+                input_to_show_us: input.map(|i| done.saturating_sub(i)),
             });
         }
         let now = (self.clocks.mono)();
@@ -775,6 +791,33 @@ mod tests {
         let v = video_lines(&lines);
         assert!(v.last().unwrap().contains("first picture on the layer"));
         assert!(v.last().unwrap().contains(" n=2 "), "{v:?}");
+    }
+
+    #[test]
+    fn the_first_picture_line_has_the_input_to_show_time_when_stamped() {
+        let (_fake, mut p, d, lines, t) = timed();
+        p.set_geometry(G);
+        let at = t.load(Ordering::SeqCst);
+        p.frame_arrived(at);
+        p.frame_input(at - 700_000);
+        t.fetch_add(40_000, Ordering::SeqCst);
+        p.present(3, P, Pic(d.clone()));
+        assert_eq!(
+            video_lines(&lines),
+            [
+                "[vstats] first picture on the layer up=6.040 n=1 arrival_to_show=40ms 1280x480 input_to_show=740ms"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_input_without_an_arrival_is_ignored() {
+        let (_fake, mut p, d, lines, t) = timed();
+        p.set_geometry(G);
+        p.frame_input(1);
+        t.fetch_add(40_000, Ordering::SeqCst);
+        p.present(3, P, Pic(d.clone()));
+        assert!(!video_lines(&lines)[0].contains("input_to_show"));
     }
 
     #[test]

@@ -40,6 +40,8 @@ const SINK_DESC: &str =
 pub const CAPS: &str =
     "video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format=NV12; video/x-raw,format=NV12";
 const REAP_PERIOD: Duration = Duration::from_millis(100);
+/// OpenP2000: an input stamp older than this is not believed (a stamp from before a pause).
+const MAX_INPUT_AGE_US: u64 = 10_000_000;
 
 /// One player at a time owns the layer; a second one drops its frames.
 static LAYER_TAKEN: AtomicBool = AtomicBool::new(false);
@@ -160,9 +162,13 @@ pub fn attach(pipeline: &gst::Pipeline) -> Option<ArkFb> {
                 let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
                 // Arrival, before the lock: waiting for the reaper counts.
                 let arrived = vstats::mono_now();
+                let input = input_stamp(sink.upcast_ref(), &sample, arrived);
                 let reports = {
                     let mut glue = lock(&on_sample);
                     glue.presenter.frame_arrived(arrived);
+                    if let Some(i) = input {
+                        glue.presenter.frame_input(i);
+                    }
                     handle(&mut glue, sample);
                     glue.presenter.take_reports()
                 };
@@ -183,6 +189,25 @@ pub fn attach(pipeline: &gst::Pipeline) -> Option<ArkFb> {
     let quit = Arc::new(AtomicBool::new(false));
     spawn_reaper(Arc::downgrade(&glue), quit.clone());
     Some(ArkFb { glue, owner, quit })
+}
+
+/// OpenP2000: when the picture's data went into appsrc, on the clock of `arrived_us`
+/// (`vstats::mono_now`). appsrc stamps each buffer with the running time it was pushed at
+/// (`do-timestamp`), the decoder keeps that stamp as the picture's PTS; its age on the
+/// pipeline clock is subtracted from the arrival. None without a stamp, a clock or a sane age.
+fn input_stamp(sink: &gst::Element, sample: &gst::Sample, arrived_us: u64) -> Option<u64> {
+    let buffer = sample.buffer()?;
+    let pts = buffer.pts().or(buffer.dts())?;
+    let running = sample
+        .segment()?
+        .downcast_ref::<gst::ClockTime>()?
+        .to_running_time(pts)?;
+    let now = sink.clock()?.time().checked_sub(sink.base_time()?)?;
+    input_from_age(arrived_us, now.checked_sub(running)?.useconds())
+}
+
+fn input_from_age(arrived_us: u64, age_us: u64) -> Option<u64> {
+    (age_us <= MAX_INPUT_AGE_US).then(|| arrived_us.saturating_sub(age_us))
 }
 
 /// Releases pictures the layer finished with while no new frame arrives.
@@ -372,6 +397,65 @@ mod tests {
             chain.contains("name=sink") && chain.contains("sync=false"),
             "{chain}"
         );
+    }
+
+    #[test]
+    fn an_input_stamp_is_the_arrival_less_its_age_and_old_ones_are_refused() {
+        assert_eq!(input_from_age(5_000_000, 120_000), Some(4_880_000));
+        assert_eq!(input_from_age(5_000_000, 0), Some(5_000_000));
+        assert_eq!(input_from_age(5_000_000, MAX_INPUT_AGE_US + 1), None);
+    }
+
+    #[test]
+    fn the_sink_reads_the_input_stamp_the_source_put_on_the_buffer() {
+        if !init() {
+            return;
+        }
+        // A live source stamping at its push (appsrc does it the same way, through
+        // GstBaseSrc's do-timestamp), the identity standing in for parser and decoder.
+        let Ok(pipeline) = gst::parse::launch(
+            "fakesrc name=src is-live=true do-timestamp=true format=time num-buffers=1 \
+             sizetype=fixed sizemax=16 ! identity sleep-time=30000 ! fakesink name=sink sync=false",
+        ) else {
+            eprintln!("no coreelements plugin; skipped");
+            return;
+        };
+        let pipeline = pipeline.downcast::<gst::Pipeline>().unwrap();
+        let sink = pipeline.by_name("sink").unwrap();
+        let got = Arc::new(Mutex::new(None));
+        let put = got.clone();
+        sink.static_pad("sink")
+            .unwrap()
+            .add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                if let Some(gst::PadProbeData::Buffer(b)) = &info.data {
+                    let arrived = vstats::mono_now();
+                    let segment = pad
+                        .sticky_event::<gst::event::Segment>(0)
+                        .map(|e| e.segment().clone())
+                        .unwrap();
+                    let sample = gst::Sample::builder().buffer(b).segment(&segment).build();
+                    let element = pad.parent_element().unwrap();
+                    *put.lock().unwrap() = Some((input_stamp(&element, &sample, arrived), arrived));
+                }
+                gst::PadProbeReturn::Ok
+            });
+        let started = vstats::mono_now();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let bus = pipeline.bus().unwrap();
+        let _ = bus.timed_pop_filtered(
+            gst::ClockTime::from_seconds(5),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
+        let (input, arrived) = got
+            .lock()
+            .unwrap()
+            .take()
+            .expect("a buffer reached the sink");
+        let input = input.expect("a stamp");
+        // The identity held the buffer 30 ms: the stamp is the push, not the arrival.
+        assert!(input >= started, "{input} {started}");
+        assert!(arrived >= input + 30_000, "{arrived} {input}");
     }
 
     #[test]

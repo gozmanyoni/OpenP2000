@@ -16,6 +16,12 @@
 //!
 //! "Arrival" is the moment the decoded picture reaches the appsink callback
 //! (taken before the sink's lock, so a wait for the reaper thread counts).
+//! "Input" (OpenP2000) is the moment the phone's data for that picture went
+//! into the pipeline's appsrc, before parsing and decoding: appsrc stamps it
+//! (`do-timestamp`) and the decoder carries the stamp to its picture, so the
+//! sink reads it back from the buffer's PTS. It splits a gap between shown
+//! pictures into the phone and network side (the inputs were as far apart)
+//! and ours (the inputs came close together, the pictures did not).
 //! "Display" is the moment `ARKFB_SET_FB_DMABUF` returned for it: the picture
 //! is then queued for the next vsync, so the real scan-out is up to one frame
 //! period (16.7 ms at 60 Hz) later than the figure. The time the phone's
@@ -116,6 +122,25 @@ fn upper_edge(b: usize) -> u64 {
     }
 }
 
+/// The input side of a window (OpenP2000): pictures with an input stamp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputSide {
+    /// Pictures that reached the sink with an input stamp.
+    pub stamped: u32,
+    /// Input to arrival at the sink: queue, parser and decoder.
+    pub dec_p50_us: u64,
+    pub dec_p95_us: u64,
+    pub dec_max_us: u64,
+    /// Longest gap between the inputs of consecutive shown pictures (pairs
+    /// shown less than [`IDLE_US`] apart).
+    pub in_gap_max_us: u64,
+    /// The input gap of the pair that made `gap_max_us`; None without stamps.
+    pub gap_max_in_us: Option<u64>,
+    /// Pauses (shown gaps of [`IDLE_US`] or more) whose inputs came less than
+    /// [`IDLE_US`] apart: the data was there, the picture was late.
+    pub stalls: u32,
+}
+
 /// One finished window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -139,6 +164,7 @@ pub struct Summary {
     /// Pictures the layer held when the window ended, and the most in it.
     pub held: u32,
     pub held_max: u32,
+    pub input: InputSide,
 }
 
 impl Summary {
@@ -150,11 +176,14 @@ impl Summary {
         }
     }
 
-    /// `key=value` fields, one line, for `awk`/`grep`.
+    /// `key=value` fields, one line, for `awk`/`grep`. The input-side fields
+    /// (OpenP2000) come last; `gapmax_in=-1` when the longest gap's pictures
+    /// had no input stamp.
     pub fn line(&self) -> String {
         let ms = |us: u64| us as f64 / 1000.0;
+        let i = &self.input;
         format!(
-            "[vstats] up={:.1} win={:.1} rx={} shown={} drop={} fps={:.1} act={:.1} gapmax={:.0} pauses={} lat_p50={:.2} lat_p95={:.2} lat_max={:.2} held={} heldmax={}",
+            "[vstats] up={:.1} win={:.1} rx={} shown={} drop={} fps={:.1} act={:.1} gapmax={:.0} pauses={} lat_p50={:.2} lat_p95={:.2} lat_max={:.2} held={} heldmax={} stamped={} dec_p50={:.2} dec_p95={:.2} dec_max={:.2} in_gapmax={:.0} gapmax_in={:.0} stalls={}",
             self.up_us as f64 / 1e6,
             self.win_us as f64 / 1e6,
             self.received,
@@ -168,7 +197,14 @@ impl Summary {
             ms(self.lat_p95_us),
             ms(self.lat_max_us),
             self.held,
-            self.held_max
+            self.held_max,
+            i.stamped,
+            ms(i.dec_p50_us),
+            ms(i.dec_p95_us),
+            ms(i.dec_max_us),
+            ms(i.in_gap_max_us),
+            i.gap_max_in_us.map_or(-1.0, ms),
+            i.stalls
         )
     }
 }
@@ -187,6 +223,8 @@ pub enum Report {
         show_us: u64,
         width: u32,
         height: u32,
+        /// OpenP2000: its input into the pipeline to the layer being enabled.
+        input_to_show_us: Option<u64>,
     },
     /// The summary budget is used up; no more summaries.
     BudgetUsed {
@@ -204,13 +242,17 @@ impl Report {
                 show_us,
                 width,
                 height,
+                input_to_show_us,
             } => format!(
-                "[vstats] first picture on the layer up={:.3} n={} arrival_to_show={:.0}ms {}x{}",
+                "[vstats] first picture on the layer up={:.3} n={} arrival_to_show={:.0}ms {}x{}{}",
                 *up_us as f64 / 1e6,
                 n,
                 *show_us as f64 / 1000.0,
                 width,
-                height
+                height,
+                input_to_show_us
+                    .map(|us| format!(" input_to_show={:.0}ms", us as f64 / 1000.0))
+                    .unwrap_or_default()
             ),
             Report::BudgetUsed { up_us } => format!(
                 "[vstats] up={:.1} summary lines used up for this process ({SUMMARY_BUDGET}); none from here on",
@@ -236,8 +278,18 @@ pub struct VideoStats {
     lat_max_us: u64,
     held_max: u32,
     hist: [u32; BUCKETS],
+    // OpenP2000: input side of the window
+    stamped: u32,
+    dec_hist: [u32; BUCKETS],
+    dec_max_us: u64,
+    in_gap_max_us: u64,
+    gap_max_in_us: Option<u64>,
+    stalls: u32,
     // across windows
     last_shown_us: Option<u64>,
+    /// Input stamp of the picture being handled, and of the last shown one.
+    cur_in: Option<u64>,
+    last_shown_in: Option<u64>,
 }
 
 impl VideoStats {
@@ -257,7 +309,15 @@ impl VideoStats {
             lat_max_us: 0,
             held_max: 0,
             hist: [0; BUCKETS],
+            stamped: 0,
+            dec_hist: [0; BUCKETS],
+            dec_max_us: 0,
+            in_gap_max_us: 0,
+            gap_max_in_us: None,
+            stalls: 0,
             last_shown_us: None,
+            cur_in: None,
+            last_shown_in: None,
         }
     }
 
@@ -267,6 +327,17 @@ impl VideoStats {
             self.started_us = at_us;
         }
         self.received = self.received.saturating_add(1);
+        self.cur_in = None;
+    }
+
+    /// OpenP2000: the picture that just `arrived` at `at_us` went into the
+    /// pipeline at `in_us` (same clock).
+    pub fn input(&mut self, in_us: u64, at_us: u64) {
+        let dec = at_us.saturating_sub(in_us);
+        self.stamped = self.stamped.saturating_add(1);
+        self.dec_hist[bucket(dec)] += 1;
+        self.dec_max_us = self.dec_max_us.max(dec);
+        self.cur_in = Some(in_us);
     }
 
     /// It was put on the layer: `arrived_us` -> `shown_us` is its latency.
@@ -276,26 +347,42 @@ impl VideoStats {
         self.hist[bucket(lat)] += 1;
         self.lat_max_us = self.lat_max_us.max(lat);
         self.held_max = self.held_max.max(held.min(u32::MAX as usize) as u32);
+        let cur_in = self.cur_in.take();
         if let Some(prev) = self.last_shown_us {
             let gap = shown_us.saturating_sub(prev);
+            let in_gap = cur_in
+                .zip(self.last_shown_in)
+                .map(|(now, before)| now.saturating_sub(before));
             if gap >= IDLE_US {
                 self.pauses = self.pauses.saturating_add(1);
+                if in_gap.is_some_and(|g| g < IDLE_US) {
+                    self.stalls = self.stalls.saturating_add(1);
+                }
             } else {
-                self.gap_max_us = self.gap_max_us.max(gap);
+                if gap > self.gap_max_us || self.active_n == 0 {
+                    self.gap_max_us = self.gap_max_us.max(gap);
+                    self.gap_max_in_us = in_gap;
+                }
+                if let Some(g) = in_gap {
+                    self.in_gap_max_us = self.in_gap_max_us.max(g);
+                }
                 self.active_us += gap;
                 self.active_n = self.active_n.saturating_add(1);
             }
         }
         self.last_shown_us = Some(shown_us);
+        self.last_shown_in = cur_in;
     }
 
     pub fn dropped(&mut self) {
         self.dropped = self.dropped.saturating_add(1);
+        self.cur_in = None;
     }
 
     /// The stream stopped: the gap across the stop is not stutter.
     pub fn stream_break(&mut self) {
         self.last_shown_us = None;
+        self.last_shown_in = None;
     }
 
     fn period_us(&self) -> u64 {
@@ -339,6 +426,15 @@ impl VideoStats {
                 lat_max_us: self.lat_max_us,
                 held: held.min(u32::MAX as usize) as u32,
                 held_max: self.held_max,
+                input: InputSide {
+                    stamped: self.stamped,
+                    dec_p50_us: percentile(&self.dec_hist, 50, self.dec_max_us),
+                    dec_p95_us: percentile(&self.dec_hist, 95, self.dec_max_us),
+                    dec_max_us: self.dec_max_us,
+                    in_gap_max_us: self.in_gap_max_us,
+                    gap_max_in_us: self.gap_max_in_us,
+                    stalls: self.stalls,
+                },
             }))
         } else if !std::mem::replace(&mut self.budget_said, true) {
             Some(Report::BudgetUsed { up_us: boot_us })
@@ -371,24 +467,34 @@ impl VideoStats {
         self.lat_max_us = 0;
         self.held_max = 0;
         self.hist = [0; BUCKETS];
+        self.stamped = 0;
+        self.dec_hist = [0; BUCKETS];
+        self.dec_max_us = 0;
+        self.in_gap_max_us = 0;
+        self.gap_max_in_us = None;
+        self.stalls = 0;
     }
 
     /// Bucket upper edge (at most the exact maximum) that covers `p` percent.
     fn percentile(&self, p: u32) -> u64 {
-        let n: u64 = self.hist.iter().map(|&c| c as u64).sum();
-        if n == 0 {
-            return 0;
-        }
-        let rank = (n * p as u64).div_ceil(100).max(1);
-        let mut seen = 0u64;
-        for (b, &c) in self.hist.iter().enumerate() {
-            seen += c as u64;
-            if seen >= rank {
-                return upper_edge(b).min(self.lat_max_us);
-            }
-        }
-        self.lat_max_us
+        percentile(&self.hist, p, self.lat_max_us)
     }
+}
+
+fn percentile(hist: &[u32; BUCKETS], p: u32, max_us: u64) -> u64 {
+    let n: u64 = hist.iter().map(|&c| c as u64).sum();
+    if n == 0 {
+        return 0;
+    }
+    let rank = (n * p as u64).div_ceil(100).max(1);
+    let mut seen = 0u64;
+    for (b, &c) in hist.iter().enumerate() {
+        seen += c as u64;
+        if seen >= rank {
+            return upper_edge(b).min(max_us);
+        }
+    }
+    max_us
 }
 
 #[cfg(test)]
@@ -589,12 +695,137 @@ mod tests {
             show_us: 52_400,
             width: 1280,
             height: 480,
+            input_to_show_us: None,
         }
         .line();
         assert_eq!(
             line,
             "[vstats] first picture on the layer up=21.834 n=1 arrival_to_show=52ms 1280x480"
         );
+        let stamped = Report::First {
+            up_us: 21_834_000,
+            n: 1,
+            show_us: 52_400,
+            width: 1280,
+            height: 480,
+            input_to_show_us: Some(812_300),
+        }
+        .line();
+        assert_eq!(
+            stamped,
+            "[vstats] first picture on the layer up=21.834 n=1 arrival_to_show=52ms 1280x480 input_to_show=812ms"
+        );
+    }
+
+    /// Feeds pictures whose inputs are `in_step` apart, decoded `dec` after the
+    /// input, shown 1 ms after arrival; returns the next input time.
+    fn feed_in(s: &mut VideoStats, in0: u64, n: u32, in_step: u64, dec: u64) -> u64 {
+        let mut i = in0;
+        for _ in 0..n {
+            s.arrived(i + dec);
+            s.input(i, i + dec);
+            s.shown(i + dec, i + dec + 1_000, 1);
+            i += in_step;
+        }
+        i
+    }
+
+    #[test]
+    fn without_input_stamps_the_old_fields_are_unchanged_and_the_new_ones_say_so() {
+        let mut s = stats();
+        let t = feed(&mut s, 0, 30, 33_333, 1_000);
+        let Report::Summary(m) = s.flush(t, 0, 5_000_000).unwrap() else {
+            panic!()
+        };
+        assert_eq!(m.input, InputSide::default());
+        let line = m.line();
+        assert!(
+            line.ends_with(" held=0 heldmax=1 stamped=0 dec_p50=0.00 dec_p95=0.00 dec_max=0.00 in_gapmax=0 gapmax_in=-1 stalls=0"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_gap_in_the_phones_data_is_told_from_a_gap_of_ours() {
+        // The phone's data stops for 300 ms: the inputs are as far apart as the pictures.
+        let mut s = stats();
+        let i = feed_in(&mut s, 0, 30, 20_000, 5_000);
+        let i = feed_in(&mut s, i + 280_000, 30, 20_000, 5_000);
+        let Report::Summary(m) = s.flush(i, 0, 5).unwrap() else {
+            panic!()
+        };
+        assert_eq!(m.gap_max_us, 300_000);
+        assert_eq!(m.input.gap_max_in_us, Some(300_000));
+        assert_eq!(m.input.in_gap_max_us, 300_000);
+        assert_eq!(m.input.stamped, 60);
+        assert_eq!((m.input.dec_p50_us, m.input.dec_max_us), (5_000, 5_000));
+        assert_eq!(m.input.stalls, 0);
+
+        // Ours: the inputs keep coming every 20 ms, the decoder stops for 300 ms at
+        // the 30th and then lets the queued pictures out 1 ms apart.
+        let mut s = stats();
+        let mut i = 0;
+        let stall_end = 30 * 20_000 + 300_000;
+        for k in 0..60u64 {
+            let at = if k < 30 {
+                i + 5_000
+            } else {
+                (i + 5_000).max(stall_end + (k - 30) * 1_000)
+            };
+            s.arrived(at);
+            s.input(i, at);
+            s.shown(at, at + 1_000, 1);
+            i += 20_000;
+        }
+        let Report::Summary(m) = s.flush(i + 300_000, 0, 5).unwrap() else {
+            panic!()
+        };
+        assert_eq!(m.gap_max_us, 315_000);
+        assert_eq!(m.input.gap_max_in_us, Some(20_000));
+        assert_eq!(m.input.in_gap_max_us, 20_000);
+        assert_eq!(m.input.dec_max_us, 300_000);
+        assert!(m.line().contains(" gapmax=315 "), "{}", m.line());
+        assert!(
+            m.line().ends_with(" in_gapmax=20 gapmax_in=20 stalls=0"),
+            "{}",
+            m.line()
+        );
+    }
+
+    #[test]
+    fn a_pause_with_inputs_flowing_is_a_stall() {
+        let mut s = stats();
+        let i = feed_in(&mut s, 0, 10, 20_000, 5_000);
+        // The next input comes 20 ms later but reaches the sink 800 ms after it.
+        s.arrived(i + 800_000);
+        s.input(i, i + 800_000);
+        s.shown(i + 800_000, i + 801_000, 1);
+        // A real still screen: the phone sends nothing for 2 s.
+        let i = i + 2_000_000;
+        s.arrived(i + 5_000);
+        s.input(i, i + 5_000);
+        s.shown(i + 5_000, i + 6_000, 1);
+        let Report::Summary(m) = s.flush(i + 10_000, 0, 5).unwrap() else {
+            panic!()
+        };
+        assert_eq!(m.pauses, 2);
+        assert_eq!(m.input.stalls, 1, "only the pause with inputs flowing");
+    }
+
+    #[test]
+    fn an_unstamped_picture_breaks_the_input_pairing() {
+        let mut s = stats();
+        let i = feed_in(&mut s, 0, 5, 20_000, 5_000);
+        s.arrived(i + 5_000); // no input stamp
+        s.shown(i + 5_000, i + 6_000, 1);
+        let i = feed_in(&mut s, i + 20_000, 1, 20_000, 5_000);
+        let Report::Summary(m) = s.flush(i, 0, 5).unwrap() else {
+            panic!()
+        };
+        assert_eq!(m.input.stamped, 6);
+        assert_eq!(m.input.in_gap_max_us, 20_000);
+        s.stream_break();
+        assert_eq!(s.last_shown_in, None);
     }
 
     #[test]
