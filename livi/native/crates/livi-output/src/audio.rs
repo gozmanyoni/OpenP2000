@@ -10,6 +10,17 @@ fn start_wait() -> std::time::Duration {
     crate::late::start_wait(std::env::var("LIVI_AUDIO_START_WAIT_MS").ok().as_deref())
 }
 
+/// OpenP2000: a media stream's answer does not wait for its output (`late::answer_first`); a
+/// low-latency stream (Siri, calls) waits as before.
+fn answer_wait(realtime: Option<bool>) -> std::time::Duration {
+    if realtime != Some(true)
+        && crate::late::answer_first(std::env::var("LIVI_AUDIO_ANSWER_FIRST").ok().as_deref())
+    {
+        return std::time::Duration::ZERO;
+    }
+    start_wait()
+}
+
 impl<O: Outside> Host<O> {
     pub(super) fn open_audio(&mut self, id: u32, rest: &[u8]) {
         let Some((open, key)) = audio::parse_audio_open(rest) else {
@@ -68,9 +79,10 @@ impl<O: Outside> Host<O> {
         };
         // OpenP2000: the answer is only the two ports, so they are bound while the output is
         // still being built (it starts on a thread of its own); only then is it waited for, a
-        // short time (LIVI_AUDIO_START_WAIT_MS).
+        // short time (LIVI_AUDIO_START_WAIT_MS), and for a media stream not at all
+        // (`answer_wait`): it is answered now and its output takes over when it is ready.
         let bound_ms = asked.elapsed().as_millis();
-        if !speaker.get().settle(start_wait()) {
+        if !speaker.get().settle(answer_wait(cfg.realtime)) {
             eprintln!("livi: create audio 0x{id:x} FAILED");
             return;
         }

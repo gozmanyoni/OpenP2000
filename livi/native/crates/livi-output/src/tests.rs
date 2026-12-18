@@ -1951,12 +1951,28 @@ fn a_stream_already_on_the_output_keeps_its_pipeline() {
 fn the_ports_are_bound_before_the_output_is_waited_for() {
     let mut f = Fixture::new();
 
-    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, ""));
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, true, ""));
 
     assert_eq!(f.world.0.borrow().settles_when_listened, vec![0]);
     assert_eq!(
         f.speaker(0).0.lock().unwrap().settles,
         vec![crate::late::START_WAIT]
+    );
+    assert_eq!(f.replies().len(), 1);
+}
+
+// OpenP2000: a media stream is answered without waiting for its output (the wait ran on the
+// loop that also reads the phone's video); a low-latency stream keeps its wait (above).
+#[test]
+fn a_media_stream_is_answered_without_waiting_for_its_output() {
+    let mut f = Fixture::new();
+
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, ""));
+
+    assert_eq!(f.world.0.borrow().settles_when_listened, vec![0]);
+    assert_eq!(
+        f.speaker(0).0.lock().unwrap().settles,
+        vec![std::time::Duration::ZERO]
     );
     assert_eq!(f.replies().len(), 1);
 }

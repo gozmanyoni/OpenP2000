@@ -189,9 +189,15 @@ impl Outside for Gst {
             && !cfg.paced
             && cfg.codec == livi_audio::stream::Codec::AacLc;
         // OpenP2000: built and started off the command loop (see `late`); the loop binds the
-        // stream's sockets meanwhile and then waits for it a short time only (`settle`).
+        // stream's sockets meanwhile and then waits for it a short time only (`settle`). A
+        // media stream holds about 4 s meanwhile, a low-latency one 64 packets as before.
         let label = pipeline.label.clone();
-        Late::spawn(&label, move || {
+        let hold = if cfg.realtime == Some(true) {
+            crate::late::Hold::LOW_LATENCY
+        } else {
+            crate::late::Hold::media_from_env()
+        };
+        Late::spawn(&label, hold, move || {
             let asked = std::time::Instant::now();
             let player = AudioPipelinePlayer::new(&pipeline);
             let built = asked.elapsed();
