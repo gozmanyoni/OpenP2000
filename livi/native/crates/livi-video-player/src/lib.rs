@@ -99,7 +99,8 @@ pub fn registry_summary() -> String {
 const PREPARE: [&str; 4] = ["appsrc", "queue", "h264parse", "capsfilter"];
 
 /// OpenP2000: the audio part of [`PREPARE`], loaded after the screen's elements; the AAC decoder
-/// is the one the media output will use ([`aac_decoder`]), added at the end.
+/// is the one the media output will use ([`aac_decoder`]), loaded first of the audio part
+/// ([`audio_part`]).
 const PREPARE_AUDIO: [&str; 10] = [
     "rtpjitterbuffer",
     "rtpmp4gdepay",
@@ -135,10 +136,25 @@ fn aac_decoder(wanted: Option<&str>, installed: impl Fn(&str) -> bool) -> &str {
     }
 }
 
+/// OpenP2000: the audio part in load order: the AAC decoder first (on the car, 2026-12-19, it was
+/// the one heavy load, libav: about 0.8 s), then [`PREPARE_AUDIO`]. A load cannot be paused
+/// once begun ([`prepare_with`]); heavy-first leaves only short loads for the time the screen's
+/// stream usually starts in, 2.5 to 3 s after the preload began.
+fn audio_part(aac: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(aac).chain(PREPARE_AUDIO)
+}
+
 /// OpenP2000: load, once, the first registered hardware or software H.264 decoder and the
-/// plugins of [`PREPARE`], then those of [`PREPARE_AUDIO`] and the AAC decoder in use.
+/// plugins of [`PREPARE`], then the AAC decoder in use and those of [`PREPARE_AUDIO`].
 /// `LIVI_GST_PREPARE=0` turns it off. Returns the log line.
 pub fn prepare() -> Option<String> {
+    prepare_with(&|_| {})
+}
+
+/// OpenP2000: [`prepare`], calling `before_audio` with each element's name before it loads one
+/// of the audio part (the media host pauses there while a video stream starts). The log line
+/// lists the audio part's loads with their milliseconds.
+pub fn prepare_with(before_audio: &dyn Fn(&str)) -> Option<String> {
     static ONCE: Once = Once::new();
     let mut said = None;
     ONCE.call_once(|| {
@@ -152,23 +168,26 @@ pub fn prepare() -> Option<String> {
             .into_iter()
             .find(|name| gst::ElementFactory::find(name).is_some());
         let mut missing = Vec::new();
-        let mut load = |names: &mut dyn Iterator<Item = &str>| {
+        let mut load = |names: &mut dyn Iterator<Item = &str>, before: &dyn Fn(&str)| {
             let mut loaded = Vec::new();
             for name in names {
+                before(name);
+                let t = std::time::Instant::now();
                 match gst::ElementFactory::find(name).map(|f| f.load()) {
-                    Some(Ok(_)) => loaded.push(name.to_owned()),
+                    Some(Ok(_)) => loaded.push((name.to_owned(), t.elapsed().as_millis())),
                     _ => missing.push(name.to_owned()),
                 }
             }
             loaded
         };
-        let video = load(&mut decoder.as_deref().into_iter().chain(PREPARE));
+        let video = load(&mut decoder.as_deref().into_iter().chain(PREPARE), &|_| {});
         let video_ms = started.elapsed().as_millis();
         let wanted = std::env::var("LIVI_AUDIO_AAC_DECODER").ok();
         let aac = aac_decoder(wanted.as_deref(), |n| gst::ElementFactory::find(n).is_some());
-        let audio = load(&mut PREPARE_AUDIO.into_iter().chain([aac]));
+        let audio = load(&mut audio_part(aac), before_audio);
+        let audio: Vec<String> = audio.iter().map(|(n, ms)| format!("{n}:{ms}")).collect();
         let line = stamped(&format!(
-            "[gst_video] prepared {} elements in {} ms (decoder {}); audio after {video_ms} ms, in {} ms: {}{}",
+            "[gst_video] prepared {} elements in {} ms (decoder {}); audio after {video_ms} ms, in {} ms (element:ms, waits included in the total): {}{}",
             video.len() + audio.len(),
             started.elapsed().as_millis(),
             decoder.as_deref().unwrap_or("none"),
@@ -215,6 +234,14 @@ mod prepare_tests {
         );
         assert!(PREPARE_AUDIO.contains(&"opusdec"));
         assert!(!PREPARE_AUDIO.contains(&"h264parse"));
+    }
+
+    #[test]
+    fn the_aac_decoder_is_the_first_audio_load() {
+        let order: Vec<&str> = audio_part("avdec_aac").collect();
+        assert_eq!(order.first(), Some(&"avdec_aac"));
+        assert_eq!(order.len(), PREPARE_AUDIO.len() + 1);
+        assert_eq!(&order[1..], &PREPARE_AUDIO[..]);
     }
 }
 

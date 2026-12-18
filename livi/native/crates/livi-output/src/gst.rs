@@ -87,11 +87,22 @@ impl Outside for Gst {
         // the commands behind this one (the phone's screen receiver, which is answered
         // within a time limit) must not wait for it. GStreamer loads plugins under its own
         // lock, so a pipeline built meanwhile is safe. Without the thread, load here.
+        // OpenP2000: on its thread, the audio half pauses while a video stream starts and runs
+        // at a lower priority (`audio_gate::preload_yield`, `LIVI_GST_PREPARE_NICE`).
         if std::thread::Builder::new()
             .name("gst-prepare".into())
             .spawn(|| {
                 prepare_video_first();
-                livi_video_player::prepare();
+                let nice = crate::audio_gate::preload_nice(
+                    std::env::var("LIVI_GST_PREPARE_NICE").ok().as_deref(),
+                );
+                if crate::audio_gate::lower_this_thread(nice) {
+                    eprintln!(
+                        "[gst_video] preload: audio part at nice {nice} (uptime {})",
+                        crate::startlog::uptime_precise()
+                    );
+                }
+                livi_video_player::prepare_with(&crate::audio_gate::preload_yield);
             })
             .is_err()
         {
@@ -200,6 +211,10 @@ impl Outside for Gst {
             crate::late::Hold::media_from_env()
         };
         let realtime = cfg.realtime == Some(true);
+        if realtime {
+            // OpenP2000: a paused preload resumes: this output needs its plugins now.
+            crate::audio_gate::low_latency_asked();
+        }
         Late::spawn(&label, hold, move || {
             // OpenP2000: on this thread, not the command loop: a media output is not built
             // while a video stream starts, no output before the audio server is up, and a
