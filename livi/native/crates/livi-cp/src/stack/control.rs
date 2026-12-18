@@ -181,9 +181,15 @@ impl<M: Media> Conn<M> {
                     }
                 }
             }
-            if let Some(refresh) = self.ctx.refresh.clone() {
+            // OpenP2000: the first /info uses the rebuild started at the connection; a later
+            // /info on the same connection rebuilds again, as upstream does for every one.
+            let answering = Instant::now();
+            if let Some(prepared) = self.preparing.take() {
+                let _ = prepared.await;
+            } else if let Some(refresh) = self.ctx.refresh.clone() {
                 let _ = tokio::task::spawn_blocking(move || refresh()).await;
             }
+            let waited = answering.elapsed();
             let cfg = self.ctx.config.borrow().info.clone();
             self.told_info = Some(cfg.clone());
             let mut info = info::build(&cfg);
@@ -216,6 +222,11 @@ impl<M: Media> Conn<M> {
                 cfg.disable_audio_output,
                 count("audioFormats"),
                 count("audioLatencies")
+            );
+            println!(
+                "[cpStack] /info answered in {} ms (waited {} ms for the configuration)",
+                answering.elapsed().as_millis(),
+                waited.as_millis()
             );
             return plist_response(&info);
         }

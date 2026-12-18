@@ -241,6 +241,7 @@ struct Rig {
     events: mpsc::UnboundedReceiver<StackEvent>,
     helper_lines: Arc<Mutex<Vec<String>>>,
     secret: [u8; 32],
+    refreshes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Rig {
@@ -278,13 +279,18 @@ impl Rig {
         });
         std::mem::forget(_tx);
         let media = FakeMedia::new();
+        let refreshes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counting = refreshes.clone();
         let ctx = Arc::new(StackCtx {
             identity,
             pairings,
             helper: HelperSock::new(&helper_path),
             media: media.clone(),
             config,
-            refresh: Some(Arc::new(|| println!("[test] refreshed"))),
+            refresh: Some(Arc::new(move || {
+                counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                println!("[test] refreshed");
+            })),
             debug: true,
             video_capture: capture.then(|| dir.0.join("video")),
         });
@@ -310,6 +316,7 @@ impl Rig {
             events,
             helper_lines,
             secret,
+            refreshes,
         }
     }
 
@@ -373,6 +380,31 @@ fn plist_values_read_like_js() {
     assert!(!truthy(Some(&Value::Real(f64::NAN))));
     assert!(!truthy(Some(&Value::String(String::new()))));
     assert!(!truthy(None));
+}
+
+#[tokio::test]
+async fn the_configuration_is_rebuilt_at_the_connection_not_at_the_first_info() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut rig = Rig::new().await;
+    // Before the phone has asked for anything, the rebuild has been started.
+    let mut waited = 0;
+    while rig.refreshes.load(SeqCst) == 0 && waited < 200 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        waited += 1;
+    }
+    assert_eq!(rig.refreshes.load(SeqCst), 1);
+    let ask = dict([("qualifier", Value::Bool(true))]);
+    let first = rig.phone.plist("GET", "/info", &ask).await;
+    assert!(first.get("displays").is_some());
+    assert_eq!(
+        rig.refreshes.load(SeqCst),
+        1,
+        "the first /info starts no second rebuild"
+    );
+    // A later /info on the same connection rebuilds again, as before.
+    let second = rig.phone.plist("GET", "/info", &ask).await;
+    assert_eq!(rig.refreshes.load(SeqCst), 2);
+    assert_eq!(first, second);
 }
 
 #[tokio::test]

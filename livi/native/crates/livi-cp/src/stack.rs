@@ -345,6 +345,9 @@ struct Conn<M: Media> {
     select_closed_notice: bool,
     offered_vehicle_state: bool,
     told_info: Option<InfoConfig>,
+    /// OpenP2000: the configuration rebuild started when the connection was accepted; the first
+    /// `/info` waits for it instead of starting its own.
+    preparing: Option<tokio::task::JoinHandle<()>>,
     climate_reported: Option<Climate>,
     volume_reported: Option<Vec<(&'static str, f64)>>,
     vehicle_streams: Vec<(Lane, IapTunnel, mpsc::UnboundedSender<Vec<u8>>)>,
@@ -565,6 +568,14 @@ pub async fn run<M: Media>(
         .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
     println!("[cpStack] control connection from {peer}");
     let mut started = Some(ctx.media.audio_started());
+    // OpenP2000: rebuild the configuration now, while the phone is still sending its first
+    // requests, so the first `/info` reply does not wait for it. One rebuild per connection, so
+    // the reply sees the same inputs as before (the access point, addresses, settings of this
+    // connection's start).
+    let preparing = ctx
+        .refresh
+        .clone()
+        .map(|refresh| tokio::task::spawn_blocking(move || refresh()));
     let (mut rd, mut wr) = stream.into_split();
     let vehicle_state = {
         let cfg = ctx.config.borrow();
@@ -616,6 +627,7 @@ pub async fn run<M: Media>(
         vehicle_state: Some(vehicle_state),
         offered_vehicle_state: false,
         told_info: None,
+        preparing,
         notice: None,
         notice_ready_at: None,
         notice_ready: false,
