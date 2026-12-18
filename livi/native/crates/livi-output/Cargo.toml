@@ -17,6 +17,8 @@ livi-screen-stream.workspace = true
 livi-video-player.workspace = true
 realfft = "3.5.1"
 glib.workspace = true
+# OpenP2000: the preload loads the screen's elements first (gst.rs).
+gstreamer.workspace = true
 glib-unix.workspace = true
 libc.workspace = true
 
