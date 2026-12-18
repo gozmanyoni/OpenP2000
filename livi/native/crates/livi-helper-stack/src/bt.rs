@@ -415,8 +415,21 @@ async fn unblock_radio() {
         .await;
 }
 
+/// The system's uptime for a log line, `uptime 12.34`, or `uptime ?` where it cannot be read
+/// (OpenP2000: lines that time the Bluetooth bring-up in the car's log).
+pub fn uptime() -> String {
+    uptime_of(std::fs::read_to_string("/proc/uptime").ok().as_deref())
+}
+
+fn uptime_of(proc_uptime: Option<&str>) -> String {
+    let seconds = proc_uptime.and_then(|t| t.split_whitespace().next());
+    format!("uptime {}", seconds.unwrap_or("?"))
+}
+
 async fn power_up(conn: &Connection, adapter_path: &str) -> Result<(), BtError> {
     unblock_radio().await;
+    let adapter = adapter_path.rsplit('/').next().unwrap_or(adapter_path);
+    println!("[bt] {adapter} power requested ({})", uptime());
     set_prop(conn, adapter_path, "Powered", Variant::from(true)).await
 }
 
@@ -554,7 +567,7 @@ async fn settle(
     }
     if power {
         power_up(conn, &adapter_path).await?;
-        println!("[bt] {adapter} powered");
+        println!("[bt] {adapter} powered ({})", uptime());
     }
     set_prop(
         conn,
@@ -1190,6 +1203,13 @@ pub fn on_cable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_uptime_stamp_takes_the_first_field_or_a_question_mark() {
+        assert_eq!(uptime_of(Some("13.31 10.02\n")), "uptime 13.31");
+        assert_eq!(uptime_of(Some("")), "uptime ?");
+        assert_eq!(uptime_of(None), "uptime ?");
+    }
 
     #[test]
     fn rfkill_runs_only_for_a_blocked_or_unknown_bluetooth_radio() {

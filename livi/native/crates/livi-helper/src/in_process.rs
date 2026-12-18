@@ -156,6 +156,27 @@ fn chip(start: &HelperStart, host: &Host) -> Option<Box<dyn AuthCoprocessor + Se
 fn serve(start: HelperStart, host: Host) -> Held {
     #[cfg(target_os = "linux")]
     tokio::task::spawn_blocking(iap2_usbmux::drop_name_bound_profiles);
+    let pairing = livi_helper_stack::pairing::Pairing::default();
+    let bt_adapter = start.settings.bt_adapter.as_str();
+    let over_dongle =
+        bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
+    let kernel_bt =
+        !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
+    // OpenP2000: the adapter's start runs from here, alongside the steps below.
+    #[cfg(all(target_os = "linux", feature = "bluez"))]
+    let mut early_bluetooth = (kernel_bt
+        && crate::bluez::adapter_first(std::env::var("LIVI_BT_ADAPTER_FIRST").ok()))
+    .then(|| {
+        crate::bluez::start_early(
+            start.settings.bt_adapter.clone(),
+            crate::carplay(&start, Transport::Wired).0.name,
+            livi_helper_stack::bt::Wireless {
+                carplay: start.settings.wireless_carplay,
+                android_auto: start.settings.wireless_android_auto,
+            },
+            pairing.clone(),
+        )
+    });
     let chip = chip(&start, &host);
     let own_chip = chip.is_some();
     #[cfg(target_os = "android")]
@@ -165,14 +186,8 @@ fn serve(start: HelperStart, host: Host) -> Held {
         #[cfg(target_os = "android")]
         &link_net,
     );
-    let bt_adapter = start.settings.bt_adapter.as_str();
-    let over_dongle =
-        bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
-    let kernel_bt =
-        !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
     let dongle_ap = start.settings.wifi_iface == livi_link_host::link::CHOICE;
     let dongle = crate::bt_dongle::Dongle::default();
-    let pairing = livi_helper_stack::pairing::Pairing::default();
     let (offer, network) = watch::channel(false);
     #[cfg(target_os = "linux")]
     if start.settings.wireless_android_auto && bt_adapter != livi_core_proto::helper::MODULE {
@@ -454,6 +469,7 @@ fn serve(start: HelperStart, host: Host) -> Held {
             sco_sink: sco_sink.clone(),
             pairing: pairing.clone(),
             network,
+            early: early_bluetooth.take(),
         };
         let shared = host.sockets.shared.clone();
         let fallback = pairing.clone();

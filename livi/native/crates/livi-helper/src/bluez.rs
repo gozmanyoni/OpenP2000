@@ -41,6 +41,8 @@ pub struct Bluetooth {
     pub sco_sink: ScoSink,
     pub pairing: Pairing,
     pub network: watch::Receiver<bool>,
+    /// OpenP2000: the BlueZ start already under way (`start_early`), or `None` to start it here.
+    pub early: Option<EarlyStart>,
 }
 
 pub fn session_cp(cp: &CpConfig, dongle_ap: bool) -> CpConfig {
@@ -142,6 +144,59 @@ type BtStarted = (
     bt::Held,
 );
 
+type Started = (String, BtStarted, Owner);
+
+/// `LIVI_BT_ADAPTER_FIRST`: the BlueZ start (system bus, bluetoothd, profiles, then the
+/// adapter powered) begins as the helper's first step, on its own task, instead of after the
+/// MFi probe, the sockets and the announcements. The steps and their order are the same;
+/// only their start is sooner. `0` starts it where it started before. On unless `0`.
+/// (OpenP2000.)
+pub fn adapter_first(var: Option<String>) -> bool {
+    var.is_none_or(|v| v.trim() != "0")
+}
+
+/// The BlueZ start begun ahead of the rest of the helper; `serve` takes it over. Dropped
+/// before that, the start is called off. (OpenP2000.)
+pub struct EarlyStart(Option<tokio::task::JoinHandle<Result<Started, String>>>);
+
+impl EarlyStart {
+    async fn wait(mut self) -> Result<Started, Box<dyn Error>> {
+        let Some(task) = self.0.take() else {
+            return Err("the early Bluetooth start was already taken".into());
+        };
+        match task.await {
+            Ok(started) => started.map_err(Into::into),
+            Err(e) => Err(format!("the early Bluetooth start ended: {e}").into()),
+        }
+    }
+}
+
+impl Drop for EarlyStart {
+    fn drop(&mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+        }
+    }
+}
+
+/// Starts the BlueZ side now: waits for the system bus and bluetoothd, registers the agent
+/// and profiles and powers the adapter, exactly as `serve` does when it starts it itself.
+pub fn start_early(
+    chosen: String,
+    alias: String,
+    wireless: bt::Wireless,
+    pairing: Pairing,
+) -> EarlyStart {
+    println!("[helper] Bluetooth starts first ({})", bt::uptime());
+    EarlyStart(Some(tokio::spawn(async move {
+        let adapter = adapter(&chosen).await;
+        start_when_there(&adapter, &alias, wireless, &pairing)
+            .await
+            .map(|(started, restarts)| (adapter, started, restarts))
+            .map_err(|e| e.to_string())
+    })))
+}
+
 /// What a bluetoothd that restarted is told again: the agent, the profiles, the adapter's
 /// state, HFP, the media player and (when on) Android Auto. The objects stay served on the
 /// same connection, so connections still arrive where they did. (OpenP2000.)
@@ -196,15 +251,22 @@ impl Again {
 
 pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), Box<dyn Error>> {
     let wireless = b.wireless;
-    let adapter = adapter(&b.adapter).await;
-    let ((conn, mut incoming, held), restarts) =
-        start_when_there(&adapter, &b.identity.name, wireless, &b.pairing).await?;
+    let (adapter, (conn, mut incoming, held), restarts) = match b.early {
+        Some(early) => early.wait().await?,
+        None => {
+            let adapter = adapter(&b.adapter).await;
+            let (started, restarts) =
+                start_when_there(&adapter, &b.identity.name, wireless, &b.pairing).await?;
+            (adapter, started, restarts)
+        }
+    };
     let bt_mac = bt::adapter_address(&conn, &adapter).await?;
     println!(
         "[helper] adapter {} up (RFCOMM ch {})",
         livi_base::hex::mac(&bt_mac),
         bt::IAP_CHANNEL
     );
+    println!("[bt] {adapter} up ({})", bt::uptime());
     let identity = Identity {
         bt_mac,
         ..b.identity.clone()
@@ -400,5 +462,37 @@ struct AbortOnDrop(tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_adapter_starts_first_unless_switched_off_with_zero() {
+        assert!(adapter_first(None));
+        assert!(adapter_first(Some("1".into())));
+        assert!(adapter_first(Some(String::new())));
+        assert!(!adapter_first(Some("0".into())));
+        assert!(!adapter_first(Some(" 0\n".into())));
+    }
+
+    #[tokio::test]
+    async fn an_early_start_that_is_dropped_is_called_off() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let _tx = tx;
+            std::future::pending::<Result<Started, String>>().await
+        });
+        drop(EarlyStart(Some(task)));
+        assert!(rx.await.is_err(), "the start's task still runs");
+    }
+
+    #[tokio::test]
+    async fn an_early_start_that_failed_fails_serve_as_before() {
+        let early = EarlyStart(Some(tokio::spawn(async { Err("no adapter".to_string()) })));
+        let e = early.wait().await.err().expect("an error");
+        assert_eq!(e.to_string(), "no adapter");
     }
 }
