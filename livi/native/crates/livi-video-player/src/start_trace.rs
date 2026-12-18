@@ -11,6 +11,10 @@
 //! * `state`: the synchronous part of `set_state(Playing)` (NULL to READY opens the decoder's
 //!   device and media node), and `playing` when the pipeline reports it reached PLAYING;
 //! * `first data`: the first buffer into appsrc, `first keyframe` the first keyframe pushed;
+//! * `parser output caps` / `parser output 1`: the parser's caps event and its first buffer
+//!   out (between the keyframe and these: the parser; after them: the queue's thread);
+//! * `decoder sink caps`: the parser's caps reached the decoder; its `set_format` starts here
+//!   (with codec_data it parses the SPS and negotiates its output before any buffer);
 //! * `decoder input 1`: the first buffer reaching the decoder (after h264parse);
 //! * `decoder caps`: the decoder negotiated its output (it has parsed the SPS);
 //! * `allocation query`: the decoder asks the sink about buffers; it allocates its capture
@@ -74,6 +78,9 @@ pub(crate) struct StartTrace {
     /// Microseconds after `t0` of the first input at the decoder.
     dec_in1_us: AtomicU64,
     caps: AtomicBool,
+    parser_caps: AtomicBool,
+    parser_out: AtomicBool,
+    dec_sink_caps: AtomicBool,
     alloc: AtomicBool,
     decoded: AtomicBool,
     cma_at_caps: Mutex<Option<u64>>,
@@ -101,6 +108,9 @@ impl StartTrace {
             dec_in: AtomicU32::new(0),
             dec_in1_us: AtomicU64::new(0),
             caps: AtomicBool::new(false),
+            parser_caps: AtomicBool::new(false),
+            parser_out: AtomicBool::new(false),
+            dec_sink_caps: AtomicBool::new(false),
             alloc: AtomicBool::new(false),
             decoded: AtomicBool::new(false),
             cma_at_caps: Mutex::new(None),
@@ -200,6 +210,33 @@ impl StartTrace {
     }
 
     /// The decoder sent its allocation query downstream.
+    /// Each step once: true when this call logged it.
+    fn once(&self, flag: &AtomicBool, what: &str) -> bool {
+        let first = !flag.swap(true, Ordering::Relaxed);
+        if first {
+            self.line(what);
+        }
+        first
+    }
+
+    pub(crate) fn parser_caps(&self, caps: &str) -> bool {
+        self.once(&self.parser_caps, &format!("parser output caps {caps}"))
+    }
+
+    pub(crate) fn parser_output(&self) -> bool {
+        self.once(&self.parser_out, "parser output 1")
+    }
+
+    pub(crate) fn decoder_sink_caps(&self) -> bool {
+        self.once(
+            &self.dec_sink_caps,
+            &format!(
+                "decoder sink caps, its set_format begins, after {} inputs",
+                self.dec_in.load(Ordering::Relaxed)
+            ),
+        )
+    }
+
     pub(crate) fn allocation(&self) {
         if !self.alloc.swap(true, Ordering::Relaxed) {
             self.line("allocation query, the decoder allocates its buffers when it is answered");
@@ -228,8 +265,43 @@ impl StartTrace {
 }
 
 /// Probes on the decoder (named `dec`) for the decoder's steps; each removes itself when done.
+/// The parser's caps (stream format and alignment) and its first buffer out.
+pub(crate) fn probe_parser(parser: &gst::Element, trace: &Arc<StartTrace>) {
+    let Some(src) = parser.static_pad("src") else {
+        return;
+    };
+    let t = trace.clone();
+    src.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+        if let Some(gst::PadProbeData::Event(ev)) = &info.data
+            && let gst::EventView::Caps(c) = ev.view()
+            && t.parser_caps(&crate::caps_summary(c.caps()))
+        {
+            return gst::PadProbeReturn::Remove;
+        }
+        gst::PadProbeReturn::Ok
+    });
+    let t = trace.clone();
+    src.add_probe(
+        gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+        move |_, _| {
+            t.parser_output();
+            gst::PadProbeReturn::Remove
+        },
+    );
+}
+
 pub(crate) fn probe_decoder(dec: &gst::Element, trace: &Arc<StartTrace>) {
     if let Some(sink) = dec.static_pad("sink") {
+        let t = trace.clone();
+        sink.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+            if let Some(gst::PadProbeData::Event(ev)) = &info.data
+                && matches!(ev.view(), gst::EventView::Caps(_))
+            {
+                t.decoder_sink_caps();
+                return gst::PadProbeReturn::Remove;
+            }
+            gst::PadProbeReturn::Ok
+        });
         let t = trace.clone();
         sink.add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
@@ -445,6 +517,7 @@ mod tests {
             "decoder caps format=NV12 64x48 mem=memory:SystemMemory after 0 inputs",
             "allocation query, ",
             "first decoded picture after ",
+            "decoder sink caps, its set_format begins, after 0 inputs",
         ] {
             assert_eq!(
                 lines.iter().filter(|l| l.contains(step)).count(),
@@ -452,7 +525,25 @@ mod tests {
                 "{step}: {lines:#?}"
             );
         }
-        assert_eq!(lines.len(), 5, "{lines:#?}");
+        assert_eq!(lines.len(), 6, "{lines:#?}");
+    }
+
+    #[test]
+    fn the_parser_and_decoder_sink_steps_are_logged_once() {
+        let (t, lines) = traced();
+        assert!(t.parser_caps("video/x-h264 stream-format=avc alignment=au codec_data=40B"));
+        assert!(!t.parser_caps("again"));
+        assert!(t.parser_output());
+        assert!(!t.parser_output());
+        assert!(t.decoder_sink_caps());
+        assert!(!t.decoder_sink_caps());
+        let lines = lines_of(&lines);
+        assert_eq!(lines.len(), 3, "{lines:#?}");
+        assert!(lines[0].contains(
+            "parser output caps video/x-h264 stream-format=avc alignment=au codec_data=40B up="
+        ));
+        assert!(lines[1].contains("parser output 1 up="));
+        assert!(lines[2].contains("decoder sink caps, its set_format begins, after 0 inputs"));
     }
 
     #[test]

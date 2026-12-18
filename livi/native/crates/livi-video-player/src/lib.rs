@@ -15,6 +15,7 @@ use std::time::Duration;
 #[cfg(feature = "arkfb-sink")]
 mod arkfb;
 mod camera;
+mod hold_trace; // OpenP2000: which element holds a picture until the next one
 #[cfg(in_process)]
 mod in_process_view;
 mod start_trace; // OpenP2000: start-up timing of the video pipeline
@@ -688,8 +689,27 @@ impl Player {
                 );
             }
             install_decoder_probes(&dec, &self.decoder, &to_stderr());
+            // OpenP2000: the parser (the element in front of the queue before the decoder)
+            let parser = d
+                .pipeline
+                .iterate_elements()
+                .into_iter()
+                .flatten()
+                .find(|e| {
+                    e.factory().is_some_and(|f| {
+                        livi_video::codec::parser_for(self.codec).to_str() == Ok(f.name().as_str())
+                    })
+                });
             if let Some(t) = &d.trace {
                 start_trace::probe_decoder(&dec, t);
+                if let Some(p) = &parser {
+                    start_trace::probe_parser(p, t);
+                }
+            }
+            if hold_trace::enabled()
+                && let (Some(src), Some(p)) = (&d.appsrc, &parser)
+            {
+                hold_trace::attach(src.upcast_ref(), p, &dec, to_stderr());
             }
         }
         log_bus_messages_traced(&d.pipeline, self.plane, d.trace.clone());
