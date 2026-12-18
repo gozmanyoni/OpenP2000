@@ -43,11 +43,28 @@ use std::time::Instant;
 
 use crate::Say;
 
-/// OpenP2000: how many video pipelines gave their first decoded picture (with the trace on). The
-/// media host (livi-output `audio_gate`) holds a media audio output's build back until then; it
-/// reads this by symbol, the module being private.
-#[unsafe(no_mangle)]
-pub static OPENP2000_FIRST_PICTURES: AtomicU64 = AtomicU64::new(0);
+static FIRST_PICTURES: AtomicU64 = AtomicU64::new(0);
+
+/// OpenP2000: how many video pipelines gave their first decoded picture, with or without the
+/// trace. The media host (livi-output `audio_gate`) holds a media audio output's build back
+/// until the starting video's count moves.
+pub fn first_pictures() -> u64 {
+    FIRST_PICTURES.load(Ordering::Acquire)
+}
+
+/// OpenP2000: counts the decoder's first output buffer in [`first_pictures`]: one probe that
+/// removes itself at that buffer, installed whatever `LIVI_GST_START_TRACE` says.
+pub(crate) fn count_first_picture(dec: &gst::Element) {
+    if let Some(src) = dec.static_pad("src") {
+        src.add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+            |_, _| {
+                FIRST_PICTURES.fetch_add(1, Ordering::Release);
+                gst::PadProbeReturn::Remove
+            },
+        );
+    }
+}
 
 /// Off with `LIVI_GST_START_TRACE=0`.
 pub(crate) fn enabled() -> bool {
@@ -254,7 +271,6 @@ impl StartTrace {
         if self.decoded.swap(true, Ordering::Relaxed) {
             return;
         }
-        OPENP2000_FIRST_PICTURES.fetch_add(1, Ordering::Release);
         let first_in = self.dec_in1_us.load(Ordering::Relaxed);
         let cma = (self.cma)();
         let at_caps = *self.cma_at_caps.lock().unwrap_or_else(|e| e.into_inner());
@@ -386,6 +402,29 @@ fn parse_cma_free(meminfo: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_decoded_picture_is_counted_once_without_the_trace() {
+        if gst::init().is_err() {
+            return;
+        }
+        let pipeline =
+            gst::parse::launch("fakesrc num-buffers=3 ! identity name=dec ! fakesink").unwrap();
+        let pipeline = pipeline.downcast::<gst::Pipeline>().unwrap();
+        let dec = pipeline.by_name("dec").unwrap();
+        let before = first_pictures();
+        count_first_picture(&dec);
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let bus = pipeline.bus().unwrap();
+        let _ = bus.timed_pop_filtered(
+            gst::ClockTime::from_seconds(5),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
+        // other tests may build pipelines meanwhile: at least ours, and not one per buffer
+        let got = first_pictures() - before;
+        assert!((1..3).contains(&got), "{got}");
+    }
 
     fn traced() -> (StartTrace, Arc<Mutex<Vec<String>>>) {
         let lines = Arc::new(Mutex::new(Vec::new()));

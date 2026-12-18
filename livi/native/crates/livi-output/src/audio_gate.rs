@@ -13,9 +13,11 @@
 //! * not before the audio server: the same output started before pipewire-pulse was up. Every
 //!   output waits for the pulse socket, up to `LIVI_AUDIO_PULSE_WAIT_MS` (default 5000, 0: off);
 //! * a media output that fails is tried again once, 500 ms later (`LIVI_AUDIO_BUILD_TRIES`).
+//!
+//! The first picture is the video player's count of first decoded pictures
+//! (`livi_video_player::first_pictures`), kept with or without its start trace.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -40,16 +42,8 @@ fn ms(wanted: Option<&str>, default: Duration) -> Duration {
         .map_or(default, Duration::from_millis)
 }
 
-// The video player counts its pipelines' first decoded pictures (`start_trace`, a private
-// module of livi-video-player): read by symbol so that crate's lib.rs stays as it is.
-unsafe extern "Rust" {
-    static OPENP2000_FIRST_PICTURES: AtomicU64;
-}
-
 fn first_pictures() -> u64 {
-    // SAFETY: a static AtomicU64 defined in livi-video-player's start_trace, always linked
-    // (this crate depends on it); only read atomically here.
-    unsafe { OPENP2000_FIRST_PICTURES.load(Ordering::Acquire) }
+    livi_video_player::first_pictures()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +274,7 @@ pub fn tries<S>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     static SHOWN: AtomicU64 = AtomicU64::new(0);
 
@@ -370,8 +365,8 @@ mod tests {
 
     #[test]
     fn the_host_reads_the_players_picture_count() {
-        // Linked from livi-video-player; nothing has decoded in this test binary.
-        let _ = first_pictures();
+        // From livi-video-player; nothing has decoded in this test binary.
+        assert_eq!(first_pictures(), 0);
     }
 
     #[test]

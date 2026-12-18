@@ -35,6 +35,8 @@ pub use camera::{CameraPlayer, direction, watch_cameras};
 #[cfg(in_process)]
 pub use in_process_view::{Views, set_surface, set_views};
 pub use url_player::UrlPlayer;
+// OpenP2000: the media host waits for a starting video's first picture.
+pub use start_trace::first_pictures;
 use view::WindowView;
 
 pub type Say = Arc<dyn Fn(&str) + Send + Sync>;
@@ -699,6 +701,7 @@ impl Player {
                 );
             }
             install_decoder_probes(&dec, &self.decoder, &to_stderr());
+            start_trace::count_first_picture(&dec); // OpenP2000
             // OpenP2000: the parser (the element in front of the queue before the decoder)
             let parser = d
                 .pipeline
