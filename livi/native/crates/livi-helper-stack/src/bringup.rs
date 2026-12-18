@@ -103,7 +103,9 @@ async fn arbitrate(cp: &CpConfig, frame: &[u8]) -> Pick {
     if !state.wired_setting_up() {
         return Pick::Start;
     }
-    println!("[cp] bt: a phone on the cable is being set up for wired CarPlay; {phone} waits for it");
+    println!(
+        "[cp] bt: a phone on the cable is being set up for wired CarPlay; {phone} waits for it"
+    );
     let deadline = Instant::now() + CABLE_WAIT;
     loop {
         tokio::time::sleep(CABLE_POLL).await;
@@ -416,7 +418,7 @@ fn carplay_start_session(
     if cp.transport == Transport::Wired {
         let fe80 = match &cp.av_address {
             Some(address) => address.clone(),
-            None => net::wlan_link_local(cp.av_iface.as_deref()?)?,
+            None => net::wlan_link_local_timed(cp.av_iface.as_deref()?)?,
         };
         return Some(CarPlayStartSession {
             wired_attributes: Some(CarPlayStartSessionWiredAttributes {
@@ -435,7 +437,7 @@ fn carplay_start_session(
     }
     let fe80 = match &cp.av_address {
         Some(address) => address.clone(),
-        None => net::wlan_link_local(&cp.wifi_iface)?,
+        None => net::wlan_link_local_timed(&cp.wifi_iface)?,
     };
     let (ssid, channel, security) = told(cp, live.as_ref());
     Some(CarPlayStartSession {
@@ -731,7 +733,9 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
                     match arbitrate(&cp, &frame).await {
                         Pick::Start => false,
                         Pick::Cable(phone) => {
-                            println!("[cp] {phone} came up on the cable while Bluetooth waited, no start over Bluetooth");
+                            println!(
+                                "[cp] {phone} came up on the cable while Bluetooth waited, no start over Bluetooth"
+                            );
                             break;
                         }
                         Pick::Hold(phone) => {
@@ -1018,7 +1022,10 @@ mod tests {
             arbitrate(&cp, &offer).await,
             Pick::Hold("0c:6a:c4:4e:f3:2a".into())
         );
-        assert_eq!(arbitrate(&cp, &offered_by("aa:bb:cc:dd:ee:ff")).await, Pick::Start);
+        assert_eq!(
+            arbitrate(&cp, &offered_by("aa:bb:cc:dd:ee:ff")).await,
+            Pick::Start
+        );
         assert_eq!(arbitrate(&dongle_ap(|| None), &offer).await, Pick::Start);
     }
 

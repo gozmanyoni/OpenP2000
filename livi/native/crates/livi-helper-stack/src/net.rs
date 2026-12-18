@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-#[cfg(target_os = "linux")]
-use std::process::Command;
-
 #[cfg(not(target_os = "macos"))]
 pub fn wlan_mac(iface: &str) -> Option<String> {
     std::fs::read_to_string(format!("/sys/class/net/{iface}/address"))
@@ -56,19 +53,8 @@ pub fn wlan_mac(iface: &str) -> Option<String> {
     out
 }
 
-#[cfg(target_os = "linux")]
-pub fn wlan_link_local(iface: &str) -> Option<String> {
-    let out = Command::new(livi_base::sys::tool("ip"))
-        .args(["-6", "-o", "addr", "show", "dev", iface, "scope", "link"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace()
-        .find(|t| t.starts_with("fe80:"))
-        .map(|t| t.split('/').next().unwrap_or(t).to_string())
-}
-
-#[cfg(not(target_os = "linux"))]
+// OpenP2000: getifaddrs on Linux too; upstream starts the `ip` program here, which costs
+// 0.2 to 0.3 s on the unit and runs twice before the first picture.
 pub fn wlan_link_local(iface: &str) -> Option<String> {
     let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: ifap is a valid out-pointer for getifaddrs.
@@ -96,17 +82,35 @@ pub fn wlan_link_local(iface: &str) -> Option<String> {
         }
         // SAFETY: sa_family is AF_INET6, so ifa_addr points to a sockaddr_in6.
         let sin6 = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in6) };
-        let mut a = sin6.sin6_addr.s6_addr;
-        if a[0] == 0xfe && (a[1] & 0xc0) == 0x80 {
-            a[2] = 0;
-            a[3] = 0;
-            out = Some(std::net::Ipv6Addr::from(a).to_string());
+        if let Some(addr) = link_local_text(sin6.sin6_addr.s6_addr) {
+            out = Some(addr);
             break;
         }
     }
     // SAFETY: ifap came from a successful getifaddrs and is not used afterwards.
     unsafe { libc::freeifaddrs(ifap) };
     out
+}
+
+/// `wlan_link_local` with a log line of how long the lookup took. (OpenP2000: measurement.)
+pub fn wlan_link_local_timed(iface: &str) -> Option<String> {
+    let started = std::time::Instant::now();
+    let found = wlan_link_local(iface);
+    println!(
+        "[net] link-local lookup took {} ms ({})",
+        started.elapsed().as_millis(),
+        if found.is_some() { "found" } else { "none yet" }
+    );
+    found
+}
+
+fn link_local_text(mut a: [u8; 16]) -> Option<String> {
+    if a[0] == 0xfe && (a[1] & 0xc0) == 0x80 {
+        a[2] = 0;
+        a[3] = 0;
+        return Some(std::net::Ipv6Addr::from(a).to_string());
+    }
+    None
 }
 
 pub fn mac_from_link_local(addr: &str) -> Option<String> {
@@ -197,6 +201,35 @@ fn device(label: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_local_address_is_written_without_a_scope() {
+        let mut a = [0u8; 16];
+        a[0] = 0xfe;
+        a[1] = 0x80;
+        a[2] = 0x00;
+        a[3] = 0x03; // some systems embed the interface index here
+        a[8] = 0x02;
+        a[15] = 0x01;
+        assert_eq!(link_local_text(a).as_deref(), Some("fe80::200:0:0:1"));
+        a[1] = 0xbf;
+        assert!(link_local_text(a).is_some());
+        a[1] = 0xc0;
+        assert_eq!(link_local_text(a), None);
+        assert_eq!(
+            link_local_text(std::net::Ipv6Addr::LOCALHOST.octets()),
+            None
+        );
+        let mut unique_local = [0u8; 16];
+        unique_local[0] = 0xfd;
+        assert_eq!(link_local_text(unique_local), None);
+    }
+
+    #[test]
+    fn no_link_local_address_on_an_unknown_interface() {
+        // Reads the interface list in this process; starts no program.
+        assert_eq!(wlan_link_local("no-such-iface"), None);
+    }
 
     #[test]
     fn the_loopback_interface_has_its_address() {
