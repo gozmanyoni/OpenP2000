@@ -11,6 +11,8 @@ impl<O: Outside> Host<O> {
             eprintln!("livi: audio 0x{id:x} open is malformed");
             return;
         };
+        // OpenP2000: when the command was taken up, for the answer's line below.
+        let asked = std::time::Instant::now();
         let fed = open.fed;
         let resend_port = open.resend_port;
         let cfg = AudioConfig {
@@ -34,6 +36,7 @@ impl<O: Outside> Host<O> {
             eprintln!("livi: create audio 0x{id:x} FAILED");
             return;
         };
+        let speaker_ms = asked.elapsed().as_millis();
         if self.muted {
             speaker.set_volume(0.0, 0);
         }
@@ -75,6 +78,14 @@ impl<O: Outside> Host<O> {
         let mut ports = data_port.to_le_bytes().to_vec();
         ports.extend_from_slice(&control_port.to_le_bytes());
         self.wire.reply(REPLY_AUDIO_PORTS, id, &ports);
+        // OpenP2000: one line per audio stream (core logs when it asked): the wait before this
+        // command was taken up is core's wait less this one.
+        eprintln!(
+            "[output] audio stream 0x{id:x} ({:?}) answered: ports {data_port}/{control_port} in {} ms, output {speaker_ms} ms (uptime {})",
+            open.codec,
+            asked.elapsed().as_millis(),
+            crate::startlog::uptime()
+        );
     }
 
     pub(super) fn set_audio_output(&mut self, rest: &[u8]) {
