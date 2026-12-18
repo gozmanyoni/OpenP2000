@@ -711,6 +711,9 @@ impl Player {
             {
                 hold_trace::attach(src.upcast_ref(), p, &dec, to_stderr());
             }
+            if self.codec == VideoCodec::H264 {
+                set_compliance(&dec, &self.decoder);
+            }
         }
         log_bus_messages_traced(&d.pipeline, self.plane, d.trace.clone());
         if let Some(t) = &d.trace {
@@ -904,6 +907,42 @@ impl Player {
             apply_gamma(d, g);
         }
     }
+}
+
+/// OpenP2000: `LIVI_H264_COMPLIANCE=auto|strict|normal|flexible` sets the `compliance` property
+/// of GStreamer's H.264 decoder base class (1.20 and later; `flexible` hands a picture out as
+/// soon as its POC follows the last one's, without waiting for the next picture). Unset: the
+/// decoder's default (`auto`) stays. Logged either way when the decoder has the property.
+fn set_compliance(dec: &gst::Element, decoder: &str) {
+    let Some(spec) = dec.find_property("compliance") else {
+        return;
+    };
+    let wanted = std::env::var("LIVI_H264_COMPLIANCE")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    let mut refused = "";
+    if let Some(v) = &wanted {
+        match gst::glib::Value::deserialize(v, spec.value_type()) {
+            Ok(value) => dec.set_property_from_value("compliance", &value),
+            Err(_) => refused = ", not a value it knows: left alone",
+        }
+    }
+    let now = dec
+        .property_value("compliance")
+        .serialize()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    eprintln!(
+        "{}",
+        stamped(&format!(
+            "[gst_video] {decoder} compliance={now}{}",
+            match &wanted {
+                Some(v) => format!(" (LIVI_H264_COMPLIANCE={v}{refused})"),
+                None => String::new(),
+            }
+        ))
+    );
 }
 
 /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.
