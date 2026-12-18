@@ -337,6 +337,12 @@ fn prewarm_after_first_media(device: Option<String>) {
     // first seconds of a session's video.
     let delay =
         crate::late::prewarm_delay(std::env::var("LIVI_AUDIO_PREWARM_DELAY_MS").ok().as_deref());
+    // OpenP2000: then each one waits for a calm video and the gap after the one before
+    // (`audio_gate::wait_for_calm`). Not at a lower priority: the outputs it builds are kept for
+    // Siri and calls, and their threads would inherit it.
+    let calm = crate::audio_gate::prewarm_calm();
+    let gap = crate::audio_gate::prewarm_gap();
+    let steps = rates.len() + usize::from(mic.is_some());
     PREWARM.call_once(|| {
         std::thread::spawn(move || {
             if !delay.is_zero() {
@@ -347,7 +353,27 @@ fn prewarm_after_first_media(device: Option<String>) {
                 );
                 std::thread::sleep(delay);
             }
+            let mut step = 0;
+            let mut next = |what: &str| {
+                if step > 0 && !gap.is_zero() {
+                    std::thread::sleep(gap);
+                }
+                step += 1;
+                let (waited, was_calm) =
+                    crate::audio_gate::wait_for_calm(calm, crate::audio_gate::CALM_MAX);
+                eprintln!(
+                    "[cp_audio] prewarm {step} of {steps} ({what}) starts{}{} (uptime {})",
+                    if waited.as_millis() > 0 {
+                        format!(" after {} ms waiting for a calm video", waited.as_millis())
+                    } else {
+                        String::new()
+                    },
+                    if was_calm { "" } else { ", which did not come" },
+                    crate::startlog::uptime_precise()
+                );
+            };
             for clock_rate in rates {
+                next(&format!("Opus {clock_rate} Hz"));
                 livi_audio::player::prewarm(&AudioPipeline {
                     codec: livi_audio::stream::Codec::Opus,
                     payload_type: 100,
@@ -362,6 +388,7 @@ fn prewarm_after_first_media(device: Option<String>) {
                 });
             }
             if let Some(device) = mic {
+                next("microphone");
                 uplink::prewarm(
                     mic_rate,
                     device.as_deref(),

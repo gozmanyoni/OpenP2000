@@ -22,6 +22,13 @@
 //! loading at the screen's SETUP, and the screen's pipeline took 225 ms to build (41 ms without
 //! it). A low-latency stream (Siri, a call) asked for meanwhile ends the pause at once
 //! ([`low_latency_asked`]): its output needs those plugins and never waits for the video.
+//!
+//! And it spaces the low-latency and microphone prewarms out of a video's start
+//! ([`wait_for_calm`]): on the car (run16) the screen's decoder p95 rose from 27 to 64 and 128 ms
+//! in the windows they ran in. Each one waits until no video is starting and its first picture
+//! is `LIVI_AUDIO_PREWARM_CALM_MS` old (default 3000), and the next one `LIVI_AUDIO_PREWARM_GAP_MS`
+//! after the last (default 2000). The player gives no steadier "calm" signal than its first
+//! picture: no decoder queue level reaches the host.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -195,6 +202,18 @@ impl VideoGate {
             first = false;
         }
     }
+
+    /// Whether background audio work may start now: no video is starting and the latest first
+    /// picture (if any was seen) is at least `after` old. `Err` holds what it waits for.
+    pub fn calm(&self, now: Instant, after: Duration) -> Result<(), Duration> {
+        if let Video::Starting(_) = self.state(now) {
+            return Err(after);
+        }
+        match self.since_picture(now) {
+            Some(ago) if ago < after => Err(after - ago),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The host's gate: marked by the command loop, read by the outputs' threads.
@@ -304,6 +323,48 @@ pub fn lower_this_thread(nice: i32) -> bool {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     {
         false
+    }
+}
+
+/// How old a video's first picture is before a prewarm starts (`LIVI_AUDIO_PREWARM_CALM_MS`).
+pub const PREWARM_CALM: Duration = Duration::from_millis(3000);
+
+/// The pause between two prewarms (`LIVI_AUDIO_PREWARM_GAP_MS`).
+pub const PREWARM_GAP: Duration = Duration::from_millis(2000);
+
+/// A prewarm waits for a calm video this long at most, then runs anyway (a start goes stale
+/// after [`START_STALE`], so this is reached only when starts keep coming).
+pub const CALM_MAX: Duration = Duration::from_secs(30);
+
+pub fn prewarm_calm() -> Duration {
+    ms_env("LIVI_AUDIO_PREWARM_CALM_MS", PREWARM_CALM)
+}
+
+pub fn prewarm_gap() -> Duration {
+    ms_env("LIVI_AUDIO_PREWARM_GAP_MS", PREWARM_GAP)
+}
+
+/// Waits until [`VideoGate::calm`] holds for `after` on the host's gate, at most `max`. Returns
+/// how long it waited and whether the video was calm at the end.
+pub fn wait_for_calm(after: Duration, max: Duration) -> (Duration, bool) {
+    wait_for_calm_on(video(), after, max, Duration::from_millis(100))
+}
+
+fn wait_for_calm_on(
+    gate: &VideoGate,
+    after: Duration,
+    max: Duration,
+    poll: Duration,
+) -> (Duration, bool) {
+    let asked = Instant::now();
+    loop {
+        let now = Instant::now();
+        let waited = now.saturating_duration_since(asked);
+        match gate.calm(now, after) {
+            Ok(()) => return (waited, true),
+            Err(_) if waited >= max => return (waited, false),
+            Err(left) => std::thread::sleep(left.min(poll).min(max - waited)),
+        }
     }
 }
 
@@ -670,6 +731,73 @@ mod tests {
     }
 
     #[test]
+    fn calm_waits_for_the_start_and_then_for_the_time_after_the_picture() {
+        static N: AtomicU64 = AtomicU64::new(0);
+        fn count() -> u64 {
+            N.load(Ordering::Relaxed)
+        }
+        let gate = VideoGate::new(count);
+        let after = Duration::from_millis(50);
+        let t0 = Instant::now();
+        // no video ever: calm
+        assert_eq!(gate.calm(t0, after), Ok(()));
+        gate.starting(t0);
+        assert_eq!(gate.calm(t0, after), Err(after));
+        N.fetch_add(1, Ordering::Relaxed);
+        let t1 = t0 + Duration::from_millis(10);
+        // the picture came: not yet calm, the rest of `after` to go
+        assert_eq!(gate.calm(t1, after), Err(after));
+        assert_eq!(
+            gate.calm(t1 + Duration::from_millis(20), after),
+            Err(Duration::from_millis(30))
+        );
+        assert_eq!(gate.calm(t1 + after, after), Ok(()));
+        // zero: calm as soon as nothing starts
+        assert_eq!(gate.calm(t1, Duration::ZERO), Ok(()));
+        // a new start (the screen comes back) is not calm again
+        gate.starting(t1 + after);
+        assert!(gate.calm(t1 + after, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_prewarm_waits_for_a_calm_video_up_to_its_bound() {
+        static N: AtomicU64 = AtomicU64::new(0);
+        fn count() -> u64 {
+            N.load(Ordering::Relaxed)
+        }
+        let gate: &'static VideoGate = Box::leak(Box::new(VideoGate::new(count)));
+        let poll = Duration::from_millis(5);
+        // nothing ever started: at once
+        let (waited, calm) = wait_for_calm_on(
+            gate,
+            Duration::from_millis(50),
+            Duration::from_secs(5),
+            poll,
+        );
+        assert!(calm && waited < Duration::from_millis(50));
+        // a start without a picture: up to the bound
+        gate.starting(Instant::now());
+        let (waited, calm) =
+            wait_for_calm_on(gate, Duration::ZERO, Duration::from_millis(40), poll);
+        assert!(!calm && waited >= Duration::from_millis(40));
+        // the picture comes 30 ms in: calm 60 ms after it
+        let show = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            N.fetch_add(1, Ordering::Relaxed);
+        });
+        let (waited, calm) = wait_for_calm_on(
+            gate,
+            Duration::from_millis(60),
+            Duration::from_secs(5),
+            poll,
+        );
+        show.join().unwrap();
+        assert!(calm);
+        assert!(waited >= Duration::from_millis(85), "{waited:?}");
+        assert!(waited < Duration::from_secs(2));
+    }
+
+    #[test]
     fn the_preload_nice() {
         assert_eq!(preload_nice(None), PRELOAD_NICE);
         assert_eq!(preload_nice(Some("0")), 0);
@@ -687,6 +815,8 @@ mod tests {
         assert_eq!(build_tries(Some("0")), 1);
         assert_eq!(build_tries(Some("x")), BUILD_TRIES);
         assert_eq!(build_tries_for(true), 1);
+        assert_eq!(ms(None, PREWARM_CALM), PREWARM_CALM);
+        assert_eq!(ms(None, PREWARM_GAP), PREWARM_GAP);
         assert_eq!(ms(None, DEFER), DEFER);
         assert_eq!(ms(Some(" 0 "), DEFER), Duration::ZERO);
         assert_eq!(ms(Some("x"), PULSE_WAIT), PULSE_WAIT);
