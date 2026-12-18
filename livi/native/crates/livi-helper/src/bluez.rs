@@ -231,6 +231,11 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
 
     let hfp = livi_helper_stack::hfp::Hfp::default();
     hfp.set_events(b.aa_events.clone());
+    // OpenP2000: the CarPlay start watchdog does not give up a link during a call.
+    b.state.set_call_probe({
+        let hfp = hfp.clone();
+        Arc::new(move || hfp.in_call())
+    });
     if let Err(e) = bt::start_hfp(&conn, &adapter, hfp.clone()).await {
         eprintln!("[hfp] profile registration failed: {e}");
     }

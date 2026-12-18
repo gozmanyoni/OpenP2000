@@ -351,9 +351,14 @@ pub fn run_bluetooth<A>(
         state.link_up(&peer);
         // OpenP2000: when the guard returns the accessory is dropped, which closes the iAP2
         // link; the reconnect loop then handles what is left of the Bluetooth connection.
-        let window = crate::start_watch::window_from(std::env::var("LIVI_BT_START_WINDOW_S").ok())
-            .filter(|_| own_again);
-        let watch = crate::start_watch::guard(transport, &peer, &state, window, sent_rx, || {
+        let mut windows = crate::start_watch::Windows::from_env(
+            std::env::var("LIVI_BT_START_WINDOW_S").ok(),
+            std::env::var("LIVI_BT_START_DROP_S").ok(),
+        );
+        if !own_again {
+            windows.first = None;
+        }
+        let watch = crate::start_watch::guard(transport, &peer, &state, windows, sent_rx, || {
             again.notify_one()
         });
         tokio::select! {

@@ -25,6 +25,8 @@ pub struct HelperState {
     // OpenP2000: counts the wireless tunnels ever opened (the start watchdog's signal).
     tunnels: AtomicU64,
     tunnel_opened: Notify,
+    // OpenP2000: asks whether a hands-free call is going (set where HFP runs).
+    call_probe: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
 }
 
 struct Wired {
@@ -181,6 +183,17 @@ impl HelperState {
     /// checking `tunnels()` so that no opening is missed.
     pub fn tunnel_seen(&self) -> impl Future<Output = ()> + '_ {
         self.tunnel_opened.notified()
+    }
+
+    /// OpenP2000: registers how to ask whether a hands-free call is active.
+    pub fn set_call_probe(&self, probe: Arc<dyn Fn() -> bool + Send + Sync>) {
+        *self.call_probe.lock().unwrap() = Some(probe);
+    }
+
+    /// OpenP2000: a hands-free call is active (false when nothing registered a probe).
+    pub fn in_call(&self) -> bool {
+        let probe = self.call_probe.lock().unwrap().clone();
+        probe.is_some_and(|p| p())
     }
 
     pub fn wireless_active(&self, bt_mac: &str) -> bool {
