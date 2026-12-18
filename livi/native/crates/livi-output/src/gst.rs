@@ -260,8 +260,20 @@ fn prewarm_after_first_media(device: Option<String>) {
     // microphone path once, after the outputs (livi_audio uplink::prewarm).
     let mic = uplink::prewarm_device(std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref());
     let mic_rate = rates.first().copied().unwrap_or(24000);
+    // OpenP2000: LIVI_AUDIO_PREWARM_DELAY_MS holds the prewarms back (off: at once), out of the
+    // first seconds of a session's video.
+    let delay =
+        crate::late::prewarm_delay(std::env::var("LIVI_AUDIO_PREWARM_DELAY_MS").ok().as_deref());
     PREWARM.call_once(|| {
         std::thread::spawn(move || {
+            if !delay.is_zero() {
+                eprintln!(
+                    "[cp_audio] prewarms start in {} ms (uptime {})",
+                    delay.as_millis(),
+                    crate::startlog::uptime()
+                );
+                std::thread::sleep(delay);
+            }
             for clock_rate in rates {
                 livi_audio::player::prewarm(&AudioPipeline {
                     codec: livi_audio::stream::Codec::Opus,

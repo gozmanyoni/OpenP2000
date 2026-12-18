@@ -35,6 +35,14 @@ pub fn start_wait(wanted: Option<&str>) -> Duration {
         .map_or(START_WAIT, Duration::from_millis)
 }
 
+/// OpenP2000: how long the low-latency and microphone prewarms wait after the first media
+/// output of a run, `LIVI_AUDIO_PREWARM_DELAY_MS` (unset or not a number: none, as before).
+pub fn prewarm_delay(wanted: Option<&str>) -> Duration {
+    wanted
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(Duration::ZERO, Duration::from_millis)
+}
+
 enum Held {
     Rtp(Vec<u8>),
     Samples(Vec<u8>),
@@ -546,5 +554,13 @@ mod tests {
         assert_eq!(start_wait(Some(" 0 ")), Duration::ZERO);
         assert_eq!(start_wait(Some("4000")), Duration::from_secs(4));
         assert_eq!(start_wait(Some("x")), START_WAIT);
+    }
+
+    #[test]
+    fn the_prewarm_delay_is_off_unless_asked_for() {
+        assert_eq!(prewarm_delay(None), Duration::ZERO);
+        assert_eq!(prewarm_delay(Some("")), Duration::ZERO);
+        assert_eq!(prewarm_delay(Some("soon")), Duration::ZERO);
+        assert_eq!(prewarm_delay(Some(" 8000 ")), Duration::from_secs(8));
     }
 }
