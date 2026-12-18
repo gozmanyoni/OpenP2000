@@ -14,6 +14,24 @@ use tokio::time::Instant;
 use crate::timing::{PACKET_LEN, TimingClock};
 
 const REQUEST_EVERY: Duration = Duration::from_secs(1);
+/// OpenP2000: the first requests go out this far apart (`LIVI_TIMESYNC_FAST_FIRST`), so the
+/// first two answers that step the clock arrive in about 0.1 s instead of 1 s.
+const FAST_EVERY: Duration = Duration::from_millis(100);
+const FAST_COUNT: u32 = 4;
+
+/// OpenP2000: `LIVI_TIMESYNC_FAST_FIRST=0` restores one request a second from the start.
+fn fast_first(wanted: Option<&str>) -> bool {
+    !wanted.is_some_and(|v| v.trim() == "0")
+}
+
+/// Pause after the `sent`th request (1 based).
+fn pause_after(sent: u32, fast: bool) -> Duration {
+    if fast && sent < FAST_COUNT {
+        FAST_EVERY
+    } else {
+        REQUEST_EVERY
+    }
+}
 
 pub struct TimingSync {
     clock: Arc<Mutex<TimingClock>>,
@@ -48,14 +66,17 @@ impl TimingSync {
     }
 
     pub fn start(&mut self, peer: SocketAddr) {
-        println!("[cpTiming] driving clock sync to {peer}");
+        let fast = fast_first(std::env::var("LIVI_TIMESYNC_FAST_FIRST").ok().as_deref());
+        println!("[cpTiming] driving clock sync to {peer} (fast first requests: {fast})");
         let peer = net::v6(peer);
         let (sock, clock) = (self.sock.clone(), self.clock.clone());
         self.tasks.push(tokio::spawn(async move {
+            let mut sent = 0u32;
             loop {
                 let pkt = lock(&clock).request();
                 let _ = sock.send_to(&pkt, peer).await;
-                tokio::time::sleep(REQUEST_EVERY).await;
+                sent = sent.saturating_add(1);
+                tokio::time::sleep(pause_after(sent, fast)).await;
             }
         }));
     }
@@ -104,6 +125,25 @@ mod tests {
     use tokio::net::UdpSocket;
 
     use super::*;
+
+    #[test]
+    fn the_first_requests_are_close_together_and_the_switch_turns_it_off() {
+        assert!(fast_first(None));
+        assert!(fast_first(Some("1")));
+        assert!(!fast_first(Some(" 0 ")));
+        let fast: Vec<_> = (1..=5).map(|n| pause_after(n, true)).collect();
+        assert_eq!(
+            fast,
+            [
+                FAST_EVERY,
+                FAST_EVERY,
+                FAST_EVERY,
+                REQUEST_EVERY,
+                REQUEST_EVERY
+            ]
+        );
+        assert!((1..=5).all(|n| pause_after(n, false) == REQUEST_EVERY));
+    }
 
     #[tokio::test]
     async fn requests_go_out_and_requests_get_answered() {

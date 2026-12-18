@@ -138,6 +138,9 @@ impl TimingClock {
             return;
         }
 
+        if self.pick_left == PICK_COUNT && !self.synced {
+            println!("[cp] clock: first answer, rtt {:.1} ms", rtt * 1000.0);
+        }
         if rtt < self.pick_rtt {
             self.pick_rtt = rtt;
             self.pick_offset = offset;
