@@ -242,7 +242,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         match radio.page(mac, wake).await {
             None => continue,
             Some(true) => {
-                attempts.remove(mac);
+                // OpenP2000: the end of a run of failed pages is worth a line.
+                if let Some(failed) = attempts.remove(mac) {
+                    println!("[bt] reconnect: {mac} answered the page after {failed} failed");
+                }
                 next_try.remove(mac);
                 continue;
             }
@@ -250,9 +253,44 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         }
         let n = attempts.entry(mac.clone()).or_insert(0);
         *n += 1;
-        if *n >= FAST_ATTEMPTS {
-            next_try.insert(mac.clone(), Instant::now() + slow_wait(*n));
+        let wait = (*n >= FAST_ATTEMPTS).then(|| slow_wait(*n));
+        if let Some(wait) = wait {
+            next_try.insert(mac.clone(), Instant::now() + wait);
         }
+        // OpenP2000: one line for the first failure, then one for every `FAST_ATTEMPTS`
+        // (which is where the wait between pages changes), so that a phone that is away does
+        // not flood the log.
+        if failure_told(*n) {
+            println!(
+                "[bt] reconnect: page {mac} failed ({} in a row): {}; next page in {} s",
+                *n,
+                take_page_failure(),
+                wait.unwrap_or(FAST_INTERVAL).as_secs()
+            );
+        }
+    }
+}
+
+/// OpenP2000: whether the `n`th failed page in a row gets a log line: the first, and every
+/// `FAST_ATTEMPTS`th, where the wait between pages changes (15, 30, 45) or stays at its cap.
+fn failure_told(n: u32) -> bool {
+    n == 1 || n.is_multiple_of(FAST_ATTEMPTS)
+}
+
+/// OpenP2000: why the last page failed (a timeout leaves it empty), for the line that
+/// `run` prints for some of the failures.
+static PAGE_FAILURE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn note_page_failure(why: impl Into<String>) {
+    *PAGE_FAILURE.lock().unwrap() = why.into();
+}
+
+fn take_page_failure() -> String {
+    let why = std::mem::take(&mut *PAGE_FAILURE.lock().unwrap());
+    if why.is_empty() {
+        format!("no answer within {} s", PING_TIMEOUT.as_secs())
+    } else {
+        why
     }
 }
 
@@ -300,10 +338,13 @@ impl Paging for Bluez {
                 Some(true)
             }
             Ok(Err(e)) => {
-                println!("[bt] {mac} page failed: {e}");
+                note_page_failure(e.to_string());
                 Some(false)
             }
-            Err(_) => Some(false),
+            Err(_) => {
+                note_page_failure("");
+                Some(false)
+            }
         }
     }
 
@@ -517,6 +558,21 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert_eq!(radio.cuts.load(Ordering::SeqCst), 1);
         running.abort();
+    }
+
+    #[test]
+    fn failed_pages_are_told_rarely() {
+        let told: Vec<u32> = (1..=100).filter(|n| failure_told(*n)).collect();
+        assert_eq!(told, [1, 15, 30, 45, 60, 75, 90]);
+    }
+
+    #[test]
+    fn a_timed_out_page_is_told_as_such() {
+        note_page_failure("");
+        assert_eq!(take_page_failure(), "no answer within 1 s");
+        note_page_failure("rejected");
+        assert_eq!(take_page_failure(), "rejected");
+        assert_eq!(take_page_failure(), "no answer within 1 s");
     }
 
     #[test]
