@@ -38,10 +38,36 @@ struct SocketWire {
 
 impl Wire for SocketWire {
     fn reply(&self, op: u8, id: u32, rest: &[u8]) {
+        // OpenP2000: a reply that waited for the socket (another thread writing) or whose
+        // write blocked (core not reading) is logged with both times.
+        let asked = std::time::Instant::now();
         let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        let locked = asked.elapsed();
         let mut sock: &UnixStream = &self.sock;
         let _ = sock.write_all(&livi_output_proto::encode_reply(op, id, rest));
+        if let Some(line) = slow_reply(op, id, rest.len(), locked, asked.elapsed() - locked) {
+            eprintln!("{line} (uptime {})", crate::startlog::uptime_precise());
+        }
     }
+}
+
+/// OpenP2000: a reply that took [`SLOW_REPLY`] or longer to get the socket or to be written.
+const SLOW_REPLY: std::time::Duration = std::time::Duration::from_millis(20);
+
+fn slow_reply(
+    op: u8,
+    id: u32,
+    len: usize,
+    locked: std::time::Duration,
+    wrote: std::time::Duration,
+) -> Option<String> {
+    (locked >= SLOW_REPLY || wrote >= SLOW_REPLY).then(|| {
+        format!(
+            "[output] reply 0x{op:02x} to 0x{id:x} ({len} B): waited {} ms for the socket, written in {} ms",
+            locked.as_millis(),
+            wrote.as_millis()
+        )
+    })
 }
 
 pub fn run(sock_path: &str, crash_log: &str) {
@@ -233,5 +259,41 @@ fn arm_crash_handler(crash_log: &str) {
     unsafe {
         signal(libc::SIGSEGV, on_crash as *const () as usize);
         signal(libc::SIGABRT, on_crash as *const () as usize);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn only_a_slow_reply_is_logged() {
+        let ms = Duration::from_millis;
+        assert_eq!(slow_reply(0x83, 7, 4, ms(0), ms(19)), None);
+        assert_eq!(
+            slow_reply(0x83, 0x7b00_0001, 4, ms(900), ms(1)).as_deref(),
+            Some(
+                "[output] reply 0x83 to 0x7b000001 (4 B): waited 900 ms for the socket, written in 1 ms"
+            )
+        );
+        assert!(slow_reply(1, 1, 0, ms(0), ms(20)).is_some());
+    }
+
+    #[test]
+    fn a_reply_reaches_the_socket_whole() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let wire = SocketWire {
+            sock: Arc::new(ours),
+            write: Mutex::new(()),
+        };
+        wire.reply(0x83, 9, &[1, 2, 3, 4]);
+        let mut got = vec![0u8; 64];
+        let mut from: &UnixStream = &theirs;
+        let n = from.read(&mut got).unwrap();
+        assert_eq!(
+            &got[..n],
+            &livi_output_proto::encode_reply(0x83, 9, &[1, 2, 3, 4])[..]
+        );
     }
 }

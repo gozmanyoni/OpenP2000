@@ -37,6 +37,8 @@ impl<O: Outside> Host<O> {
             },
         };
 
+        // OpenP2000: when the command was taken up, on the clock of core's log.
+        let asked_up = crate::startlog::uptime_precise();
         let Some(speaker) = self.fresh_speaker(&cfg, None) else {
             eprintln!("livi: create audio 0x{id:x} FAILED");
             return;
@@ -67,6 +69,7 @@ impl<O: Outside> Host<O> {
         // OpenP2000: the answer is only the two ports, so they are bound while the output is
         // still being built (it starts on a thread of its own); only then is it waited for, a
         // short time (LIVI_AUDIO_START_WAIT_MS).
+        let bound_ms = asked.elapsed().as_millis();
         if !speaker.get().settle(start_wait()) {
             eprintln!("livi: create audio 0x{id:x} FAILED");
             return;
@@ -89,14 +92,16 @@ impl<O: Outside> Host<O> {
         );
         let mut ports = data_port.to_le_bytes().to_vec();
         ports.extend_from_slice(&control_port.to_le_bytes());
+        let write_from = asked.elapsed().as_millis();
         self.wire.reply(REPLY_AUDIO_PORTS, id, &ports);
+        let written = asked.elapsed().as_millis();
         // OpenP2000: one line per audio stream (core logs when it asked): the wait before this
-        // command was taken up is core's wait less this one.
+        // command was taken up is core's wait less this one. The stamps say when it was taken
+        // up, the sockets were bound, the output wait ended and the answer was written to core.
         eprintln!(
-            "[output] audio stream 0x{id:x} ({:?}) answered: ports {data_port}/{control_port} in {} ms, output {speaker_ms} ms (uptime {})",
+            "[output] audio stream 0x{id:x} ({:?}) answered: ports {data_port}/{control_port} in {written} ms, output {speaker_ms} ms (uptime {}); asked at {asked_up}, sockets bound +{bound_ms} ms, write +{write_from}..+{written} ms",
             open.codec,
-            asked.elapsed().as_millis(),
-            crate::startlog::uptime()
+            crate::startlog::uptime_precise()
         );
     }
 

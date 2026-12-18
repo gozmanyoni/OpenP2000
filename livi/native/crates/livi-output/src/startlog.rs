@@ -20,6 +20,24 @@ pub fn uptime() -> String {
         .map_or_else(|| "?".into(), |s| format!("{s:.3}"))
 }
 
+/// OpenP2000: seconds since boot to the millisecond, on the clock of `[uptime N]` in
+/// livi-core.log (`/proc/uptime` has centiseconds).
+pub fn uptime_precise() -> String {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let clock = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime only writes the timespec it is given.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
+        return "?".into();
+    }
+    format!("{}.{:03}", ts.tv_sec, ts.tv_nsec / 1_000_000)
+}
+
 /// The registry files GStreamer reads and writes: `GST_REGISTRY`, else every
 /// `registry.*.bin` in `<cache>/gstreamer-1.0` (the name carries the CPU GStreamer was built
 /// for), with what identifies one version of each (inode, size, mtime).
@@ -152,5 +170,13 @@ mod tests {
     fn uptime_is_seconds_or_unknown() {
         let u = uptime();
         assert!(u == "?" || u.parse::<f64>().is_ok(), "{u}");
+    }
+
+    #[test]
+    fn the_precise_uptime_has_milliseconds() {
+        let u = uptime_precise();
+        let (_, ms) = u.split_once('.').unwrap();
+        assert_eq!(ms.len(), 3, "{u}");
+        assert!(u.parse::<f64>().is_ok(), "{u}");
     }
 }
