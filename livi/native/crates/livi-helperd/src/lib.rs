@@ -163,6 +163,12 @@ pub fn main() -> ExitCode {
         if std::env::args().any(|a| a == "--wifi-ap") {
             return linux_main::run_wifi_ap();
         }
+        // OpenP2000: the daemon's first line, to time its load from exec.
+        let uptime = std::fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|t| t.split_whitespace().next().map(str::to_owned))
+            .unwrap_or_else(|| "?".into());
+        println!("[helperd] up (uptime {uptime}, pid {})", std::process::id());
         leave_with_core();
         let _gateway = linux_main::share_over_link();
         linux_main::serve_web();

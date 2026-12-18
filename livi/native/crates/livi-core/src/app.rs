@@ -12,7 +12,22 @@ use crate::{Exit, Instance, Paths, Resources, api_cli, log_file, power};
 use livi_core_proto::LIFELINE_ENV;
 use tokio::sync::Notify;
 
+/// OpenP2000: seconds since boot as `12.345` (`?` where there is no /proc/uptime).
+fn uptime() -> String {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|t| t.split_whitespace().next().map(str::to_owned))
+        .and_then(|s| s.parse::<f64>().ok())
+        .map_or_else(|| "?".into(), |s| format!("{s:.3}"))
+}
+
 pub fn main() -> ExitCode {
+    // OpenP2000: the first line of the process, to time its load from exec.
+    println!(
+        "[core] up (uptime {}, pid {})",
+        uptime(),
+        std::process::id()
+    );
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => {}
