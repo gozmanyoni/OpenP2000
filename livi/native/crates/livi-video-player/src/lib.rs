@@ -499,8 +499,18 @@ impl Player {
             return None;
         };
 
+        let id = PLAYERS.fetch_add(1, Ordering::Relaxed);
+        // OpenP2000: the stream's SPS facts (what lets the decoder output a picture at once)
+        if codec == VideoCodec::H264 && !codec_data.is_empty() {
+            let facts = livi_video::sps::from_avcc(codec_data)
+                .map_or_else(|| "not readable".to_owned(), |f| f.to_string());
+            eprintln!(
+                "{}",
+                stamped(&format!("[gst_video] player {id} sps {facts}"))
+            );
+        }
         let player = Self {
-            id: PLAYERS.fetch_add(1, Ordering::Relaxed),
+            id,
             plane,
             codec,
             decoder,
