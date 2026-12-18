@@ -9,6 +9,7 @@ use livi_audio::stream::AudioSink;
 use livi_output_proto::{Decoders, Probe};
 use livi_screen_stream::ScreenSink;
 
+use crate::late::Late;
 use crate::{AudioConfig, MediaSink, Outside, Speaker, TapConfig, UplinkConfig, VideoCodec};
 
 #[cfg_attr(in_process, path = "gst/in_process.rs")]
@@ -106,7 +107,7 @@ impl Outside for Gst {
     }
     type Camera = platform::Camera;
     type Ears = Ears;
-    type Speaker = AudioPipelinePlayer;
+    type Speaker = Late<AudioPipelinePlayer>;
     type AudioEars = AudioEars;
     type Uplink = Uplink;
     type Tap = Tap;
@@ -171,8 +172,8 @@ impl Outside for Gst {
         Some(uplink)
     }
 
-    fn create_speaker(&self, cfg: &AudioConfig) -> Option<AudioPipelinePlayer> {
-        let player = AudioPipelinePlayer::new(&AudioPipeline {
+    fn create_speaker(&self, cfg: &AudioConfig) -> Option<Late<AudioPipelinePlayer>> {
+        let pipeline = AudioPipeline {
             codec: cfg.codec,
             payload_type: cfg.payload_type,
             clock_rate: cfg.clock_rate,
@@ -183,57 +184,35 @@ impl Outside for Gst {
             device: cfg.device.clone(),
             label: format!("{:?}", cfg.codec),
             codec_data: cfg.codec_data.clone(),
-        })?;
-        player.start();
-        // With the first media stream of a run, build the low-latency
-        // outputs ahead (CarPlay's 24 kHz Opus speech stream for Siri; with
-        // LIVI_AUDIO_PREWARM_OPUS_RATES also others, e.g. 16000 for calls):
-        // on a slow host their start is longer than the head of the first
-        // reply. One after the other, on a thread of their own.
-        // LIVI_AUDIO_PREWARM=0 turns this off.
-        static PREWARM: std::sync::Once = std::sync::Once::new();
-        if cfg.realtime != Some(true)
+        };
+        let prewarm = cfg.realtime != Some(true)
             && !cfg.paced
-            && cfg.codec == livi_audio::stream::Codec::AacLc
-            && !std::env::var("LIVI_AUDIO_PREWARM").is_ok_and(|v| v.trim() == "0")
-        {
-            let rates = livi_audio::player::prewarm_opus_rates(
-                std::env::var("LIVI_AUDIO_PREWARM_OPUS_RATES")
-                    .ok()
-                    .as_deref(),
+            && cfg.codec == livi_audio::stream::Codec::AacLc;
+        // OpenP2000: built and started off the command loop (see `late`); the loop waits for it
+        // a short time only.
+        let wait =
+            crate::late::start_wait(std::env::var("LIVI_AUDIO_START_WAIT_MS").ok().as_deref());
+        let label = pipeline.label.clone();
+        Late::build(&label, wait, move || {
+            let asked = std::time::Instant::now();
+            let player = AudioPipelinePlayer::new(&pipeline);
+            let built = asked.elapsed();
+            let player = player?;
+            player.start();
+            // OpenP2000: one line per output, to tell a slow pipeline build from a slow start
+            // (the sink connecting to the audio server).
+            eprintln!(
+                "[cp_audio:{}] output built in {} ms, started in {} ms (uptime {})",
+                pipeline.label,
+                built.as_millis(),
+                (asked.elapsed() - built).as_millis(),
+                crate::startlog::uptime()
             );
-            let device = cfg.device.clone();
-            // OpenP2000: LIVI_UPLINK_PREWARM=1 (or a device name) also runs the
-            // microphone path once, after the outputs (livi_audio uplink::prewarm).
-            let mic = uplink::prewarm_device(std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref());
-            let mic_rate = rates.first().copied().unwrap_or(24000);
-            PREWARM.call_once(|| {
-                std::thread::spawn(move || {
-                    for clock_rate in rates {
-                        livi_audio::player::prewarm(&AudioPipeline {
-                            codec: livi_audio::stream::Codec::Opus,
-                            payload_type: 100,
-                            clock_rate,
-                            channels: 1,
-                            latency_ms: 80,
-                            realtime: true,
-                            paced: false,
-                            device: device.clone(),
-                            label: "Opus".into(),
-                            codec_data: Vec::new(),
-                        });
-                    }
-                    if let Some(device) = mic {
-                        uplink::prewarm(
-                            mic_rate,
-                            device.as_deref(),
-                            std::time::Duration::from_secs(1),
-                        );
-                    }
-                });
-            });
-        }
-        Some(player)
+            if prewarm {
+                prewarm_after_first_media(pipeline.device.clone());
+            }
+            Some(player)
+        })
     }
 
     fn listen_audio(
@@ -263,6 +242,51 @@ impl Outside for Gst {
             }
         }
     }
+}
+
+/// With the first media stream of a run, build the low-latency outputs ahead (CarPlay's 24 kHz
+/// Opus speech stream for Siri; with LIVI_AUDIO_PREWARM_OPUS_RATES also others, e.g. 16000 for
+/// calls): on a slow host their start is longer than the head of the first reply. One after the
+/// other, on a thread of their own. LIVI_AUDIO_PREWARM=0 turns this off.
+fn prewarm_after_first_media(device: Option<String>) {
+    static PREWARM: std::sync::Once = std::sync::Once::new();
+    if std::env::var("LIVI_AUDIO_PREWARM").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    let rates = livi_audio::player::prewarm_opus_rates(
+        std::env::var("LIVI_AUDIO_PREWARM_OPUS_RATES")
+            .ok()
+            .as_deref(),
+    );
+    // OpenP2000: LIVI_UPLINK_PREWARM=1 (or a device name) also runs the
+    // microphone path once, after the outputs (livi_audio uplink::prewarm).
+    let mic = uplink::prewarm_device(std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref());
+    let mic_rate = rates.first().copied().unwrap_or(24000);
+    PREWARM.call_once(|| {
+        std::thread::spawn(move || {
+            for clock_rate in rates {
+                livi_audio::player::prewarm(&AudioPipeline {
+                    codec: livi_audio::stream::Codec::Opus,
+                    payload_type: 100,
+                    clock_rate,
+                    channels: 1,
+                    latency_ms: 80,
+                    realtime: true,
+                    paced: false,
+                    device: device.clone(),
+                    label: "Opus".into(),
+                    codec_data: Vec::new(),
+                });
+            }
+            if let Some(device) = mic {
+                uplink::prewarm(
+                    mic_rate,
+                    device.as_deref(),
+                    std::time::Duration::from_secs(1),
+                );
+            }
+        });
+    });
 }
 
 pub fn probe() -> Probe {

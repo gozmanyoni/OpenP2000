@@ -25,6 +25,7 @@ mod app;
 mod audio;
 pub mod feed;
 pub mod gst;
+mod late;
 pub mod process;
 #[cfg(in_process)]
 mod shown;
