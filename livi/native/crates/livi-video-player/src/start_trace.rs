@@ -43,6 +43,12 @@ use std::time::Instant;
 
 use crate::Say;
 
+/// OpenP2000: how many video pipelines gave their first decoded picture (with the trace on). The
+/// media host (livi-output `audio_gate`) holds a media audio output's build back until then; it
+/// reads this by symbol, the module being private.
+#[unsafe(no_mangle)]
+pub static OPENP2000_FIRST_PICTURES: AtomicU64 = AtomicU64::new(0);
+
 /// Off with `LIVI_GST_START_TRACE=0`.
 pub(crate) fn enabled() -> bool {
     !std::env::var("LIVI_GST_START_TRACE").is_ok_and(|v| v.trim() == "0")
@@ -248,6 +254,7 @@ impl StartTrace {
         if self.decoded.swap(true, Ordering::Relaxed) {
             return;
         }
+        OPENP2000_FIRST_PICTURES.fetch_add(1, Ordering::Release);
         let first_in = self.dec_in1_us.load(Ordering::Relaxed);
         let cma = (self.cma)();
         let at_caps = *self.cma_at_caps.lock().unwrap_or_else(|e| e.into_inner());

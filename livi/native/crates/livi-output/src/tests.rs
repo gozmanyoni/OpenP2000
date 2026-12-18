@@ -1963,6 +1963,18 @@ fn the_ports_are_bound_before_the_output_is_waited_for() {
 
 // OpenP2000: a media stream is answered without waiting for its output (the wait ran on the
 // loop that also reads the phone's video); a low-latency stream keeps its wait (above).
+// OpenP2000: the screen's SETUP marks a video start, which media audio outputs wait for
+// (`audio_gate`; the gate is the host's, shared by the tests, so only the mark is checked).
+#[test]
+fn the_screen_receiver_marks_a_video_start_for_the_audio() {
+    let mut f = Fixture::new();
+    f.send(OP_LISTEN, 42, &listen_body(MAIN_PLANE, false, 3));
+    assert!(matches!(
+        crate::audio_gate::video().state(std::time::Instant::now()),
+        crate::audio_gate::Video::Starting(_)
+    ));
+}
+
 #[test]
 fn a_media_stream_is_answered_without_waiting_for_its_output() {
     let mut f = Fixture::new();

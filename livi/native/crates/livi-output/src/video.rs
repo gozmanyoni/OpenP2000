@@ -17,6 +17,10 @@ impl<O: Outside> Host<O> {
             return;
         };
         plane.start();
+        // OpenP2000: media audio outputs wait for its first picture (`audio_gate`).
+        if !(CLUSTER_PLANE_MIN..=CLUSTER_PLANE_MAX).contains(&id) {
+            crate::audio_gate::video_starting();
+        }
 
         let feeder = feeder_of(id);
         if let Some(state) = self.active_feeder(feeder) {
@@ -150,6 +154,10 @@ impl<O: Outside> Host<O> {
             return;
         };
 
+        // OpenP2000: the screen's SETUP; media audio outputs wait for its first picture.
+        if !state.borrow().is_cluster {
+            crate::audio_gate::video_starting();
+        }
         self.receivers.insert(id, Receiver { state, _ears: ears });
         self.wire.reply(REPLY_PORT, id, &port.to_le_bytes());
         eprintln!(

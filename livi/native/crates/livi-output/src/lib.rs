@@ -23,6 +23,7 @@ use livi_video::nal::CpCodec;
 
 mod app;
 mod audio;
+mod audio_gate; // OpenP2000: when a media audio output is built
 pub mod feed;
 pub mod gst;
 mod late;
@@ -335,6 +336,7 @@ impl<O: Outside> MediaSink for MediaFeed<O> {
     fn on_record(&mut self, r: feedproto::Record) {
         match r.kind {
             feedproto::KIND_VIDEO_START => {
+                crate::audio_gate::video_starting(); // OpenP2000
                 let fan = match r.payload.first() {
                     Some(0) => Some(CpCodec::H264),
                     Some(1) => Some(CpCodec::H265),

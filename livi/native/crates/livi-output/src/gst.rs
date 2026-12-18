@@ -197,21 +197,32 @@ impl Outside for Gst {
         } else {
             crate::late::Hold::media_from_env()
         };
+        let realtime = cfg.realtime == Some(true);
         Late::spawn(&label, hold, move || {
-            let asked = std::time::Instant::now();
-            let player = AudioPipelinePlayer::new(&pipeline);
-            let built = asked.elapsed();
-            let player = player?;
-            player.start();
-            // OpenP2000: one line per output, to tell a slow pipeline build from a slow start
-            // (the sink connecting to the audio server).
-            eprintln!(
-                "[cp_audio:{}] output built in {} ms, started in {} ms (uptime {})",
-                pipeline.label,
-                built.as_millis(),
-                (asked.elapsed() - built).as_millis(),
-                crate::startlog::uptime()
-            );
+            // OpenP2000: on this thread, not the command loop: a media output is not built
+            // while a video stream starts, no output before the audio server is up, and a
+            // media output that fails is tried again (`audio_gate`).
+            crate::audio_gate::defer_for_video(&pipeline.label, realtime);
+            let tries = crate::audio_gate::build_tries_for(realtime);
+            let pause = crate::audio_gate::RETRY_PAUSE;
+            let player = crate::audio_gate::tries(&pipeline.label, tries, pause, || {
+                crate::audio_gate::wait_for_audio_server(&pipeline.label);
+                let asked = std::time::Instant::now();
+                let player = AudioPipelinePlayer::new(&pipeline);
+                let built = asked.elapsed();
+                let player = player?;
+                player.start();
+                // OpenP2000: one line per output, to tell a slow pipeline build from a slow
+                // start (the sink connecting to the audio server).
+                eprintln!(
+                    "[cp_audio:{}] output built in {} ms, started in {} ms (uptime {})",
+                    pipeline.label,
+                    built.as_millis(),
+                    (asked.elapsed() - built).as_millis(),
+                    crate::startlog::uptime()
+                );
+                Some(player)
+            })?;
             if prewarm {
                 prewarm_after_first_media(pipeline.device.clone());
             }
