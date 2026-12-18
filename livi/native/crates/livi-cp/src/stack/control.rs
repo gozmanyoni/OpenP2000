@@ -4,6 +4,22 @@
 
 use super::*;
 
+/// OpenP2000: the line for a SETUP's answer written to the phone.
+fn setup_sent(took: std::time::Duration, uptime: &str) -> String {
+    format!(
+        "[cpStack] SETUP answered to the phone {} ms after it was taken up (uptime {uptime})",
+        took.as_millis()
+    )
+}
+
+/// OpenP2000: seconds since boot from `/proc/uptime`, `?` where there is none.
+fn uptime() -> String {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|t| t.split_whitespace().next().map(str::to_owned))
+        .unwrap_or_else(|| "?".into())
+}
+
 impl<M: Media> Conn<M> {
     pub(super) async fn on_control_bytes(
         &mut self,
@@ -22,6 +38,7 @@ impl<M: Media> Conn<M> {
             rtsp::parse(&self.plain).map_err(|_| io::Error::other("control request too large"))?;
         self.plain = rest;
         for req in requests {
+            let began = std::time::Instant::now();
             let res = self.handle(&req).await;
             let out = rtsp::build_response(&req, res);
             let sealed = match self.cipher.as_mut() {
@@ -29,6 +46,11 @@ impl<M: Media> Conn<M> {
                 None => out,
             };
             wr.write_all(&sealed).await?;
+            // OpenP2000: when a SETUP's answer went to the phone (a stream SETUP waits for the
+            // media host's ports): the phone's next step can be lined up with it.
+            if req.method == "SETUP" {
+                println!("{}", setup_sent(began.elapsed(), &uptime()));
+            }
             if self.cipher.is_none()
                 && let Some(keys) = self.pair_verify.control_keys()
             {
@@ -249,4 +271,19 @@ fn before_pairing(method: &str, path: &str) -> bool {
         || ["/info", "/pair-setup", "/pair-verify", "/auth-setup"]
             .iter()
             .any(|p| path.ends_with(p))
+}
+
+#[cfg(test)]
+mod setup_sent_tests {
+    use super::*;
+
+    #[test]
+    fn the_setup_line_has_the_time_and_the_uptime() {
+        assert_eq!(
+            setup_sent(std::time::Duration::from_millis(1490), "29.65"),
+            "[cpStack] SETUP answered to the phone 1490 ms after it was taken up (uptime 29.65)"
+        );
+        let up = uptime();
+        assert!(up == "?" || up.parse::<f64>().is_ok(), "{up}");
+    }
 }

@@ -17,6 +17,12 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// OpenP2000: an audio stream's answer that took this long gets a line on what core and the
+/// system did in the wait (`waitstat`).
+const SLOW_ANSWER: Duration = Duration::from_millis(300);
+
+type AudioAnswer = ((u16, u16), crate::waitstat::Arrival);
+
 pub use livi_output_proto::VideoCodec;
 pub use livi_output_proto::audio::{AudioCodec, AudioOpts, MicOpts, aac_raw_key};
 
@@ -95,7 +101,7 @@ struct State {
     held: bool,
     wanted: bool,
     port_waiters: HashMap<u32, oneshot::Sender<u16>>,
-    audio_waiters: HashMap<u32, oneshot::Sender<(u16, u16)>>,
+    audio_waiters: HashMap<u32, oneshot::Sender<AudioAnswer>>,
     feed_waiter: Option<oneshot::Sender<String>>,
     feed_path: Option<String>,
     accept_task: Option<tokio::task::JoinHandle<()>>,
@@ -108,6 +114,31 @@ struct State {
     host_started: Option<Instant>,
     host_connected: bool,
     prepared: bool,
+}
+
+/// OpenP2000: when an audio stream's answer was read from the host's socket, handed to its
+/// waiter and taken up by the waiting handler, in ms after the ask (whose uptime is given): the
+/// host's line says when it wrote the answer.
+fn answer_trace(
+    stream: u32,
+    asked_up: &str,
+    asked: Instant,
+    arrival: Option<crate::waitstat::Arrival>,
+    resumed: Instant,
+) -> String {
+    let ms = |at: Instant| at.saturating_duration_since(asked).as_millis();
+    match arrival {
+        Some(a) => format!(
+            "[core] audio stream 0x{stream:x} answer: asked at uptime {asked_up}; read +{} ms, matched +{} ms, handler resumed +{} ms",
+            ms(a.read),
+            ms(a.matched),
+            ms(resumed)
+        ),
+        None => format!(
+            "[core] audio stream 0x{stream:x} answer: asked at uptime {asked_up}; none, handler resumed +{} ms",
+            ms(resumed)
+        ),
+    }
 }
 
 /// How far the media host's start had come, for the log.
@@ -365,13 +396,15 @@ impl Output {
                 let mut framer = Framer::new();
                 let mut buf = vec![0u8; 64 * 1024];
                 'read: while let Ok(n) = rd.read(&mut buf).await {
+                    // OpenP2000: when the answer was read, for the audio stream's line.
+                    let read = Instant::now();
                     if n == 0 {
                         break;
                     }
                     framer.push(&buf[..n]);
                     while let Some(msg) = framer.next_message() {
                         let Ok(msg) = msg else { break 'read };
-                        host.on_reply(msg.op, msg.id, &msg.rest);
+                        host.on_reply(msg.op, msg.id, &msg.rest, read);
                     }
                 }
                 let mut st = host.state();
@@ -396,7 +429,7 @@ impl Output {
         }
     }
 
-    fn on_reply(&self, op: u8, id: u32, rest: &[u8]) {
+    fn on_reply(&self, op: u8, id: u32, rest: &[u8], read: Instant) {
         let u16_at = |at: usize| {
             rest.get(at..at + 2)
                 .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
@@ -434,7 +467,8 @@ impl Output {
                     } else {
                         (0, 0)
                     };
-                    let _ = w.send(ports);
+                    let matched = Instant::now();
+                    let _ = w.send((ports, crate::waitstat::Arrival { read, matched }));
                 }
             }
             REPLY_AUDIO_STARTED => {
@@ -574,22 +608,43 @@ impl Output {
         let (tx, rx) = oneshot::channel();
         self.state().audio_waiters.insert(stream, tx);
         let rest = livi_output_proto::audio::encode_audio_open(key, o);
+        // OpenP2000: what core and the system do in the wait, and when it was asked.
+        let before = crate::waitstat::Sample::now();
+        let asked_up = crate::waitstat::uptime();
         let asked = Instant::now();
         self.send(frame(OP_AUDIO_OPEN, stream, &rest));
         let host = self.host_now(asked);
-        let ports = tokio::time::timeout(ANSWER_TIMEOUT, rx)
+        let answer = tokio::time::timeout(ANSWER_TIMEOUT, rx)
             .await
             .ok()
             .and_then(Result::ok);
-        if ports.is_none() {
+        let resumed = Instant::now();
+        if answer.is_none() {
             self.state().audio_waiters.remove(&stream);
         }
+        let ports = answer.map(|(ports, _)| ports);
         self.say_answer(
             "audio stream",
             asked,
             &host,
             ports.map(|(d, c)| format!("ports {d}/{c}")),
         );
+        println!(
+            "{}",
+            answer_trace(
+                stream,
+                &asked_up,
+                asked,
+                answer.map(|(_, arrival)| arrival),
+                resumed
+            )
+        );
+        if resumed.duration_since(asked) >= SLOW_ANSWER {
+            println!(
+                "[core] audio stream 0x{stream:x} wait: {}",
+                before.report(&crate::waitstat::Sample::now())
+            );
+        }
         let (data, control) = ports.unwrap_or((0, 0));
         (stream, data, control)
     }
@@ -925,6 +980,39 @@ mod tests {
 
     fn host(dir: &TempDir) -> Output {
         Output::new(dir.0.join("gst.sock"))
+    }
+
+    #[test]
+    fn the_answer_trace_has_each_step_after_the_ask() {
+        let asked = Instant::now();
+        let at = |ms| asked + Duration::from_millis(ms);
+        let arrival = crate::waitstat::Arrival {
+            read: at(572),
+            matched: at(573),
+        };
+        assert_eq!(
+            answer_trace(0x7b00_0001, "28.15", asked, Some(arrival), at(1490)),
+            "[core] audio stream 0x7b000001 answer: asked at uptime 28.15; read +572 ms, matched +573 ms, handler resumed +1490 ms"
+        );
+        assert_eq!(
+            answer_trace(2, "1.00", asked, None, at(4000)),
+            "[core] audio stream 0x2 answer: asked at uptime 1.00; none, handler resumed +4000 ms"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_audio_answer_carries_when_it_was_read() {
+        let dir = TempDir::new();
+        let gst = host(&dir);
+        let (tx, rx) = oneshot::channel();
+        gst.state().audio_waiters.insert(5, tx);
+        let read = Instant::now();
+        gst.on_reply(REPLY_AUDIO_PORTS, 5, &[1, 0, 2, 0], read);
+        let (ports, arrival) = rx.await.unwrap();
+        assert_eq!(ports, (1, 2));
+        assert_eq!(arrival.read, read);
+        assert!(arrival.matched >= read);
+        assert!(gst.state().audio_waiters.is_empty());
     }
 
     #[test]

@@ -5,6 +5,8 @@
 pub mod compositor;
 pub mod output;
 pub mod planes;
+// OpenP2000: what core and the system did while core waited for the media host.
+pub mod waitstat;
 
 #[cfg(test)]
 pub(crate) mod test_dir {
