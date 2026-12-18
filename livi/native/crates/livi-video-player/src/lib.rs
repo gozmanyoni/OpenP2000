@@ -406,6 +406,9 @@ pub struct Player {
     decoder: String,
     handle: usize,
     codec_data: Vec<u8>,
+    /// OpenP2000: (NAL length size, frames) when the SPS in codec_data got a larger DPB: an
+    /// SPS inside the frames gets the same.
+    dpb_inband: Option<(usize, u32)>,
     decoding: Mutex<Option<Decoding>>,
     to_keyframe: AtomicBool,
     started: AtomicBool,
@@ -510,13 +513,20 @@ impl Player {
                 stamped(&format!("[gst_video] player {id} sps {facts}"))
             );
         }
+        // OpenP2000: one more DPB frame, so the decoder hands each picture out at once
+        let (codec_data, dpb_inband) = if codec == VideoCodec::H264 && !codec_data.is_empty() {
+            raise_dpb(id, codec_data)
+        } else {
+            (codec_data.to_vec(), None)
+        };
         let player = Self {
             id,
             plane,
             codec,
             decoder,
             handle,
-            codec_data: codec_data.to_vec(),
+            codec_data,
+            dpb_inband,
             decoding: Mutex::new(None),
             to_keyframe: AtomicBool::new(false),
             started: AtomicBool::new(false),
@@ -860,6 +870,11 @@ impl Player {
         {
             t.fed(fed_kind(self.codec, data));
         }
+        // OpenP2000: an SPS in the stream gets the DPB frame its codec_data copy got
+        let rewritten = self
+            .dpb_inband
+            .and_then(|(size, extra)| livi_video::sps::raise_dpb_in_access_unit(data, size, extra));
+        let data = rewritten.as_deref().unwrap_or(data);
         let mut bytes = self
             .spare
             .lock()
@@ -907,6 +922,38 @@ impl Player {
             apply_gamma(d, g);
         }
     }
+}
+
+/// OpenP2000: `LIVI_H264_DPB_EXTRA=N` (default 1, 0 = off): frames added to the VUI
+/// `max_dec_frame_buffering` of an H.264 stream that declares no reordering. GStreamer's H.264
+/// decoder base class sizes its DPB from that field; when it equals the reference frame count
+/// and every picture is a reference, the DPB is full after each picture and the base class
+/// keeps the newest picture until the next one comes in. One frame more leaves a slot free and
+/// its low-latency rule outputs the picture at once. Decoding is not affected (the hardware is
+/// not given the VUI). Returns the codec_data to use and what the frames need.
+fn raise_dpb(id: usize, codec_data: &[u8]) -> (Vec<u8>, Option<(usize, u32)>) {
+    let (extra, note) = match std::env::var("LIVI_H264_DPB_EXTRA") {
+        Err(_) => (1, String::new()),
+        Ok(v) => match v.trim().parse::<u32>() {
+            Ok(n) => (n.min(16), format!(" (LIVI_H264_DPB_EXTRA={})", v.trim())),
+            Err(_) => (
+                0,
+                format!(" (LIVI_H264_DPB_EXTRA={}: not a number)", v.trim()),
+            ),
+        },
+    };
+    let (data, inband, line) = match livi_video::sps::raise_dpb_avcc(codec_data, extra) {
+        Ok((data, change)) => {
+            let size = livi_video::sps::avcc_length_size(codec_data);
+            (data, size.map(|s| (s, extra)), change.to_string())
+        }
+        Err(why) => (codec_data.to_vec(), None, format!("sps left as is: {why}")),
+    };
+    eprintln!(
+        "{}",
+        stamped(&format!("[gst_video] player {id} dpb {line}{note}"))
+    );
+    (data, inband)
 }
 
 /// OpenP2000: `LIVI_H264_COMPLIANCE=auto|strict|normal|flexible` sets the `compliance` property
