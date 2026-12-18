@@ -88,6 +88,29 @@ pub fn der_fits(head: &[u8], size: usize) -> bool {
     }
 }
 
+/// OpenP2000: the chip's certificate, kept in memory after its first good read. It is constant
+/// for a chip, and reading it takes about 0.1 s over the 100 kHz bus at every authentication.
+/// Only a read that looks like a whole DER certificate is kept, and it is never written out or
+/// logged; the signature is still computed by the chip every time.
+#[derive(Default)]
+pub struct CertificateCache(Option<Vec<u8>>);
+
+impl CertificateCache {
+    pub fn get_or_read(
+        &mut self,
+        read: impl FnOnce() -> Result<Vec<u8>, MfiError>,
+    ) -> Result<Vec<u8>, MfiError> {
+        if let Some(kept) = &self.0 {
+            return Ok(kept.clone());
+        }
+        let read = read()?;
+        if der_fits(&read, read.len()) {
+            self.0 = Some(read.clone());
+        }
+        Ok(read)
+    }
+}
+
 pub const BUSY_RETRY: Duration = Duration::from_micros(500);
 pub const IO_TIMEOUT: Duration = Duration::from_secs(2);
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
@@ -111,7 +134,45 @@ pub use file::FileCoprocessor;
 
 #[cfg(test)]
 mod tests {
-    use super::der_fits;
+    use super::{CertificateCache, MfiError, der_fits};
+
+    const CERT: &[u8] = include_bytes!("testdata/certificate.p7b");
+
+    #[test]
+    fn the_certificate_is_read_from_the_chip_once() {
+        let mut cache = CertificateCache::default();
+        let mut reads = 0;
+        for _ in 0..3 {
+            let cert = cache
+                .get_or_read(|| {
+                    reads += 1;
+                    Ok(CERT.to_vec())
+                })
+                .unwrap();
+            assert_eq!(cert, CERT);
+        }
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn a_failed_or_torn_read_is_not_kept() {
+        let mut cache = CertificateCache::default();
+        assert!(
+            cache
+                .get_or_read(|| Err(MfiError::Io("bus".into())))
+                .is_err()
+        );
+        let torn = CERT[..CERT.len() / 2].to_vec();
+        assert_eq!(cache.get_or_read(|| Ok(torn.clone())).unwrap(), torn);
+        let mut reads = 0;
+        let cert = cache
+            .get_or_read(|| {
+                reads += 1;
+                Ok(CERT.to_vec())
+            })
+            .unwrap();
+        assert_eq!((cert, reads), (CERT.to_vec(), 1));
+    }
 
     #[test]
     fn a_certificate_header_fits_its_length() {

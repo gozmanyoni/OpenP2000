@@ -106,6 +106,7 @@ pub struct I2cCoprocessor {
     bus: u32,
     addr: u16,
     protocol_major: Option<u8>,
+    certificate: crate::CertificateCache,
     _power: Option<PowerLine>,
 }
 
@@ -158,6 +159,7 @@ impl I2cCoprocessor {
                     bus,
                     addr,
                     protocol_major: None,
+                    certificate: Default::default(),
                     _power: None,
                 };
                 if set_slave(&chip.file, addr).is_ok() && chip.holds_certificate() {
@@ -266,8 +268,14 @@ impl AuthCoprocessor for I2cCoprocessor {
     }
 
     fn read_certificate(&mut self) -> Result<Vec<u8>, MfiError> {
-        let size = self.read_len(REG_CERT_LENGTH)?;
-        self.read_reg(REG_CERT_DATA, size)
+        // OpenP2000: read from the chip once per process.
+        let mut cache = std::mem::take(&mut self.certificate);
+        let cert = cache.get_or_read(|| {
+            let size = self.read_len(REG_CERT_LENGTH)?;
+            self.read_reg(REG_CERT_DATA, size)
+        });
+        self.certificate = cache;
+        cert
     }
 
     fn generate_challenge_response(&mut self, challenge: &[u8]) -> Result<Vec<u8>, MfiError> {
