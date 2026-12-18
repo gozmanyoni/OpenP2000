@@ -96,26 +96,48 @@ pub fn registry_summary() -> String {
 /// plugins `prepare` loads ahead. Loading a plugin maps its libraries and runs its init (what
 /// GStreamer's scan did at every boot before the image carried a registry); no element is made
 /// and no device is opened for streaming.
-const PREPARE: [&str; 15] = [
-    "appsrc",
-    "queue",
-    "h264parse",
+const PREPARE: [&str; 4] = ["appsrc", "queue", "h264parse", "capsfilter"];
+
+/// OpenP2000: the audio part of [`PREPARE`], loaded after the screen's elements; the AAC decoder
+/// is the one the media output will use ([`aac_decoder`]), added at the end.
+const PREPARE_AUDIO: [&str; 10] = [
     "rtpjitterbuffer",
     "rtpmp4gdepay",
     "rtpopusdepay",
     "aacparse",
-    "faad",
     "opusdec",
     "audioconvert",
     "audioresample",
     "volume",
     "clocksync",
     "pulsesink",
-    "capsfilter",
 ];
 
-/// OpenP2000: load, once, the plugins of [`PREPARE`] and of the first registered hardware or
-/// software H.264 decoder. `LIVI_GST_PREPARE=0` turns it off. Returns the log line.
+/// OpenP2000: the AAC decoder a media output is built with, as livi-audio picks it:
+/// `LIVI_AUDIO_AAC_DECODER` when it names an installed element (the car sets `avdec_aac`),
+/// else `faad` on Linux and `avdec_aac` elsewhere. Preloading `faad` where the unit uses
+/// `avdec_aac` left the libav plugin to the first AAC output's build.
+fn aac_decoder(wanted: Option<&str>, installed: impl Fn(&str) -> bool) -> &str {
+    let default = if cfg!(target_os = "linux") {
+        "faad"
+    } else {
+        "avdec_aac"
+    };
+    match wanted.map(str::trim) {
+        Some(name)
+            if !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && installed(name) =>
+        {
+            name
+        }
+        _ => default,
+    }
+}
+
+/// OpenP2000: load, once, the first registered hardware or software H.264 decoder and the
+/// plugins of [`PREPARE`], then those of [`PREPARE_AUDIO`] and the AAC decoder in use.
+/// `LIVI_GST_PREPARE=0` turns it off. Returns the log line.
 pub fn prepare() -> Option<String> {
     static ONCE: Once = Once::new();
     let mut said = None;
@@ -130,17 +152,28 @@ pub fn prepare() -> Option<String> {
             .into_iter()
             .find(|name| gst::ElementFactory::find(name).is_some());
         let mut missing = Vec::new();
-        let mut loaded = 0;
-        for name in PREPARE.iter().copied().chain(decoder.as_deref()) {
-            match gst::ElementFactory::find(name).map(|f| f.load()) {
-                Some(Ok(_)) => loaded += 1,
-                _ => missing.push(name),
+        let mut load = |names: &mut dyn Iterator<Item = &str>| {
+            let mut loaded = Vec::new();
+            for name in names {
+                match gst::ElementFactory::find(name).map(|f| f.load()) {
+                    Some(Ok(_)) => loaded.push(name.to_owned()),
+                    _ => missing.push(name.to_owned()),
+                }
             }
-        }
+            loaded
+        };
+        let video = load(&mut decoder.as_deref().into_iter().chain(PREPARE));
+        let video_ms = started.elapsed().as_millis();
+        let wanted = std::env::var("LIVI_AUDIO_AAC_DECODER").ok();
+        let aac = aac_decoder(wanted.as_deref(), |n| gst::ElementFactory::find(n).is_some());
+        let audio = load(&mut PREPARE_AUDIO.into_iter().chain([aac]));
         let line = stamped(&format!(
-            "[gst_video] prepared {loaded} elements in {} ms (decoder {}){}",
+            "[gst_video] prepared {} elements in {} ms (decoder {}); audio after {video_ms} ms, in {} ms: {}{}",
+            video.len() + audio.len(),
             started.elapsed().as_millis(),
             decoder.as_deref().unwrap_or("none"),
+            started.elapsed().as_millis() - video_ms,
+            audio.join(" "),
             if missing.is_empty() {
                 String::new()
             } else {
@@ -151,6 +184,38 @@ pub fn prepare() -> Option<String> {
         said = Some(line);
     });
     said
+}
+
+#[cfg(test)]
+mod prepare_tests {
+    use super::*;
+
+    #[test]
+    fn the_preload_takes_the_aac_decoder_the_output_will_use() {
+        let all = |_: &str| true;
+        assert_eq!(aac_decoder(Some("avdec_aac"), all), "avdec_aac");
+        assert_eq!(aac_decoder(Some(" avdec_aac "), all), "avdec_aac");
+        let default = if cfg!(target_os = "linux") {
+            "faad"
+        } else {
+            "avdec_aac"
+        };
+        assert_eq!(aac_decoder(None, all), default);
+        assert_eq!(aac_decoder(Some("avdec_aac"), |_| false), default);
+        assert_eq!(aac_decoder(Some("x ! y"), all), default);
+    }
+
+    #[test]
+    fn the_preload_lists_no_audio_before_the_video_and_no_fixed_aac_decoder() {
+        assert!(
+            !PREPARE
+                .iter()
+                .chain(PREPARE_AUDIO.iter())
+                .any(|n| *n == "faad")
+        );
+        assert!(PREPARE_AUDIO.contains(&"opusdec"));
+        assert!(!PREPARE_AUDIO.contains(&"h264parse"));
+    }
 }
 
 static NAMING: Mutex<bool> = Mutex::new(false);
