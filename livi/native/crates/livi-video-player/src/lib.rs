@@ -17,6 +17,7 @@ mod arkfb;
 mod camera;
 #[cfg(in_process)]
 mod in_process_view;
+mod start_trace; // OpenP2000: start-up timing of the video pipeline
 mod url_player;
 #[cfg_attr(
     all(target_os = "macos", feature = "window-view"),
@@ -215,11 +216,28 @@ pub(crate) fn name_window(msg: &gst::MessageRef, plane: u32) {
 }
 
 pub fn log_bus_messages(pipeline: &gst::Pipeline, plane: u32) {
+    log_bus_messages_traced(pipeline, plane, None);
+}
+
+/// OpenP2000: with a start trace, also the pipeline reaching PLAYING.
+fn log_bus_messages_traced(
+    pipeline: &gst::Pipeline,
+    plane: u32,
+    trace: Option<Arc<start_trace::StartTrace>>,
+) {
     let Some(bus) = pipeline.bus() else { return };
     bus.set_sync_handler(move |_, msg| {
         name_window(msg, plane);
         let src = msg.src().map(|s| s.name().to_string()).unwrap_or_default();
         match msg.view() {
+            gst::MessageView::StateChanged(s)
+                if s.current() == gst::State::Playing
+                    && msg.src().is_some_and(|e| e.is::<gst::Pipeline>()) =>
+            {
+                if let Some(t) = &trace {
+                    t.playing();
+                }
+            }
             gst::MessageView::Error(e) => {
                 eprintln!(
                     "[gst_video] ERROR from {src}: {} | {}",
@@ -404,6 +422,8 @@ struct Decoding {
     glshader: Option<gst::Element>,
     #[cfg(feature = "arkfb-sink")]
     arkfb: Option<arkfb::ArkFb>,
+    /// OpenP2000: start-up timing lines (`LIVI_GST_START_TRACE=0` turns them off).
+    trace: Option<Arc<start_trace::StartTrace>>,
 }
 
 impl Decoding {
@@ -573,7 +593,7 @@ impl Player {
             d.pipeline.by_name("sink").as_ref(),
         );
         if self.started.load(Ordering::Relaxed) {
-            let _ = d.pipeline.set_state(gst::State::Playing);
+            play(&d);
         }
         self.to_keyframe.store(true, Ordering::Relaxed);
         *decoding = Some(d);
@@ -610,9 +630,13 @@ impl Player {
     }
 
     fn build(&self) -> Option<Decoding> {
+        // OpenP2000: timed from here
+        let trace =
+            start_trace::enabled().then(|| Arc::new(start_trace::StartTrace::new(to_stderr())));
         let with_cal = !livi_video::codec::calibration().is_empty();
         let pipeline = Self::parse(self.codec, &self.decoder, with_cal, self.handle)?;
         let d = Decoding {
+            trace,
             appsrc: pipeline
                 .by_name("src")
                 .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
@@ -641,8 +665,14 @@ impl Player {
                 );
             }
             install_decoder_probes(&dec, &self.decoder, &to_stderr());
+            if let Some(t) = &d.trace {
+                start_trace::probe_decoder(&dec, t);
+            }
         }
-        log_bus_messages(&d.pipeline, self.plane);
+        log_bus_messages_traced(&d.pipeline, self.plane, d.trace.clone());
+        if let Some(t) = &d.trace {
+            t.built();
+        }
         Some(d)
     }
 
@@ -700,7 +730,7 @@ impl Player {
     pub fn start(&self) {
         self.started.store(true, Ordering::Relaxed);
         if let Some(d) = &*locked(&self.decoding) {
-            let _ = d.pipeline.set_state(gst::State::Playing);
+            play(d);
         }
     }
 
@@ -778,6 +808,12 @@ impl Player {
         let Some(src) = &d.appsrc else {
             return false;
         };
+        // OpenP2000: the first data and the first keyframe into appsrc
+        if let Some(t) = &d.trace
+            && !t.keyed()
+        {
+            t.fed(fed_kind(self.codec, data));
+        }
         let mut bytes = self
             .spare
             .lock()
@@ -824,6 +860,28 @@ impl Player {
         if let Some(d) = &*locked(&self.decoding) {
             apply_gamma(d, g);
         }
+    }
+}
+
+/// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.
+fn play(d: &Decoding) {
+    let asked = std::time::Instant::now();
+    let result = d.pipeline.set_state(gst::State::Playing);
+    if let Some(t) = &d.trace {
+        let result = match result {
+            Ok(s) => format!("{s:?}"),
+            Err(_) => "Failure".to_owned(),
+        };
+        t.state_asked(asked.elapsed().as_millis(), &result);
+    }
+}
+
+/// OpenP2000: what a buffer into appsrc holds, for the start trace.
+fn fed_kind(codec: VideoCodec, data: &[u8]) -> start_trace::Fed {
+    match cp_codec(codec).map(|cp| livi_video::nal::classify_nal(data, cp)) {
+        Some(CpNalKind::Keyframe) => start_trace::Fed::Keyframe,
+        Some(CpNalKind::Params) => start_trace::Fed::Params,
+        _ => start_trace::Fed::Delta,
     }
 }
 
