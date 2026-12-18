@@ -27,6 +27,7 @@ pub mod privileged;
 pub mod reconnect;
 pub mod sco;
 pub mod shared_sock;
+pub mod start_watch;
 pub mod state;
 pub mod vehicle;
 pub mod wifi_ap;

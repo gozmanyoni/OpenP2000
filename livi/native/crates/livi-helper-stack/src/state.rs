@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::livi_sock::SharedTag;
 use crate::vehicle::{Vehicle, VehicleFeed};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Notify;
 
 #[derive(Default)]
@@ -21,6 +22,9 @@ pub struct HelperState {
     redo: Mutex<HashSet<String>>,
     on_usb: Mutex<HashSet<String>>,
     wireless_tunnels: Mutex<HashMap<String, usize>>,
+    // OpenP2000: counts the wireless tunnels ever opened (the start watchdog's signal).
+    tunnels: AtomicU64,
+    tunnel_opened: Notify,
 }
 
 struct Wired {
@@ -132,6 +136,8 @@ impl HelperState {
 
     /// A wireless CarPlay session runs for this phone (its iAP2 tunnel is up).
     pub fn wireless_up(&self, bt_mac: &str) {
+        self.tunnels.fetch_add(1, Ordering::SeqCst);
+        self.tunnel_opened.notify_waiters();
         *self
             .wireless_tunnels
             .lock()
@@ -163,6 +169,18 @@ impl HelperState {
                 w.again.notify_one();
             }
         }
+    }
+
+    /// OpenP2000: how many wireless tunnels were opened so far, any phone (a tunnel may
+    /// come without a Bluetooth address).
+    pub fn tunnels(&self) -> u64 {
+        self.tunnels.load(Ordering::SeqCst)
+    }
+
+    /// OpenP2000: resolves when a wireless tunnel opens after the call; create it before
+    /// checking `tunnels()` so that no opening is missed.
+    pub fn tunnel_seen(&self) -> impl Future<Output = ()> + '_ {
+        self.tunnel_opened.notified()
     }
 
     pub fn wireless_active(&self, bt_mac: &str) -> bool {

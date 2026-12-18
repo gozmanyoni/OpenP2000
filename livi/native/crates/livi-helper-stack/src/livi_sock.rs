@@ -302,7 +302,7 @@ pub fn run_bluetooth<A>(
     link: impl FnOnce(LinkConfig) -> (LinkChannel, ArtworkRx),
     auth: A,
     identity: Identity,
-    mut cp: CpConfig,
+    cp: CpConfig,
     bcast: Broadcaster,
     state: Arc<HelperState>,
     peer: String,
@@ -314,22 +314,52 @@ pub fn run_bluetooth<A>(
         return;
     }
     println!("[bt] phone connected mac={peer}");
+    // Core asks for another start when the phone is back on the Wi-Fi; OpenP2000's start
+    // watchdog (`start_watch`) asks the same way when no session came of the first one.
+    let again = state.wireless_started(&peer);
+    let transport = cp.transport;
     let cp = CpConfig {
         arbiter: Some(Arbiter(state.clone())),
+        start_again: cp.start_again.or_else(|| Some(again.clone())),
         ..cp
     };
+    let own_again = cp
+        .start_again
+        .as_ref()
+        .is_some_and(|a| Arc::ptr_eq(a, &again));
     let (channel, art_rx) = link(LinkConfig {
         max_outstanding: 4,
         control_version: 2,
         ..LinkConfig::default()
     });
     let (tx, rx) = mpsc::channel(64);
-    let again = state.wireless_started(&peer);
-    cp.start_again = Some(again.clone());
-    let accessory = run_accessory(channel, auth, identity, cp, tx, state.vehicle_feed());
+    // OpenP2000: tap the accessory's events to learn when a start went out.
+    let (tap_tx, mut tap_rx) = mpsc::channel(64);
+    let (sent_tx, sent_rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(event) = tap_rx.recv().await {
+            if matches!(event, BringupEvent::CarPlayStartSent { .. }) {
+                let _ = sent_tx.send(());
+            }
+            if tx.send(event).await.is_err() {
+                break;
+            }
+        }
+    });
+    let accessory = run_accessory(channel, auth, identity, cp, tap_tx, state.vehicle_feed());
     tokio::spawn(async move {
         state.link_up(&peer);
-        accessory.await;
+        // OpenP2000: when the guard returns the accessory is dropped, which closes the iAP2
+        // link; the reconnect loop then handles what is left of the Bluetooth connection.
+        let window = crate::start_watch::window_from(std::env::var("LIVI_BT_START_WINDOW_S").ok())
+            .filter(|_| own_again);
+        let watch = crate::start_watch::guard(transport, &peer, &state, window, sent_rx, || {
+            again.notify_one()
+        });
+        tokio::select! {
+            _ = accessory => {}
+            _ = watch => println!("[bt] {peer} iAP2 link given up by the start watchdog"),
+        }
         state.link_down(&peer);
         state.wireless_ended(&peer, &again);
     });
