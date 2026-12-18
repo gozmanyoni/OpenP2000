@@ -7,11 +7,11 @@
 //! The media host answers core's commands on its main loop, which also reads the phone's video.
 //! Building and starting the first media audio output of a run there took 5.4 s on the car
 //! (2026-12-18): core waits 4 s for the stream's ports, the phone's SETUP waits with it, and the
-//! screen got no new picture meanwhile. [`Late::build`] waits a short time for the output, as
-//! before; if it is not ready by then, the ports are answered (the stream's sockets are already
-//! bound) and the output takes over when it is ready. What arrives before that is held, up to
-//! [`BACKLOG_MAX`] packets, the oldest dropped first, and is played first; settings made in
-//! between are applied when it is ready.
+//! screen got no new picture meanwhile. [`Late::spawn`] starts the build; the stream's sockets
+//! are bound meanwhile, then [`Late::settle`] waits a short time for the output; if it is not
+//! ready by then, the ports are answered and the output takes over when it is ready. What
+//! arrives before that is held, up to [`BACKLOG_MAX`] packets, the oldest dropped first, and is
+//! played first; settings made in between are applied when it is ready.
 
 use std::collections::VecDeque;
 use std::sync::mpsc;
@@ -139,6 +139,8 @@ impl<S: Speaker> Shared<S> {
 
 pub struct Late<S: Speaker> {
     shared: Arc<Shared<S>>,
+    // OpenP2000: the build's outcome, taken by `settle`.
+    built: Mutex<Option<mpsc::Receiver<bool>>>,
 }
 
 impl<S: Speaker> Late<S> {
@@ -150,6 +152,14 @@ impl<S: Speaker> Late<S> {
         wait: Duration,
         make: impl FnOnce() -> Option<S> + Send + 'static,
     ) -> Option<Self> {
+        let late = Self::spawn(label, make)?;
+        late.settle(wait).then_some(late)
+    }
+
+    /// OpenP2000: starts `make` on a thread of its own and returns at once, so the caller can
+    /// bind the stream's sockets while the output is built; [`Late::settle`] then waits for it.
+    /// Without a thread, `make` runs here (`None` when it gave no output).
+    pub fn spawn(label: &str, make: impl FnOnce() -> Option<S> + Send + 'static) -> Option<Self> {
         let shared = Arc::new(Shared {
             ready: OnceLock::new(),
             pending: Mutex::new(Pending::default()),
@@ -171,28 +181,44 @@ impl<S: Speaker> Late<S> {
         if spawned.is_err() {
             let make = make.lock().ok().and_then(|mut m| m.take())?;
             shared.finish(Some(make()?));
-            return Some(Self { shared });
+            return Some(Self {
+                shared,
+                built: Mutex::new(None),
+            });
         }
+        Some(Self {
+            shared,
+            built: Mutex::new(Some(rx)),
+        })
+    }
+
+    /// Waits up to `wait` for the output started by [`Late::spawn`]. False when it failed
+    /// within `wait`; true when it is ready, or still starting after `wait` (it is then
+    /// answered without it and takes over when ready).
+    pub fn settle(&self, wait: Duration) -> bool {
+        let Some(rx) = self.built.lock().ok().and_then(|mut b| b.take()) else {
+            return self.is_ready() || !self.shared.pending().failed;
+        };
         match rx.recv_timeout(wait) {
-            Ok(true) => Some(Self { shared }),
-            Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            Ok(true) => true,
+            Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => false,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let mut p = shared.pending();
-                if shared.ready.get().is_some() {
-                    drop(p);
-                    return Some(Self { shared });
+                let mut p = self.shared.pending();
+                if self.shared.ready.get().is_some() {
+                    return true;
                 }
                 if p.failed {
-                    return None;
+                    return false;
                 }
                 p.answered_at = Some(Instant::now());
                 drop(p);
                 eprintln!(
-                    "[cp_audio:{label}] output not ready after {} ms, answered without it; it takes over when started (uptime {})",
+                    "[cp_audio:{}] output not ready after {} ms, answered without it; it takes over when started (uptime {})",
+                    self.shared.label,
                     wait.as_millis(),
                     crate::startlog::uptime()
                 );
-                Some(Self { shared })
+                true
             }
         }
     }
@@ -209,6 +235,10 @@ impl<S: Speaker> Drop for Late<S> {
 }
 
 impl<S: Speaker> Speaker for Late<S> {
+    fn settle(&self, wait: Duration) -> bool {
+        Late::settle(self, wait)
+    }
+
     fn push_rtp(&self, rtp: &[u8]) {
         self.shared
             .with(|s| s.push_rtp(rtp), |p| p.keep(Held::Rtp(rtp.to_vec())));
@@ -473,6 +503,41 @@ mod tests {
             let want: Vec<Call> = (0..40u8).map(|n| Call::Rtp(vec![n])).collect();
             assert_eq!(got, want);
         }
+    }
+
+    #[test]
+    fn spawn_returns_while_the_output_is_still_built() {
+        let rec = Rec::default();
+        let (go, make) = gated(&rec, true);
+        let started = Instant::now();
+        let late = Late::spawn("t", make).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!late.is_ready());
+        assert!(late.shared.pending().answered_at.is_none());
+        late.push_rtp(&[1]);
+        go.send(()).unwrap();
+        assert!(late.settle(Duration::from_secs(5)));
+        until(|| late.is_ready());
+        assert_eq!(rec.calls(), vec![Call::Rtp(vec![1])]);
+    }
+
+    #[test]
+    fn settle_answers_without_a_slow_output_and_reports_a_quick_failure() {
+        let rec = Rec::default();
+        let (go, make) = gated(&rec, true);
+        let late = Late::spawn("t", make).unwrap();
+        assert!(late.settle(Duration::from_millis(1)));
+        assert!(late.shared.pending().answered_at.is_some());
+        // asked again, it does not wait a second time
+        assert!(late.settle(Duration::from_secs(5)));
+        drop(go);
+        until(|| late.is_ready());
+
+        let (go, make) = gated(&rec, false);
+        let late = Late::spawn("t", make).unwrap();
+        go.send(()).unwrap();
+        assert!(!late.settle(Duration::from_secs(5)));
+        assert!(!late.settle(Duration::ZERO));
     }
 
     #[test]

@@ -53,6 +53,11 @@ pub trait Speaker: Send + Sync + 'static {
     fn ahead_ms(&self) -> Option<u32>;
     fn target_ms(&self) -> Option<u32>;
     fn decoded(&self) -> Option<(u32, u8)>;
+    /// OpenP2000: waits up to `wait` for an output that starts on a thread of its own (`late`);
+    /// false when it failed meanwhile. Other outputs are ready when created.
+    fn settle(&self, _wait: std::time::Duration) -> bool {
+        true
+    }
 }
 
 pub struct AudioConfig {

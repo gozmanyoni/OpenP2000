@@ -107,6 +107,9 @@ struct SpeakerLog {
     output_delay_ms: Option<u32>,
     ahead_ms: Option<u32>,
     eq: Option<Option<livi_output_proto::eq::Profile>>,
+    // OpenP2000: the waits asked of the output (`settle`), and whether it fails in them.
+    settles: Vec<std::time::Duration>,
+    fails_to_start: bool,
 }
 
 #[derive(Default, Clone)]
@@ -205,6 +208,12 @@ impl Speaker for FakeSpeaker {
     fn decoded(&self) -> Option<(u32, u8)> {
         None
     }
+
+    fn settle(&self, wait: std::time::Duration) -> bool {
+        let mut log = self.0.lock().unwrap();
+        log.settles.push(wait);
+        !log.fails_to_start
+    }
 }
 
 #[derive(Default)]
@@ -225,6 +234,8 @@ struct World {
     taps_dropped: Rc<RefCell<usize>>,
     refuse_tap: bool,
     refuse_speaker: bool,
+    speaker_fails_to_start: bool,
+    settles_when_listened: Vec<usize>,
     refuse_uplink: bool,
     deaf: bool,
     audio_deaf: bool,
@@ -357,6 +368,7 @@ impl Outside for Fake {
         }
         let speaker = FakeSpeaker::default();
         let mut w = self.0.borrow_mut();
+        speaker.0.lock().unwrap().fails_to_start = w.speaker_fails_to_start;
         w.audio_cfgs.push((
             cfg.codec,
             cfg.payload_type,
@@ -382,6 +394,11 @@ impl Outside for Fake {
         }
         let shared: SharedAudioSink = Rc::new(RefCell::new(sink));
         let mut w = self.0.borrow_mut();
+        let settled = w
+            .speakers
+            .last()
+            .map_or(0, |s| s.0.lock().unwrap().settles.len());
+        w.settles_when_listened.push(settled);
         w.audio_keys.push(key);
         w.audio_sinks.push(shared.clone());
         Some((shared, w.audio_ports.0, w.audio_ports.1))
@@ -1928,6 +1945,48 @@ fn a_stream_already_on_the_output_keeps_its_pipeline() {
     f.send(OP_AUDIO_OUTPUT, 0, b"");
 
     assert_eq!(f.world.0.borrow().speakers.len(), 1);
+}
+
+#[test]
+fn the_ports_are_bound_before_the_output_is_waited_for() {
+    let mut f = Fixture::new();
+
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, ""));
+
+    assert_eq!(f.world.0.borrow().settles_when_listened, vec![0]);
+    assert_eq!(
+        f.speaker(0).0.lock().unwrap().settles,
+        vec![crate::late::START_WAIT]
+    );
+    assert_eq!(f.replies().len(), 1);
+}
+
+#[test]
+fn an_output_that_fails_while_it_is_waited_for_answers_nothing() {
+    let mut f = Fixture::new();
+    f.world.0.borrow_mut().speaker_fails_to_start = true;
+
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, ""));
+    f.send(OP_AUDIO_ACTIVE, MUSIC, &[1]);
+    f.audio_sink(0).borrow_mut().on_rtp(&[1], 0);
+
+    assert!(f.replies().is_empty());
+    assert!(f.speaker(0).pushed().is_empty());
+}
+
+#[test]
+fn a_new_output_that_fails_to_start_leaves_the_stream_where_it_was() {
+    let mut f = Fixture::new();
+    f.send(OP_AUDIO_OPEN, MUSIC, &fed_body());
+    f.send(OP_AUDIO_ACTIVE, MUSIC, &[1]);
+
+    f.world.0.borrow_mut().speaker_fails_to_start = true;
+    f.send(OP_AUDIO_OUTPUT, 0, b"gone");
+    f.send(OP_AUDIO_DATA, MUSIC, &[1]);
+
+    assert_eq!(f.world.0.borrow().speakers.len(), 2);
+    assert_eq!(f.speaker(0).pushed(), vec![vec![1]]);
+    assert!(f.speaker(1).pushed().is_empty());
 }
 
 #[test]

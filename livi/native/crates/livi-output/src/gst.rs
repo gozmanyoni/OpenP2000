@@ -188,12 +188,10 @@ impl Outside for Gst {
         let prewarm = cfg.realtime != Some(true)
             && !cfg.paced
             && cfg.codec == livi_audio::stream::Codec::AacLc;
-        // OpenP2000: built and started off the command loop (see `late`); the loop waits for it
-        // a short time only.
-        let wait =
-            crate::late::start_wait(std::env::var("LIVI_AUDIO_START_WAIT_MS").ok().as_deref());
+        // OpenP2000: built and started off the command loop (see `late`); the loop binds the
+        // stream's sockets meanwhile and then waits for it a short time only (`settle`).
         let label = pipeline.label.clone();
-        Late::build(&label, wait, move || {
+        Late::spawn(&label, move || {
             let asked = std::time::Instant::now();
             let player = AudioPipelinePlayer::new(&pipeline);
             let built = asked.elapsed();

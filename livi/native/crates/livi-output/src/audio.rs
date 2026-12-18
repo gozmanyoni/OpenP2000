@@ -5,6 +5,11 @@
 use super::*;
 use livi_output_proto::audio;
 
+/// OpenP2000: how long an audio stream's answer waits for its output (`late`).
+fn start_wait() -> std::time::Duration {
+    crate::late::start_wait(std::env::var("LIVI_AUDIO_START_WAIT_MS").ok().as_deref())
+}
+
 impl<O: Outside> Host<O> {
     pub(super) fn open_audio(&mut self, id: u32, rest: &[u8]) {
         let Some((open, key)) = audio::parse_audio_open(rest) else {
@@ -36,7 +41,6 @@ impl<O: Outside> Host<O> {
             eprintln!("livi: create audio 0x{id:x} FAILED");
             return;
         };
-        let speaker_ms = asked.elapsed().as_millis();
         if self.muted {
             speaker.set_volume(0.0, 0);
         }
@@ -60,6 +64,14 @@ impl<O: Outside> Host<O> {
                 None => return,
             }
         };
+        // OpenP2000: the answer is only the two ports, so they are bound while the output is
+        // still being built (it starts on a thread of its own); only then is it waited for, a
+        // short time (LIVI_AUDIO_START_WAIT_MS).
+        if !speaker.get().settle(start_wait()) {
+            eprintln!("livi: create audio 0x{id:x} FAILED");
+            return;
+        }
+        let speaker_ms = asked.elapsed().as_millis();
 
         self.audio.borrow_mut().insert(
             id,
@@ -98,7 +110,10 @@ impl<O: Outside> Host<O> {
                 continue;
             }
             let before = std::mem::replace(&mut a.cfg.device, device.clone());
-            let Some(speaker) = self.fresh_speaker(&a.cfg, a.level) else {
+            let Some(speaker) = self
+                .fresh_speaker(&a.cfg, a.level)
+                .filter(|s| s.settle(start_wait()))
+            else {
                 eprintln!("livi: audio 0x{id:x} cannot move to {device:?}, it stays");
                 a.cfg.device = before;
                 continue;
