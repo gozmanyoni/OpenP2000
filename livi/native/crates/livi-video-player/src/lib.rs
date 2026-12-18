@@ -578,6 +578,19 @@ impl Player {
         {
             src.set_caps(Some(&with_variable_rate(caps)));
         }
+        // OpenP2000: the caps appsrc really feeds the parser with. The pipeline line shows the
+        // description's (byte-stream, no alignment); a stream with codec_data (CarPlay's avcC)
+        // gets avc, alignment=au above instead.
+        if let Some(caps) = d.appsrc.as_ref().and_then(|s| s.caps()) {
+            eprintln!(
+                "{}",
+                stamped(&format!(
+                    "[gst_video] player {} appsrc caps {}",
+                    self.id,
+                    caps_summary(&caps)
+                ))
+            );
+        }
         if let Some(g) = *locked(&self.gamma) {
             apply_gamma(&d, g);
         }
@@ -930,6 +943,23 @@ fn length_prefixed_caps(codec: VideoCodec, codec_data: &[u8]) -> gst::Caps {
         .build()
 }
 
+/// OpenP2000: media type, stream format, alignment and codec_data size, for the log.
+fn caps_summary(caps: &gst::CapsRef) -> String {
+    let Some(s) = caps.structure(0) else {
+        return "(empty)".into();
+    };
+    let field = |name: &str| s.get::<String>(name).unwrap_or_else(|_| "none".into());
+    let codec_data = s
+        .get::<gst::Buffer>("codec_data")
+        .map_or_else(|_| "none".into(), |b| format!("{}B", b.size()));
+    format!(
+        "{} stream-format={} alignment={} codec_data={codec_data}",
+        s.name(),
+        field("stream-format"),
+        field("alignment"),
+    )
+}
+
 pub fn version() -> String {
     ensure_init();
     gst::version_string().to_string()
@@ -1067,5 +1097,41 @@ mod tests {
         assert!(wayland_sink(outer.upcast_ref()).is_none());
         outer.add(&inner).unwrap();
         assert_eq!(wayland_sink(outer.upcast_ref()), Some(sink));
+    }
+}
+
+#[cfg(test)]
+mod caps_tests {
+    // OpenP2000: which caps the parser is told about decides whether it holds a picture until
+    // the next one arrives (byte-stream without alignment) or pushes it at once (alignment=au).
+    use super::*;
+
+    #[test]
+    fn a_stream_with_codec_data_is_declared_whole_access_units() {
+        gst::init().expect("GStreamer must initialise for these tests");
+        let caps = length_prefixed_caps(VideoCodec::H264, &[1, 2, 3]);
+        assert_eq!(
+            caps_summary(&caps),
+            "video/x-h264 stream-format=avc alignment=au codec_data=3B"
+        );
+        let caps = length_prefixed_caps(VideoCodec::H265, &[1]);
+        assert_eq!(
+            caps_summary(&caps),
+            "video/x-h265 stream-format=hvc1 alignment=au codec_data=1B"
+        );
+    }
+
+    #[test]
+    fn the_description_caps_name_no_alignment() {
+        gst::init().expect("GStreamer must initialise for these tests");
+        let caps: gst::Caps = livi_video::codec::caps_for(VideoCodec::H264)
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            caps_summary(&caps),
+            "video/x-h264 stream-format=byte-stream alignment=none codec_data=none"
+        );
     }
 }
