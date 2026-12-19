@@ -10,6 +10,15 @@
 //!   during the video start, which took 1.81 s from the screen's SETUP to its first keyframe
 //!   (0.17 s in the run before). A media output now waits for the first decoded picture or
 //!   `LIVI_AUDIO_DEFER_MS` (default 1500, 0: off); Siri and calls never wait for the video;
+//! * not while the start's queue drains: the first picture is not the end of the start. On the car
+//!   (2026-12-19, run20) the output's build (1.9 s, then 0.7 s to start) began at the first picture,
+//!   with 17 to 25 pictures still queued in front of the decoder: it then took 26.6 ms a picture
+//!   (15 before), pictures waited 125 ms at the sink and 5 were dropped. The build now also waits
+//!   until the fed-and-not-decoded count (`livi_video_player::start_queued`) stays at most
+//!   `LIVI_AUDIO_SETTLE_QUEUED` (default 2) for `LIVI_AUDIO_SETTLE_QUIET_MS` (default 300), and in
+//!   any case ends `LIVI_AUDIO_SETTLE_MAX_MS` (default 2500) after the first picture.
+//!   `LIVI_AUDIO_SETTLE=0` turns this off. The stream is answered at once and its packets are held
+//!   meanwhile (`late::Hold`, extended by the cap);
 //! * not before the audio server: the same output started before pipewire-pulse was up. Every
 //!   output waits for the pulse socket, up to `LIVI_AUDIO_PULSE_WAIT_MS` (default 5000, 0: off);
 //! * a media output that fails is tried again once, 500 ms later (`LIVI_AUDIO_BUILD_TRIES`).
@@ -54,6 +63,115 @@ fn ms(wanted: Option<&str>, default: Duration) -> Duration {
 
 fn first_pictures() -> u64 {
     livi_video_player::first_pictures()
+}
+
+/// What the start settle reads of the video player: when the latest first picture came and how
+/// many pictures are queued (fed, not decoded).
+#[derive(Clone, Copy)]
+pub struct Probe {
+    pub first_at: fn() -> Option<Instant>,
+    pub queued: fn() -> usize,
+}
+
+pub const PLAYER: Probe = Probe {
+    first_at: livi_video_player::first_picture_at,
+    queued: livi_video_player::start_queued,
+};
+
+/// The start settle's limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settle {
+    pub on: bool,
+    /// Ends this long after the first picture whatever the queue does.
+    pub max: Duration,
+    /// At most this many pictures queued counts as drained.
+    pub queued: usize,
+    /// Drained for this long ends the wait.
+    pub quiet: Duration,
+}
+
+impl Settle {
+    pub const DEFAULT: Self = Self {
+        on: true,
+        max: Duration::from_millis(2500),
+        queued: 2,
+        quiet: Duration::from_millis(300),
+    };
+
+    pub fn from_env() -> Self {
+        Self::from_vars(|n| std::env::var(n).ok())
+    }
+
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+        let d = Self::DEFAULT;
+        let num = |n: &str| var(n).and_then(|v| v.trim().parse::<u64>().ok());
+        Self {
+            on: var("LIVI_AUDIO_SETTLE").is_none_or(|v| v.trim() != "0"),
+            max: num("LIVI_AUDIO_SETTLE_MAX_MS").map_or(d.max, Duration::from_millis),
+            queued: num("LIVI_AUDIO_SETTLE_QUEUED").map_or(d.queued, |n| n as usize),
+            quiet: num("LIVI_AUDIO_SETTLE_QUIET_MS").map_or(d.quiet, Duration::from_millis),
+        }
+    }
+
+    /// What the cap adds to a media stream's packet hold (zero when off).
+    pub fn extra_hold(&self) -> Duration {
+        if self.on { self.max } else { Duration::ZERO }
+    }
+}
+
+/// How far a video's start is: after its first picture, until its queue drained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settling {
+    /// No first picture within the cap: nothing to wait for.
+    No,
+    /// The first picture came this long ago, `queued` pictures are queued.
+    Waiting { since: Duration, queued: usize },
+    /// Drained: queue at most `Settle::queued` for `Settle::quiet`.
+    Drained,
+    /// The cap after the first picture passed.
+    Capped,
+}
+
+/// Watches one start settle; `quiet_since` is when the queue first stayed at or under the limit.
+#[derive(Default)]
+pub struct SettleWatch {
+    quiet_since: Option<Instant>,
+}
+
+impl SettleWatch {
+    pub fn look(&mut self, now: Instant, cfg: &Settle, probe: &Probe) -> Settling {
+        let Some(first) = (probe.first_at)() else {
+            return Settling::No;
+        };
+        let since = now.saturating_duration_since(first);
+        if !cfg.on || since >= cfg.max {
+            return if cfg.on && since < START_STALE {
+                Settling::Capped
+            } else {
+                Settling::No
+            };
+        }
+        let queued = (probe.queued)();
+        if queued > cfg.queued {
+            self.quiet_since = None;
+            return Settling::Waiting { since, queued };
+        }
+        let quiet = *self.quiet_since.get_or_insert(now);
+        if now.saturating_duration_since(quiet) >= cfg.quiet {
+            Settling::Drained
+        } else {
+            Settling::Waiting { since, queued }
+        }
+    }
+}
+
+/// Whether a video's start is in progress now: no first picture yet, or its queue not drained.
+pub fn start_in_progress(now: Instant) -> bool {
+    matches!(video().state(now), Video::Starting(_))
+        || matches!(
+            SettleWatch::default().look(now, &Settle::from_env(), &PLAYER),
+            Settling::Waiting { .. }
+        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +340,63 @@ pub fn defer_for_video(label: &str, realtime: bool) {
             waited.as_millis(),
             crate::startlog::uptime()
         );
+    }
+}
+
+/// On an output's thread after [`defer_for_video`]: a media output waits while the start's queue
+/// drains ([`Settle`]). One line when it began to wait, one when it ended with the reason.
+pub fn defer_for_settle(label: &str, realtime: bool) {
+    let cfg = Settle::from_env();
+    if realtime || !cfg.on || ms_env("LIVI_AUDIO_DEFER_MS", DEFER).is_zero() {
+        return;
+    }
+    settle_on(label, &cfg, &PLAYER, POLL, |l| eprintln!("{l}"));
+}
+
+/// The wait itself; `say` takes the log lines. Returns how long it waited (`None`: not at all).
+pub fn settle_on(
+    label: &str,
+    cfg: &Settle,
+    probe: &Probe,
+    poll: Duration,
+    say: impl Fn(&str),
+) -> Option<Duration> {
+    let asked = Instant::now();
+    let mut watch = SettleWatch::default();
+    let mut began = false;
+    loop {
+        let now = Instant::now();
+        let waited = now.saturating_duration_since(asked);
+        let (why, again) = match watch.look(now, cfg, probe) {
+            Settling::Waiting { since, queued } => {
+                if !began {
+                    began = true;
+                    say(&format!(
+                        "[cp_audio:{label}] output build deferred: the video start is in progress, its first picture came {} ms ago and {queued} pictures are queued; waits for the queue to drain, up to {} ms after the first picture (uptime {})",
+                        since.as_millis(),
+                        cfg.max.as_millis(),
+                        crate::startlog::uptime()
+                    ));
+                }
+                ("", true)
+            }
+            Settling::Drained => ("the start's queue drained", false),
+            Settling::Capped => ("the cap after the first picture", false),
+            Settling::No => ("no video start in progress", false),
+        };
+        if again {
+            std::thread::sleep(poll);
+            continue;
+        }
+        if !began {
+            return None;
+        }
+        say(&format!(
+            "[cp_audio:{label}] output build starts after {} ms: {why} (uptime {})",
+            waited.as_millis(),
+            crate::startlog::uptime()
+        ));
+        return Some(waited);
     }
 }
 
@@ -631,5 +806,196 @@ mod tests {
         assert_eq!(ms(None, DEFER), DEFER);
         assert_eq!(ms(Some(" 0 "), DEFER), Duration::ZERO);
         assert_eq!(ms(Some("x"), PULSE_WAIT), PULSE_WAIT);
+    }
+
+    // OpenP2000: the start settle. Each test has its own player state (fn pointers need statics).
+    macro_rules! player {
+        ($first:ident, $queued:ident, $probe:ident) => {
+            static $first: Mutex<Option<Instant>> = Mutex::new(None);
+            static $queued: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            const $probe: Probe = Probe {
+                first_at: || *$first.lock().unwrap(),
+                queued: || $queued.load(Ordering::Relaxed),
+            };
+        };
+    }
+
+    const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    #[test]
+    fn run20_the_first_picture_with_a_queue_is_not_the_end_of_the_start() {
+        // run20: first picture at 21.49, 17 to 25 pictures queued for the first 1.3 s
+        player!(FIRST, QUEUED, PROBE);
+        let t = Instant::now();
+        *FIRST.lock().unwrap() = Some(t);
+        QUEUED.store(17, Ordering::Relaxed);
+        let cfg = Settle::DEFAULT;
+        let mut w = SettleWatch::default();
+        assert!(matches!(
+            w.look(t, &cfg, &PROBE),
+            Settling::Waiting { queued: 17, .. }
+        ));
+        QUEUED.store(25, Ordering::Relaxed);
+        assert!(matches!(
+            w.look(t + MS(900), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        // drained at 1.3 s: the build still waits for 300 ms of calm
+        QUEUED.store(1, Ordering::Relaxed);
+        assert!(matches!(
+            w.look(t + MS(1300), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        assert!(matches!(
+            w.look(t + MS(1500), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        assert_eq!(w.look(t + MS(1600), &cfg, &PROBE), Settling::Drained);
+    }
+
+    #[test]
+    fn a_queue_that_refills_starts_the_calm_again() {
+        player!(FIRST, QUEUED, PROBE);
+        let t = Instant::now();
+        *FIRST.lock().unwrap() = Some(t);
+        let cfg = Settle::DEFAULT;
+        let mut w = SettleWatch::default();
+        QUEUED.store(0, Ordering::Relaxed);
+        assert!(matches!(
+            w.look(t + MS(100), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        QUEUED.store(9, Ordering::Relaxed);
+        assert!(matches!(
+            w.look(t + MS(300), &cfg, &PROBE),
+            Settling::Waiting { queued: 9, .. }
+        ));
+        QUEUED.store(0, Ordering::Relaxed);
+        assert!(matches!(
+            w.look(t + MS(500), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        assert!(matches!(
+            w.look(t + MS(700), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        assert_eq!(w.look(t + MS(800), &cfg, &PROBE), Settling::Drained);
+    }
+
+    #[test]
+    fn the_cap_ends_the_wait_whatever_the_queue_does() {
+        player!(FIRST, QUEUED, PROBE);
+        let t = Instant::now();
+        *FIRST.lock().unwrap() = Some(t);
+        QUEUED.store(40, Ordering::Relaxed);
+        let cfg = Settle::DEFAULT;
+        let mut w = SettleWatch::default();
+        assert!(matches!(
+            w.look(t + MS(2499), &cfg, &PROBE),
+            Settling::Waiting { .. }
+        ));
+        assert_eq!(w.look(t + MS(2500), &cfg, &PROBE), Settling::Capped);
+    }
+
+    #[test]
+    fn no_first_picture_or_an_old_one_waits_for_nothing() {
+        player!(FIRST, QUEUED, PROBE);
+        let t = Instant::now();
+        let cfg = Settle::DEFAULT;
+        QUEUED.store(40, Ordering::Relaxed);
+        assert_eq!(SettleWatch::default().look(t, &cfg, &PROBE), Settling::No);
+        *FIRST.lock().unwrap() = Some(t);
+        // a calm stream a minute later: a later media ask is not delayed
+        assert_eq!(
+            SettleWatch::default().look(t + Duration::from_secs(60), &cfg, &PROBE),
+            Settling::No
+        );
+        // off
+        let off = Settle { on: false, ..cfg };
+        assert_eq!(SettleWatch::default().look(t, &off, &PROBE), Settling::No);
+        assert_eq!(off.extra_hold(), Duration::ZERO);
+        assert_eq!(cfg.extra_hold(), MS(2500));
+    }
+
+    #[test]
+    fn the_settle_wait_logs_when_deferred_and_when_it_starts_with_the_reason() {
+        player!(FIRST, QUEUED, PROBE);
+        *FIRST.lock().unwrap() = Some(Instant::now());
+        QUEUED.store(12, Ordering::Relaxed);
+        let cfg = Settle {
+            quiet: MS(30),
+            max: MS(5000),
+            ..Settle::DEFAULT
+        };
+        let lines = std::sync::Mutex::new(Vec::new());
+        let drain = std::thread::spawn(|| {
+            std::thread::sleep(MS(80));
+            QUEUED.store(0, Ordering::Relaxed);
+        });
+        let waited = settle_on("AacLc", &cfg, &PROBE, MS(5), |l| {
+            lines.lock().unwrap().push(l.to_owned())
+        })
+        .expect("it waited");
+        drain.join().unwrap();
+        assert!(
+            waited >= MS(80) && waited < Duration::from_secs(3),
+            "{waited:?}"
+        );
+        let lines = lines.into_inner().unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("output build deferred")
+                && lines[0].contains("12 pictures are queued")
+        );
+        assert!(
+            lines[1].contains("output build starts after")
+                && lines[1].contains("the start's queue drained")
+        );
+        // the cap's reason
+        QUEUED.store(50, Ordering::Relaxed);
+        *FIRST.lock().unwrap() = Some(Instant::now());
+        let cfg = Settle { max: MS(60), ..cfg };
+        let lines = std::sync::Mutex::new(Vec::new());
+        settle_on("AacLc", &cfg, &PROBE, MS(5), |l| {
+            lines.lock().unwrap().push(l.to_owned())
+        });
+        assert!(lines.into_inner().unwrap()[1].contains("the cap after the first picture"));
+    }
+
+    #[test]
+    fn a_calm_start_is_not_waited_for() {
+        player!(FIRST, QUEUED, PROBE);
+        *FIRST.lock().unwrap() = None;
+        let lines = std::sync::Mutex::new(Vec::new());
+        let r = settle_on("AacLc", &Settle::DEFAULT, &PROBE, MS(5), |l| {
+            lines.lock().unwrap().push(l.to_owned())
+        });
+        assert_eq!(r, None);
+        assert!(lines.into_inner().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_settle_switches() {
+        assert_eq!(Settle::from_vars(|_| None), Settle::DEFAULT);
+        let c = Settle::from_vars(|n| match n {
+            "LIVI_AUDIO_SETTLE" => Some("0".into()),
+            "LIVI_AUDIO_SETTLE_MAX_MS" => Some(" 1000 ".into()),
+            "LIVI_AUDIO_SETTLE_QUEUED" => Some("5".into()),
+            "LIVI_AUDIO_SETTLE_QUIET_MS" => Some("x".into()),
+            _ => None,
+        });
+        assert!(!c.on);
+        assert_eq!(
+            (c.max, c.queued, c.quiet),
+            (MS(1000), 5, Settle::DEFAULT.quiet)
+        );
+    }
+
+    #[test]
+    fn a_realtime_stream_is_never_settled() {
+        // returns at once, before reading any state
+        let t = Instant::now();
+        defer_for_settle("Opus", true);
+        assert!(t.elapsed() < MS(100));
     }
 }

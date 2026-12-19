@@ -82,6 +82,16 @@ impl Hold {
         }
     }
 
+    /// As [`Hold::media_from_env`], the arrival span kept longer by `extra` (not when the hold
+    /// is the low-latency one): the output's build waits for the video start by that much.
+    pub fn media_from_env_plus(extra: Duration) -> Hold {
+        let mut hold = Self::media_from_env();
+        if let Some(span) = &mut hold.span {
+            *span += extra;
+        }
+        hold
+    }
+
     pub fn media_from_env() -> Hold {
         Hold::media(
             std::env::var("LIVI_AUDIO_HOLD_MS").ok().as_deref(),
@@ -710,6 +720,41 @@ mod tests {
 
     fn aac(n: u8) -> Held {
         Held::Rtp(vec![n; 700])
+    }
+
+    #[test]
+    fn the_settle_cap_lengthens_a_media_hold_but_not_a_low_latency_one() {
+        let base = Hold::media(None, None);
+        let plus = {
+            let mut h = base;
+            if let Some(s) = &mut h.span {
+                *s += Duration::from_millis(2500);
+            }
+            h
+        };
+        assert_eq!(plus.span, Some(HOLD_MEDIA + Duration::from_millis(2500)));
+        // 6.5 s of AAC (one packet per 23 ms) is held whole
+        let mut p = Pending::default();
+        let t = Instant::now();
+        for n in 0..282u64 {
+            p.keep(
+                t + Duration::from_millis(n * 23),
+                Held::Rtp(vec![0; 300]),
+                &plus,
+            );
+        }
+        assert_eq!(p.dropped, 0);
+        assert_eq!(p.backlog.len(), 282);
+        // the earlier 4 s hold dropped the oldest
+        let mut q = Pending::default();
+        for n in 0..282u64 {
+            q.keep(
+                t + Duration::from_millis(n * 23),
+                Held::Rtp(vec![0; 300]),
+                &base,
+            );
+        }
+        assert!(q.dropped > 100);
     }
 
     #[test]

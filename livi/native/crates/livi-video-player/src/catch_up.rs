@@ -38,6 +38,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Asks at most this often, across stream starts.
@@ -274,6 +275,27 @@ impl CatchUp {
     }
 }
 
+/// The pictures fed and not decoded yet, over all of the process's players (the sum of every
+/// [`Backlog`]). The media host's start settle (livi-output `audio_gate`) reads it.
+static QUEUED: AtomicUsize = AtomicUsize::new(0);
+
+/// OpenP2000: how many pictures are fed into the players' pipelines and not decoded yet.
+pub fn start_queued() -> usize {
+    QUEUED.load(Ordering::Relaxed)
+}
+
+fn queued_sub(n: usize) {
+    let mut q = QUEUED.load(Ordering::Relaxed);
+    while let Err(now) = QUEUED.compare_exchange_weak(
+        q,
+        q.saturating_sub(n),
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    ) {
+        q = now;
+    }
+}
+
 /// When each picture still in the pipeline was fed. Fed from the pushing thread, read off at the
 /// decoder's output.
 #[derive(Debug, Default)]
@@ -297,6 +319,8 @@ impl Backlog {
         let mut i = self.inner();
         if i.fed.len() >= TRACKED_MAX {
             i.fed.pop_front();
+        } else {
+            QUEUED.fetch_add(1, Ordering::Relaxed);
         }
         i.fed.push_back(now);
     }
@@ -305,12 +329,15 @@ impl Backlog {
     pub fn decoded(&self) {
         let mut i = self.inner();
         i.decoded += 1;
-        i.fed.pop_front();
+        if i.fed.pop_front().is_some() {
+            queued_sub(1);
+        }
     }
 
     /// Everything queued was flushed.
     pub fn flushed(&self) {
         let mut i = self.inner();
+        queued_sub(i.fed.len());
         i.fed.clear();
     }
 
@@ -322,6 +349,12 @@ impl Backlog {
             .front()
             .map_or(Duration::ZERO, |&at| now.saturating_duration_since(at));
         (i.fed.len(), oldest, i.decoded)
+    }
+}
+
+impl Drop for Backlog {
+    fn drop(&mut self) {
+        self.flushed();
     }
 }
 
@@ -544,7 +577,10 @@ mod tests {
             );
         }
         // settled: the persist window starts then
-        assert_eq!(c.observe(t + MS(5000), true, 40, MS(900), None), Verdict::Nothing);
+        assert_eq!(
+            c.observe(t + MS(5000), true, 40, MS(900), None),
+            Verdict::Nothing
+        );
         assert!(matches!(
             c.observe(t + MS(5500), true, 40, MS(900), None),
             Verdict::Ask { .. }

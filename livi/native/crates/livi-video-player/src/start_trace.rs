@@ -44,6 +44,13 @@ use std::time::Instant;
 use crate::Say;
 
 static FIRST_PICTURES: AtomicU64 = AtomicU64::new(0);
+static FIRST_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// OpenP2000: when the latest video pipeline gave its first decoded picture, `None` when none
+/// did. The media host's start settle (livi-output `audio_gate`) counts from it.
+pub fn first_picture_at() -> Option<Instant> {
+    *FIRST_AT.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// OpenP2000: how many video pipelines gave their first decoded picture, with or without the
 /// trace. The media host (livi-output `audio_gate`) holds a media audio output's build back
@@ -59,6 +66,7 @@ pub(crate) fn count_first_picture(dec: &gst::Element) {
         src.add_probe(
             gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
             |_, _| {
+                *FIRST_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
                 FIRST_PICTURES.fetch_add(1, Ordering::Release);
                 gst::PadProbeReturn::Remove
             },

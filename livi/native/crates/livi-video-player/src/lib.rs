@@ -38,7 +38,8 @@ pub use camera::{CameraPlayer, direction, watch_cameras};
 pub use in_process_view::{Views, set_surface, set_views};
 pub use url_player::UrlPlayer;
 // OpenP2000: the media host waits for a starting video's first picture.
-pub use start_trace::first_pictures;
+pub use catch_up::start_queued;
+pub use start_trace::{first_picture_at, first_pictures};
 use view::WindowView;
 
 pub type Say = Arc<dyn Fn(&str) + Send + Sync>;

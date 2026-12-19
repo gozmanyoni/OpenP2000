@@ -75,6 +75,8 @@ pub struct Seen {
     pub building: bool,
     /// A media (AAC) output was asked for.
     pub aac_asked: bool,
+    /// A media output's build waits for the video start (`audio_gate::defer_for_settle`).
+    pub deferred: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +95,10 @@ pub fn step(heavy: bool, seen: Seen, waited: Duration, limits: Limits) -> Step {
             return Step::Stop("an audio output's build runs longer than 10 s");
         }
         return Step::Wait("an audio output is being built");
+    }
+    // the output's own build loads the decoder once the start has settled: not before
+    if seen.deferred {
+        return Step::Wait("a media output's build waits for the video start");
     }
     if heavy && seen.aac_asked {
         return Step::Load("a media audio output asks for it");
@@ -121,6 +127,8 @@ pub fn step(heavy: bool, seen: Seen, waited: Duration, limits: Limits) -> Step {
 pub struct State {
     building: AtomicU32,
     aac_asked: AtomicBool,
+    /// Media outputs whose build waits for the video start.
+    deferred: AtomicU32,
     /// The preload thread's id while it runs at a lower priority, else 0.
     lowered: AtomicI32,
 }
@@ -130,6 +138,7 @@ impl State {
         Self {
             building: AtomicU32::new(0),
             aac_asked: AtomicBool::new(false),
+            deferred: AtomicU32::new(0),
             lowered: AtomicI32::new(0),
         }
     }
@@ -141,6 +150,7 @@ impl State {
             since_picture: gate.since_picture(now),
             building: self.building.load(Ordering::Acquire) > 0,
             aac_asked: self.aac_asked.load(Ordering::Acquire),
+            deferred: self.deferred.load(Ordering::Acquire) > 0,
         }
     }
 }
@@ -182,6 +192,23 @@ fn building_on(s: &'static State, label: &str) -> Building {
         );
     }
     Building(s)
+}
+
+/// A media output's build waits for the video start while this is held: the preload loads
+/// nothing meanwhile (its AAC release by [`aac_asked`] then comes with the build, not before).
+pub struct Deferred(&'static State);
+
+impl Drop for Deferred {
+    fn drop(&mut self) {
+        self.0.deferred.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// On the command loop at a media output's ask: held until its build has begun waiting is over.
+pub fn deferred() -> Deferred {
+    let s = state();
+    s.deferred.fetch_add(1, Ordering::AcqRel);
+    Deferred(s)
 }
 
 /// A media (AAC) output was asked for: the preload loads the AAC decoder now.
@@ -319,6 +346,7 @@ mod tests {
             since_picture: since_picture.map(Duration::from_millis),
             building: false,
             aac_asked: false,
+            deferred: false,
         }
     }
 
@@ -499,5 +527,39 @@ mod tests {
         assert_eq!(nice(Some("-5")), 0);
         assert_eq!(nice(Some("x")), 0);
         assert!(!lower_this_thread(0));
+    }
+
+    #[test]
+    fn a_deferred_media_build_holds_the_preload_even_with_the_ask() {
+        // the ask's release of the AAC decoder comes with the build, after the start settled
+        let mut s = seen(START, None);
+        s.aac_asked = true;
+        s.deferred = true;
+        assert_eq!(
+            step(true, s, ZERO, LIMITS),
+            Step::Wait("a media output's build waits for the video start")
+        );
+        s.deferred = false;
+        assert_eq!(
+            step(true, s, ZERO, LIMITS),
+            Step::Load("a media audio output asks for it")
+        );
+    }
+
+    #[test]
+    fn the_deferred_guard_counts() {
+        static S: State = State::new();
+        let g = &S;
+        g.deferred.fetch_add(1, Ordering::AcqRel);
+        let d = Deferred(g);
+        assert!(
+            S.seen(&audio_gate::VideoGate::new(|| 0), Instant::now())
+                .deferred
+        );
+        drop(d);
+        assert!(
+            !S.seen(&audio_gate::VideoGate::new(|| 0), Instant::now())
+                .deferred
+        );
     }
 }
