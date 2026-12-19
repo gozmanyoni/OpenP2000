@@ -98,6 +98,10 @@ thread_local! {
 }
 
 /// Start-up phase trace. Off unless `--startup-trace` or the environment
+    // The `--core` loop wants the frame and nothing about it: `snapshot`
+    // builds no status and writes no `state.json` (nobody reads them there;
+    // they were a JSON build and two file operations after every frame).
+    static LEAN: Cell<bool> = const { Cell::new(false) };
 /// variable `OPENP2000_STARTUP_TRACE` is set; then every `mark` prints a
 /// monotonic timestamp to stderr. Disabled cost: one relaxed atomic load.
 mod trace {
@@ -2245,6 +2249,9 @@ fn snapshot(
         {
             return Err("snapshot name must contain letters, digits, - or _".into());
         }
+    if LEAN.with(Cell::get) {
+        return Ok(Value::Null);
+    }
         std::fs::copy(out.join("frame.png"), out.join(format!("{name}.png")))?;
         atomic(
             &out.join(format!("{name}.json")),
@@ -4697,6 +4704,7 @@ fn run_with_core(
     // A frame is owed for what was applied; it is drawn once no message waits
     // (`core_link::waiting`), so that queued knob steps cost one frame.
     let mut owed = false;
+    LEAN.with(|l| l.set(true));
     let mut taken = 0;
     loop {
         let waited_from = std::time::Instant::now();
