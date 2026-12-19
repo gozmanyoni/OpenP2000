@@ -303,6 +303,15 @@ impl<M: Media> Conn<M> {
                 self.send_limited_ui(limited).await;
             }
             StackCmd::VideoAllowed(allowed) => self.set_video_allowed(allowed).await,
+            // OpenP2000: the catch-up's ask, with the time it took to get here
+            StackCmd::CatchUpKeyframe { passed } => {
+                println!(
+                    "[cpStack] catch-up: keyframe asked, taken up {} ms after core passed it on (uptime {})",
+                    passed.elapsed().as_millis(),
+                    super::control::uptime()
+                );
+                Box::pin(self.on_cmd(StackCmd::Keyframe)).await;
+            }
             StackCmd::Keyframe => {
                 if self.event.is_none() || !self.main_stream_ready {
                     println!("[cpStack] forceMainKeyframe skipped (stream not ready)");

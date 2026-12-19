@@ -1547,7 +1547,7 @@ fn a_players_keyframe_ask_reaches_core_once() {
     let asks = |f: &Fixture| {
         f.replies()
             .iter()
-            .filter(|r| **r == (REPLY_KEYFRAME_WANTED, MAIN_PLANE, vec![]))
+            .filter(|r| r.0 == REPLY_KEYFRAME_WANTED && r.1 == MAIN_PLANE)
             .count()
     };
     f.frame_in(0, &nal(KEYFRAME, 1));
@@ -1555,6 +1555,16 @@ fn a_players_keyframe_ask_reaches_core_once() {
     assert_eq!(asks(&f), 0);
     f.plane(0).0.borrow_mut().keyframe_wanted = true;
     f.frame_in(0, &nal(DELTA, 3));
+    // OpenP2000: at once, from the push that raised it, with the host's boot clock
+    assert_eq!(asks(&f), 1);
+    let (_, _, body) = f
+        .replies()
+        .into_iter()
+        .find(|r| r.0 == REPLY_KEYFRAME_WANTED)
+        .unwrap();
+    let asked = livi_output_proto::parse_keyframe_wanted(&body).unwrap();
+    let now = super::boot_ms().unwrap();
+    assert!(asked <= now && now - asked < 1000, "{asked} {now}");
     f.frame_in(0, &nal(DELTA, 4));
     assert_eq!(asks(&f), 1);
 }

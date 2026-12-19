@@ -13,7 +13,7 @@ fn setup_sent(took: std::time::Duration, uptime: &str) -> String {
 }
 
 /// OpenP2000: seconds since boot from `/proc/uptime`, `?` where there is none.
-fn uptime() -> String {
+pub(super) fn uptime() -> String {
     std::fs::read_to_string("/proc/uptime")
         .ok()
         .and_then(|t| t.split_whitespace().next().map(str::to_owned))

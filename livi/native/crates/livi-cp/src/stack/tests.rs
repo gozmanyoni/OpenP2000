@@ -1462,6 +1462,12 @@ async fn a_verified_session_streams_and_takes_input() {
         }]))
         .unwrap();
     rig.cmds.send(StackCmd::Keyframe).unwrap();
+    // OpenP2000: the catch-up's ask reaches the phone as the same command
+    rig.cmds
+        .send(StackCmd::CatchUpKeyframe {
+            passed: std::time::Instant::now(),
+        })
+        .unwrap();
     for surface in Surface::ALL {
         rig.cmds.send(StackCmd::Appearance(surface, true)).unwrap();
     }
@@ -1496,7 +1502,7 @@ async fn a_verified_session_streams_and_takes_input() {
     let mut plain = Vec::new();
     let mut chunk = vec![0u8; 16 * 1024];
     let mut commands = Vec::new();
-    while commands.len() < 14 {
+    while commands.len() < 15 {
         let n = tokio::time::timeout(Duration::from_secs(5), event.read(&mut chunk))
             .await
             .unwrap()
@@ -1521,6 +1527,7 @@ async fn a_verified_session_streams_and_takes_input() {
         commands,
         [
             "hidSendReport",
+            "forceKeyFrame",
             "forceKeyFrame",
             "uiAppearanceUpdate",
             "setNightMode",

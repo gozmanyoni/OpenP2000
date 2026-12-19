@@ -202,6 +202,12 @@ pub enum StackCmd {
     LimitedUi(bool),
     VideoAllowed(bool),
     Keyframe,
+    /// OpenP2000: the media host's player wants a keyframe to skip a backlog (catch-up); as
+    /// `Keyframe` (the cluster stream too, when it is wanted), and the stack's line says how long
+    /// after core passed it on (`passed`) the stack took it up.
+    CatchUpKeyframe {
+        passed: std::time::Instant,
+    },
     ClusterActive(bool),
     VideoActive(bool),
     AudioActive(bool),

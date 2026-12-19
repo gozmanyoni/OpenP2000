@@ -59,9 +59,13 @@ pub enum OutputEvent {
         stream: u32,
         tags: livi_output_proto::audio::FileTags,
     },
-    /// OpenP2000: the plane's player wants a fresh keyframe (to skip a backlog).
+    /// OpenP2000: the plane's player wants a fresh keyframe (to skip a backlog). `asked_ms`: the
+    /// host's boot clock in ms when it passed the ask on (none from an older host); `read`: when
+    /// core read it from the host's socket.
     KeyframeWanted {
         plane: u32,
+        asked_ms: Option<u64>,
+        read: Instant,
     },
 }
 
@@ -518,10 +522,11 @@ impl Output {
                 }
             }
             REPLY_KEYFRAME_WANTED => {
-                let _ = self
-                    .inner
-                    .events
-                    .send(OutputEvent::KeyframeWanted { plane: id });
+                let _ = self.inner.events.send(OutputEvent::KeyframeWanted {
+                    plane: id,
+                    asked_ms: livi_output_proto::parse_keyframe_wanted(rest),
+                    read,
+                });
             }
             REPLY_URL_STATUS => {
                 if let Some(status) = livi_output_proto::parse_url_status(rest) {
@@ -1030,10 +1035,26 @@ mod tests {
         let dir = TempDir::new();
         let gst = host(&dir);
         let mut events = gst.subscribe();
-        gst.on_reply(REPLY_KEYFRAME_WANTED, 0x7a00_0001, &[], Instant::now());
+        let read = Instant::now();
+        gst.on_reply(REPLY_KEYFRAME_WANTED, 0x7a00_0001, &[], read);
         assert_eq!(
             events.recv().await.unwrap(),
-            OutputEvent::KeyframeWanted { plane: 0x7a00_0001 }
+            OutputEvent::KeyframeWanted {
+                plane: 0x7a00_0001,
+                asked_ms: None,
+                read
+            }
+        );
+        // OpenP2000: with the host's clock at the ask
+        let body = livi_output_proto::keyframe_wanted_body(22_717);
+        gst.on_reply(REPLY_KEYFRAME_WANTED, 0x7a00_0001, &body, read);
+        assert_eq!(
+            events.recv().await.unwrap(),
+            OutputEvent::KeyframeWanted {
+                plane: 0x7a00_0001,
+                asked_ms: Some(22_717),
+                read
+            }
         );
     }
 

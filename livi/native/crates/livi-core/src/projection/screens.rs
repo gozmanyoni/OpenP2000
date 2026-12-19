@@ -118,4 +118,75 @@ impl Projection {
     pub(super) fn keyframe(&self) {
         self.to_active(Do::Keyframe);
     }
+
+    /// OpenP2000: the main player wants a keyframe to skip a backlog (catch-up). The line says
+    /// when the host passed the ask on (`asked_ms`, its boot clock), how long until core read it
+    /// (`read`) and until this loop took it up; a CarPlay stack gets it with the time it was
+    /// passed on, to say how long it waited there.
+    pub(super) fn catch_up_keyframe(&self, asked_ms: Option<u64>, read: std::time::Instant) {
+        println!("{}", catch_up_line(asked_ms, boot_ms(), read.elapsed()));
+        match self.active().map(|s| s.link) {
+            Some(Link::Cp(id)) => self.cp.stack(
+                id,
+                StackCmd::CatchUpKeyframe {
+                    passed: std::time::Instant::now(),
+                },
+            ),
+            _ => self.keyframe(),
+        }
+    }
+}
+
+/// OpenP2000: core's line for a catch-up ask: the host's boot clock at the ask (`asked_ms`),
+/// core's now (`now_ms`), and how long ago core read it (`since_read`).
+fn catch_up_line(asked_ms: Option<u64>, now_ms: Option<u64>, since_read: Duration) -> String {
+    let since_read = since_read.as_millis() as u64;
+    let path = match (asked_ms, now_ms) {
+        (Some(asked), Some(now)) => {
+            let total = now.saturating_sub(asked);
+            format!(
+                "; the host passed it on at uptime {}.{:03}, core read it {} ms later and took it up {since_read} ms after the read",
+                asked / 1000,
+                asked % 1000,
+                total.saturating_sub(since_read)
+            )
+        }
+        _ => format!("; taken up {since_read} ms after core read it"),
+    };
+    format!("[core] main video: the player asks for a keyframe (catch-up){path}")
+}
+
+/// OpenP2000: the boot clock (`[uptime N]` in the log) in ms.
+fn boot_ms() -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let clock = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime only writes the timespec it is given.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
+        return None;
+    }
+    Some(u64::try_from(ts.tv_sec).ok()? * 1000 + u64::try_from(ts.tv_nsec).ok()? / 1_000_000)
+}
+
+#[cfg(test)]
+mod catch_up_tests {
+    use super::*;
+
+    #[test]
+    fn the_catch_up_line_has_each_hop() {
+        assert_eq!(
+            catch_up_line(Some(22_717), Some(25_469), Duration::from_millis(400)),
+            "[core] main video: the player asks for a keyframe (catch-up); the host passed it on at uptime 22.717, core read it 2352 ms later and took it up 400 ms after the read"
+        );
+        assert_eq!(
+            catch_up_line(None, Some(25_469), Duration::from_millis(3)),
+            "[core] main video: the player asks for a keyframe (catch-up); taken up 3 ms after core read it"
+        );
+        assert!(boot_ms().is_some());
+    }
 }

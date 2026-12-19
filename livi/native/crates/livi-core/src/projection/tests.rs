@@ -72,6 +72,27 @@ async fn a_navigation_tile_tap_opens_maps_without_a_late_home_request() {
     );
 }
 
+// OpenP2000: the player's catch-up ask goes straight to the active CarPlay session
+#[tokio::test]
+async fn a_catch_up_ask_reaches_the_active_carplay_stack() {
+    let mut rig = Rig::new();
+    let read = std::time::Instant::now();
+    rig.p.catch_up_keyframe(Some(22_717), read);
+    assert!(rig.drain().is_empty(), "no session: nobody to ask");
+    rig.connect(1, true);
+    rig.drain();
+    rig.p.catch_up_keyframe(Some(22_717), read);
+    match rig.drain().as_slice() {
+        [
+            CpCmd::Stack {
+                id: 1,
+                cmd: StackCmd::CatchUpKeyframe { passed },
+            },
+        ] => assert!(passed.elapsed() < Duration::from_secs(1)),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn showing_carplay_goes_home_only_when_asked_to() {
     let mut rig = Rig::new();

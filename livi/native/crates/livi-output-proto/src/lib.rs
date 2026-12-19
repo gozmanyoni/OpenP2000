@@ -371,6 +371,16 @@ pub fn url_status_body(s: &UrlStatus) -> Vec<u8> {
     rest
 }
 
+/// OpenP2000: `REPLY_KEYFRAME_WANTED`'s body: the host's boot clock in ms at the ask.
+pub fn keyframe_wanted_body(asked_ms: u64) -> [u8; 8] {
+    asked_ms.to_le_bytes()
+}
+
+/// OpenP2000: the host's boot clock in ms at the ask, `None` from a host that sends no body.
+pub fn parse_keyframe_wanted(rest: &[u8]) -> Option<u64> {
+    rest.first_chunk::<8>().map(|b| u64::from_le_bytes(*b))
+}
+
 pub fn parse_url_status(rest: &[u8]) -> Option<UrlStatus> {
     let (&flags, rest) = rest.split_first()?;
     let (&percent, rest) = rest.split_first()?;
@@ -397,6 +407,20 @@ mod tests {
 
     fn frame(op: u8, id: u32, rest: &[u8]) -> Vec<u8> {
         encode_reply(op, id, rest)
+    }
+
+    #[test]
+    fn a_keyframe_ask_carries_the_hosts_clock() {
+        let mut f = Framer::new();
+        f.push(&frame(
+            ops::REPLY_KEYFRAME_WANTED,
+            PLANE_MAIN,
+            &keyframe_wanted_body(22_717),
+        ));
+        let m = f.next_message().unwrap().unwrap();
+        assert_eq!(parse_keyframe_wanted(&m.rest), Some(22_717));
+        // an older host's ask has no body
+        assert_eq!(parse_keyframe_wanted(&[]), None);
     }
 
     #[test]

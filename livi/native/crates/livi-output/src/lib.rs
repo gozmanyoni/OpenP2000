@@ -243,10 +243,42 @@ impl<O: Outside> ScreenSink for Feed<O> {
             }
             // OpenP2000: core asks the phone for one
             if keyframe_wanted {
-                self.wire.reply(REPLY_KEYFRAME_WANTED, st.plane_id, &[]);
+                pass_keyframe_ask(&*self.wire, st.plane_id);
             }
         }
     }
+}
+
+/// OpenP2000: a player's keyframe ask goes to core at once, with the boot clock in ms, so core's
+/// log can say how long it took to get there (`[output] catch-up: ...` and core's line).
+fn pass_keyframe_ask(wire: &dyn Wire, plane: u32) {
+    let asked = boot_ms();
+    wire.reply(
+        REPLY_KEYFRAME_WANTED,
+        plane,
+        &livi_output_proto::keyframe_wanted_body(asked.unwrap_or(0)),
+    );
+    eprintln!(
+        "[output] catch-up: the keyframe ask of 0x{plane:x} went to core (uptime {})",
+        startlog::uptime_precise()
+    );
+}
+
+/// OpenP2000: the boot clock (`[uptime N]` in core's log) in ms.
+fn boot_ms() -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let clock = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime only writes the timespec it is given.
+    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
+        return None;
+    }
+    Some(u64::try_from(ts.tv_sec).ok()? * 1000 + u64::try_from(ts.tv_nsec).ok()? / 1_000_000)
 }
 
 struct Receiver<E> {
@@ -390,7 +422,7 @@ impl<O: Outside> MediaSink for MediaFeed<O> {
                 }
                 // OpenP2000: core asks the phone for one
                 if keyframe_wanted {
-                    self.wire.reply(REPLY_KEYFRAME_WANTED, target, &[]);
+                    pass_keyframe_ask(&*self.wire, target);
                 }
             }
             feedproto::KIND_AUDIO => {
