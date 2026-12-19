@@ -175,6 +175,9 @@ struct Inner {
     next_id: AtomicU32,
     next_conn: AtomicU64,
     feed_lock: tokio::sync::Mutex<()>,
+    // OpenP2000: the runtime the output was made on (core's own): the media host is started
+    // and waited for there, so it still ends with that runtime when a call came from a lane.
+    home: Option<tokio::runtime::Handle>,
 }
 
 #[derive(Clone)]
@@ -197,6 +200,7 @@ impl Output {
                 next_id: AtomicU32::new(0x7b00_0000),
                 next_conn: AtomicU64::new(0),
                 feed_lock: tokio::sync::Mutex::new(()),
+                home: tokio::runtime::Handle::try_current().ok(),
             }),
         }
     }
@@ -260,7 +264,12 @@ impl Output {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let _ = std::fs::remove_file(&self.inner.sock_path);
-        let listener = match UnixListener::bind(&self.inner.sock_path) {
+        // OpenP2000: bound as a plain socket and registered on the media lane
+        // (`livi_base::lane`), where the host's messages are read even while core's workers
+        // are busy (speedtest13: the first-picture message was read 7.3 s late).
+        let listener = std::os::unix::net::UnixListener::bind(&self.inner.sock_path)
+            .and_then(|l| l.set_nonblocking(true).map(|()| l));
+        let listener = match listener {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("[core] output socket: {e}");
@@ -268,10 +277,16 @@ impl Output {
                 return;
             }
         };
-        let accept = tokio::spawn(self.clone().accept(listener));
+        let host = self.clone();
+        let accept = livi_base::lane::spawn(livi_base::lane::MEDIA, async move {
+            match UnixListener::from_std(listener) {
+                Ok(listener) => host.accept(listener).await,
+                Err(e) => eprintln!("[core] output socket: {e}"),
+            }
+        });
         self.state().accept_task = Some(accept);
         match launch {
-            Some(Launch::Process(process)) => self.spawn_host(process),
+            Some(Launch::Process(process)) => self.start_host(process),
             Some(Launch::InProcess(output)) => self.serve_in_process(output),
             None => {}
         }
@@ -293,6 +308,24 @@ impl Output {
             let mut st = self.state();
             st.unavailable = true;
             self.reset(&mut st);
+        }
+    }
+
+    /// OpenP2000: the host's start (file work, fork and exec, which waits for the child's exec
+    /// on a starved CPU) runs on the blocking pool of core's own runtime, not on the calling
+    /// task's worker (speedtest13: `camera::run` held a worker for 0.93-1.15 s here).
+    fn start_host(&self, launch: Process) {
+        let home = self
+            .inner
+            .home
+            .clone()
+            .or_else(|| tokio::runtime::Handle::try_current().ok());
+        match home {
+            Some(home) => {
+                let host = self.clone();
+                drop(home.spawn_blocking(move || host.spawn_host(launch)));
+            }
+            None => self.spawn_host(launch),
         }
     }
 

@@ -366,7 +366,9 @@ impl<M: Media> Manager<M> {
                 }
             }
         });
-        crate::spawn(stack::run(sock, self.ctx.clone(), stack_rx, ev_tx));
+        // OpenP2000: the control connection (its requests and answers, and what it spawns) runs
+        // on its own thread, so busy runtime workers cannot hold its answers back.
+        run_stack(sock, self.ctx.clone(), stack_rx, ev_tx);
     }
 
     fn register(&mut self, session: Session) -> SessionId {
@@ -1079,6 +1081,35 @@ impl Notices {
         }
         was_open
     }
+}
+
+/// OpenP2000: `stack::run` on the CarPlay lane (`livi_base::lane`, `LIVI_LANES=0` keeps it on
+/// the caller's runtime). The socket was accepted on the caller's runtime; it moves to the lane
+/// as a plain socket and is registered there.
+#[track_caller]
+fn run_stack<M: Media>(
+    sock: TcpStream,
+    ctx: Arc<StackCtx<M>>,
+    cmds: mpsc::UnboundedReceiver<StackCmd>,
+    events: mpsc::UnboundedSender<StackEvent>,
+) {
+    if livi_base::lane::handle(livi_base::lane::CP).is_none() {
+        crate::spawn(stack::run(sock, ctx, cmds, events));
+        return;
+    }
+    let plain = match sock.into_std() {
+        Ok(plain) => plain,
+        Err(e) => {
+            eprintln!("[CpManager] control connection not moved to its thread: {e}");
+            return;
+        }
+    };
+    livi_base::lane::spawn(livi_base::lane::CP, async move {
+        match TcpStream::from_std(plain) {
+            Ok(sock) => stack::run(sock, ctx, cmds, events).await,
+            Err(e) => eprintln!("[CpManager] control connection lost on its thread: {e}"),
+        }
+    });
 }
 
 #[cfg(test)]

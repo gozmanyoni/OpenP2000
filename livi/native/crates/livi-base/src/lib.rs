@@ -7,6 +7,9 @@ pub mod eq;
 pub mod frame;
 pub mod fs;
 pub mod hex;
+// OpenP2000: latency-critical tasks on their own thread and runtime
+#[cfg(feature = "lane")]
+pub mod lane;
 pub mod lfwb;
 pub mod num;
 pub mod proc;

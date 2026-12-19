@@ -9,7 +9,7 @@ default = ["url-video"]
 url-video = ["dep:foreign-types", "dep:openssl", "dep:openssl-sys", "dep:tokio-openssl"]
 
 [dependencies]
-livi-base.workspace = true
+livi-base = { workspace = true, features = ["lane"] }
 livi-crypto.workspace = true
 base64.workspace = true
 # The version the openssl crate implements, its trait is where Ssl::as_ptr comes from.
