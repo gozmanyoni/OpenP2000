@@ -9,14 +9,24 @@
 //! their arrival: the picture ran up to 1.7 s behind for several seconds (first window decoder
 //! p50 1774 ms). All of them hang off one keyframe, so none can be dropped on its own.
 //!
-//! After the first picture, when more than `LIVI_VIDEO_CATCHUP_QUEUED` pictures (default 15)
-//! are queued or the newest decoded one came out more than `LIVI_VIDEO_CATCHUP_LATE_MS` (default
-//! 250) after it went in, for `LIVI_VIDEO_CATCHUP_PERSIST_MS` (default 500), the player asks
-//! for a fresh keyframe (the host passes it to core, core to the phone). Meanwhile everything
-//! goes on as before. When a keyframe comes, the player flushes what is queued and goes on
-//! from it: it only ever resumes at a keyframe, and the screen keeps the last picture until
-//! the new one is decoded. Once per stream start, [`GAP`] apart at least, and given up when no
-//! keyframe comes within [`KEYFRAME_WAIT`]. `LIVI_VIDEO_CATCHUP=0` turns it off.
+//! After the first picture, when at least `LIVI_VIDEO_CATCHUP_QUEUED` pictures (default 15) are
+//! queued (fed and not decoded yet) and the oldest of them went in at least
+//! `LIVI_VIDEO_CATCHUP_LATE_MS` (default 250) ago, for `LIVI_VIDEO_CATCHUP_PERSIST_MS` (default
+//! 500), the player asks for a fresh keyframe (the host passes it to core, core to the phone).
+//! Only a queue counts: on a still screen the phone sends no pictures, and the one picture the
+//! pipeline holds until the next one comes looks late without anything being behind it (car,
+//! 2026-12-19, run18: an ask at `1 queued, 892 ms behind` from an 871 ms gap in the phone's
+//! input). Meanwhile everything goes on as before. When a keyframe comes, the player flushes
+//! what is queued and goes on from it: it only ever resumes at a keyframe, and the screen keeps
+//! the last picture until the new one is decoded. Once per stream start, [`GAP`] apart at least,
+//! and given up when no keyframe comes within [`KEYFRAME_WAIT`]: on a timer, on the next
+//! picture, and at a keyframe that comes later than that (fed as usual, nothing flushed).
+//! `LIVI_VIDEO_CATCHUP=0` turns it off.
+//!
+//! The defaults, from the car (2026-12-19): run17 had 74 queued at the start and the decoder only
+//! just outran their arrival (first window decoder p50 1774 ms); run18 had at most about 3 queued
+//! and the steady state of both runs holds at most 6 (`heldmax`). 15 is well above the steady
+//! state and well below a real start backlog (15 pictures are 0.25 to 0.5 s of video).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -85,7 +95,7 @@ enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Nothing,
-    /// Ask for a keyframe: this many pictures queued, the newest this late.
+    /// Ask for a keyframe: this many pictures queued, the oldest of them this long ago.
     Ask {
         queued: usize,
         late: Duration,
@@ -109,6 +119,8 @@ pub enum AtKeyframe {
     },
     /// Waited for it, but the backlog had gone meanwhile: feed it as usual.
     Caught { queued: usize, after: Duration },
+    /// It came after [`KEYFRAME_WAIT`]: given up, fed as usual, nothing flushed.
+    TooLate { queued: usize, after: Duration },
 }
 
 /// One stream start's catch-up.
@@ -138,7 +150,7 @@ impl CatchUp {
     }
 
     /// After a push: `shown` once the stream's first picture was decoded, `queued` pictures fed
-    /// and not decoded yet, `late` how long the newest decoded one took, `last_ask` the latest
+    /// and not decoded yet, `late` how long ago the oldest of them was fed, `last_ask` the latest
     /// ask of any stream (for [`GAP`]).
     pub fn observe(
         &mut self,
@@ -160,7 +172,8 @@ impl CatchUp {
             }
             Phase::Watching(_) if !shown => Verdict::Nothing,
             Phase::Watching(since) => {
-                let behind = queued > self.cfg.queued || late > self.cfg.late;
+                // a queue only: a late picture with nothing queued behind it is a gap in the input
+                let behind = queued >= self.cfg.queued.max(1) && late >= self.cfg.late;
                 if !behind {
                     self.phase = Phase::Watching(None);
                     return Verdict::Nothing;
@@ -189,6 +202,9 @@ impl CatchUp {
         };
         self.phase = self.after_ask();
         let after = now.saturating_duration_since(at);
+        if after >= KEYFRAME_WAIT {
+            return AtKeyframe::TooLate { queued, after };
+        }
         if queued < SKIP_MIN {
             return AtKeyframe::Caught { queued, after };
         }
@@ -196,6 +212,29 @@ impl CatchUp {
             queued,
             asked_queued,
             after,
+        }
+    }
+
+    /// On a timer: the ask made at `asked` is given up when no keyframe came within
+    /// [`KEYFRAME_WAIT`] (nothing when that ask is over already).
+    pub fn expire(&mut self, now: Instant, asked: Instant) -> Option<Duration> {
+        let Phase::Asked { at, .. } = self.phase else {
+            return None;
+        };
+        let waited = now.saturating_duration_since(at);
+        if at != asked || waited < KEYFRAME_WAIT {
+            return None;
+        }
+        self.phase = self.after_ask();
+        Some(waited)
+    }
+
+    /// When the keyframe awaited was asked for.
+    #[cfg(test)]
+    pub fn asked_at(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Asked { at, .. } => Some(at),
+            _ => None,
         }
     }
 
@@ -208,8 +247,8 @@ impl CatchUp {
     }
 }
 
-/// When each picture still in the pipeline was fed, and how late the newest decoded one came out.
-/// Fed from the pushing thread, read off at the decoder's output.
+/// When each picture still in the pipeline was fed. Fed from the pushing thread, read off at the
+/// decoder's output.
 #[derive(Debug, Default)]
 pub struct Backlog {
     inner: Mutex<Inner>,
@@ -218,7 +257,6 @@ pub struct Backlog {
 #[derive(Debug, Default)]
 struct Inner {
     fed: VecDeque<Instant>,
-    late: Duration,
     decoded: u64,
 }
 
@@ -237,25 +275,26 @@ impl Backlog {
     }
 
     /// A picture came out of the decoder.
-    pub fn decoded(&self, now: Instant) {
+    pub fn decoded(&self) {
         let mut i = self.inner();
         i.decoded += 1;
-        if let Some(at) = i.fed.pop_front() {
-            i.late = now.saturating_duration_since(at);
-        }
+        i.fed.pop_front();
     }
 
     /// Everything queued was flushed.
     pub fn flushed(&self) {
         let mut i = self.inner();
         i.fed.clear();
-        i.late = Duration::ZERO;
     }
 
-    /// (pictures queued, how late the newest decoded one was, pictures decoded)
-    pub fn now(&self) -> (usize, Duration, u64) {
+    /// At `now`: (pictures queued, how long ago the oldest of them was fed, pictures decoded).
+    pub fn now(&self, now: Instant) -> (usize, Duration, u64) {
         let i = self.inner();
-        (i.fed.len(), i.late, i.decoded)
+        let oldest = i
+            .fed
+            .front()
+            .map_or(Duration::ZERO, |&at| now.saturating_duration_since(at));
+        (i.fed.len(), oldest, i.decoded)
     }
 }
 
@@ -273,6 +312,107 @@ mod tests {
 
     fn on() -> CatchUp {
         CatchUp::new(Config::DEFAULT)
+    }
+
+    /// Feeds `b` a picture at each `(ms after t, the decoder hands one out)`, and returns what
+    /// the catch-up says after each push.
+    fn replay(
+        c: &mut CatchUp,
+        b: &Backlog,
+        t: Instant,
+        pushes: &[(u64, bool)],
+    ) -> Vec<(u64, Verdict)> {
+        pushes
+            .iter()
+            .map(|&(at, decode_one)| {
+                let now = t + MS(at);
+                b.fed(now);
+                if decode_one {
+                    b.decoded();
+                }
+                let (queued, late, decoded) = b.now(now);
+                (at, c.observe(now, decoded > 0, queued, late, None))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn run17_a_start_backlog_asks() {
+        // car, 2026-12-19, run17: 74 pictures queued in front of the decoder at the first
+        // picture, the phone sending at 43 fps (rx=431 in 10 s) and the decoder only just
+        // faster, the picture 1774 ms behind (first window decoder p50)
+        let mut c = on();
+        let b = Backlog::default();
+        let t = Instant::now();
+        for n in 0..74 {
+            b.fed(t + MS(n * 23));
+        }
+        b.decoded(); // the first picture
+        let start = 74 * 23;
+        let mut asked = None;
+        for n in 0..60u64 {
+            let at = start + n * 23;
+            let now = t + MS(at);
+            b.fed(now);
+            b.decoded();
+            if n % 10 == 0 {
+                b.decoded(); // the decoder gains one picture in ten
+            }
+            let (queued, late, decoded) = b.now(now);
+            if let Verdict::Ask { queued, late } = c.observe(now, decoded > 0, queued, late, None) {
+                asked = Some((at - start, queued, late));
+                break;
+            }
+        }
+        let (after, queued, late) = asked.expect("run17's backlog asks for a keyframe");
+        assert!((500..=530).contains(&after), "asked {after} ms in");
+        assert!(queued >= 60, "{queued} queued");
+        assert!(late >= MS(1500), "{late:?}");
+    }
+
+    #[test]
+    fn run18_a_still_screen_asks_nothing() {
+        // car, 2026-12-19, run18: about 3 pictures queued at most; the phone sent nothing for up
+        // to 871 ms on a still screen (in_gapmax), and the one picture the pipeline held meanwhile
+        // came out 892 ms after it went in: the old rule asked at "1 queued, 892 ms behind"
+        let mut c = on();
+        let b = Backlog::default();
+        let t = Instant::now();
+        let mut pushes = vec![(0, false), (30, true), (60, true)];
+        let mut at = 60;
+        for gap in [871, 40, 33, 600, 35, 871, 400, 33, 33, 892] {
+            at += gap;
+            pushes.push((at, true));
+        }
+        // a small burst after a gap: 3 queued
+        pushes.extend([(at + 5, false), (at + 10, false), (at + 40, true)]);
+        for (when, v) in replay(&mut c, &b, t, &pushes) {
+            assert_eq!(v, Verdict::Nothing, "at {when} ms");
+        }
+        // the very case of run18, given straight
+        let mut c = on();
+        assert_eq!(c.observe(t, true, 1, MS(892), None), Verdict::Nothing);
+        assert_eq!(
+            c.observe(t + MS(2000), true, 1, MS(892), None),
+            Verdict::Nothing
+        );
+        assert_eq!(
+            c.observe(t + MS(4000), true, 3, MS(1500), None),
+            Verdict::Nothing
+        );
+    }
+
+    #[test]
+    fn a_burst_that_drains_quickly_asks_nothing() {
+        // 20 pictures at once after a pause, decoded within 200 ms: queued, but not late
+        let mut c = on();
+        let t = Instant::now();
+        for n in 0..10 {
+            assert_eq!(
+                c.observe(t + MS(n * 20), true, 20 - 2 * n as usize, MS(n * 20), None),
+                Verdict::Nothing
+            );
+        }
     }
 
     #[test]
@@ -304,6 +444,7 @@ mod tests {
             }
         );
         assert!(c.asked());
+        assert_eq!(c.asked_at(), Some(t + MS(500)));
         // waiting for the keyframe: no second ask
         assert_eq!(
             c.observe(t + MS(600), true, 90, MS(1700), None),
@@ -330,42 +471,45 @@ mod tests {
     fn a_short_backlog_asks_nothing() {
         let mut c = on();
         let t = Instant::now();
-        assert_eq!(c.observe(t, true, 30, MS(100), None), Verdict::Nothing);
+        assert_eq!(c.observe(t, true, 30, MS(300), None), Verdict::Nothing);
         // caught up before it persisted: the clock starts again
         assert_eq!(
-            c.observe(t + MS(300), true, 5, MS(100), None),
+            c.observe(t + MS(300), true, 5, MS(300), None),
             Verdict::Nothing
         );
         assert_eq!(
-            c.observe(t + MS(600), true, 30, MS(100), None),
+            c.observe(t + MS(600), true, 30, MS(300), None),
             Verdict::Nothing
         );
         assert_eq!(
-            c.observe(t + MS(1000), true, 30, MS(100), None),
+            c.observe(t + MS(1000), true, 30, MS(300), None),
             Verdict::Nothing
         );
         assert!(matches!(
-            c.observe(t + MS(1100), true, 30, MS(100), None),
+            c.observe(t + MS(1100), true, 30, MS(300), None),
             Verdict::Ask { .. }
         ));
     }
 
     #[test]
-    fn late_pictures_alone_count_as_a_backlog() {
-        let mut c = on();
+    fn the_thresholds_count_from_their_values() {
         let t = Instant::now();
-        assert_eq!(c.observe(t, true, 10, MS(251), None), Verdict::Nothing);
-        assert!(matches!(
-            c.observe(t + MS(500), true, 10, MS(400), None),
-            Verdict::Ask { .. }
-        ));
-        // at the thresholds exactly: not behind
+        // at both thresholds exactly: behind
         let mut c = on();
         assert_eq!(c.observe(t, true, 15, MS(250), None), Verdict::Nothing);
-        assert_eq!(
-            c.observe(t + MS(900), true, 15, MS(250), None),
-            Verdict::Nothing
-        );
+        assert!(matches!(
+            c.observe(t + MS(500), true, 15, MS(250), None),
+            Verdict::Ask { .. }
+        ));
+        // one short of either: not behind
+        for (queued, late) in [(14, MS(2000)), (80, MS(249))] {
+            let mut c = on();
+            assert_eq!(c.observe(t, true, queued, late, None), Verdict::Nothing);
+            assert_eq!(
+                c.observe(t + MS(900), true, queued, late, None),
+                Verdict::Nothing
+            );
+        }
     }
 
     #[test]
@@ -406,6 +550,63 @@ mod tests {
             c.observe(at + GAP, true, 74, MS(900), None),
             Verdict::Nothing
         );
+    }
+
+    #[test]
+    fn a_keyframe_after_the_wait_is_not_the_one_awaited() {
+        // run18: the keyframe came 4293 ms after the ask, with no picture in between to give up
+        let mut c = on();
+        let t = Instant::now();
+        c.observe(t, true, 74, MS(900), None);
+        assert!(matches!(
+            c.observe(t + MS(500), true, 74, MS(900), None),
+            Verdict::Ask { .. }
+        ));
+        assert_eq!(
+            c.keyframe(t + MS(500 + 4293), 74),
+            AtKeyframe::TooLate {
+                queued: 74,
+                after: MS(4293)
+            }
+        );
+        assert!(!c.asked());
+        assert_eq!(c.keyframe(t + MS(6000), 74), AtKeyframe::Feed);
+        // just inside the wait: still the one awaited
+        let mut c = on();
+        c.observe(t, true, 74, MS(900), None);
+        c.observe(t + MS(500), true, 74, MS(900), None);
+        assert!(matches!(
+            c.keyframe(t + MS(500) + KEYFRAME_WAIT - MS(1), 74),
+            AtKeyframe::Skip { .. }
+        ));
+    }
+
+    #[test]
+    fn the_timer_gives_up_the_ask_it_was_set_for() {
+        let mut c = on();
+        let t = Instant::now();
+        c.observe(t, true, 74, MS(900), None);
+        c.observe(t + MS(500), true, 74, MS(900), None);
+        let asked = c.asked_at().unwrap();
+        // too early, or for another ask: nothing
+        assert_eq!(c.expire(asked + MS(2999), asked), None);
+        assert_eq!(c.expire(asked + KEYFRAME_WAIT, asked + MS(1)), None);
+        assert!(c.asked());
+        assert_eq!(c.expire(asked + KEYFRAME_WAIT, asked), Some(KEYFRAME_WAIT));
+        assert!(!c.asked());
+        // once only, and a keyframe after it is fed as usual
+        assert_eq!(c.expire(asked + MS(4000), asked), None);
+        assert_eq!(c.keyframe(asked + MS(4293), 74), AtKeyframe::Feed);
+        // the keyframe came first: the timer finds nothing
+        let mut c = on();
+        c.observe(t, true, 74, MS(900), None);
+        c.observe(t + MS(500), true, 74, MS(900), None);
+        let asked = c.asked_at().unwrap();
+        assert!(matches!(
+            c.keyframe(asked + MS(200), 60),
+            AtKeyframe::Skip { .. }
+        ));
+        assert_eq!(c.expire(asked + KEYFRAME_WAIT, asked), None);
     }
 
     #[test]
@@ -461,6 +662,16 @@ mod tests {
         assert_eq!(c.queued, 30);
         assert_eq!(c.late, Config::DEFAULT.late);
         assert_eq!(c.persist, Duration::ZERO);
+        // a queue of 0 would ask with nothing queued: it counts as 1
+        let mut c = CatchUp::new(Config::from_vars(|n| {
+            (n == "LIVI_VIDEO_CATCHUP_QUEUED").then(|| "0".to_owned())
+        }));
+        let t = Instant::now();
+        c.observe(t, true, 0, MS(2000), None);
+        assert_eq!(
+            c.observe(t + MS(900), true, 0, MS(2000), None),
+            Verdict::Nothing
+        );
     }
 
     #[test]
@@ -470,19 +681,19 @@ mod tests {
         for n in 0..5 {
             b.fed(t + MS(n * 10));
         }
-        assert_eq!(b.now(), (5, Duration::ZERO, 0));
-        b.decoded(t + MS(300));
-        assert_eq!(b.now(), (4, MS(300), 1));
-        b.decoded(t + MS(305));
-        assert_eq!(b.now(), (3, MS(295), 2));
+        assert_eq!(b.now(t + MS(40)), (5, MS(40), 0));
+        b.decoded();
+        assert_eq!(b.now(t + MS(300)), (4, MS(290), 1));
+        b.decoded();
+        assert_eq!(b.now(t + MS(305)), (3, MS(285), 2));
         b.flushed();
-        assert_eq!(b.now(), (0, Duration::ZERO, 2));
+        assert_eq!(b.now(t + MS(310)), (0, Duration::ZERO, 2));
         // more decoded than fed (a flush raced): nothing breaks
-        b.decoded(t + MS(400));
-        assert_eq!(b.now(), (0, Duration::ZERO, 3));
+        b.decoded();
+        assert_eq!(b.now(t + MS(400)), (0, Duration::ZERO, 3));
         for _ in 0..TRACKED_MAX + 10 {
             b.fed(t);
         }
-        assert_eq!(b.now().0, TRACKED_MAX);
+        assert_eq!(b.now(t).0, TRACKED_MAX);
     }
 }

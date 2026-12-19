@@ -548,11 +548,12 @@ pub struct Player {
     /// The sender gives the next keyframe only with the next format.
     held: Mutex<Vec<Vec<u8>>>,
     /// OpenP2000: skipping the start's backlog at a fresh keyframe (`catch_up`).
-    catch_up: Mutex<catch_up::CatchUp>,
+    /// Shared with the timer that gives an ask up (`catch_up::KEYFRAME_WAIT`).
+    catch_up: Arc<Mutex<catch_up::CatchUp>>,
     /// A keyframe was asked for and the host has not passed the ask on yet.
     keyframe_wanted: AtomicBool,
     /// The parameter sets that came while a keyframe was awaited, fed again after the flush.
-    params: Mutex<Option<Vec<u8>>>,
+    params: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 struct Decoding {
@@ -672,9 +673,11 @@ impl Player {
             view: WindowView::new(),
             spare: Spare::default(),
             held: Mutex::new(Vec::new()),
-            catch_up: Mutex::new(catch_up::CatchUp::new(catch_up::Config::from_env())),
+            catch_up: Arc::new(Mutex::new(catch_up::CatchUp::new(
+                catch_up::Config::from_env(),
+            ))),
             keyframe_wanted: AtomicBool::new(false),
-            params: Mutex::new(None),
+            params: Arc::new(Mutex::new(None)),
         };
         if !player.acquire()? {
             eprintln!(
@@ -985,17 +988,33 @@ impl Player {
             }
             _ => return,
         }
-        let (queued, _, _) = d.backlog.now();
-        match catch_up.keyframe(std::time::Instant::now(), queued) {
+        let now = std::time::Instant::now();
+        let (queued, _, _) = d.backlog.now(now);
+        match catch_up.keyframe(now, queued) {
             catch_up::AtKeyframe::Feed => {}
+            // OpenP2000: after the wait the ask is over: this keyframe is fed as usual
+            catch_up::AtKeyframe::TooLate { queued, after } => {
+                locked(&self.params).take();
+                eprintln!(
+                    "{}",
+                    stamped(&format!(
+                        "[gst_video] catch-up: player {} keyframe came {} ms after the ask, past the {} ms wait, {queued} queued: nothing skipped{}",
+                        self.id,
+                        after.as_millis(),
+                        catch_up::KEYFRAME_WAIT.as_millis(),
+                        at_uptime()
+                    ))
+                );
+            }
             catch_up::AtKeyframe::Caught { queued, after } => {
                 locked(&self.params).take();
                 eprintln!(
                     "{}",
                     stamped(&format!(
-                        "[gst_video] catch-up: player {} keyframe came {} ms after the ask, {queued} queued: nothing skipped",
+                        "[gst_video] catch-up: player {} keyframe came {} ms after the ask, {queued} queued: nothing skipped{}",
                         self.id,
-                        after.as_millis()
+                        after.as_millis(),
+                        at_uptime()
                     ))
                 );
             }
@@ -1013,9 +1032,10 @@ impl Player {
                 eprintln!(
                     "{}",
                     stamped(&format!(
-                        "[gst_video] catch-up: player {} skipped {queued} pictures ({asked_queued} queued at the ask), goes on from the keyframe that came {} ms after the ask",
+                        "[gst_video] catch-up: player {} skipped {queued} pictures ({asked_queued} queued at the ask), goes on from the keyframe that came {} ms after the ask{}",
                         self.id,
-                        after.as_millis()
+                        after.as_millis(),
+                        at_uptime()
                     ))
                 );
             }
@@ -1024,8 +1044,8 @@ impl Player {
 
     /// OpenP2000: after a picture was fed: asks for a keyframe when the backlog persists.
     fn watch_backlog(&self, d: &Decoding) {
-        let (queued, late, decoded) = d.backlog.now();
         let now = std::time::Instant::now();
+        let (queued, late, decoded) = d.backlog.now(now);
         let mut last = locked(catch_up::last_ask());
         match locked(&self.catch_up).observe(now, decoded > 0, queued, late, *last) {
             catch_up::Verdict::Nothing => {}
@@ -1035,24 +1055,53 @@ impl Player {
                 eprintln!(
                     "{}",
                     stamped(&format!(
-                        "[gst_video] catch-up: player {} asked for keyframe, {queued} queued, the newest picture {} ms behind",
+                        "[gst_video] catch-up: player {} asked for keyframe, {queued} queued, the oldest fed {} ms ago{}",
                         self.id,
-                        late.as_millis()
+                        late.as_millis(),
+                        at_uptime()
                     ))
                 );
+                self.give_up_later(now);
             }
             catch_up::Verdict::GaveUp { waited } => {
                 locked(&self.params).take();
                 eprintln!(
                     "{}",
                     stamped(&format!(
-                        "[gst_video] catch-up: player {} no keyframe within {} ms, nothing skipped",
+                        "[gst_video] catch-up: player {} no keyframe within {} ms, nothing skipped{}",
                         self.id,
-                        waited.as_millis()
+                        waited.as_millis(),
+                        at_uptime()
                     ))
                 );
             }
         }
+    }
+
+    /// OpenP2000: gives the ask made at `asked` up on a timer when no keyframe came within
+    /// `catch_up::KEYFRAME_WAIT`, also when no picture comes meanwhile (a still screen). The timer
+    /// runs on the default main context (the host's main loop).
+    fn give_up_later(&self, asked: std::time::Instant) {
+        let id = self.id;
+        let catch_up = Arc::downgrade(&self.catch_up);
+        let params = Arc::downgrade(&self.params);
+        gst::glib::timeout_add_once(catch_up::KEYFRAME_WAIT, move || {
+            let (Some(catch_up), Some(params)) = (catch_up.upgrade(), params.upgrade()) else {
+                return;
+            };
+            let Some(waited) = locked(&catch_up).expire(std::time::Instant::now(), asked) else {
+                return;
+            };
+            locked(&params).take();
+            eprintln!(
+                "{}",
+                stamped(&format!(
+                    "[gst_video] catch-up: player {id} no keyframe within {} ms, nothing skipped (timer){}",
+                    waited.as_millis(),
+                    at_uptime()
+                ))
+            );
+        });
     }
 
     /// OpenP2000: whether a keyframe was asked for since the last call (the host passes it to
@@ -1240,11 +1289,16 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
 }
 
 /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.
+/// OpenP2000: `, uptime N` for the catch-up's lines, to line them up with core's.
+fn at_uptime() -> String {
+    start_trace::uptime().map_or_else(String::new, |up| format!(" (uptime {up:.2})"))
+}
+
 /// OpenP2000: each picture the decoder hands out leaves the backlog (`catch_up`).
 fn count_decoded(dec: &gst::Element, backlog: Arc<catch_up::Backlog>) {
     if let Some(src) = dec.static_pad("src") {
         src.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
-            backlog.decoded(std::time::Instant::now());
+            backlog.decoded();
             gst::PadProbeReturn::Ok
         });
     }
