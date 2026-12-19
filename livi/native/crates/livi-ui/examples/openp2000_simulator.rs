@@ -102,6 +102,10 @@ thread_local! {
     // builds no status and writes no `state.json` (nobody reads them there;
     // they were a JSON build and two file operations after every frame).
     static LEAN: Cell<bool> = const { Cell::new(false) };
+    // `--core`: the display holds the all-hole frame of the phone's page, written
+    // without rendering it (`flip_blank`). The renderer has not seen that page
+    // yet; its next frame is the whole screen again.
+    static BLANK: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Start-up phase trace. Off unless `--startup-trace` or the environment
@@ -4741,6 +4745,9 @@ fn run_with_core(
                 Some(msg) => msg,
                 None => {
                     owed = false;
+                    if flip_blank(ui, &controller.borrow(), reversing.on()) {
+                        continue;
+                    }
                     snapshot(
                         ui,
                         window,
@@ -5116,6 +5123,72 @@ fn seams(
     strips
 }
 
+/// Whether the page up draws nothing at all: the phone's picture is in front
+/// and nothing lies over it, so that every pixel is a hole for the video
+/// (alpha 0, which `write_rect` writes as zeros). Conservative: anything that
+/// could draw a pixel says no, and then the page is rendered as always.
+fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+    let o = ui.global::<OverlayState>();
+    ui.get_page() == Page::Projection
+        && ui.get_phone() == PhoneState::Streaming
+        && !ui.get_simulator_replay_active()
+        && !ui.get_main_mask().shown
+        && !ui.get_held()
+        && !ui.get_video_shown()
+        && !ui.get_mirrored()
+        && !reversing
+        && !ui.global::<ReverseState>().get_shown()
+        && !ui.global::<SetupState>().get_shown()
+        && !ui.global::<TouchCalibrationState>().get_active()
+        && !o.get_level_shown()
+        && !o.get_phone_shown()
+        && o.get_connect_alpha() == 0.0
+        && c.pairing.is_none()
+        // A fade still running is a frame still owed.
+        && !ui.window().has_active_animations()
+}
+
+/// `--core`: the flip to the phone's picture without a full-screen software
+/// frame. When the page up is blank (`page_is_blank`) the display gets the
+/// all-hole frame as one run of zeros and the renderer is not asked for
+/// anything: it would draw the page's nothing over the whole screen, 0.3-0.4 s
+/// of wall time on the unit while the first pictures are decoded. The renderer
+/// keeps what changed meanwhile; the frame after the page stops being blank is
+/// drawn and written whole again (`UNWRITTEN`). Returns whether the frame was
+/// taken care of here.
+fn flip_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+    let blank = !HOLD.with(Cell::get)
+        && HOLES.with(Cell::get)
+        && FRAMEBUFFER.with(|fb| fb.borrow().is_some())
+        && page_is_blank(ui, c, reversing);
+    let was = BLANK.with(|b| b.replace(blank));
+    if !blank {
+        if was {
+            UNWRITTEN.with(|u| u.set(true));
+        }
+        return false;
+    }
+    if !was {
+        let started = std::time::Instant::now();
+        let written = FRAMEBUFFER.with(|fb| fb.borrow().as_ref().map(LinuxFramebuffer::write_holes));
+        if !matches!(written, Some(Ok(()))) {
+            // Not written: the ordinary frame does it.
+            BLANK.with(|b| b.set(false));
+            return false;
+        }
+        UNWRITTEN.with(|u| u.set(true));
+        if frame_log::enabled() {
+            frame_log::reason("blank-flip");
+            let now = frame_log::thread_usage();
+            let (w, h) = FRAMEBUFFER.with(|fb| {
+                fb.borrow().as_ref().map_or((0, 0), |f| (f.var.xres as usize, f.var.yres as usize))
+            });
+            frame_log::line(0, (now, now), started.elapsed().as_micros() as u32, w * h, 1, false);
+        }
+    }
+    true
+}
+
 /// `--core`: whether transparent pixels are holes for the video from now on.
 /// Only the page that shows the phone is one. Any other page is opaque as a
 /// whole, also where it draws nothing, or the video of a session running
@@ -5303,6 +5376,19 @@ impl LinuxFramebuffer {
     fn write(&self, pixels: &[PremultipliedRgbaColor]) -> std::io::Result<()> {
         let width = self.var.xres as usize;
         self.write_rect(pixels, 0, 0, width, pixels.len() / width)
+    }
+    /// The whole display as holes: zeros, in one pass over the file's rows
+    /// (the bytes of `write_rect` for a frame of alpha 0 under `HOLES`).
+    fn write_holes(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::FileExt;
+        let bytes = (self.var.bits_per_pixel / 8) as usize;
+        let row = vec![0u8; self.var.xres as usize * bytes];
+        for y in 0..self.var.yres as u64 {
+            let offset = (u64::from(self.var.yoffset) + y) * u64::from(self.fix.line_length)
+                + u64::from(self.var.xoffset) * bytes as u64;
+            self.file.write_all_at(&row, offset)?;
+        }
+        Ok(())
     }
     /// Convert and write one rectangle of a full-frame pixel slice.
     fn write_rect(
@@ -5851,5 +5937,66 @@ mod list_render_tests {
         let head = pixels[((cy - diameter / 2.0) as usize) * W + cx as usize];
         let behind = pixels[((cy - diameter / 2.0 - 12.0) as usize) * W + cx as usize];
         assert!(head.alpha == 255 && head.red > 150 && head.red > behind.red, "head {head:?} behind {behind:?}");
+
+        // The flip to the phone's picture: no render, one run of zeros.
+        show_connecting(&ui, 0.0, "", 0);
+        frame(&window, &mut pixels);
+        ui.global::<SettingsState>().set_kind(ScreenKind::List);
+        let c = Controller::new();
+        let path = std::env::temp_dir().join(format!("openp2000-blank-{}.bin", std::process::id()));
+        std::fs::write(&path, vec![0xcc; W * H * 4]).unwrap();
+        FRAMEBUFFER.with(|fb| *fb.borrow_mut() = Some(LinuxFramebuffer::raw(&path, W as u32, H as u32).unwrap()));
+        let written = || std::fs::read(&path).unwrap();
+        show_video_through(true);
+        UNWRITTEN.with(|u| u.set(false));
+        ui.set_page(Page::Projection);
+        ui.set_phone(PhoneState::Streaming);
+        assert!(page_is_blank(&ui, &c, false));
+        // The page is what the predicate says: nothing drawn on any pixel.
+        let page = whole(&window);
+        assert!(page.iter().all(|p| p.alpha == 0), "the phone's page has no pixel");
+        // Taken care of without a render: the display is all zeros, and the
+        // renderer still has the change owed.
+        assert!(flip_blank(&ui, &c, false));
+        assert!(written().iter().all(|b| *b == 0), "all holes");
+        assert!(BLANK.with(Cell::get) && UNWRITTEN.with(Cell::get));
+        // While it stays blank nothing is written and nothing rendered.
+        std::fs::write(&path, vec![0xcc; W * H * 4]).unwrap();
+        ui.global::<OverlayState>().set_connect_text("x".into());
+        assert!(flip_blank(&ui, &c, false));
+        assert!(written().iter().all(|b| *b == 0xcc), "not written again");
+        // Anything that could draw a pixel, or a start-up hold, says no.
+        for disturb in 0..6 {
+            match disturb {
+                0 => ui.set_held(true),
+                1 => ui.set_video_shown(true),
+                2 => ui.set_mirrored(true),
+                3 => ui.global::<SetupState>().set_shown(true),
+                4 => ui.global::<OverlayState>().set_level_shown(true),
+                _ => ui.global::<OverlayState>().set_connect_alpha(0.5),
+            }
+            assert!(!page_is_blank(&ui, &c, false), "disturbance {disturb}");
+            match disturb {
+                0 => ui.set_held(false),
+                1 => ui.set_video_shown(false),
+                2 => ui.set_mirrored(false),
+                3 => ui.global::<SetupState>().set_shown(false),
+                4 => ui.global::<OverlayState>().set_level_shown(false),
+                _ => ui.global::<OverlayState>().set_connect_alpha(0.0),
+            }
+        }
+        assert!(!page_is_blank(&ui, &c, true), "the reverse view covers it");
+        ui.set_phone(PhoneState::Connected);
+        assert!(!page_is_blank(&ui, &c, false), "a phone without a picture draws its page");
+        ui.set_phone(PhoneState::Streaming);
+        // Leaving the blank page: the ordinary frame, written whole.
+        ui.set_page(Page::Home);
+        UNWRITTEN.with(|u| u.set(false));
+        assert!(!flip_blank(&ui, &c, false));
+        assert!(!BLANK.with(Cell::get) && UNWRITTEN.with(Cell::get), "the next frame is the whole screen");
+        FRAMEBUFFER.with(|fb| *fb.borrow_mut() = None);
+        show_video_through(false);
+        UNWRITTEN.with(|u| u.set(false));
+        std::fs::remove_file(path).unwrap();
     }
 }
