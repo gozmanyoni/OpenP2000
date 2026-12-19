@@ -248,6 +248,52 @@ pub fn polling() -> Vec<Polling> {
         .collect()
 }
 
+/// The wall and thread CPU time of a synchronous step (a handshake's cryptography), for a
+/// `took N ms (thread cpu M ms)` line while the probe is on.
+pub struct StepClock {
+    began: Instant,
+    cpu_ns: Option<u64>,
+}
+
+impl StepClock {
+    /// A clock, if the probe is on.
+    pub fn start() -> Option<Self> {
+        enabled().then(|| Self {
+            began: Instant::now(),
+            cpu_ns: thread_cpu_ns(),
+        })
+    }
+
+    /// `<what> took N ms`, for a step that awaited (its thread's CPU says nothing then).
+    pub fn wall_line(&self, what: &str) -> String {
+        format!("{what} took {} ms", self.began.elapsed().as_millis())
+    }
+
+    /// `<what> took N ms (thread cpu M ms)`; call it on the thread that ran the step.
+    pub fn line(&self, what: &str) -> String {
+        let ms = self.began.elapsed().as_millis();
+        match (self.cpu_ns, thread_cpu_ns()) {
+            (Some(a), Some(b)) => format!(
+                "{what} took {ms} ms (thread cpu {} ms)",
+                b.saturating_sub(a) / 1_000_000
+            ),
+            _ => format!("{what} took {ms} ms"),
+        }
+    }
+}
+
+fn thread_cpu_ns() -> Option<u64> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime only writes the timespec it is given.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } != 0 {
+        return None;
+    }
+    Some(u64::try_from(ts.tv_sec).ok()? * 1_000_000_000 + u64::try_from(ts.tv_nsec).ok()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +301,27 @@ mod tests {
 
     fn poll_once<F: Future>(f: &mut Traced<F>) -> Poll<F::Output> {
         Pin::new(f).poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[test]
+    fn a_step_clock_counts_the_threads_cpu_and_not_its_sleep() {
+        enable();
+        let clock = StepClock::start().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let spin = Instant::now();
+        let mut x = 0u64;
+        while spin.elapsed() < std::time::Duration::from_millis(30) {
+            x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+        }
+        let line = clock.line("[cp] pair-verify M1->M2");
+        let num = |key: &str| -> u64 {
+            let at = line.find(key).unwrap() + key.len();
+            line[at..].split(' ').next().unwrap().parse().unwrap()
+        };
+        assert!(line.starts_with("[cp] pair-verify M1->M2 took "), "{line}");
+        assert!(num(" took ") >= 60, "{line}");
+        let cpu = num("(thread cpu ");
+        assert!((20..55).contains(&cpu), "{line}");
     }
 
     #[test]
