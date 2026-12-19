@@ -775,7 +775,11 @@ impl Projection {
         loop {
             tokio::select! {
                 ev = events.recv() => match ev {
-                    Some(ev) => self.on_event(ev),
+                    Some(ev) => {
+                        // OpenP2000: a handler that holds the loop gets a line
+                        let _t = crate::stall_probe::Timed::of("CarPlay event", &ev);
+                        self.on_event(ev);
+                    }
                     None => return,
                 },
                 Some(ev) = aa_events.recv() => self.on_aa(ev),
@@ -793,6 +797,7 @@ impl Projection {
                         return;
                     }
                     let wants = *asks.wants.borrow_and_update();
+                    let _t = crate::stall_probe::Timed::new("UI show");
                     self.asked(wants);
                 }
                 changed = asks.ap_ready.changed() => {
@@ -805,7 +810,9 @@ impl Projection {
                         self.devices.page(targets, true);
                     }
                 }
-                Some(command) = asks.commands.recv() => match command {
+                Some(command) = asks.commands.recv() => {
+                    let _t = crate::stall_probe::Timed::of("UI command", &command);
+                    match command {
                     UiCommand::Media(control) => self.media(control),
                     UiCommand::Seek(ms) => self.seek(ms),
                     UiCommand::VideoPlay(playing) => self.to_video(StackCmd::VideoPlay(playing)),
@@ -838,8 +845,12 @@ impl Projection {
                     UiCommand::OpenApp(target) => self.open_app(&target),
                     UiCommand::PressKey(binding) => self.press_named(&binding),
                     UiCommand::OpenNavigation => self.open_navigation(),
-                },
-                Some(input) = asks.input.recv() => self.input(input),
+                    }
+                }
+                Some(input) = asks.input.recv() => {
+                    let _t = crate::stall_probe::Timed::of("UI input", &input);
+                    self.input(input);
+                }
                 Some(done) = asks.goodbye.recv() => self.goodbye(done),
                 () = until(self.apply_due) => self.apply_idle(),
                 changed = state.changed() => {
@@ -858,7 +869,12 @@ impl Projection {
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => created = None,
                 },
-                ev = next_of(&mut host) => match ev {
+                ev = next_of(&mut host) => {
+                    let _t = ev
+                        .as_ref()
+                        .ok()
+                        .map(|e| crate::stall_probe::Timed::of("media host", e));
+                    match ev {
                     Ok(OutputEvent::Started { plane: PLANE_MAIN }) => {
                         println!("[core] main video: first frame at the decoder");
                         self.main_video_shown();
@@ -878,7 +894,8 @@ impl Projection {
                         eprintln!("[core] missed {n} output events");
                     }
                     Err(broadcast::error::RecvError::Closed) => host = None,
-                },
+                    }
+                }
                 made = next_of(&mut cluster_created) => match made {
                     Ok(()) => self.keyframe(),
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
