@@ -22,6 +22,8 @@ pub struct HelperState {
     redo: Mutex<HashSet<String>>,
     on_usb: Mutex<HashSet<String>>,
     wireless_tunnels: Mutex<HashMap<String, usize>>,
+    // OpenP2000: the phone whose wireless session came up last (upper case), for paging order.
+    last_session: Mutex<Option<String>>,
     // OpenP2000: counts the wireless tunnels ever opened (the start watchdog's signal).
     tunnels: AtomicU64,
     tunnel_opened: Notify,
@@ -140,6 +142,9 @@ impl HelperState {
     pub fn wireless_up(&self, bt_mac: &str) {
         self.tunnels.fetch_add(1, Ordering::SeqCst);
         self.tunnel_opened.notify_waiters();
+        if !bt_mac.is_empty() {
+            *self.last_session.lock().unwrap() = Some(bt_mac.to_uppercase());
+        }
         *self
             .wireless_tunnels
             .lock()
@@ -194,6 +199,19 @@ impl HelperState {
     pub fn in_call(&self) -> bool {
         let probe = self.call_probe.lock().unwrap().clone();
         probe.is_some_and(|p| p())
+    }
+
+    /// OpenP2000: the phone whose wireless CarPlay session came up last in this run.
+    pub fn last_session(&self) -> Option<String> {
+        self.last_session.lock().unwrap().clone()
+    }
+
+    /// OpenP2000: a CarPlay session is up or being set up (a Bluetooth link with an iAP2
+    /// accessory, a wireless tunnel or a wired session), whichever phone it is for.
+    pub fn session_active(&self) -> bool {
+        !self.links.lock().unwrap().is_empty()
+            || !self.wireless.lock().unwrap().is_empty()
+            || !self.carkit.lock().unwrap().is_empty()
     }
 
     pub fn wireless_active(&self, bt_mac: &str) -> bool {

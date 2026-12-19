@@ -44,6 +44,35 @@ fn pages_at_once(var: Option<String>) -> bool {
     var.is_some_and(|v| v.trim() == "1")
 }
 
+/// `LIVI_BT_PAGE_LAST_FIRST` (default on, `0` switches it off): the phone of the last CarPlay
+/// session gets the first `FIRST_PAGES` pages before any other paired device is paged, and
+/// no other device is paged while a session is up or being set up. The phone of the last
+/// session is the one that came up last in this run, else the first target core names (core
+/// sorts its list by last use, kept in `devices.json`, which survives a restart). (OpenP2000.)
+fn last_first(var: Option<String>) -> bool {
+    var.is_none_or(|v| v.trim() != "0")
+}
+
+/// Pages the preferred phone gets before any other device is paged.
+const FIRST_PAGES: u32 = 2;
+
+/// Which target to look at: the preferred one while it has pages left, else round-robin.
+fn pick(targets: &[(String, Option<String>)], preferred: Option<&str>, first_left: u32, turn: usize) -> usize {
+    if first_left > 0
+        && let Some(i) = preferred.and_then(|p| targets.iter().position(|(m, _)| m == p))
+    {
+        return i;
+    }
+    turn % targets.len()
+}
+
+/// The phone to page first: the last session's, if it is a target, else the first target.
+fn preferred_of(targets: &[(String, Option<String>)], last: Option<&str>) -> Option<String> {
+    last.filter(|l| targets.iter().any(|(m, _)| m == l))
+        .map(str::to_string)
+        .or_else(|| targets.first().map(|(m, _)| m.clone()))
+}
+
 /// The wait after a look that found the phone or the access point not ready yet.
 const QUICK_INTERVAL: Duration = Duration::from_millis(200);
 /// Quick looks in a row before the loop falls back to the interval (5 s of them).
@@ -160,6 +189,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
     let at_once = pages_at_once(std::env::var("LIVI_BT_PAGE_AT_ONCE").ok());
     let mut pace = Pace::new(at_once);
     let mut idle = false;
+    let last_first = last_first(std::env::var("LIVI_BT_PAGE_LAST_FIRST").ok());
+    let mut first_for: Option<String> = None;
+    let mut first_left: u32 = 0;
+    let mut paused = false;
 
     while radio.alive() {
         match pace.wait() {
@@ -185,8 +218,35 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         if targets.is_empty() {
             continue;
         }
-        let (mac, wake) = &targets[turn % targets.len()];
-        turn = turn.wrapping_add(1);
+        if last_first {
+            let session = state.session_active();
+            if session != paused {
+                paused = session;
+                if session {
+                    println!("[bt] paging others paused: session up");
+                } else {
+                    println!("[bt] paging others resumed: session ended");
+                    first_for = None;
+                }
+            }
+            let preferred = preferred_of(&targets, state.last_session().as_deref());
+            if preferred != first_for {
+                first_for = preferred;
+                first_left = FIRST_PAGES;
+                if let Some(p) = &first_for {
+                    println!("[bt] paging {p} first: last session");
+                }
+            }
+        }
+        let i = if last_first {
+            pick(&targets, first_for.as_deref(), first_left, turn)
+        } else {
+            turn % targets.len()
+        };
+        let (mac, wake) = &targets[i];
+        let is_first = last_first && first_left > 0 && first_for.as_deref() == Some(mac.as_str());
+        // After the preferred phone's own pages the round-robin goes on with the next device.
+        turn = if is_first { i + 1 } else { turn.wrapping_add(1) };
         let wake = wake.as_deref();
 
         if state.link_active(mac) || radio.served(mac, wake) {
@@ -229,6 +289,11 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
             }
         }
 
+        // OpenP2000: no page while a session is up or being set up (links, pokes and the
+        // stale-link drop above still run).
+        if last_first && paused {
+            continue;
+        }
         if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
             continue;
         }
@@ -239,6 +304,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
             continue;
         }
         pace.ready();
+        if is_first {
+            first_left -= 1;
+        }
         match radio.page(mac, wake).await {
             None => continue,
             Some(true) => {
@@ -647,5 +715,70 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A radio whose phones never answer; it records the order of the pages.
+    struct Order(Arc<Mutex<Vec<String>>>, AtomicU32);
+
+    impl Paging for Order {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn alive(&self) -> bool {
+            self.1.fetch_sub(1, Ordering::SeqCst) > 0
+        }
+        async fn page(&self, mac: &str, _wake: Option<&str>) -> Option<bool> {
+            self.0.lock().unwrap().push(mac.to_string());
+            Some(false)
+        }
+    }
+
+    async fn order(state: Arc<HelperState>, looks: u32) -> Vec<String> {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        run(Order(log.clone(), AtomicU32::new(looks)), state).await;
+        let out = log.lock().unwrap().clone();
+        out
+    }
+
+    fn two() -> Arc<HelperState> {
+        let state = Arc::new(HelperState::default());
+        state.set_reconnect_targets(vec![("AA".into(), None), ("BB".into(), None)]);
+        state
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_phone_gets_the_first_two_pages() {
+        assert_eq!(order(two(), 6).await, ["AA", "AA", "BB", "AA", "BB", "AA"]);
+        let state = two();
+        state.wireless_up("bb");
+        state.wireless_down("bb");
+        assert_eq!(order(state, 4).await, ["BB", "BB", "AA", "BB"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_other_device_is_paged_while_a_session_is_up() {
+        let state = two();
+        state.wireless_up("AA");
+        assert!(order(state.clone(), 6).await.is_empty());
+        state.wireless_down("AA");
+        assert!(!order(state, 4).await.is_empty());
+    }
+
+    #[test]
+    fn the_preferred_phone_is_picked_while_it_has_pages_left() {
+        let t = vec![("AA".to_string(), None), ("BB".to_string(), None)];
+        assert_eq!(pick(&t, Some("BB"), 2, 0), 1);
+        assert_eq!(pick(&t, Some("BB"), 0, 0), 0);
+        assert_eq!(pick(&t, Some("ZZ"), 2, 1), 1);
+        assert_eq!(preferred_of(&t, Some("BB")).as_deref(), Some("BB"));
+        assert_eq!(preferred_of(&t, Some("ZZ")).as_deref(), Some("AA"));
+        assert_eq!(preferred_of(&[], None), None);
+    }
+
+    #[test]
+    fn last_first_is_on_unless_switched_off() {
+        assert!(last_first(None));
+        assert!(last_first(Some("1".into())));
+        assert!(!last_first(Some("0".into())));
     }
 }
