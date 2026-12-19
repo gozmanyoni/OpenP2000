@@ -4596,9 +4596,30 @@ fn run_with_core(
     let mut welcomed = false;
     let mut shown: Option<Front> = None;
     let mut last_loss = String::new();
+    // A frame is owed for what was applied; it is drawn once no message waits
+    // (`core_link::waiting`), so that queued knob steps cost one frame.
+    let mut owed = false;
+    let mut taken = 0;
     loop {
         // Start-up: wait for core's first word at most until the hold ends.
         let msg = match hold.left(std::time::Instant::now()) {
+            // A frame is owed: first what already waits, then the frame.
+            _ if owed => match core_link::waiting(&rx, &mut taken) {
+                Some(msg) => msg,
+                None => {
+                    owed = false;
+                    snapshot(
+                        ui,
+                        window,
+                        &controller.borrow(),
+                        output,
+                        width,
+                        height,
+                        None,
+                    )?;
+                    continue;
+                }
+            },
             Some(left) => match rx.recv_timeout(left) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => {
@@ -4802,7 +4823,7 @@ fn run_with_core(
         } else {
             on_projection
         });
-        snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
+        owed = true;
     }
     Ok(())
 }

@@ -123,6 +123,26 @@ impl Phone {
 /// Both ends of the channel the `--core` loop reads.
 pub type Channel = (Sender<Msg>, mpsc::Receiver<Msg>);
 
+/// At most this many messages that were already waiting are applied before
+/// the `--core` loop draws, so that a steady stream cannot hold a frame back.
+pub const COALESCE: usize = 64;
+
+/// The next message that is already waiting while the `--core` loop owes a
+/// frame (`taken`: how many it applied since its last frame), or `None` when
+/// it is time to draw. A knob turned fast queues its detents while a frame is
+/// drawn; one frame for each would leave the screen further behind the knob
+/// with every frame, one frame for all of them shows where the knob is now.
+pub fn waiting(rx: &mpsc::Receiver<Msg>, taken: &mut usize) -> Option<Msg> {
+    if *taken < COALESCE
+        && let Ok(msg) = rx.try_recv()
+    {
+        *taken += 1;
+        return Some(msg);
+    }
+    *taken = 0;
+    None
+}
+
 #[derive(Debug)]
 pub enum Msg {
     /// One line from the key source.
@@ -410,6 +430,52 @@ mod tests {
             code: code.into(),
             down,
         }
+    }
+
+    #[test]
+    fn knob_steps_that_wait_are_applied_together_before_one_frame() {
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..10 {
+            tx.send(Msg::Line(r#"{"key":"Right","pressed":true}"#.into()))
+                .unwrap();
+            tx.send(Msg::Line(r#"{"key":"Right","pressed":false}"#.into()))
+                .unwrap();
+        }
+        let mut taken = 0;
+        let mut applied = 0;
+        while let Some(msg) = waiting(&rx, &mut taken) {
+            assert!(matches!(msg, Msg::Line(_)));
+            applied += 1;
+        }
+        // All twenty lines before the one frame; the count starts again after it.
+        assert_eq!((applied, taken), (20, 0));
+        assert!(waiting(&rx, &mut taken).is_none(), "nothing left: draw");
+        // A message that comes after the frame starts the next batch.
+        tx.send(Msg::Tick).unwrap();
+        assert!(matches!(waiting(&rx, &mut taken), Some(Msg::Tick)));
+        drop(tx);
+        assert!(
+            waiting(&rx, &mut taken).is_none(),
+            "a closed channel still draws what was applied"
+        );
+    }
+
+    #[test]
+    fn a_steady_stream_cannot_hold_a_frame_back() {
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..(COALESCE * 2 + 5) {
+            tx.send(Msg::Tick).unwrap();
+        }
+        let mut taken = 0;
+        let mut batches = Vec::new();
+        for _ in 0..3 {
+            let mut n = 0;
+            while waiting(&rx, &mut taken).is_some() {
+                n += 1;
+            }
+            batches.push(n);
+        }
+        assert_eq!(batches, [COALESCE, COALESCE, 5]);
     }
 
     #[test]
