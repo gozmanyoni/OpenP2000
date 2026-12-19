@@ -456,6 +456,9 @@ pub struct Projection {
     waiting: Vec<Entry>,
     next_index: u32,
     video_owner: Option<Link>,
+    // OpenP2000: `Some(due)` while the run loop handles one turn: `publish()` only marks the
+    // state due and the turn ends with one publish (a Presence event published 2-3 times).
+    publish_held: Option<bool>,
     levels: Levels,
     duck_level: f64,
     duck_ramp_ms: u32,
@@ -695,6 +698,7 @@ impl Projection {
             waiting: Vec::new(),
             next_index: 1,
             video_owner: None,
+            publish_held: None,
             levels: Levels::from(&cfg),
             duck_level: 1.0,
             duck_ramp_ms: RAMP_UP_MS,
@@ -762,6 +766,8 @@ impl Projection {
             .take()
             .unwrap_or_else(|| mpsc::unbounded_channel().1);
         self.follow_theme(&self.config_seen.clone());
+        // OpenP2000: the device list's file is written off the worker from here on
+        self.devices.registry.save_in_background();
         self.devices.ap_ready(*asks.ap_ready.borrow_and_update());
         self.activity = Some(asks.activity);
         self.radio = Some(asks.radio_from_phone);
@@ -773,6 +779,7 @@ impl Projection {
         let mut keep = tokio::time::interval(hands_free::KEEP_EVERY);
         keep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            self.publish_held = Some(false);
             tokio::select! {
                 ev = events.recv() => match ev {
                     Some(ev) => {
@@ -914,6 +921,17 @@ impl Projection {
                     }
                 }
             }
+            // OpenP2000: one publish per turn, then let the worker run other tasks before the
+            // next event (one poll used to handle event after event for seconds).
+            self.end_turn();
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// OpenP2000: ends a run-loop turn: the publish its handlers asked for, once.
+    fn end_turn(&mut self) {
+        if self.publish_held.take() == Some(true) {
+            self.publish_now();
         }
     }
 

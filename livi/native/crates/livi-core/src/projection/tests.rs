@@ -2563,3 +2563,42 @@ async fn a_picked_clock_waits_for_apply() {
     rig.p.hold_clock(back);
     assert!(waiting(&rig), "a picked time always sets the seconds");
 }
+
+// OpenP2000: the run loop holds `publish()` for a turn and publishes once at its end
+#[tokio::test]
+async fn a_turn_publishes_once_however_often_its_handlers_ask() {
+    fn frames(rx: &mut tokio::sync::broadcast::Receiver<crate::hub::Frame>) -> usize {
+        let mut n = 0;
+        while rx.try_recv().is_ok() {
+            n += 1;
+        }
+        n
+    }
+    let mut held = Rig::new();
+    let mut at_once = Rig::new();
+    for rig in [&mut held, &mut at_once] {
+        rig.connect(1, false);
+    }
+    let (_, mut held_frames) = held.hub.welcome();
+    let (_, mut at_once_frames) = at_once.hub.welcome();
+
+    held.p.publish_held = Some(false);
+    held.device(1, false, "02:00:00:00:00:01", "02:00:00:00:00:02");
+    assert_eq!(frames(&mut held_frames), 0, "nothing published inside the turn");
+    held.p.end_turn();
+    assert_eq!(frames(&mut held_frames), 1, "one publish at the end of the turn");
+    assert_eq!(held.p.publish_held, None);
+
+    at_once.device(1, false, "02:00:00:00:00:01", "02:00:00:00:00:02");
+    assert!(frames(&mut at_once_frames) >= 1);
+    let (a, b) = (held.hub.watch(), at_once.hub.watch());
+    let (a, b) = (a.borrow(), b.borrow());
+    assert_eq!(a.devices, b.devices);
+    assert_eq!(a.sessions, b.sessions);
+    assert_eq!(a.front, b.front);
+    assert_eq!(held.drain(), at_once.drain(), "the same commands to the stack");
+
+    held.p.publish_held = Some(false);
+    held.p.end_turn();
+    assert_eq!(frames(&mut held_frames), 0, "a turn that asked for nothing publishes nothing");
+}

@@ -358,6 +358,15 @@ impl Projection {
     }
 
     pub(super) fn publish(&mut self) {
+        // OpenP2000: held to the end of the run loop's turn (`Projection::end_turn`)
+        if let Some(due) = &mut self.publish_held {
+            *due = true;
+            return;
+        }
+        self.publish_now();
+    }
+
+    pub(super) fn publish_now(&mut self) {
         let mut list = devices::views(&self.devices.registry, &|ids| {
             self.session_of(ids).or_else(|| self.ap_session_of(ids))
         });

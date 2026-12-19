@@ -3,6 +3,7 @@
 // Additional terms: see NOTICE
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use livi_base::fs::{SHARED, write_atomic};
@@ -156,6 +157,60 @@ pub struct Registry {
     path: PathBuf,
     entries: Vec<Entry>,
     load_ok: bool,
+    // OpenP2000: set by [`Registry::save_in_background`]
+    saver: Option<Arc<Saver>>,
+}
+
+/// OpenP2000: the list's file written on the blocking pool, one write at a time, the newest
+/// text winning; a phone's Presence event (two writes) no longer writes and fsyncs on core's
+/// worker while the session starts.
+#[derive(Default)]
+struct Saver {
+    /// The text still to write, and whether a writer is running.
+    next: std::sync::Mutex<(Option<String>, bool)>,
+}
+
+impl Saver {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Option<String>, bool)> {
+        self.next.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Hands `text` to the writer, or gives it back when there is no runtime to write on.
+    fn offer(self: &Arc<Self>, path: &Path, text: String) -> Result<(), String> {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return Err(text);
+        };
+        let mut next = self.lock();
+        next.0 = Some(text);
+        if next.1 {
+            return Ok(());
+        }
+        next.1 = true;
+        drop(next);
+        let (me, path) = (self.clone(), path.to_path_buf());
+        drop(runtime.spawn_blocking(move || {
+            loop {
+                let text = {
+                    let mut next = me.lock();
+                    match next.0.take() {
+                        Some(text) => text,
+                        None => {
+                            next.1 = false;
+                            return;
+                        }
+                    }
+                };
+                save(&path, &text);
+            }
+        }));
+        Ok(())
+    }
+}
+
+fn save(path: &Path, text: &str) {
+    if let Err(e) = write_atomic(path, text, SHARED) {
+        eprintln!("[devices] {} not saved: {e}", path.display());
+    }
 }
 
 impl Registry {
@@ -164,6 +219,7 @@ impl Registry {
             path: path.to_path_buf(),
             entries: Vec::new(),
             load_ok: true,
+            saver: None,
         };
         let stored: Vec<Stored> = match std::fs::read_to_string(path) {
             Ok(text) => match serde_json::from_str(&text) {
@@ -229,9 +285,19 @@ impl Registry {
         let Ok(text) = serde_json::to_string_pretty(&stored) else {
             return;
         };
-        if let Err(e) = write_atomic(&self.path, text, SHARED) {
-            eprintln!("[devices] {} not saved: {e}", self.path.display());
-        }
+        let text = match &self.saver {
+            Some(saver) => match saver.offer(&self.path, text) {
+                Ok(()) => return,
+                Err(text) => text,
+            },
+            None => text,
+        };
+        save(&self.path, &text);
+    }
+
+    /// OpenP2000: from now on the list is written on the blocking pool (see [`Saver`]).
+    pub fn save_in_background(&mut self) {
+        self.saver.get_or_insert_with(Arc::default);
     }
 
     fn find_all(&self, ids: &Ids) -> Vec<usize> {
@@ -835,6 +901,32 @@ mod tests {
     fn a_bare_android_is_no_name() {
         assert_eq!(real_name(Some(" Android ")), None);
         assert_eq!(real_name(Some("Pixel")), Some("Pixel".into()));
+    }
+
+    // OpenP2000: written on the blocking pool, the newest list wins
+    #[tokio::test]
+    async fn a_list_saved_in_the_background_ends_as_the_newest() {
+        let dir = TempDir::new();
+        let path = dir.0.join("devices.json");
+        let mut reg = Registry::load(&path);
+        reg.save_in_background();
+        reg.note_device(&seen("AA:BB:CC:DD:EE:01", "", "iPhone", true));
+        let mut wifi = seen("aa:bb:cc:dd:ee:01", "11:22:33:44:55:66", "", false);
+        wifi.ids.ip = Some("10.0.0.5".into());
+        reg.note_device(&wifi);
+        reg.note_device(&seen("AA:BB:CC:DD:EE:02", "", "iPad", true));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = reg.saver.as_ref().is_some_and(|s| *s.lock() == (None, false));
+            if done || std::time::Instant::now() > deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let again = Registry::load(&path);
+        assert_eq!(again.entries().len(), 2);
+        assert_eq!(again.entries()[0].id(), "aa:bb:cc:dd:ee:01");
+        assert_eq!(again.entries()[1].id(), "aa:bb:cc:dd:ee:02");
     }
 
     #[test]

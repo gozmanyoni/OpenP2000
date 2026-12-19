@@ -139,6 +139,8 @@ struct Telemetry {
     appearance: AppearanceMode,
     dark: bool,
     volume: Option<f64>,
+    // OpenP2000: `Some(due)` while the run loop handles a batch of pushes: one publish at its end
+    held: Option<bool>,
 }
 
 impl Telemetry {
@@ -151,6 +153,7 @@ impl Telemetry {
             appearance: cfg.appearance_mode,
             dark: cfg.dark_mode,
             volume: None,
+            held: None,
         };
         t.seed(&cfg, saved);
         t
@@ -185,7 +188,15 @@ impl Telemetry {
         merge(&mut self.snap, &Value::Object(patch));
     }
 
-    async fn publish(&self) {
+    async fn publish(&mut self) {
+        if let Some(due) = &mut self.held {
+            *due = true;
+            return;
+        }
+        self.publish_now().await;
+    }
+
+    async fn publish_now(&self) {
         let snap = self.snap.clone();
         self.core.hub.update(|s| s.telemetry = snap);
         let _ = self.io.emit(UPDATE, &self.snap).await;
@@ -232,9 +243,14 @@ impl Telemetry {
             self.connectors_from(names).await;
         }
         self.display_from(&changed).await;
+        // OpenP2000: the config (a clone of all of it) is read only for a push that needs it
+        if !changed.contains_key("evMaxAcPowerKw") && !changed.contains_key("evMaxDcPowerKw") {
+            return;
+        }
+        let cfg = self.core.hub.config();
         for (key, now) in [
-            ("evMaxAcPowerKw", self.core.hub.config().ev_max_ac_power_kw),
-            ("evMaxDcPowerKw", self.core.hub.config().ev_max_dc_power_kw),
+            ("evMaxAcPowerKw", cfg.ev_max_ac_power_kw),
+            ("evMaxDcPowerKw", cfg.ev_max_dc_power_kw),
         ] {
             if let Some(kw) = changed
                 .get(key)
@@ -261,13 +277,13 @@ impl Telemetry {
 
     async fn night_modes_from(&self, patch: &Value) {
         let flag = |key: &str| patch.get(key).and_then(Value::as_bool);
-        let mut cfg = self.core.hub.config();
-        let saved = cfg.night_modes();
         let night = flag(NIGHT_MODE);
         let asked = |key: &str| night.is_some() || flag(key).is_some();
         if !NIGHT_MODE_KEYS.iter().any(|k| asked(k)) {
             return;
         }
+        let mut cfg = self.core.hub.config();
+        let saved = cfg.night_modes();
         let mut modes = night.map_or(saved, |night| [night; 4]);
         for (mode, key) in modes.iter_mut().zip(NIGHT_MODE_KEYS) {
             if let Some(night) = flag(key) {
@@ -371,6 +387,9 @@ impl Telemetry {
     }
 
     async fn display_from(&self, changed: &Snapshot) {
+        if !DISPLAY_KEYS.iter().any(|k| changed.contains_key(*k)) {
+            return;
+        }
         let cfg = self.core.hub.config();
         let mut patch = Map::new();
         for (key, now, (lo, hi)) in [
@@ -485,6 +504,47 @@ pub async fn forward_host(inside: mpsc::UnboundedSender<Value>) {
     }
 }
 
+/// OpenP2000: the keys `display_from` reads.
+const DISPLAY_KEYS: [&str; 6] = [
+    "displayBrightness",
+    "displayGamma",
+    "displayContrast",
+    "displayColorR",
+    "displayColorG",
+    "displayColorB",
+];
+
+/// OpenP2000: at most this many queued pushes join one publish.
+const BATCH: usize = 64;
+
+/// OpenP2000: `first`, then the pushes already queued, with one publish at the end (each push
+/// published the whole snapshot to the hub and the socket; at the session start that took
+/// 1.1-1.2 s per push on the car).
+async fn batch(
+    t: &mut Telemetry,
+    first: &Value,
+    pushed: &mut mpsc::UnboundedReceiver<Value>,
+    inside: &mut mpsc::UnboundedReceiver<Value>,
+) {
+    t.held = Some(false);
+    t.push(first).await;
+    for _ in 1..BATCH {
+        let Ok(next) = pushed.try_recv().or_else(|_| inside.try_recv()) else {
+            break;
+        };
+        t.push(&next).await;
+    }
+    t.end_batch().await;
+}
+
+impl Telemetry {
+    async fn end_batch(&mut self) {
+        if self.held.take() == Some(true) {
+            self.publish_now().await;
+        }
+    }
+}
+
 pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, saved: Saved) {
     let (app, io, mut pushed) = socket(core.hub.watch());
     crate::spawn(async move {
@@ -504,9 +564,9 @@ pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, sa
             Some(patch) = pushed.recv() => {
                 // OpenP2000: a push that holds this loop gets a line
                 let _t = crate::stall_probe::Timed::new("telemetry push");
-                t.push(&patch).await;
+                batch(&mut t, &patch, &mut pushed, &mut inside).await;
             }
-            Some(patch) = inside.recv() => t.push(&patch).await,
+            Some(patch) = inside.recv() => batch(&mut t, &patch, &mut pushed, &mut inside).await,
             changed = state.changed() => {
                 if changed.is_err() {
                     return;
@@ -515,9 +575,11 @@ pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, sa
                     let cfg = &state.borrow_and_update().config;
                     (cfg.appearance_mode, cfg.dark_mode, cfg.hu_volume)
                 };
+                t.held = Some(false);
                 t.appearance(mode).await;
                 t.dark_mode(dark).await;
                 t.hu_volume(volume).await;
+                t.end_batch().await;
             }
         }
     }
@@ -661,6 +723,38 @@ mod tests {
             &json!({ "climate": { "fanLevel": 4, "source": "car" } }),
         );
         assert_eq!(snap["climate"]["source"], "car");
+    }
+
+    // OpenP2000: the queued pushes are taken in order and published once
+    #[tokio::test]
+    async fn queued_pushes_are_published_once_in_order() {
+        let dir = TempDir::new();
+        let core = core(&dir, defaults());
+        let (_, io, _) = socket(core.hub.watch());
+        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+        let (_, mut frames) = core.hub.welcome();
+        let (push, mut pushed) = mpsc::unbounded_channel();
+        let (inner, mut inside) = mpsc::unbounded_channel();
+        push.send(json!({ "speedKph": 10 })).unwrap();
+        push.send(json!({ "speedKph": 30, "ts": 2 })).unwrap();
+        inner.send(json!({ "fuelPct": 40, "ts": 3 })).unwrap();
+        batch(&mut t, &json!({ "speedKph": 5 }), &mut pushed, &mut inside).await;
+        let mut n = 0;
+        while frames.try_recv().is_ok() {
+            n += 1;
+        }
+        assert_eq!(n, 1, "one publish for the batch");
+        assert_eq!(t.held, None);
+        let telemetry = core.hub.watch().borrow().telemetry.clone();
+        assert_eq!(
+            (&telemetry["speedKph"], &telemetry["fuelPct"], &telemetry["ts"]),
+            (&json!(30), &json!(40), &json!(3)),
+            "the last push of each channel wins, in order"
+        );
+        assert!(pushed.try_recv().is_err() && inside.try_recv().is_err());
+
+        batch(&mut t, &json!({}), &mut pushed, &mut inside).await;
+        assert!(frames.try_recv().is_err(), "an empty push publishes nothing");
     }
 
     #[tokio::test]

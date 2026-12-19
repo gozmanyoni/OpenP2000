@@ -202,10 +202,18 @@ impl Writer {
         if self.seen.as_ref() == Some(&value) {
             return;
         }
-        write(
-            &self.path,
-            &render(self.version, &payload, SystemTime::now()),
+        // OpenP2000: the file work (create, write, fsync, rename) on the blocking pool, not on
+        // the worker; awaited, so this file's writes keep their order.
+        let (path, text) = (
+            self.path.clone(),
+            render(self.version, &payload, SystemTime::now()),
         );
+        if tokio::task::spawn_blocking(move || write(&path, &text))
+            .await
+            .is_err()
+        {
+            eprintln!("[core] {} not written", self.path.display());
+        }
         self.seen = Some(value);
         tokio::time::sleep(self.pace).await;
     }
@@ -245,10 +253,26 @@ fn playing_band(s: &State) -> Option<Band> {
 
 type Payload = fn(&State) -> Option<Value>;
 
+/// OpenP2000: a writer builds its payload only when the vehicle signals or the position changed
+/// (every State change woke all writers).
 async fn follow(mut state: watch::Receiver<State>, mut writer: Writer, of: Payload) {
+    let mut last = None;
     loop {
-        let payload = of(&state.borrow_and_update());
-        writer.offer(payload).await;
+        let payload = {
+            let s = state.borrow_and_update();
+            let same = last
+                .as_ref()
+                .is_some_and(|(signals, gnss)| *signals == s.signals && *gnss == s.gnss);
+            if same {
+                None
+            } else {
+                last = Some((s.signals.clone(), s.gnss.clone()));
+                Some(of(&s))
+            }
+        };
+        if let Some(payload) = payload {
+            writer.offer(payload).await;
+        }
         if state.changed().await.is_err() {
             return;
         }
