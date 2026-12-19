@@ -19,6 +19,7 @@ mod catch_up; // OpenP2000: skipping the backlog of a stream's start
 mod hold_trace; // OpenP2000: which element holds a picture until the next one
 #[cfg(in_process)]
 mod in_process_view;
+mod start_pics; // OpenP2000: each picture's times in a stream's first seconds
 mod start_trace; // OpenP2000: start-up timing of the video pipeline
 mod url_player;
 #[cfg_attr(
@@ -554,6 +555,11 @@ pub struct Player {
     keyframe_wanted: AtomicBool,
     /// The parameter sets that came while a keyframe was awaited, fed again after the flush.
     params: Arc<Mutex<Option<Vec<u8>>>>,
+    /// OpenP2000: the decoder's output count when this player took the pipeline (a parked one
+    /// may have decoded another stream before): its own pictures are those past it.
+    decoded_base: std::sync::atomic::AtomicU64,
+    /// OpenP2000: each picture's times in the stream's first seconds (`start_pics`; None: off).
+    start_pics: Option<Arc<start_pics::StartPics>>,
 }
 
 struct Decoding {
@@ -566,6 +572,8 @@ struct Decoding {
     trace: Option<Arc<start_trace::StartTrace>>,
     /// OpenP2000: the pictures fed and not decoded yet (`catch_up`).
     backlog: Arc<catch_up::Backlog>,
+    /// OpenP2000: the trace of the player that has the pipeline now (`start_pics`).
+    pics: Arc<Mutex<Option<Arc<start_pics::StartPics>>>>,
 }
 
 impl Decoding {
@@ -678,6 +686,8 @@ impl Player {
             ))),
             keyframe_wanted: AtomicBool::new(false),
             params: Arc::new(Mutex::new(None)),
+            decoded_base: std::sync::atomic::AtomicU64::new(0),
+            start_pics: start_pics::on().then(Arc::default),
         };
         if !player.acquire()? {
             eprintln!(
@@ -773,6 +783,12 @@ impl Player {
             play(&d);
         }
         self.to_keyframe.store(true, Ordering::Relaxed);
+        // OpenP2000: this stream's pictures are those decoded from here on
+        locked(&d.pics).clone_from(&self.start_pics);
+        self.decoded_base.store(
+            d.backlog.now(std::time::Instant::now()).2,
+            Ordering::Relaxed,
+        );
         *decoding = Some(d);
         Some(true)
     }
@@ -815,6 +831,7 @@ impl Player {
         let d = Decoding {
             trace,
             backlog: Arc::default(),
+            pics: Arc::default(),
             appsrc: pipeline
                 .by_name("src")
                 .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
@@ -845,6 +862,10 @@ impl Player {
             install_decoder_probes(&dec, &self.decoder, &to_stderr());
             start_trace::count_first_picture(&dec); // OpenP2000
             count_decoded(&dec, d.backlog.clone()); // OpenP2000
+            start_pics_probe(&dec, "src", d.pics.clone(), start_pics::StartPics::out);
+            if let Some(sink) = d.pipeline.by_name("sink") {
+                start_pics_probe(&sink, "sink", d.pics.clone(), start_pics::StartPics::sink);
+            }
             // OpenP2000: the parser (the element in front of the queue before the decoder)
             let parser = d
                 .pipeline
@@ -944,6 +965,17 @@ impl Player {
     pub fn push(&self, data: &[u8]) -> bool {
         if data.is_empty() || self.stopped.load(Ordering::Relaxed) {
             return false;
+        }
+        // OpenP2000: when each picture came (`start_pics`)
+        if let Some(p) = &self.start_pics
+            && let Some(cp) = cp_codec(self.codec)
+            && livi_video::nal::classify_nal(data, cp) != CpNalKind::Params
+        {
+            let now = std::time::Instant::now();
+            p.arrived(now);
+            for line in p.lines(self.id, now, false).into_iter().flatten() {
+                eprintln!("{}", stamped(&line));
+            }
         }
         if locked(&self.decoding).is_none() {
             if self.acquire() != Some(true) {
@@ -1046,6 +1078,7 @@ impl Player {
     fn watch_backlog(&self, d: &Decoding) {
         let now = std::time::Instant::now();
         let (queued, late, decoded) = d.backlog.now(now);
+        let decoded = decoded.saturating_sub(self.decoded_base.load(Ordering::Relaxed));
         let mut last = locked(catch_up::last_ask());
         match locked(&self.catch_up).observe(now, decoded > 0, queued, late, *last) {
             catch_up::Verdict::Nothing => {}
@@ -1113,9 +1146,9 @@ impl Player {
     /// OpenP2000: whether this player's decoder handed out a picture (the host says the main
     /// screen started then).
     pub fn picture_out(&self) -> bool {
-        locked(&self.decoding)
-            .as_ref()
-            .is_some_and(|d| d.backlog.now(std::time::Instant::now()).2 > 0)
+        locked(&self.decoding).as_ref().is_some_and(|d| {
+            d.backlog.now(std::time::Instant::now()).2 > self.decoded_base.load(Ordering::Relaxed)
+        })
     }
 
     fn hold(&self, data: &[u8]) {
@@ -1171,7 +1204,11 @@ impl Player {
         if let Some(cp) = cp_codec(self.codec)
             && livi_video::nal::classify_nal(data, cp) != CpNalKind::Params
         {
-            d.backlog.fed(std::time::Instant::now());
+            let now = std::time::Instant::now();
+            if let Some(p) = &self.start_pics {
+                p.fed(now, d.backlog.now(now).0);
+            }
+            d.backlog.fed(now);
         }
         // OpenP2000: an SPS in the stream gets the DPB frame its codec_data copy got
         let rewritten = self
@@ -1297,6 +1334,23 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
 }
 
 /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.
+/// OpenP2000: calls `at` for each buffer through `elem`'s `pad` (`start_pics`).
+fn start_pics_probe(
+    elem: &gst::Element,
+    pad: &str,
+    pics: Arc<Mutex<Option<Arc<start_pics::StartPics>>>>,
+    at: fn(&start_pics::StartPics, std::time::Instant),
+) {
+    if let Some(pad) = elem.static_pad(pad) {
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            if let Some(p) = &*locked(&pics) {
+                at(p, std::time::Instant::now());
+            }
+            gst::PadProbeReturn::Ok
+        });
+    }
+}
+
 /// OpenP2000: `, uptime N` for the catch-up's lines, to line them up with core's.
 fn at_uptime() -> String {
     start_trace::uptime().map_or_else(String::new, |up| format!(" (uptime {up:.2})"))
@@ -1347,6 +1401,16 @@ fn apply_gamma(d: &Decoding, [gamma, contrast, gain_r, gain_g, gain_b]: [f64; 5]
 
 impl Drop for Player {
     fn drop(&mut self) {
+        // OpenP2000: a stream shorter than the trace's window still gets its lines
+        if let Some(p) = &self.start_pics {
+            for line in p
+                .lines(self.id, std::time::Instant::now(), true)
+                .into_iter()
+                .flatten()
+            {
+                eprintln!("{}", stamped(&line));
+            }
+        }
         self.stop();
     }
 }
