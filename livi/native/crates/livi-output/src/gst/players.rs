@@ -26,6 +26,10 @@ impl Plane for Player {
     fn take_keyframe_wanted(&self) -> bool {
         Player::take_keyframe_wanted(self)
     }
+
+    fn picture_out(&self) -> bool {
+        Player::picture_out(self)
+    }
 }
 
 impl UrlPlay for UrlPlayer {

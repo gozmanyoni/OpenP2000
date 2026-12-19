@@ -14,6 +14,8 @@ struct PlaneLog {
     pushed: Vec<Vec<u8>>,
     gamma: Option<[f64; 5]>,
     keyframe_wanted: bool,
+    /// OpenP2000: the decoder has handed out no picture yet.
+    no_picture: bool,
 }
 
 #[derive(Default, Clone)]
@@ -52,6 +54,10 @@ impl Plane for FakePlane {
 
     fn take_keyframe_wanted(&self) -> bool {
         std::mem::take(&mut self.0.borrow_mut().keyframe_wanted)
+    }
+
+    fn picture_out(&self) -> bool {
+        !self.0.borrow().no_picture
     }
 }
 
@@ -1597,6 +1603,77 @@ fn the_first_frame_shown_after_activation_is_reported_once() {
     f.send(OP_SET_ACTIVE, 42, &[1]);
     f.frame_in(0, &nal(KEYFRAME, 4));
     assert_eq!(starts(&f), 2);
+}
+
+// OpenP2000: the main screen is said started at its first picture out, not its first keyframe
+#[test]
+fn the_main_screen_starts_at_its_first_picture() {
+    let mut f = Fixture::new();
+    f.feeder(42, MAIN_PLANE, false);
+    f.send(
+        OP_CREATE,
+        MAIN_PLANE,
+        &livi_output_proto::plane_body(VideoCodec::H264, &[]),
+    );
+    f.config(0, CpCodec::H264, &[1, 2]);
+    f.plane(0).0.borrow_mut().no_picture = true;
+    f.frame_in(0, &nal(KEYFRAME, 1));
+    f.frame_in(0, &nal(DELTA, 2));
+    assert_eq!(starts(&f), 0, "no picture out yet");
+    assert_eq!(f.plane(0).pushed().len(), 2, "the frames go on meanwhile");
+    f.plane(0).0.borrow_mut().no_picture = false;
+    f.frame_in(0, &nal(DELTA, 3));
+    assert_eq!(starts(&f), 1);
+    f.frame_in(0, &nal(DELTA, 4));
+    assert_eq!(starts(&f), 1, "once");
+
+    // a new start waits again; leaving before the picture sends nothing
+    f.send(OP_SET_ACTIVE, 42, &[0]);
+    f.send(OP_SET_ACTIVE, 42, &[1]);
+    f.plane(0).0.borrow_mut().no_picture = true;
+    f.frame_in(0, &nal(KEYFRAME, 5));
+    f.send(OP_SET_ACTIVE, 42, &[0]);
+    f.plane(0).0.borrow_mut().no_picture = false;
+    f.frame_in(0, &nal(DELTA, 6));
+    assert_eq!(starts(&f), 1);
+}
+
+#[test]
+fn the_main_screen_starts_anyway_after_the_fallback() {
+    let mut f = Fixture::new();
+    f.feeder(42, MAIN_PLANE, false);
+    f.send(
+        OP_CREATE,
+        MAIN_PLANE,
+        &livi_output_proto::plane_body(VideoCodec::H264, &[]),
+    );
+    f.config(0, CpCodec::H264, &[1, 2]);
+    f.plane(0).0.borrow_mut().no_picture = true;
+    f.frame_in(0, &nal(KEYFRAME, 1));
+    std::thread::sleep(super::START_FALLBACK / 2);
+    f.frame_in(0, &nal(DELTA, 2));
+    assert_eq!(starts(&f), 0);
+    std::thread::sleep(super::START_FALLBACK / 2 + std::time::Duration::from_millis(20));
+    f.frame_in(0, &nal(DELTA, 3));
+    assert_eq!(starts(&f), 1, "never hangs without a picture");
+}
+
+#[test]
+fn a_cluster_screen_still_starts_at_its_keyframe() {
+    let mut f = Fixture::new();
+    f.feeder(CLUSTER_RECV_ID, CLUSTER_RECV_ID, true);
+    f.send(
+        OP_CREATE,
+        CLUSTER_PLANE_MIN,
+        &livi_output_proto::plane_body(VideoCodec::H264, &[]),
+    );
+    f.config(0, CpCodec::H264, &[1, 2]);
+    f.plane(0).0.borrow_mut().no_picture = true;
+    f.frame_in(0, &nal(KEYFRAME, 1));
+    assert_eq!(
+        f.replies().iter().filter(|r| r.0 == REPLY_STARTED).count(),
+        1
+    );
 }
 
 #[test]

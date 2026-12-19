@@ -1110,6 +1110,14 @@ impl Player {
         self.keyframe_wanted.swap(false, Ordering::AcqRel)
     }
 
+    /// OpenP2000: whether this player's decoder handed out a picture (the host says the main
+    /// screen started then).
+    pub fn picture_out(&self) -> bool {
+        locked(&self.decoding)
+            .as_ref()
+            .is_some_and(|d| d.backlog.now(std::time::Instant::now()).2 > 0)
+    }
+
     fn hold(&self, data: &[u8]) {
         let Some(cp) = cp_codec(self.codec) else {
             return;

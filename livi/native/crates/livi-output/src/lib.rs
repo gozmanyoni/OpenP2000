@@ -104,6 +104,11 @@ pub trait Plane: 'static {
     fn take_keyframe_wanted(&self) -> bool {
         false
     }
+    /// OpenP2000: whether the plane's decoder handed out a picture of this stream (a plane that
+    /// cannot tell says yes: the screen is said started at the first keyframe, as before).
+    fn picture_out(&self) -> bool {
+        true
+    }
 }
 
 pub trait UrlPlay: 'static {
@@ -185,6 +190,9 @@ struct ReceiverState {
     is_cluster: bool,
     config: Vec<u8>,
     fan: Fanout,
+    /// OpenP2000: the main screen is said started (REPLY_STARTED) once its first picture is out
+    /// of the decoder, not at the first keyframe (`started_on_picture`): since when it waits.
+    start_wait: Option<std::time::Instant>,
 }
 
 impl ReceiverState {
@@ -239,14 +247,104 @@ impl<O: Outside> ScreenSink for Feed<O> {
                 keyframe_wanted |= p.take_keyframe_wanted();
             });
             if st.fan.newly_shown() {
-                self.wire.reply(REPLY_STARTED, st.plane_id, &[]);
+                // OpenP2000: the main screen waits for its first picture (`started_on_picture`)
+                if !st.is_cluster && started_on_picture() {
+                    st.start_wait = Some(std::time::Instant::now());
+                    if glib::MainContext::default().is_owner() {
+                        watch_start(&self.state, &self.planes, &self.wire);
+                    }
+                } else {
+                    self.wire.reply(REPLY_STARTED, st.plane_id, &[]);
+                }
             }
             // OpenP2000: core asks the phone for one
             if keyframe_wanted {
                 pass_keyframe_ask(&*self.wire, st.plane_id);
             }
         }
+        check_started(&mut st, &planes, &*self.wire, std::time::Instant::now());
     }
+}
+
+/// OpenP2000: `LIVI_VIDEO_STARTED_ON_PICTURE=0` says the main screen started at its first keyframe
+/// as before; default on: at its first picture out of the decoder, or after [`START_FALLBACK`].
+/// Core puts the projection in front at that answer: at the keyframe the layer was still empty
+/// for about 0.6 s (car, 2026-12-19, run18: keyframe 20.83 s, picture on the layer 21.49 s),
+/// the UI transparent over it and the connecting spinner gone.
+fn started_on_picture() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LIVI_VIDEO_STARTED_ON_PICTURE").map_or(true, |v| v.trim() != "0")
+    })
+}
+
+/// OpenP2000: no picture out this long after the first keyframe: the screen is said started
+/// anyway, so a session never hangs on it.
+const START_FALLBACK: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// OpenP2000: how often the main loop looks for the first picture while no frame comes.
+const START_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// OpenP2000: sends REPLY_STARTED for a main screen that waits (`start_wait`) once a target plane
+/// handed out a picture or [`START_FALLBACK`] passed; true when it no longer waits.
+fn check_started<P: Plane>(
+    st: &mut ReceiverState,
+    planes: &HashMap<u32, P>,
+    wire: &dyn Wire,
+    now: std::time::Instant,
+) -> bool {
+    let Some(since) = st.start_wait else {
+        return true;
+    };
+    if !st.fan.is_active() {
+        st.start_wait = None;
+        return true;
+    }
+    let mut out = false;
+    st.for_each_target(planes, |p| out |= p.picture_out());
+    let waited = now.saturating_duration_since(since);
+    if !out && waited < START_FALLBACK {
+        return false;
+    }
+    st.start_wait = None;
+    wire.reply(REPLY_STARTED, st.plane_id, &[]);
+    eprintln!(
+        "[output] screen 0x{:x} started: {} {} ms after its first keyframe (uptime {})",
+        st.plane_id,
+        if out {
+            "first picture out"
+        } else {
+            "no picture out yet, said started anyway"
+        },
+        waited.as_millis(),
+        startlog::uptime_precise()
+    );
+    true
+}
+
+/// OpenP2000: looks for the main screen's first picture on the main loop while it waits, also
+/// when no frame comes meanwhile.
+fn watch_start<P: Plane>(
+    state: &Rc<RefCell<ReceiverState>>,
+    planes: &Planes<P>,
+    wire: &Arc<dyn Wire>,
+) {
+    let state = Rc::downgrade(state);
+    let planes = Rc::downgrade(planes);
+    let wire = wire.clone();
+    glib::timeout_add_local(START_POLL, move || {
+        let (Some(state), Some(planes)) = (state.upgrade(), planes.upgrade()) else {
+            return glib::ControlFlow::Break;
+        };
+        let (Ok(mut st), Ok(planes)) = (state.try_borrow_mut(), planes.try_borrow()) else {
+            return glib::ControlFlow::Continue;
+        };
+        if check_started(&mut st, &planes, &*wire, std::time::Instant::now()) {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
 }
 
 /// OpenP2000: a player's keyframe ask goes to core at once, with the boot clock in ms, so core's

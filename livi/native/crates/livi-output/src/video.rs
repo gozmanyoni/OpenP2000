@@ -143,6 +143,7 @@ impl<O: Outside> Host<O> {
             is_cluster: rest[4] & 1 != 0,
             config: Vec::new(),
             fan: Fanout::new(),
+            start_wait: None,
         }));
         let feed = Feed::<O> {
             state: state.clone(),
@@ -221,7 +222,9 @@ impl<O: Outside> Host<O> {
         let plane_id = state.borrow().plane_id;
 
         if !active {
-            state.borrow_mut().fan.set_active(false);
+            let mut st = state.borrow_mut();
+            st.fan.set_active(false);
+            st.start_wait = None; // OpenP2000
             return;
         }
 
@@ -232,6 +235,7 @@ impl<O: Outside> Host<O> {
         let mut st = state.borrow_mut();
         st.fan.set_active(true);
         st.fan.restart();
+        st.start_wait = None; // OpenP2000: a new start waits again from its keyframe
         if !st.config.is_empty() {
             self.wire.reply(REPLY_CONFIG, plane_id, &st.config);
         }
