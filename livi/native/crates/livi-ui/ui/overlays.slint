@@ -17,6 +17,13 @@ export global OverlayState {
     in property <float> connect-alpha;
     in property <string> connect-text;
     in property <int> connect-frame;
+    // The spinner is a picture for each step (`connect-rings`, `connect-ring-side` px square),
+    // made by the framebuffer UI for the size the card says here: one image changes its
+    // source, where 32 dots with their own opacity were repainted every step.
+    in-out property <float> ring-diameter;
+    in-out property <float> ring-dot;
+    in property <int> connect-ring-side;
+    in property <[image]> connect-rings;
 }
 
 component Card inherits Rectangle {
@@ -139,14 +146,21 @@ export component ConnectOverlay inherits Rectangle {
         source: @image-url("icons/SmartphoneOutlined.svg");
         colorize: #ffffff;
     }
-    for i in 32: Rectangle {
-        width: max(3px, root.diameter * 0.056);
+    // Which picture: the step, or the last one (the ring at rest) without motion.
+    property <int> picture: Theme.motion ? OverlayState.connect-frame : OverlayState.connect-rings.length - 1;
+    function publish() {
+        OverlayState.ring-diameter = root.diameter / 1px;
+        OverlayState.ring-dot = max(3px, root.diameter * 0.056) / 1px;
+    }
+    init => { root.publish(); }
+    changed diameter => { root.publish(); }
+    if OverlayState.connect-rings.length > 0: Image {
+        width: OverlayState.connect-ring-side * 1px;
         height: self.width;
-        border-radius: self.width / 2;
-        x: (root.width - self.width + root.diameter * Math.sin(i * 11.25deg)) / 2;
-        y: root.height * 0.345 - (self.height + root.diameter * Math.cos(i * 11.25deg)) / 2;
-        background: Theme.primary;
-        opacity: Theme.motion ? 1 - 0.029 * Math.mod(OverlayState.connect-frame * 4 - i + 32, 32) : 1;
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.345 - self.height / 2;
+        source: OverlayState.connect-rings[clamp(root.picture, 0, OverlayState.connect-rings.length - 1)];
+        colorize: Theme.primary;
     }
     Text {
         x: parent.width * 0.04;

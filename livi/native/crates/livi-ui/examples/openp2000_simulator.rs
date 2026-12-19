@@ -37,6 +37,9 @@ mod core_link;
 // `--core`: the "Connecting to <phone>" overlay's timing.
 #[path = "openp2000/connecting.rs"]
 mod connecting;
+// The spinner's pictures (one for each step).
+#[path = "openp2000/spinner.rs"]
+mod spinner;
 // `--core`: album artwork from core's state, decoded once and scaled down.
 #[path = "openp2000/artwork.rs"]
 mod artwork;
@@ -95,13 +98,13 @@ thread_local! {
     static HOLD: Cell<bool> = const { Cell::new(false) };
     // A frame was rendered while held: the next write is the whole frame.
     static UNWRITTEN: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Start-up phase trace. Off unless `--startup-trace` or the environment
     // The `--core` loop wants the frame and nothing about it: `snapshot`
     // builds no status and writes no `state.json` (nobody reads them there;
     // they were a JSON build and two file operations after every frame).
     static LEAN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Start-up phase trace. Off unless `--startup-trace` or the environment
 /// variable `OPENP2000_STARTUP_TRACE` is set; then every `mark` prints a
 /// monotonic timestamp to stderr. Disabled cost: one relaxed atomic load.
 mod trace {
@@ -2046,9 +2049,30 @@ fn show_connecting(ui: &AppWindow, alpha: f32, phone: &str, frame: i32) {
         o.set_connect_alpha(alpha);
     }
     if alpha > 0.0 {
+        make_rings(&o);
         o.set_connect_text(connecting::text(phone).into());
         o.set_connect_frame(frame);
     }
+}
+
+/// The spinner's pictures for the card as it is now, made when the overlay is
+/// first shown and again only if the card changes size.
+fn make_rings(o: &OverlayState<'_>) {
+    let ring = spinner::Ring::of(o.get_ring_diameter(), o.get_ring_dot());
+    if o.get_connect_ring_side() == ring.side as i32 && o.get_connect_rings().row_count() > 0 {
+        return;
+    }
+    let pictures: Vec<slint::Image> = (0..spinner::PICTURES)
+        .map(|frame| {
+            let bytes = spinner::picture(ring, frame);
+            let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                &bytes, ring.side, ring.side,
+            );
+            slint::Image::from_rgba8_premultiplied(pixels)
+        })
+        .collect();
+    o.set_connect_ring_side(ring.side as i32);
+    o.set_connect_rings(ModelRc::from(Rc::new(VecModel::from(pictures))));
 }
 
 fn atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -2225,6 +2249,9 @@ fn snapshot(
     }
     SHADOW.with(|s| *s.borrow_mut() = shadow);
     result?;
+    if LEAN.with(Cell::get) {
+        return Ok(Value::Null);
+    }
     let mut status = state(ui, c, width, height);
     let (render_us, write_ms, dirty, rect_count) = LAST_FRAME_TIMING.with(Cell::get);
     status["display_held"] = held.into();
@@ -2249,9 +2276,6 @@ fn snapshot(
         {
             return Err("snapshot name must contain letters, digits, - or _".into());
         }
-    if LEAN.with(Cell::get) {
-        return Ok(Value::Null);
-    }
         std::fs::copy(out.join("frame.png"), out.join(format!("{name}.png")))?;
         atomic(
             &out.join(format!("{name}.json")),
@@ -4677,6 +4701,7 @@ fn run_with_core(
     use livi_core_proto::state::{Front, Screen as CoreScreen};
     use std::sync::mpsc::RecvTimeoutError;
 
+    LEAN.with(|l| l.set(true));
     std::thread::Builder::new().name("keys".into()).spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -4704,7 +4729,6 @@ fn run_with_core(
     // A frame is owed for what was applied; it is drawn once no message waits
     // (`core_link::waiting`), so that queued knob steps cost one frame.
     let mut owed = false;
-    LEAN.with(|l| l.set(true));
     let mut taken = 0;
     loop {
         let waited_from = std::time::Instant::now();
@@ -5795,5 +5819,37 @@ mod list_render_tests {
             rgba(&pixels) == rgba(&whole(&window)),
             "the screen shows the last step"
         );
+
+        // The connecting spinner (the same window: one platform a process).
+        ui.set_page(Page::Home);
+        show_connecting(&ui, 1.0, "iPhone", 0);
+        let o = ui.global::<OverlayState>();
+        assert_eq!(o.get_connect_rings().row_count(), spinner::PICTURES, "a picture for each step and one at rest");
+        let side = o.get_connect_ring_side() as u32;
+        assert!(side > 40, "ring side {side}");
+        assert!(frame(&window, &mut pixels) > 0, "the card appears");
+        assert_eq!(frame(&window, &mut pixels), 0, "and rests");
+        // (one pixel more each way: the image can lie between two pixels)
+        let ring_px = (side + 1) * (side + 1);
+        for step in 1..=2 * connecting::STEPS as i32 {
+            show_connecting(&ui, 1.0, "iPhone", step % connecting::STEPS as i32);
+            let drawn = frame(&window, &mut pixels);
+            // One step repaints the ring's square and nothing else: not the
+            // card, the text or the page below.
+            assert!(drawn > 0 && drawn <= ring_px, "step {step}: {drawn} px of {ring_px}");
+            assert_eq!(frame(&window, &mut pixels), 0, "no second frame after step {step}");
+        }
+        // Showing it again does not make the pictures again.
+        let first = o.get_connect_rings().row_data(0).unwrap();
+        show_connecting(&ui, 1.0, "iPhone", 0);
+        assert!(o.get_connect_rings().row_data(0).unwrap() == first);
+        // The ring is on the screen: the pixels where the head is are the accent.
+        frame(&window, &mut pixels);
+        let (w, h) = (W as f32, H as f32);
+        let diameter = o.get_ring_diameter();
+        let (cx, cy) = (w / 2.0, h / 2.0 - (0.5 - 0.345) * (h * 0.72).min(388.0 * ui.global::<Ui>().get_nbt_scale()));
+        let head = pixels[((cy - diameter / 2.0) as usize) * W + cx as usize];
+        let behind = pixels[((cy - diameter / 2.0 - 12.0) as usize) * W + cx as usize];
+        assert!(head.alpha == 255 && head.red > 150 && head.red > behind.red, "head {head:?} behind {behind:?}");
     }
 }
