@@ -132,10 +132,14 @@ pub enum Settling {
     Capped,
 }
 
-/// Watches one start settle; `quiet_since` is when the queue first stayed at or under the limit.
+/// Watches one start settle; `quiet_since` is when the queue first stayed at or under the limit
+/// after it had been over it (a queue that was never over it is drained at once).
 #[derive(Default)]
 pub struct SettleWatch {
     quiet_since: Option<Instant>,
+    /// The queue was above the limit at some look of this watch. A start that never queued
+    /// pictures has nothing to drain: the build is not held for a calm it already has.
+    queued_seen: bool,
 }
 
 impl SettleWatch {
@@ -154,7 +158,11 @@ impl SettleWatch {
         let queued = (probe.queued)();
         if queued > cfg.queued {
             self.quiet_since = None;
+            self.queued_seen = true;
             return Settling::Waiting { since, queued };
+        }
+        if !self.queued_seen {
+            return Settling::Drained;
         }
         let quiet = *self.quiet_since.get_or_insert(now);
         if now.saturating_duration_since(quiet) >= cfg.quiet {
@@ -163,15 +171,6 @@ impl SettleWatch {
             Settling::Waiting { since, queued }
         }
     }
-}
-
-/// Whether a video's start is in progress now: no first picture yet, or its queue not drained.
-pub fn start_in_progress(now: Instant) -> bool {
-    matches!(video().state(now), Video::Starting(_))
-        || matches!(
-            SettleWatch::default().look(now, &Settle::from_env(), &PLAYER),
-            Settling::Waiting { .. }
-        )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -863,7 +862,7 @@ mod tests {
         QUEUED.store(0, Ordering::Relaxed);
         assert!(matches!(
             w.look(t + MS(100), &cfg, &PROBE),
-            Settling::Waiting { .. }
+            Settling::Drained
         ));
         QUEUED.store(9, Ordering::Relaxed);
         assert!(matches!(
@@ -880,6 +879,55 @@ mod tests {
             Settling::Waiting { .. }
         ));
         assert_eq!(w.look(t + MS(800), &cfg, &PROBE), Settling::Drained);
+    }
+
+    #[test]
+    fn a_start_that_never_queued_is_not_waited_for() {
+        player!(FIRST, QUEUED, PROBE);
+        let t = Instant::now();
+        *FIRST.lock().unwrap() = Some(t);
+        QUEUED.store(2, Ordering::Relaxed);
+        // at the limit is not over it: drained at the first look, no quiet period
+        assert_eq!(
+            SettleWatch::default().look(t, &Settle::DEFAULT, &PROBE),
+            Settling::Drained
+        );
+        assert!(
+            !matches!(
+                SettleWatch::default().look(t, &Settle::DEFAULT, &PROBE),
+                Settling::Waiting { .. }
+            ),
+            "the start is over"
+        );
+        let lines = std::sync::Mutex::new(Vec::new());
+        let began = Instant::now();
+        let r = settle_on("AacLc", &Settle::DEFAULT, &PROBE, MS(5), |l| {
+            lines.lock().unwrap().push(l.to_owned())
+        });
+        assert_eq!(r, None, "no wait");
+        assert!(began.elapsed() < MS(100));
+        assert!(lines.into_inner().unwrap().is_empty(), "and nothing said");
+    }
+
+    #[test]
+    fn a_queue_that_never_drains_adds_nothing_after_the_cap() {
+        player!(FIRST, QUEUED, PROBE);
+        // the first picture came 700 ms ago, the cap is 1000 ms after it
+        *FIRST.lock().unwrap() = Some(Instant::now() - MS(700));
+        QUEUED.store(59, Ordering::Relaxed);
+        let cfg = Settle { max: MS(1000), ..Settle::DEFAULT };
+        let lines = std::sync::Mutex::new(Vec::new());
+        let waited = settle_on("AacLc", &cfg, &PROBE, MS(5), |l| {
+            lines.lock().unwrap().push(l.to_owned())
+        })
+        .expect("it waited");
+        // about the 300 ms that are left of the cap, not the cap again
+        assert!(waited >= MS(250) && waited < MS(450), "{waited:?}");
+        let lines = lines.into_inner().unwrap();
+        assert!(lines[1].contains("the cap after the first picture"), "{lines:?}");
+        // a first picture older than the cap: not waited for at all
+        *FIRST.lock().unwrap() = Some(Instant::now() - MS(1200));
+        assert_eq!(settle_on("AacLc", &cfg, &PROBE, MS(5), |_| {}), None);
     }
 
     #[test]

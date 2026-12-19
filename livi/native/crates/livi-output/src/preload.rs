@@ -75,7 +75,8 @@ pub struct Seen {
     pub building: bool,
     /// A media (AAC) output was asked for.
     pub aac_asked: bool,
-    /// A media output's build waits for the video start (`audio_gate::defer_for_settle`).
+    /// An audio output was asked for and is not built yet (waits for the video start or the
+    /// audio server, or builds).
     pub deferred: bool,
 }
 
@@ -98,7 +99,7 @@ pub fn step(heavy: bool, seen: Seen, waited: Duration, limits: Limits) -> Step {
     }
     // the output's own build loads the decoder once the start has settled: not before
     if seen.deferred {
-        return Step::Wait("a media output's build waits for the video start");
+        return Step::Wait("an audio output's build is pending");
     }
     if heavy && seen.aac_asked {
         return Step::Load("a media audio output asks for it");
@@ -127,7 +128,7 @@ pub fn step(heavy: bool, seen: Seen, waited: Duration, limits: Limits) -> Step {
 pub struct State {
     building: AtomicU32,
     aac_asked: AtomicBool,
-    /// Media outputs whose build waits for the video start.
+    /// Outputs asked for whose build is not over.
     deferred: AtomicU32,
     /// The preload thread's id while it runs at a lower priority, else 0.
     lowered: AtomicI32,
@@ -194,8 +195,10 @@ fn building_on(s: &'static State, label: &str) -> Building {
     Building(s)
 }
 
-/// A media output's build waits for the video start while this is held: the preload loads
-/// nothing meanwhile (its AAC release by [`aac_asked`] then comes with the build, not before).
+/// An audio output is asked for and not built yet while this is held, from its ask until its
+/// build (and a second try) is over: the preload loads nothing meanwhile (its AAC release by
+/// [`aac_asked`] then comes after the build, not before). It covers the gaps between the
+/// output's waits (the video start, the audio server) and its [`Building`] hold.
 pub struct Deferred(&'static State);
 
 impl Drop for Deferred {
@@ -204,7 +207,7 @@ impl Drop for Deferred {
     }
 }
 
-/// On the command loop at a media output's ask: held until its build has begun waiting is over.
+/// On the command loop at an output's ask: held until its build is over.
 pub fn deferred() -> Deferred {
     let s = state();
     s.deferred.fetch_add(1, Ordering::AcqRel);
@@ -245,9 +248,9 @@ fn before_on(
         let waited = now.saturating_duration_since(asked);
         match step(heavy, s.seen(gate, now), waited, limits) {
             Step::Load(why) => {
-                if paused.is_some() {
+                if let Some(held) = paused {
                     eprintln!(
-                        "[gst_video] preload resumes after {} ms: {why} (uptime {})",
+                        "[gst_video] preload resumes before {element} after {} ms: {why}; it was paused for: {held} (uptime {})",
                         waited.as_millis(),
                         crate::startlog::uptime_precise()
                     );
@@ -537,7 +540,7 @@ mod tests {
         s.deferred = true;
         assert_eq!(
             step(true, s, ZERO, LIMITS),
-            Step::Wait("a media output's build waits for the video start")
+            Step::Wait("an audio output's build is pending")
         );
         s.deferred = false;
         assert_eq!(
@@ -561,5 +564,40 @@ mod tests {
             !S.seen(&audio_gate::VideoGate::new(|| 0), Instant::now())
                 .deferred
         );
+    }
+
+    #[test]
+    fn the_preload_stays_paused_from_the_ask_to_the_end_of_the_build_with_no_gap() {
+        // run24: the settle ended and the audio server was waited for before the build's own
+        // hold began; the preload resumed in that gap and loaded beside the build.
+        static S: State = State::new();
+        static DONE: AtomicBool = AtomicBool::new(false);
+        let gate = VideoGate::new(|| 0);
+        S.deferred.fetch_add(1, Ordering::AcqRel);
+        let pending = Deferred(&S);
+        let output = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40)); // the settle, then the pulse wait
+            {
+                let _building = building_on(&S, "t");
+                std::thread::sleep(Duration::from_millis(40)); // the build
+            }
+            // between the build and the end of the output's work: still held
+            std::thread::sleep(Duration::from_millis(30));
+            DONE.store(true, Ordering::Release);
+            drop(pending);
+        });
+        assert!(before_on(
+            &S,
+            &gate,
+            "avdec_aac",
+            true,
+            LIMITS,
+            Duration::from_millis(2)
+        ));
+        assert!(
+            DONE.load(Ordering::Acquire),
+            "the preload went on before the output was built"
+        );
+        output.join().unwrap();
     }
 }

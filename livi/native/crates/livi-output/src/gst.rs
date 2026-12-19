@@ -222,10 +222,11 @@ impl Outside for Gst {
         // OpenP2000: while a video's start is in progress, the media output's build waits for it
         // and the preload with it (`audio_gate::defer_for_settle`); the ask's release of the AAC
         // decoder then comes with the build.
-        let deferred = (!realtime
-            && crate::audio_gate::Settle::from_env().on
-            && crate::audio_gate::start_in_progress(std::time::Instant::now()))
-        .then(crate::preload::deferred);
+        // OpenP2000: from this ask until the output is built (and started, or given up), the
+        // preload loads nothing: it would load the same decoder and sink beside the build (run24:
+        // it resumed 36 ms after the build began, in the gap between the settle and the build's
+        // own hold, and ran alongside it).
+        let pending = crate::preload::deferred();
         if !realtime && cfg.codec == livi_audio::stream::Codec::AacLc {
             // OpenP2000: the preload loads the AAC decoder now, even while a video starts.
             crate::preload::aac_asked();
@@ -236,7 +237,8 @@ impl Outside for Gst {
             // media output that fails is tried again (`audio_gate`).
             crate::audio_gate::defer_for_video(&pipeline.label, realtime);
             crate::audio_gate::defer_for_settle(&pipeline.label, realtime);
-            drop(deferred);
+            // held through the audio server's wait, the build and any second try
+            let _pending = pending;
             let tries = crate::audio_gate::build_tries_for(realtime);
             let pause = crate::audio_gate::RETRY_PAUSE;
             let player = crate::audio_gate::tries(&pipeline.label, tries, pause, || {
