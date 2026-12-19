@@ -137,11 +137,23 @@ impl Projection {
     }
 }
 
+/// OpenP2000: the hops of a media host answer taken up now, for core's line: when the host
+/// passed it on (`sent_ms`, its boot clock), how long until core read it and until it was taken
+/// up after the read (`read`).
+pub(super) fn hops(sent_ms: Option<u64>, read: std::time::Instant) -> String {
+    hops_text(sent_ms, boot_ms(), read.elapsed())
+}
+
 /// OpenP2000: core's line for a catch-up ask: the host's boot clock at the ask (`asked_ms`),
 /// core's now (`now_ms`), and how long ago core read it (`since_read`).
 fn catch_up_line(asked_ms: Option<u64>, now_ms: Option<u64>, since_read: Duration) -> String {
+    let path = hops_text(asked_ms, now_ms, since_read);
+    format!("[core] main video: the player asks for a keyframe (catch-up){path}")
+}
+
+fn hops_text(asked_ms: Option<u64>, now_ms: Option<u64>, since_read: Duration) -> String {
     let since_read = since_read.as_millis() as u64;
-    let path = match (asked_ms, now_ms) {
+    match (asked_ms, now_ms) {
         (Some(asked), Some(now)) => {
             let total = now.saturating_sub(asked);
             format!(
@@ -152,8 +164,7 @@ fn catch_up_line(asked_ms: Option<u64>, now_ms: Option<u64>, since_read: Duratio
             )
         }
         _ => format!("; taken up {since_read} ms after core read it"),
-    };
-    format!("[core] main video: the player asks for a keyframe (catch-up){path}")
+    }
 }
 
 /// OpenP2000: the boot clock (`[uptime N]` in the log) in ms.
@@ -188,5 +199,11 @@ mod catch_up_tests {
             "[core] main video: the player asks for a keyframe (catch-up); taken up 3 ms after core read it"
         );
         assert!(boot_ms().is_some());
+        // The same hops for the host's "screen started" (run20: said at 21.560, taken at 27.932)
+        assert_eq!(
+            hops_text(Some(21_560), Some(27_932), Duration::from_millis(10)),
+            "; the host passed it on at uptime 21.560, core read it 6362 ms later and took it up 10 ms after the read"
+        );
+        assert!(hops(None, std::time::Instant::now()).starts_with("; taken up "));
     }
 }

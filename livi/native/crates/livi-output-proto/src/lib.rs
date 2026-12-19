@@ -381,6 +381,18 @@ pub fn parse_keyframe_wanted(rest: &[u8]) -> Option<u64> {
     rest.first_chunk::<8>().map(|b| u64::from_le_bytes(*b))
 }
 
+/// OpenP2000: `REPLY_STARTED`'s body: the host's boot clock in ms when it said started. An older
+/// core ignores it.
+pub fn started_body(sent_ms: u64) -> [u8; 8] {
+    sent_ms.to_le_bytes()
+}
+
+/// OpenP2000: the host's boot clock in ms when it said started, `None` from an older host
+/// (empty body).
+pub fn parse_started(rest: &[u8]) -> Option<u64> {
+    rest.first_chunk::<8>().map(|b| u64::from_le_bytes(*b))
+}
+
 pub fn parse_url_status(rest: &[u8]) -> Option<UrlStatus> {
     let (&flags, rest) = rest.split_first()?;
     let (&percent, rest) = rest.split_first()?;

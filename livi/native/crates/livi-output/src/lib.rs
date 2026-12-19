@@ -254,7 +254,7 @@ impl<O: Outside> ScreenSink for Feed<O> {
                         watch_start(&self.state, &self.planes, &self.wire);
                     }
                 } else {
-                    self.wire.reply(REPLY_STARTED, st.plane_id, &[]);
+                    say_started(&*self.wire, st.plane_id);
                 }
             }
             // OpenP2000: core asks the phone for one
@@ -307,7 +307,7 @@ fn check_started<P: Plane>(
         return false;
     }
     st.start_wait = None;
-    wire.reply(REPLY_STARTED, st.plane_id, &[]);
+    say_started(wire, st.plane_id);
     eprintln!(
         "[output] screen 0x{:x} started: {} {} ms after its first keyframe (uptime {})",
         st.plane_id,
@@ -349,6 +349,16 @@ fn watch_start<P: Plane>(
 
 /// OpenP2000: a player's keyframe ask goes to core at once, with the boot clock in ms, so core's
 /// log can say how long it took to get there (`[output] catch-up: ...` and core's line).
+/// OpenP2000: REPLY_STARTED with the host's boot clock, for core's line on how long it took
+/// the answer up.
+fn say_started(wire: &dyn Wire, plane: u32) {
+    wire.reply(
+        REPLY_STARTED,
+        plane,
+        &livi_output_proto::started_body(boot_ms().unwrap_or(0)),
+    );
+}
+
 fn pass_keyframe_ask(wire: &dyn Wire, plane: u32) {
     let asked = boot_ms();
     wire.reply(
@@ -516,7 +526,7 @@ impl<O: Outside> MediaSink for MediaFeed<O> {
                     });
                 }
                 if shown {
-                    self.wire.reply(REPLY_STARTED, target, &[]);
+                    say_started(&*self.wire, target);
                 }
                 // OpenP2000: core asks the phone for one
                 if keyframe_wanted {
