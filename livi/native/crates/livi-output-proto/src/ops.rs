@@ -48,3 +48,6 @@ pub const REPLY_AUDIO_DELAY: u8 = 9;
 pub const REPLY_CAMERAS: u8 = 10;
 pub const REPLY_AUDIO_INFO: u8 = 11;
 pub const REPLY_FILE_TAGS: u8 = 12;
+/// OpenP2000: a plane's player wants a fresh keyframe to skip a backlog (no body). Numbered away
+/// from upstream's range.
+pub const REPLY_KEYFRAME_WANTED: u8 = 0xf0;

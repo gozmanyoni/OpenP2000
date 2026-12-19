@@ -59,6 +59,10 @@ pub enum OutputEvent {
         stream: u32,
         tags: livi_output_proto::audio::FileTags,
     },
+    /// OpenP2000: the plane's player wants a fresh keyframe (to skip a backlog).
+    KeyframeWanted {
+        plane: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,6 +516,12 @@ impl Output {
                         .events
                         .send(OutputEvent::FileTags { stream: id, tags });
                 }
+            }
+            REPLY_KEYFRAME_WANTED => {
+                let _ = self
+                    .inner
+                    .events
+                    .send(OutputEvent::KeyframeWanted { plane: id });
             }
             REPLY_URL_STATUS => {
                 if let Some(status) = livi_output_proto::parse_url_status(rest) {
@@ -1013,6 +1023,18 @@ mod tests {
         assert_eq!(arrival.read, read);
         assert!(arrival.matched >= read);
         assert!(gst.state().audio_waiters.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_keyframe_ask_becomes_an_event() {
+        let dir = TempDir::new();
+        let gst = host(&dir);
+        let mut events = gst.subscribe();
+        gst.on_reply(REPLY_KEYFRAME_WANTED, 0x7a00_0001, &[], Instant::now());
+        assert_eq!(
+            events.recv().await.unwrap(),
+            OutputEvent::KeyframeWanted { plane: 0x7a00_0001 }
+        );
     }
 
     #[test]

@@ -867,6 +867,11 @@ impl Projection {
                         println!("[core] airplay video: first frame at the decoder");
                         self.ap_video_shown();
                     }
+                    // OpenP2000: the player skips its backlog at the next keyframe
+                    Ok(OutputEvent::KeyframeWanted { plane: PLANE_MAIN }) => {
+                        println!("[core] main video: the player asks for a keyframe (catch-up)");
+                        self.keyframe();
+                    }
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         eprintln!("[core] missed {n} output events");

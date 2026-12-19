@@ -13,6 +13,7 @@ struct PlaneLog {
     started: usize,
     pushed: Vec<Vec<u8>>,
     gamma: Option<[f64; 5]>,
+    keyframe_wanted: bool,
 }
 
 #[derive(Default, Clone)]
@@ -47,6 +48,10 @@ impl Plane for FakePlane {
 
     fn set_gamma(&self, gamma: f64, contrast: f64, r: f64, g: f64, b: f64) {
         self.0.borrow_mut().gamma = Some([gamma, contrast, r, g, b]);
+    }
+
+    fn take_keyframe_wanted(&self) -> bool {
+        std::mem::take(&mut self.0.borrow_mut().keyframe_wanted)
     }
 }
 
@@ -1527,6 +1532,31 @@ fn a_keepalive_configuration_keeps_the_last_record() {
         f.replies().last(),
         Some(&(REPLY_CONFIG, MAIN_PLANE, vec![CpCodec::H264 as u8, 7, 8]))
     );
+}
+
+#[test]
+fn a_players_keyframe_ask_reaches_core_once() {
+    let mut f = Fixture::new();
+    f.feeder(42, MAIN_PLANE, false);
+    f.send(
+        OP_CREATE,
+        MAIN_PLANE,
+        &livi_output_proto::plane_body(VideoCodec::H264, &[]),
+    );
+    f.config(0, CpCodec::H264, &[1, 2]);
+    let asks = |f: &Fixture| {
+        f.replies()
+            .iter()
+            .filter(|r| **r == (REPLY_KEYFRAME_WANTED, MAIN_PLANE, vec![]))
+            .count()
+    };
+    f.frame_in(0, &nal(KEYFRAME, 1));
+    f.frame_in(0, &nal(DELTA, 2));
+    assert_eq!(asks(&f), 0);
+    f.plane(0).0.borrow_mut().keyframe_wanted = true;
+    f.frame_in(0, &nal(DELTA, 3));
+    f.frame_in(0, &nal(DELTA, 4));
+    assert_eq!(asks(&f), 1);
 }
 
 fn starts(f: &Fixture) -> usize {

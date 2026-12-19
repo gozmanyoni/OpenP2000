@@ -42,6 +42,10 @@ impl Plane for Shown<Player> {
     fn set_gamma(&self, gamma: f64, contrast: f64, r: f64, g: f64, b: f64) {
         Player::set_gamma(&self.view, gamma, contrast, r, g, b)
     }
+
+    fn take_keyframe_wanted(&self) -> bool {
+        Player::take_keyframe_wanted(&self.view)
+    }
 }
 
 impl UrlPlay for Shown<UrlPlayer> {

@@ -100,6 +100,10 @@ pub trait Plane: 'static {
     fn push(&self, nal: &[u8]);
     fn flush(&self);
     fn set_gamma(&self, gamma: f64, contrast: f64, r: f64, g: f64, b: f64);
+    /// OpenP2000: whether the plane asked for a keyframe since the last call.
+    fn take_keyframe_wanted(&self) -> bool {
+        false
+    }
 }
 
 pub trait UrlPlay: 'static {
@@ -229,9 +233,17 @@ impl<O: Outside> ScreenSink for Feed<O> {
         let mut st = self.state.borrow_mut();
         let has_target = st.has_target(&planes);
         if st.fan.take(nal, has_target) {
-            st.for_each_target(&planes, |p| p.push(nal));
+            let mut keyframe_wanted = false;
+            st.for_each_target(&planes, |p| {
+                p.push(nal);
+                keyframe_wanted |= p.take_keyframe_wanted();
+            });
             if st.fan.newly_shown() {
                 self.wire.reply(REPLY_STARTED, st.plane_id, &[]);
+            }
+            // OpenP2000: core asks the phone for one
+            if keyframe_wanted {
+                self.wire.reply(REPLY_KEYFRAME_WANTED, st.plane_id, &[]);
             }
         }
     }
@@ -366,11 +378,19 @@ impl<O: Outside> MediaSink for MediaFeed<O> {
                     }
                     _ => (has_target, false),
                 };
+                let mut keyframe_wanted = false;
                 if pass {
-                    Self::for_each_target(&planes, target, |p| p.push(&r.payload));
+                    Self::for_each_target(&planes, target, |p| {
+                        p.push(&r.payload);
+                        keyframe_wanted |= p.take_keyframe_wanted();
+                    });
                 }
                 if shown {
                     self.wire.reply(REPLY_STARTED, target, &[]);
+                }
+                // OpenP2000: core asks the phone for one
+                if keyframe_wanted {
+                    self.wire.reply(REPLY_KEYFRAME_WANTED, target, &[]);
                 }
             }
             feedproto::KIND_AUDIO => {

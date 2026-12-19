@@ -15,6 +15,7 @@ use std::time::Duration;
 #[cfg(feature = "arkfb-sink")]
 mod arkfb;
 mod camera;
+mod catch_up; // OpenP2000: skipping the backlog of a stream's start
 mod hold_trace; // OpenP2000: which element holds a picture until the next one
 #[cfg(in_process)]
 mod in_process_view;
@@ -546,6 +547,12 @@ pub struct Player {
     spare: Spare,
     /// The sender gives the next keyframe only with the next format.
     held: Mutex<Vec<Vec<u8>>>,
+    /// OpenP2000: skipping the start's backlog at a fresh keyframe (`catch_up`).
+    catch_up: Mutex<catch_up::CatchUp>,
+    /// A keyframe was asked for and the host has not passed the ask on yet.
+    keyframe_wanted: AtomicBool,
+    /// The parameter sets that came while a keyframe was awaited, fed again after the flush.
+    params: Mutex<Option<Vec<u8>>>,
 }
 
 struct Decoding {
@@ -556,6 +563,8 @@ struct Decoding {
     arkfb: Option<arkfb::ArkFb>,
     /// OpenP2000: start-up timing lines (`LIVI_GST_START_TRACE=0` turns them off).
     trace: Option<Arc<start_trace::StartTrace>>,
+    /// OpenP2000: the pictures fed and not decoded yet (`catch_up`).
+    backlog: Arc<catch_up::Backlog>,
 }
 
 impl Decoding {
@@ -663,6 +672,9 @@ impl Player {
             view: WindowView::new(),
             spare: Spare::default(),
             held: Mutex::new(Vec::new()),
+            catch_up: Mutex::new(catch_up::CatchUp::new(catch_up::Config::from_env())),
+            keyframe_wanted: AtomicBool::new(false),
+            params: Mutex::new(None),
         };
         if !player.acquire()? {
             eprintln!(
@@ -799,6 +811,7 @@ impl Player {
         let pipeline = Self::parse(self.codec, &self.decoder, with_cal, self.handle)?;
         let d = Decoding {
             trace,
+            backlog: Arc::default(),
             appsrc: pipeline
                 .by_name("src")
                 .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
@@ -828,6 +841,7 @@ impl Player {
             }
             install_decoder_probes(&dec, &self.decoder, &to_stderr());
             start_trace::count_first_picture(&dec); // OpenP2000
+            count_decoded(&dec, d.backlog.clone()); // OpenP2000
             // OpenP2000: the parser (the element in front of the queue before the decoder)
             let parser = d
                 .pipeline
@@ -945,9 +959,106 @@ impl Player {
             }
         }
         match &*locked(&self.decoding) {
-            Some(d) => self.feed(d, data),
+            Some(d) => {
+                // OpenP2000: a backlog after the start is skipped at a fresh keyframe
+                let kind = cp_codec(self.codec).map(|cp| livi_video::nal::classify_nal(data, cp));
+                self.at_keyframe(d, data, kind);
+                let fed = self.feed(d, data);
+                self.watch_backlog(d);
+                fed
+            }
             None => false,
         }
+    }
+
+    /// OpenP2000: before `data` is fed: when a keyframe was asked for and this is one, flush what
+    /// is queued (it then goes on from this keyframe); parameter sets meanwhile are kept to be
+    /// fed again after the flush.
+    fn at_keyframe(&self, d: &Decoding, data: &[u8], kind: Option<CpNalKind>) {
+        let mut catch_up = locked(&self.catch_up);
+        match kind {
+            Some(CpNalKind::Keyframe) => {}
+            Some(CpNalKind::Params) if catch_up.asked() => {
+                // fed now as well; kept for after a flush
+                *locked(&self.params) = Some(data.to_vec());
+                return;
+            }
+            _ => return,
+        }
+        let (queued, _, _) = d.backlog.now();
+        match catch_up.keyframe(std::time::Instant::now(), queued) {
+            catch_up::AtKeyframe::Feed => {}
+            catch_up::AtKeyframe::Caught { queued, after } => {
+                locked(&self.params).take();
+                eprintln!(
+                    "{}",
+                    stamped(&format!(
+                        "[gst_video] catch-up: player {} keyframe came {} ms after the ask, {queued} queued: nothing skipped",
+                        self.id,
+                        after.as_millis()
+                    ))
+                );
+            }
+            catch_up::AtKeyframe::Skip {
+                queued,
+                asked_queued,
+                after,
+            } => {
+                drop(catch_up);
+                d.flush();
+                d.backlog.flushed();
+                if let Some(params) = locked(&self.params).take() {
+                    self.feed(d, &params);
+                }
+                eprintln!(
+                    "{}",
+                    stamped(&format!(
+                        "[gst_video] catch-up: player {} skipped {queued} pictures ({asked_queued} queued at the ask), goes on from the keyframe that came {} ms after the ask",
+                        self.id,
+                        after.as_millis()
+                    ))
+                );
+            }
+        }
+    }
+
+    /// OpenP2000: after a picture was fed: asks for a keyframe when the backlog persists.
+    fn watch_backlog(&self, d: &Decoding) {
+        let (queued, late, decoded) = d.backlog.now();
+        let now = std::time::Instant::now();
+        let mut last = locked(catch_up::last_ask());
+        match locked(&self.catch_up).observe(now, decoded > 0, queued, late, *last) {
+            catch_up::Verdict::Nothing => {}
+            catch_up::Verdict::Ask { queued, late } => {
+                *last = Some(now);
+                self.keyframe_wanted.store(true, Ordering::Release);
+                eprintln!(
+                    "{}",
+                    stamped(&format!(
+                        "[gst_video] catch-up: player {} asked for keyframe, {queued} queued, the newest picture {} ms behind",
+                        self.id,
+                        late.as_millis()
+                    ))
+                );
+            }
+            catch_up::Verdict::GaveUp { waited } => {
+                locked(&self.params).take();
+                eprintln!(
+                    "{}",
+                    stamped(&format!(
+                        "[gst_video] catch-up: player {} no keyframe within {} ms, nothing skipped",
+                        self.id,
+                        waited.as_millis()
+                    ))
+                );
+            }
+        }
+    }
+
+    /// OpenP2000: whether a keyframe was asked for since the last call (the host passes it to
+    /// core, which asks the phone).
+    pub fn take_keyframe_wanted(&self) -> bool {
+        self.keyframe_wanted.swap(false, Ordering::AcqRel)
     }
 
     fn hold(&self, data: &[u8]) {
@@ -999,6 +1110,12 @@ impl Player {
         {
             t.fed(fed_kind(self.codec, data));
         }
+        // OpenP2000: a picture is in the pipeline until the decoder hands it out (`catch_up`)
+        if let Some(cp) = cp_codec(self.codec)
+            && livi_video::nal::classify_nal(data, cp) != CpNalKind::Params
+        {
+            d.backlog.fed(std::time::Instant::now());
+        }
         // OpenP2000: an SPS in the stream gets the DPB frame its codec_data copy got
         let rewritten = self
             .dpb_inband
@@ -1040,6 +1157,7 @@ impl Player {
     pub fn flush(&self) {
         if let Some(d) = &*locked(&self.decoding) {
             d.flush();
+            d.backlog.flushed();
             self.to_keyframe.store(true, Ordering::Relaxed);
         }
     }
@@ -1122,6 +1240,16 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
 }
 
 /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.
+/// OpenP2000: each picture the decoder hands out leaves the backlog (`catch_up`).
+fn count_decoded(dec: &gst::Element, backlog: Arc<catch_up::Backlog>) {
+    if let Some(src) = dec.static_pad("src") {
+        src.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            backlog.decoded(std::time::Instant::now());
+            gst::PadProbeReturn::Ok
+        });
+    }
+}
+
 fn play(d: &Decoding) {
     let asked = std::time::Instant::now();
     let result = d.pipeline.set_state(gst::State::Playing);
