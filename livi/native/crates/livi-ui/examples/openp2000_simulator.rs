@@ -4472,10 +4472,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.set_simulator_replay_active(true);
                 }
                 // The connecting overlay, for screenshots:
-                // {"connecting":"iPhone","frame":2}; null hides it.
+                // {"connecting":"iPhone","frame":2}; null hides it; "alpha"
+                // (0..1) draws a step of its fade.
                 if let Some(obj) = command.get("connecting") {
                     let frame = command["frame"].as_i64().unwrap_or(0) as i32;
-                    show_connecting(&ui, if obj.is_null() { 0.0 } else { 1.0 }, obj.as_str().unwrap_or(""), frame);
+                    let alpha = if obj.is_null() {
+                        0.0
+                    } else {
+                        command["alpha"].as_f64().unwrap_or(1.0) as f32
+                    };
+                    show_connecting(&ui, alpha, obj.as_str().unwrap_or(""), frame);
                 }
                 if let Some(key) = command["key"].as_str() {
                     dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
@@ -4639,12 +4645,15 @@ fn run_with_core(
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             },
-            // While the connecting overlay shows (or fades) the loop steps it.
-            None if connecting.active() => match rx.recv_timeout(connecting::TICK) {
-                Ok(msg) => msg,
-                Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
-                Err(RecvTimeoutError::Disconnected) => break,
-            },
+            // While the connecting overlay shows (or fades) the loop steps it,
+            // at its next step's time: messages do not push that back.
+            None if connecting.active() => {
+                match rx.recv_timeout(connecting.wait(std::time::Instant::now())) {
+                    Ok(msg) => msg,
+                    Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
             // Animate only the menu. Input preempts each wait, and the
             // connecting overlay above keeps its independent 100 ms cadence.
             None if !reversing.on()
@@ -4679,6 +4688,7 @@ fn run_with_core(
                 Msg::Absent => "no-core",
                 Msg::State => "core-state",
                 Msg::Redraw => "redraw",
+                Msg::Tick if connecting.active() => "spinner",
                 Msg::Tick => "tick",
                 Msg::InputClosed => "input-closed",
                 Msg::Connected(_) => "core-connected",
@@ -4692,9 +4702,8 @@ fn run_with_core(
             Msg::Absent => {}
             Msg::State => controller.borrow_mut().core_state_changed(ui),
             Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
-            Msg::Tick => {
-                connecting.tick(std::time::Instant::now());
-            }
+            // The connecting overlay is stepped below, on every pass.
+            Msg::Tick => {}
             Msg::InputClosed => {
                 eprintln!("openp2000-ui: key input closed; running without keys");
                 continue;
@@ -4801,6 +4810,7 @@ fn run_with_core(
         // The phone's time, once it has set the clock (a new minute, or an
         // offset from core's state).
         controller.borrow_mut().tick_clock(ui);
+        connecting.tick(std::time::Instant::now());
         show_connecting(
             ui,
             connecting.alpha(),
