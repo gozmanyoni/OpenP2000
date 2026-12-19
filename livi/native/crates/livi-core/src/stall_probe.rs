@@ -50,6 +50,10 @@ pub fn start() {
         return;
     }
     livi_base::poll_probe::enable();
+    // OpenP2000: `LIVI_STALL_PROBE_CPU=0` leaves the thread CPU out of the long-poll lines
+    if std::env::var("LIVI_STALL_PROBE_CPU").map_or(true, |v| v.trim() != "0") {
+        livi_base::poll_probe::enable_cpu();
+    }
     let beat = Arc::new(AtomicU64::new(since_start(Instant::now())));
     tokio::spawn(tick(beat.clone(), |line| println!("{line}")));
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -276,6 +280,8 @@ pub struct Thread {
     pub state: char,
     /// User and system time, in clock ticks.
     pub ticks: u64,
+    /// OpenP2000: the user part of `ticks`.
+    pub user_ticks: u64,
     pub majflt: u64,
     pub wchan: String,
 }
@@ -294,6 +300,7 @@ pub fn parse_stat(tid: u32, stat: &str) -> Option<Thread> {
         name,
         state: rest.first()?.chars().next()?,
         ticks: field(14)? + field(15)?,
+        user_ticks: field(14)?,
         majflt: field(12)?,
         wchan: String::new(),
     })
@@ -339,8 +346,10 @@ pub fn probe_line(
     for t in now {
         let prev = before.iter().find(|b| b.tid == t.tid);
         let cpu = prev.map_or(0, |p| t.ticks.saturating_sub(p.ticks)) * per_tick;
+        let user = prev.map_or(0, |p| t.user_ticks.saturating_sub(p.user_ticks)) * per_tick;
         let faults = prev.map_or(0, |p| t.majflt.saturating_sub(p.majflt));
-        let worker = t.name.starts_with("tokio-rt");
+        // OpenP2000: the lanes (`livi_base::lane`) are shown like the workers
+        let worker = t.name.starts_with("tokio-rt") || t.name.starts_with("lane-");
         if !worker && cpu == 0 && faults == 0 && t.state == 'S' {
             continue;
         }
@@ -349,8 +358,14 @@ pub fn probe_line(
         } else {
             format!(" in {}", t.wchan)
         };
+        // OpenP2000: user and system time apart (kernel work charged to the thread shows as sys)
+        let split = if cpu > 0 {
+            format!(" (usr {user} sys {})", cpu.saturating_sub(user))
+        } else {
+            String::new()
+        };
         parts.push(format!(
-            "{}/{} {} cpu+{cpu} ms majflt+{faults}{wchan}",
+            "{}/{} {} cpu+{cpu} ms{split} majflt+{faults}{wchan}",
             t.name, t.tid, t.state
         ));
     }
@@ -477,8 +492,8 @@ mod tests {
         let stat = "698 (tokio-rt-worker) D 645 640 640 0 -1 4194624 1499 0 48 0 120 108 0 0 20 0 9 0 939 1 2 3";
         let t = parse_stat(698, stat).unwrap();
         assert_eq!(
-            (t.name.as_str(), t.state, t.ticks, t.majflt),
-            ("tokio-rt-worker", 'D', 228, 48)
+            (t.name.as_str(), t.state, t.ticks, t.user_ticks, t.majflt),
+            ("tokio-rt-worker", 'D', 228, 120, 48)
         );
         let odd = "7 (a) b (c)) S 1 1 1 0 -1 0 0 0 5 0 3 4 0 0";
         let t = parse_stat(7, odd).unwrap();
@@ -496,6 +511,7 @@ mod tests {
             name: name.into(),
             state,
             ticks,
+            user_ticks: ticks / 4,
             majflt,
             wchan: wchan.into(),
         };
@@ -504,6 +520,7 @@ mod tests {
             t(699, "tokio-rt-worker", 'S', 50, 3, ""),
             t(700, "radio", 'S', 5, 0, ""),
             t(701, "log-fd1", 'S', 5, 0, ""),
+            t(702, "lane-cp", 'S', 8, 0, ""),
         ];
         let now = [
             t(
@@ -517,6 +534,7 @@ mod tests {
             t(699, "tokio-rt-worker", 'R', 90, 3, "0"),
             t(700, "radio", 'S', 5, 0, "do_select"),
             t(701, "log-fd1", 'S', 6, 0, "pipe_read"),
+            t(702, "lane-cp", 'S', 8, 0, "do_epoll_wait"),
         ];
         let ms = tick_ms();
         let line = probe_line(
@@ -532,9 +550,13 @@ mod tests {
             format!(
                 "[core] stall probe: runtime quiet 612 ms, the probe thread woke 3 ms late; over the last 412 ms: \
                  tokio-rt-worker/698 D cpu+0 ms majflt+4 in folio_wait_bit_common, \
-                 tokio-rt-worker/699 R cpu+{} ms majflt+0, log-fd1/701 S cpu+{ms} ms majflt+0 in pipe_read; \
+                 tokio-rt-worker/699 R cpu+{} ms (usr {} sys {}) majflt+0, \
+                 log-fd1/701 S cpu+{ms} ms (usr 0 sys {ms}) majflt+0 in pipe_read, \
+                 lane-cp/702 S cpu+0 ms majflt+0 in do_epoll_wait; \
                  system: running 6, blocked 2",
-                40 * ms
+                40 * ms,
+                10 * ms,
+                30 * ms
             )
         );
     }

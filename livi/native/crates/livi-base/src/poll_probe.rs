@@ -30,6 +30,7 @@ pub const LONG_MS: u64 = 200;
 const SLOTS: usize = 32;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static CPU: AtomicBool = AtomicBool::new(false);
 
 /// Turns the probe on for futures wrapped from now on.
 pub fn enable() {
@@ -38,6 +39,12 @@ pub fn enable() {
 
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
+}
+
+/// OpenP2000: a long poll's line also gives the thread CPU time it used (`(thread cpu M ms)`),
+/// so wall time and CPU time are side by side; costs one clock read per outermost poll.
+pub fn enable_cpu() {
+    CPU.store(true, Ordering::Relaxed);
 }
 
 /// One spawn site and what its tasks ran so far.
@@ -96,6 +103,23 @@ thread_local! {
     static MINE: Cell<Option<Option<usize>>> = const { Cell::new(None) };
     /// Time spent in traced polls nested in the current one (a traced future polled by another).
     static NESTED_US: Cell<u64> = const { Cell::new(0) };
+    /// How many traced polls the thread is inside.
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Leaves one traced poll's depth, also when the poll panics.
+struct Depth(u32);
+
+impl Depth {
+    fn enter() -> Self {
+        Self(DEPTH.with(|d| d.replace(d.get() + 1)))
+    }
+}
+
+impl Drop for Depth {
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(self.0));
+    }
 }
 
 fn my_slot() -> Option<&'static Slot> {
@@ -172,7 +196,12 @@ impl<F: Future> Future for Traced<F> {
             )
         });
         let nested_before = NESTED_US.with(|n| n.replace(0));
+        let depth = Depth::enter();
+        let cpu_before = (depth.0 == 0 && CPU.load(Ordering::Relaxed))
+            .then(thread_cpu_ns)
+            .flatten();
         let out = this.inner.as_mut().poll(cx);
+        drop(depth);
         let took = began.elapsed().as_micros() as u64;
         let own = took.saturating_sub(NESTED_US.with(Cell::get));
         NESTED_US.with(|n| n.set(nested_before + took));
@@ -183,15 +212,21 @@ impl<F: Future> Future for Traced<F> {
         site.busy_us.fetch_add(own, Ordering::Relaxed);
         site.polls.fetch_add(1, Ordering::Relaxed);
         site.longest_us.fetch_max(own, Ordering::Relaxed);
-        if let Some(line) = long_line(&site.name, took / 1000) {
-            println!("{line}");
+        if took / 1000 >= LONG_MS {
+            let cpu_ms = cpu_before
+                .zip(thread_cpu_ns())
+                .map(|(a, b)| b.saturating_sub(a) / 1_000_000);
+            if let Some(line) = long_line(&site.name, took / 1000, cpu_ms) {
+                println!("{line}");
+            }
         }
         out
     }
 }
 
-fn long_line(name: &str, ms: u64) -> Option<String> {
-    (ms >= LONG_MS).then(|| format!("[core] long poll: {name} ran {ms} ms without yielding"))
+fn long_line(name: &str, ms: u64, cpu_ms: Option<u64>) -> Option<String> {
+    let cpu = cpu_ms.map_or_else(String::new, |c| format!(" (thread cpu {c} ms)"));
+    (ms >= LONG_MS).then(|| format!("[core] long poll: {name} ran {ms} ms{cpu} without yielding"))
 }
 
 /// What a spawn site's tasks ran so far; `longest_ms` is the longest single poll since the
@@ -339,10 +374,14 @@ mod tests {
 
     #[test]
     fn a_long_poll_is_named_and_a_short_one_is_not() {
-        assert_eq!(long_line("livi-cp/stack.rs:368", 199), None);
+        assert_eq!(long_line("livi-cp/stack.rs:368", 199, None), None);
         assert_eq!(
-            long_line("livi-cp/stack.rs:368", 250).as_deref(),
+            long_line("livi-cp/stack.rs:368", 250, None).as_deref(),
             Some("[core] long poll: livi-cp/stack.rs:368 ran 250 ms without yielding")
+        );
+        assert_eq!(
+            long_line("livi-cp/stack.rs:368", 250, Some(31)).as_deref(),
+            Some("[core] long poll: livi-cp/stack.rs:368 ran 250 ms (thread cpu 31 ms) without yielding")
         );
     }
 
@@ -382,6 +421,32 @@ mod tests {
         assert!(stats.longest_us >= 15_000, "{stats:?}");
         let again = sites().into_iter().find(|s| s.name == name).unwrap();
         assert_eq!(again.longest_us, 0, "the longest poll is reset when read");
+    }
+
+    #[test]
+    fn only_the_outermost_poll_reads_the_cpu_clock_and_a_panic_leaves_no_depth() {
+        enable();
+        enable_cpu();
+        let at: &'static Location<'static> = Location::caller();
+        let mut inner = traced(at, async { DEPTH.with(Cell::get) });
+        let mut outer = traced(
+            at,
+            std::future::poll_fn(move |cx| {
+                let depth = DEPTH.with(Cell::get);
+                let Poll::Ready(inner) = Pin::new(&mut inner).poll(cx) else {
+                    return Poll::Pending;
+                };
+                Poll::Ready((depth, inner))
+            }),
+        );
+        assert_eq!(poll_once(&mut outer), Poll::Ready((1, 2)));
+        assert_eq!(DEPTH.with(Cell::get), 0);
+        let mut panics = traced(at, async { panic!("in a poll") });
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = poll_once(&mut panics);
+        }));
+        assert!(caught.is_err());
+        assert_eq!(DEPTH.with(Cell::get), 0);
     }
 
     #[test]
