@@ -162,6 +162,10 @@ fn serve(start: HelperStart, host: Host) -> Held {
         bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
     let kernel_bt =
         !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
+    // OpenP2000: the start priority is for the adapter's start; without one it ends here.
+    if !kernel_bt {
+        livi_helper_stack::start_nice::end("no Bluetooth adapter to start");
+    }
     // OpenP2000: the adapter's start runs from here, alongside the steps below.
     #[cfg(all(target_os = "linux", feature = "bluez"))]
     let mut early_bluetooth = (kernel_bt

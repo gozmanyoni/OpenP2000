@@ -107,13 +107,18 @@ async fn start_when_there(
     pairing: &Pairing,
 ) -> Result<(BtStarted, Owner), Box<dyn Error>> {
     loop {
+        // OpenP2000: one line per step before the profiles (the car log showed 1.2 s between
+        // "Bluetooth starts first" and the profiles' start, with nothing to place it).
         let conn = bluez_wait::system_bus().await;
+        println!("[bt] system bus connected ({})", bt::uptime());
         Owner::follow(&conn, bluez_wait::BLUEZ)
             .await?
             .owned("bluetoothd")
             .await?;
+        println!("[bt] bluetoothd on the bus ({})", bt::uptime());
         let _ = tokio::task::spawn_blocking(move || livi_helper_stack::bluetoothd::setup(wireless))
             .await;
+        println!("[bt] bluetoothd settings checked ({})", bt::uptime());
         // made after setup, which restarts bluetoothd where systemd runs it: this follower
         // starts from the owner that the registration below meets
         let mut restarts = Owner::follow(&conn, bluez_wait::BLUEZ).await?;
@@ -267,6 +272,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
         bt::IAP_CHANNEL
     );
     println!("[bt] {adapter} up ({})", bt::uptime());
+    livi_helper_stack::start_nice::end("the adapter is up");
     let identity = Identity {
         bt_mac,
         ..b.identity.clone()

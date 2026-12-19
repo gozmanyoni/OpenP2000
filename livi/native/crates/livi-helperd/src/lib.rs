@@ -169,6 +169,7 @@ pub fn main() -> ExitCode {
             .and_then(|t| t.split_whitespace().next().map(str::to_owned))
             .unwrap_or_else(|| "?".into());
         println!("[helperd] up (uptime {uptime}, pid {})", std::process::id());
+        livi_helper_stack::start_nice::end_at_the_latest();
         leave_with_core();
         let _gateway = linux_main::share_over_link();
         linux_main::serve_web();

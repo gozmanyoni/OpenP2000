@@ -299,6 +299,29 @@ fn copy_lines(from: impl io::Read, mut put: impl FnMut(&str)) {
     }
 }
 
+/// OpenP2000: puts the just started helper at its start priority
+/// (`livi_core_proto::helper::start_nice`), which it leaves once its Bluetooth adapter is up.
+/// Set from here, right after the start, on its one thread (it starts its threads only after
+/// its load, which takes a second or more), so that the start keeps its fast path (no
+/// `pre_exec`). The value set, or `None` (off, not Linux, or refused: core is not root).
+fn start_nice(pid: Option<u32>) -> Option<i32> {
+    let nice = livi_core_proto::helper::start_nice(
+        std::env::var(livi_core_proto::helper::START_NICE).ok(),
+    )?;
+    let pid = pid?;
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: setpriority only changes the priority of the process just started.
+        let set = unsafe { libc::setpriority(libc::PRIO_PROCESS, pid, nice) } == 0;
+        set.then_some(nice)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, nice);
+        None
+    }
+}
+
 async fn run(mut spec: Spec, mut stop: watch::Receiver<bool>) {
     if let Some(ready) = spec.ready.take() {
         tokio::select! {
@@ -346,7 +369,17 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
             return;
         }
         let mut child = match spawn(bin, &spec) {
-            Ok(c) => c,
+            Ok(c) => {
+                // OpenP2000: when the process was started, against its own "[helperd] up"
+                // line, splits core's part of the helper's start from the helper's load.
+                let nice = start_nice(c.id());
+                println!(
+                    "[core] helper process started (pid {}{})",
+                    c.id().unwrap_or(0),
+                    nice.map_or_else(String::new, |n| format!(", nice {n}"))
+                );
+                c
+            }
             Err(e) => {
                 eprintln!("[core] cannot start the helper: {e}");
                 return;
