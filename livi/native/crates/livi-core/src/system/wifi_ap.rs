@@ -272,7 +272,7 @@ fn external(var: Option<String>) -> bool {
     var.is_some_and(|v| v.trim() == "1")
 }
 
-fn runs_external() -> bool {
+pub(crate) fn runs_external() -> bool {
     external(std::env::var("LIVI_WIFI_AP_EXTERNAL").ok())
 }
 

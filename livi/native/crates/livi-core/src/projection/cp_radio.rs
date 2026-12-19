@@ -249,6 +249,13 @@ fn media(h: &Heard, band: RadioBand, before: Source) -> Radio {
     r
 }
 
+/// OpenP2000: `LIVI_CP_RADIO=1`/`0` turns CarPlay's view of LIVI's radio on or off; without it
+/// it runs except in the P2000 profile, which has no LIVI radio (it woke on every State change
+/// and decoded the now-playing cover for the phone).
+pub fn wanted(var: Option<String>) -> bool {
+    crate::switch(var, !cfg!(feature = "p2000"))
+}
+
 pub async fn run(hub: Arc<Hub>, cp: CpHandle) {
     let mut state = hub.watch();
     let mut seen: Option<Heard> = None;

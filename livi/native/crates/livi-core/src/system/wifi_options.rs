@@ -210,6 +210,13 @@ fn snapped(cfg: &Config, chans: &[u32]) -> Option<u32> {
     })
 }
 
+/// OpenP2000: `LIVI_WIFI_OPTIONS=1`/`0` turns the radio's band and channel lists on or off;
+/// without it they are read unless the access point runs outside LIVI
+/// (`LIVI_WIFI_AP_EXTERNAL=1`), where core does not set the channel.
+pub fn wanted(var: Option<String>, ap_external: bool) -> bool {
+    crate::switch(var, !ap_external)
+}
+
 pub async fn follow(core: Arc<Core>) {
     let hub = core.hub.clone();
     let countries = countries().await;

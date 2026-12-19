@@ -206,6 +206,13 @@ fn callout_device(ioreg: &str) -> Option<String> {
     None
 }
 
+/// OpenP2000: `LIVI_CAR_BRIDGE=1`/`0` turns the bridge on or off; without it the bridge runs
+/// except in the P2000 profile, which has no bridge port (it woke on every State change and
+/// compared the now-playing cover there for nothing).
+pub fn wanted(var: Option<String>) -> bool {
+    crate::switch(var, !cfg!(feature = "p2000"))
+}
+
 pub async fn run(core: Arc<Core>, car_data: mpsc::UnboundedSender<Value>) {
     let mut state = core.hub.watch();
     let mut rows = Rows::default();

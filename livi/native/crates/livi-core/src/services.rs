@@ -599,7 +599,11 @@ impl CarPlay {
         });
         let (events_tx, events) = mpsc::unbounded_channel();
         let cp = livi_cp::manager::start(self.listener, ctx, events_tx);
-        crate::spawn(crate::projection::cp_radio::run(hub.clone(), cp.clone()));
+        if crate::projection::cp_radio::wanted(std::env::var("LIVI_CP_RADIO").ok()) {
+            crate::spawn(crate::projection::cp_radio::run(hub.clone(), cp.clone()));
+        } else {
+            println!("[core] CarPlay radio view not started (LIVI_CP_RADIO=1 starts it)");
+        }
         let wants = *asks.wants.borrow();
         let shared = Shared::new(&self.sockets.shared);
         let remote = Remote {

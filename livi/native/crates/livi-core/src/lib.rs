@@ -94,6 +94,15 @@ pub(crate) fn startup_begin() {
     let _ = UP.set(std::time::Instant::now());
 }
 
+/// OpenP2000: an environment switch: `1` on, `0` off, anything else (or unset) `default`.
+pub(crate) fn switch(var: Option<String>, default: bool) -> bool {
+    match var.as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => default,
+    }
+}
+
 pub enum Exit {
     Quit,
     PowerOff,
@@ -216,7 +225,13 @@ pub async fn run(
         drop(dongle_asks);
     }
     crate::spawn(core.clone().save_on_apply());
-    crate::spawn(system::wifi_options::follow(core.clone()));
+    // OpenP2000: what a unit does not use is not started (see each `wanted`)
+    let ap_external = system::wifi_ap::runs_external();
+    if system::wifi_options::wanted(std::env::var("LIVI_WIFI_OPTIONS").ok(), ap_external) {
+        crate::spawn(system::wifi_options::follow(core.clone()));
+    } else {
+        println!("[core] Wi-Fi band and channel lists not read (LIVI_WIFI_OPTIONS=1 reads them)");
+    }
     let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
     let (outside, outside_rx) = tokio::sync::mpsc::unbounded_channel();
     let (phone, phone_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -234,7 +249,11 @@ pub async fn run(
     #[cfg(in_process)]
     tokio::spawn(vehicle::api::forward_host(inside.clone()));
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    tokio::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
+    if vehicle::car_bridge::wanted(std::env::var("LIVI_CAR_BRIDGE").ok()) {
+        crate::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
+    } else {
+        println!("[core] car bridge not started (LIVI_CAR_BRIDGE=1 starts it)");
+    }
     #[cfg(feature = "kuksa")]
     tokio::spawn(vehicle::kuksa::run(
         core.clone(),
@@ -400,6 +419,23 @@ fn lock_instance(path: &Path) -> Result<File, String> {
 mod tests {
     use super::*;
     use crate::files::config_file::tests::TempDir;
+
+    // OpenP2000: what the P2000 does not use is off there and on elsewhere, both overridable
+    #[test]
+    fn unused_tasks_follow_their_switches() {
+        let s = |v: &str| Some(v.to_string());
+        assert!(switch(s("1"), false) && !switch(s(" 0 "), true));
+        assert!(switch(None, true) && !switch(s("yes"), false));
+        let p2000 = cfg!(feature = "p2000");
+        assert_eq!(vehicle::car_bridge::wanted(None), !p2000);
+        assert_eq!(projection::cp_radio::wanted(None), !p2000);
+        assert!(vehicle::car_bridge::wanted(s("1")) && !vehicle::car_bridge::wanted(s("0")));
+        assert!(projection::cp_radio::wanted(s("1")) && !projection::cp_radio::wanted(s("0")));
+        assert!(!system::wifi_options::wanted(None, true));
+        assert!(system::wifi_options::wanted(None, false));
+        assert!(system::wifi_options::wanted(s("1"), true));
+        assert!(!system::wifi_options::wanted(s("0"), false));
+    }
 
     #[test]
     fn a_second_core_finds_the_lock_taken() {
