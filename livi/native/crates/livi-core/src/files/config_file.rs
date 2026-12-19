@@ -136,6 +136,7 @@ impl ConfigFile {
     }
 
     fn load_with(&self, host: &HostFacts, p2000: bool) -> Config {
+        let began = std::time::Instant::now();
         let source = [&self.path, &self.backup].into_iter().find(|p| p.exists());
         let file = source
             .and_then(|p| read_json(p))
@@ -143,6 +144,7 @@ impl ConfigFile {
         if source == Some(&self.backup) {
             println!("[core] config restored from the backup mirror");
         }
+        let read_ms = began.elapsed();
 
         let mut defaults = profile_defaults(p2000);
         if file.get("carName").is_none()
@@ -180,7 +182,9 @@ impl ConfigFile {
                 fields.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
-        let mut config = self.board.apply(merge(&named, &defaults));
+        let merged = self.board.apply(merge(&named, &defaults));
+        let merge_ms = began.elapsed();
+        let mut config = merged.clone();
         keep_known_hidden(&mut config);
         config.settle_night_modes(|_| false);
         // A file written before the knob profile bound the wheel (or by a tool that leaves
@@ -198,13 +202,43 @@ impl ConfigFile {
                 None => eprintln!("[core] wifiPassword missing and no random one available"),
             }
         }
+        let fix_ms = began.elapsed();
 
-        if !self.path.exists() || file != for_file(&config, &self.board) {
+        // OpenP2000: the file is written when it is missing, restored from the backup, in an
+        // old format or when a correction changed the settings. A file that only lacks keys
+        // (it is written by the start script with the settings it sets, the rest at their
+        // defaults) loads to the same settings every time, so it is left alone: rewriting
+        // it cost about 0.9 s on the unit at every start. `LIVI_CONFIG_REWRITE=1` writes it
+        // as before.
+        let corrected = config != merged;
+        let renamed = named != file;
+        let exact = self.path.exists() && source == Some(&self.path) && file == for_file(&config, &self.board);
+        let force = std::env::var("LIVI_CONFIG_REWRITE").is_ok_and(|v| v.trim() == "1");
+        let compare_ms = began.elapsed();
+        let (write, why) = needs_write(
+            self.path.exists() && source == Some(&self.path),
+            exact,
+            corrected,
+            renamed,
+            force,
+        );
+        if write {
             match self.save(&config) {
-                Ok(()) => println!("[core] wrote the corrected config"),
+                Ok(()) => println!("[core] wrote the corrected config ({why})"),
                 Err(e) => eprintln!("[core] cannot write {}: {e}", self.path.display()),
             }
+        } else if !exact {
+            println!("[core] config left as it is ({why})");
         }
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        println!(
+            "[core] config steps: read {:.0} ms, merge {:.0} ms, corrections {:.0} ms, compare {:.0} ms, write {:.0} ms",
+            ms(read_ms),
+            ms(merge_ms - read_ms),
+            ms(fix_ms - merge_ms),
+            ms(compare_ms - fix_ms),
+            ms(began.elapsed() - compare_ms),
+        );
         config
     }
 
@@ -216,6 +250,35 @@ impl ConfigFile {
         }
         Ok(())
     }
+}
+
+/// Whether the config file is written after loading, and the reason in a few words.
+/// `intact`: the file exists and was read (not the backup, not missing); `exact`: it is
+/// what `save` would write; `corrected`: a correction changed the settings; `renamed`: the
+/// file used old names.
+fn needs_write(
+    intact: bool,
+    exact: bool,
+    corrected: bool,
+    renamed: bool,
+    force: bool,
+) -> (bool, &'static str) {
+    if exact {
+        return (false, "unchanged");
+    }
+    if !intact {
+        return (true, "no config file read");
+    }
+    if corrected {
+        return (true, "settings corrected");
+    }
+    if renamed {
+        return (true, "old setting names");
+    }
+    if force {
+        return (true, "LIVI_CONFIG_REWRITE=1");
+    }
+    (false, "only default settings missing")
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -507,6 +570,89 @@ pub mod tests {
 
     fn written(dir: &TempDir, rel: &str) -> Value {
         serde_json::from_str(&fs::read_to_string(dir.0.join(rel)).unwrap()).unwrap()
+    }
+
+    /// What the start script (`carplay-config.sh`) writes on the unit, with a made-up
+    /// passphrase.
+    const START_SCRIPT_CONFIG: &str = r#"{
+  "wirelessCpEnabled": true,
+  "wirelessAaEnabled": false,
+  "wifiInterface": "wlan0",
+  "wifiPassword": "test-test-test-test",
+  "carPlayMfiI2cBus": 0,
+  "carPlayMfiPowerGpio": -1,
+  "btAdapter": "hci0",
+  "carName": "OpenP2000",
+  "projectionFps": 60,
+  "wifiType": "5ghz",
+  "wifiChannel": 36,
+  "wifiChannelWidth": 80,
+  "country": "AU",
+  "carPlayDockPosition": "side",
+  "hand": 1,
+  "carPlayPrimaryInput": "knob",
+  "projectionDpi": 0,
+  "projectionSafeAreaTop": 0,
+  "projectionSafeAreaBottom": 0,
+  "projectionSafeAreaLeft": 0,
+  "projectionSafeAreaRight": 0,
+  "projectionViewAreaTop": 0,
+  "projectionViewAreaBottom": 0,
+  "projectionViewAreaLeft": 0,
+  "projectionViewAreaRight": 0,
+  "audioInputDevice": "ark_adc",
+  "huVolumeLinkSystem": false
+}
+"#;
+
+    fn start_script_dir() -> (TempDir, ConfigFile, PathBuf) {
+        let dir = TempDir::new();
+        let path = dir.0.join("LIVI/config.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, START_SCRIPT_CONFIG).unwrap();
+        let file = ConfigFile::new(path.clone(), dir.0.join("backup/config.json"));
+        (dir, file, path)
+    }
+
+    #[test]
+    fn the_start_scripts_config_loads_without_being_rewritten() {
+        let (dir, file, path) = start_script_dir();
+        let config = file.load_with(&HostFacts::default(), true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), START_SCRIPT_CONFIG);
+        assert!(!dir.0.join("backup/config.json").exists());
+        assert_eq!(config.wifi_password, "test-test-test-test");
+        assert_eq!(serde_json::to_value(&config).unwrap()["hand"], 1);
+        assert_eq!(config.wifi_channel, 36);
+        // The same settings come out of the next load.
+        assert_eq!(file.load_with(&HostFacts::default(), true), config);
+    }
+
+    #[test]
+    fn a_correction_or_an_old_name_still_writes_the_file() {
+        let (dir, file, path) = start_script_dir();
+        let mut old: Value = serde_json::from_str(START_SCRIPT_CONFIG).unwrap();
+        old["dashScreenWidth"] = json!(800);
+        fs::write(&path, old.to_string()).unwrap();
+        file.load_with(&HostFacts::default(), true);
+        let now = written(&dir, "LIVI/config.json");
+        assert!(now.get("dashScreenWidth").is_none());
+        assert_eq!(now["clusterScreenWidth"], 800);
+
+        let mut short: Value = serde_json::from_str(START_SCRIPT_CONFIG).unwrap();
+        short["wifiPassword"] = json!("short");
+        fs::write(&path, short.to_string()).unwrap();
+        file.load_with(&HostFacts::default(), true);
+        assert_ne!(written(&dir, "LIVI/config.json")["wifiPassword"], "short");
+    }
+
+    #[test]
+    fn the_write_decision() {
+        assert_eq!(needs_write(true, true, false, false, true), (false, "unchanged"));
+        assert!(!needs_write(true, false, false, false, false).0);
+        assert!(needs_write(true, false, false, false, true).0);
+        assert!(needs_write(true, false, true, false, false).0);
+        assert!(needs_write(true, false, false, true, false).0);
+        assert!(needs_write(false, false, false, false, false).0);
     }
 
     #[test]

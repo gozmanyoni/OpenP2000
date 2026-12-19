@@ -23,6 +23,7 @@ fn uptime() -> String {
 
 pub fn main() -> ExitCode {
     // OpenP2000: the first line of the process, to time its load from exec.
+    crate::startup_begin();
     println!(
         "[core] up (uptime {}, pid {})",
         uptime(),
@@ -49,6 +50,7 @@ pub fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    crate::startup_step("runtime built");
     let outcome = runtime.block_on(start());
     runtime.shutdown_timeout(Duration::from_secs(2));
     #[cfg(feature = "uart-module")]

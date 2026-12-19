@@ -79,6 +79,19 @@ pub use vehicle::api_cli;
 #[cfg(all(target_os = "android", feature = "net"))]
 pub use web::{WebHost, set_web_host};
 
+/// OpenP2000: the time of the first line of the process, for `startup_step`.
+static UP: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// OpenP2000: one line with the time since `[core] up` at the end of a start-up step.
+pub(crate) fn startup_step(what: &str) {
+    let since = UP.get_or_init(std::time::Instant::now).elapsed();
+    println!("[core] startup: {what} (+{} ms since up)", since.as_millis());
+}
+
+pub(crate) fn startup_begin() {
+    let _ = UP.set(std::time::Instant::now());
+}
+
 pub enum Exit {
     Quit,
     PowerOff,
@@ -116,14 +129,17 @@ pub async fn run(
     let paths = &instance.paths;
     // OpenP2000: reports stalls of this runtime (LIVI_STALL_PROBE=0: off)
     stall_probe::start();
+    startup_step("instance claimed, stall probe started");
 
     let host = HostFacts {
         car_name: system::host::hostname().and_then(|h| system::host::car_name(&h, CAR_NAME_MAX)),
         panel: system::host::panel_native(),
     };
+    startup_step("host facts read");
     let config_file = ConfigFile::new(paths.config.clone(), paths.config_backup.clone())
         .with_board(Board::from_env());
     let config = config_file.load(&host);
+    startup_step("config loaded");
     let user_data = paths
         .config
         .parent()
