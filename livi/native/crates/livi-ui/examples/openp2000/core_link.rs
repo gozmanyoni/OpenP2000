@@ -81,10 +81,16 @@ pub enum Look {
 /// Now a new session only asks core for the projection (`pending`); the
 /// page follows `front.main`, and the page is drawn as the phone's
 /// (transparent) only once this session has had a picture (`video`).
+///
+/// OpenP2000: the media host also marks its first picture (`picture_mark.rs`).
+/// Core took that up 3.4-6.4 s late on the car, so a pending session's page is
+/// shown as the phone's at the host's mark already (`early`), until core says
+/// the same or the session ends.
 #[derive(Debug, Default)]
 pub struct Phone {
     video: bool,
     pending: bool,
+    early: bool,
 }
 
 impl Phone {
@@ -102,11 +108,33 @@ impl Phone {
         if now.front == Some(Front::Projection) {
             self.video = true;
             self.pending = false;
+            self.early = false;
+        }
+    }
+
+    /// OpenP2000: the host's first picture is on the layer, for the session
+    /// that waits for it: true if that changes what is shown (the phone's
+    /// page, before core puts the projection in front).
+    pub fn picture_on_layer(&mut self) -> bool {
+        if !self.pending || self.video || self.early {
+            return false;
+        }
+        self.early = true;
+        true
+    }
+
+    /// What is in front as this UI shows it: core's side, or the projection
+    /// at the host's picture mark while core has not said so yet.
+    pub fn front(&self, now: Seen) -> Option<Front> {
+        if self.early && now.streaming {
+            Some(Front::Projection)
+        } else {
+            now.front
         }
     }
 
     pub fn look(&self, now: Seen) -> Look {
-        match (now.streaming, self.video) {
+        match (now.streaming, self.video || self.early) {
             (false, _) => Look::None,
             (true, false) => Look::Connected,
             (true, true) => Look::Streaming,
@@ -548,6 +576,60 @@ mod tests {
             (phone.look(Seen::default()), phone.pending()),
             (Look::None, false)
         );
+    }
+
+    // OpenP2000: the host's picture mark shows the phone before core says so
+    #[test]
+    fn the_hosts_picture_mark_shows_the_phone_before_core_does() {
+        let idle = Seen {
+            front: Some(Front::Livi),
+            streaming: false,
+        };
+        let session = Seen {
+            front: Some(Front::Livi),
+            streaming: true,
+        };
+        let video = Seen {
+            front: Some(Front::Projection),
+            streaming: true,
+        };
+        let mut phone = Phone::default();
+        // Without a session waiting for its picture a mark changes nothing.
+        phone.follow(Seen::default(), idle);
+        assert!(!phone.picture_on_layer());
+        phone.follow(idle, session);
+        assert_eq!(phone.front(session), Some(Front::Livi));
+        assert!(phone.picture_on_layer());
+        assert!(!phone.picture_on_layer(), "once");
+        assert_eq!(phone.look(session), Look::Streaming);
+        assert_eq!(phone.front(session), Some(Front::Projection));
+        assert!(phone.pending(), "core is still asked for the projection");
+        // Core's patches without the projection do not take the phone away.
+        phone.follow(session, session);
+        assert_eq!(phone.front(session), Some(Front::Projection));
+        // Core catches up: nothing changes on the screen.
+        phone.follow(session, video);
+        assert_eq!(
+            (phone.look(video), phone.front(video)),
+            (Look::Streaming, Some(Front::Projection))
+        );
+        assert!(!phone.pending());
+        // The car's UI chosen later is core's to say again.
+        phone.follow(video, session);
+        assert_eq!(phone.front(session), Some(Front::Livi));
+        // A session that ends takes the early picture with it.
+        let mut phone = Phone::default();
+        phone.follow(idle, session);
+        assert!(phone.picture_on_layer());
+        phone.follow(session, idle);
+        assert_eq!(
+            (phone.look(idle), phone.front(idle)),
+            (Look::None, Some(Front::Livi))
+        );
+        // A session found running at the UI's start waits for core.
+        let mut phone = Phone::default();
+        phone.follow(Seen::default(), session);
+        assert!(!phone.picture_on_layer());
     }
 
     #[test]

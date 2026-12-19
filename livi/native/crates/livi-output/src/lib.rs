@@ -27,6 +27,7 @@ mod audio_gate; // OpenP2000: when a media audio output is built
 pub mod feed;
 pub mod gst;
 mod late;
+pub mod picture_mark; // OpenP2000: the first picture, for the UI
 mod preload; // OpenP2000: when the plugin preload loads its audio part
 pub mod process;
 #[cfg(in_process)]
@@ -308,6 +309,10 @@ fn check_started<P: Plane>(
     }
     st.start_wait = None;
     say_started(wire, st.plane_id);
+    // OpenP2000: the UI uncovers the video at this mark, whatever core is doing
+    if out && st.plane_id == livi_output_proto::PLANE_MAIN {
+        picture_mark::shown(boot_ms());
+    }
     eprintln!(
         "[output] screen 0x{:x} started: {} {} ms after its first keyframe (uptime {})",
         st.plane_id,

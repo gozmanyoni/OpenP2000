@@ -61,6 +61,9 @@ mod pairing;
 // `--core`: the top bar's clock, from the phone's time and offset.
 #[path = "openp2000/clock.rs"]
 mod clock;
+// OpenP2000: the media host's first-picture mark
+#[path = "openp2000/picture_mark.rs"]
+mod picture_mark;
 
 mod embedded_icons {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -4535,7 +4538,10 @@ fn follow_core(
     now: core_link::Seen,
 ) {
     use livi_core_proto::state::Front;
+    // OpenP2000: what is in front as shown, the host's picture mark included
+    let before = shown.front(*seen);
     shown.follow(*seen, now);
+    let after = shown.front(now);
     let phone = match shown.look(now) {
         core_link::Look::None => PhoneState::None,
         core_link::Look::Connected => PhoneState::Connected,
@@ -4544,8 +4550,8 @@ fn follow_core(
     if ui.get_phone() != phone {
         ui.set_phone(phone);
     }
-    if now.front != seen.front {
-        match (now.front, ui.get_page()) {
+    if after != before {
+        match (after, ui.get_page()) {
             (Some(Front::Projection), Page::Projection) => {}
             (Some(Front::Projection), _) => {
                 controller.borrow_mut().open_page(ui, Page::Projection)
@@ -4602,6 +4608,9 @@ fn run_with_core(
     let mut seen = core_link::Seen::default();
     let mut phone = core_link::Phone::default();
     let mut connecting = connecting::Connecting::default();
+    // OpenP2000: the host's first-picture mark, looked for while a session waits
+    let mark = picture_mark::path();
+    let mut mark_wait = picture_mark::Wait::default();
     // True once this connection's state has been applied: only then may the
     // UI say which side it shows, or it would take the screen from a
     // projection that was in front before the UI started.
@@ -4802,6 +4811,27 @@ fn run_with_core(
                     }
                 }
             }
+        }
+        // OpenP2000: the host's first picture is on the layer: the phone's
+        // page shows now, not when core passes the news on (seconds later on
+        // the car). Core is still asked for the projection meanwhile.
+        let waiting = mark.is_some()
+            && phone.pending()
+            && phone.look(seen) == core_link::Look::Connected;
+        if mark_wait.due(waiting, picture_mark::uptime_ms, || {
+            mark.as_deref().and_then(picture_mark::read)
+        }) && phone.picture_on_layer()
+        {
+            eprintln!(
+                "openp2000-ui: the host's first picture is on the layer; \
+                 the phone shows before core says so"
+            );
+            frame_log::reason("picture-mark");
+            ui.set_phone(PhoneState::Streaming);
+            if ui.get_page() != Page::Projection {
+                controller.borrow_mut().open_page(ui, Page::Projection);
+            }
+            connecting.follow(phone.look(seen), std::time::Instant::now());
         }
         // "Automatic on reverse gear" may have changed (core's state, or the
         // settings page): the view goes down or up with it.

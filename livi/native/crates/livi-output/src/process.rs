@@ -99,6 +99,8 @@ pub fn run(sock_path: &str, crash_log: &str) {
         std::process::exit(1);
     };
     eprintln!("[output] connected to core (uptime {})", uptime());
+    // OpenP2000: the first picture's mark for the UI goes beside this socket
+    crate::picture_mark::start(Path::new(sock_path));
     // OpenP2000: load the first streams' plugins now, on their own thread, and not only when
     // core says a phone has connected (OP_PREPARE, then a no-op). On the car that took 3.5 s
     // and was still running when the screen and audio receivers were asked for; the host is

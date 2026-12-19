@@ -1645,6 +1645,38 @@ fn the_main_screen_starts_at_its_first_picture() {
     assert_eq!(starts(&f), 1);
 }
 
+// OpenP2000: the first picture out leaves its mark beside the host's socket, for the UI
+#[test]
+fn the_first_picture_leaves_a_mark_for_the_ui() {
+    let dir = std::env::temp_dir().join(format!("picture-mark-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = dir.join(super::picture_mark::FILE);
+    std::fs::write(&mark, "1\n").unwrap();
+    super::picture_mark::start(&dir.join("gst.sock"));
+    assert!(!mark.exists(), "an old mark goes at the start");
+    let mut f = Fixture::new();
+    f.feeder(42, MAIN_PLANE, false);
+    f.send(
+        OP_CREATE,
+        MAIN_PLANE,
+        &livi_output_proto::plane_body(VideoCodec::H264, &[]),
+    );
+    f.config(0, CpCodec::H264, &[1, 2]);
+    f.plane(0).0.borrow_mut().no_picture = true;
+    f.frame_in(0, &nal(KEYFRAME, 1));
+    assert!(!mark.exists(), "no picture out yet");
+    f.plane(0).0.borrow_mut().no_picture = false;
+    f.frame_in(0, &nal(DELTA, 2));
+    let at: u64 = std::fs::read_to_string(&mark)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let now = super::boot_ms().unwrap();
+    assert!(at <= now && now - at < 1000, "{at} {now}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_main_screen_starts_anyway_after_the_fallback() {
     let mut f = Fixture::new();
