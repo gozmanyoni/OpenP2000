@@ -40,7 +40,7 @@ impl UiSupervisor {
         restart_delay: Duration,
     ) -> Self {
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(run(cmd, core_socket, display, quit, restart_delay, stop_rx));
+        let task = crate::spawn(run(cmd, core_socket, display, quit, restart_delay, stop_rx));
         Self { stop, task }
     }
 

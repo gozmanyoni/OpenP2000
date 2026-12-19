@@ -55,14 +55,14 @@ impl IapTunnel {
         let key = session_keys::data_stream(shared, seed, session_keys::DATA_OUT);
         let listener = net::tcp_listener()?;
         let port = net::local_port(listener.local_addr());
-        let task = tokio::spawn(async move {
+        let task = crate::spawn(async move {
             let mut current: Option<JoinHandle<()>> = None;
             while let Ok((sock, from)) = listener.accept().await {
                 println!("[cpIapTunnel] {name} data connection from {from}");
                 if let Some(old) = current.take() {
                     old.abort();
                 }
-                current = Some(tokio::spawn(read(name, log_skips, sock, key, out.clone())));
+                current = Some(crate::spawn(read(name, log_skips, sock, key, out.clone())));
             }
         });
         Ok(Self { port, task })
@@ -82,7 +82,7 @@ impl IapTunnel {
         let outgoing = Arc::new(Mutex::new(outgoing));
         let listener = net::tcp_listener()?;
         let port = net::local_port(listener.local_addr());
-        let task = tokio::spawn(async move {
+        let task = crate::spawn(async move {
             let mut current: Option<JoinHandle<()>> = None;
             while let Ok((sock, from)) = listener.accept().await {
                 println!("[cpIapTunnel] {name} data connection from {from}");
@@ -90,7 +90,7 @@ impl IapTunnel {
                     old.abort();
                 }
                 let (deliver, outgoing) = (deliver.clone(), outgoing.clone());
-                current = Some(tokio::spawn(async move {
+                current = Some(crate::spawn(async move {
                     let mut outgoing = outgoing.lock().await;
                     duplex(name, sock, keys, &deliver, &mut outgoing).await;
                 }));

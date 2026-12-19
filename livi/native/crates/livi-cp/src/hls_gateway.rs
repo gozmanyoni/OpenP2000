@@ -51,7 +51,7 @@ impl Gateway {
             started_over,
             next_parts: std::sync::Mutex::default(),
         });
-        let task = tokio::spawn(async move {
+        let task = crate::spawn(async move {
             let mut served = JoinSet::new();
             while let Ok((sock, _)) = listener.accept().await {
                 served.spawn(serve(upstream.clone(), sock));
@@ -693,12 +693,12 @@ mod tests {
         let asked = Arc::new(StdMutex::new(Vec::new()));
         let (list, count, drop) = (playlist.clone(), connections.clone(), dropped.clone());
         let log = asked.clone();
-        tokio::spawn(async move {
+        crate::spawn(async move {
             loop {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 *count.lock().unwrap() += 1;
                 let (list, drop, log) = (list.clone(), drop.clone(), log.clone());
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     let mut buf = Vec::new();
                     while let Some(ask) = read_request(&mut sock, &mut buf).await {
                         if std::mem::replace(&mut *drop.lock().unwrap(), 0) > 0 {
@@ -941,12 +941,12 @@ mod tests {
             "#EXTM3U\n#EXTINF:1,\n{}/live/seg_5.m4s\n#EXTINF:1,\nseg.ts\n",
             plain.base
         );
-        tokio::spawn(async move {
+        crate::spawn(async move {
             loop {
                 let (tcp, _) = listener.accept().await.unwrap();
                 let ssl = Ssl::new(acceptor.context()).unwrap();
                 let list = list.clone();
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     let mut tls = SslStream::new(ssl, tcp).unwrap();
                     if Pin::new(&mut tls).accept().await.is_err() {
                         return;

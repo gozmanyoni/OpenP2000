@@ -168,7 +168,7 @@ impl Core {
         self.hub.update(|s| s.config = next);
         let wanted = self.config_saves.wanted.fetch_add(1, Ordering::SeqCst) + 1;
         let (saves, hub) = (self.config_saves.clone(), self.hub.clone());
-        tokio::spawn(async move {
+        crate::spawn(async move {
             tokio::time::sleep(SAVE_QUIET).await;
             if saves.wanted.load(Ordering::SeqCst) == wanted {
                 saves.write(&hub);
@@ -514,7 +514,7 @@ impl Core {
                 Ok(())
             }
             Action::ConnectDevice { id } => {
-                tokio::spawn(self.shared.clone().connect_paired(id));
+                crate::spawn(self.shared.clone().connect_paired(id));
                 Ok(())
             }
             Action::BtScan => {
@@ -550,7 +550,7 @@ impl Core {
             }
             Action::AnswerPairing { id, accept } => {
                 self.hub.update(|s| crate::pairing::close(s, id));
-                tokio::spawn(crate::pairing::answer(self.shared.clone(), id, accept));
+                crate::spawn(crate::pairing::answer(self.shared.clone(), id, accept));
                 Ok(())
             }
             Action::AnswerRestart { accept } => {
@@ -588,7 +588,7 @@ pub async fn serve(core: Arc<Core>, listener: UnixListener) {
         match listener.accept().await {
             Ok((stream, _)) => {
                 let core = core.clone();
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     if let Err(e) = client(core, stream).await {
                         println!("[core] client gone: {e}");
                     }
@@ -849,7 +849,7 @@ pub(crate) mod tests {
         let core = Arc::new(Core::new(hub, file, uid, Arc::new(Notify::new()), senders));
         let path = dir.0.join("core.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        tokio::spawn(serve(core.clone(), listener));
+        crate::spawn(serve(core.clone(), listener));
         (core, path, asks, dongle, update)
     }
 

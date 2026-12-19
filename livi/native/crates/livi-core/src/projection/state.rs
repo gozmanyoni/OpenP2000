@@ -8,7 +8,7 @@ impl Projection {
     pub(super) fn apply_settings(&mut self) {
         self.apply_due = None;
         if let Some(at) = self.clock.take(now_s()) {
-            tokio::spawn(async move {
+            crate::spawn(async move {
                 if crate::gnss::clock::set(at).await {
                     println!("[clock] set by hand");
                 }

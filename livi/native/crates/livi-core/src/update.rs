@@ -407,7 +407,7 @@ pub async fn run(
                     let (stop, stopped) = oneshot::channel::<()>();
                     let (client, progress, done, path) =
                         (client.clone(), progress_tx.clone(), done_tx.clone(), target.clone());
-                    tokio::spawn(async move {
+                    crate::spawn(async move {
                         let result = tokio::select! {
                             r = download(client, url, path, progress) => r,
                             _ = stopped => return,

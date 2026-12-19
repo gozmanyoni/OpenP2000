@@ -487,7 +487,7 @@ pub async fn forward_host(inside: mpsc::UnboundedSender<Value>) {
 
 pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, saved: Saved) {
     let (app, io, mut pushed) = socket(core.hub.watch());
-    tokio::spawn(async move {
+    crate::spawn(async move {
         let Some(listener) = listen().await else {
             return;
         };
@@ -1022,7 +1022,7 @@ mod tests {
         let (app, _io, mut pushed) = socket(rx);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let to = listener.local_addr().unwrap().to_string();
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        crate::spawn(async move { axum::serve(listener, app).await });
         let shell = |args: &'static str, to: &str| {
             let mut words: Vec<String> = args.split_whitespace().map(str::to_string).collect();
             words.extend(["--to".into(), to.to_string()]);
@@ -1052,7 +1052,7 @@ mod tests {
         let (app, io, mut pushed) = socket(rx);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        crate::spawn(async move { axum::serve(listener, app).await });
 
         let open = poll(addr, "GET", "", "").await;
         let sid = open

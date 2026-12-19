@@ -102,7 +102,7 @@ mod output {
     }
 
     pub fn watch(tx: mpsc::UnboundedSender<OutputEvent>) -> Watch {
-        Watch(tokio::spawn(async move {
+        Watch(crate::spawn(async move {
             let mut last: Option<f64> = None;
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
             loop {

@@ -210,11 +210,11 @@ mod tests {
         let SocketAddr::V6(at) = listener.local_addr().unwrap() else {
             unreachable!()
         };
-        tokio::spawn(async move {
+        crate::spawn(async move {
             loop {
                 let (tcp, _) = listener.accept().await.unwrap();
                 let cdn = cdn.clone();
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     let mut ctx = SslContext::builder(SslMethod::tls_server()).unwrap();
                     ctx.set_min_proto_version(Some(SslVersion::TLS1_3)).unwrap();
                     ctx.set_ciphersuites(SUITE).unwrap();

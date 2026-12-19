@@ -210,7 +210,7 @@ impl HelperState {
     /// accessory, a wireless tunnel or a wired session), whichever phone it is for.
     pub fn session_active(&self) -> bool {
         !self.links.lock().unwrap().is_empty()
-            || !self.wireless.lock().unwrap().is_empty()
+            || !self.wireless_tunnels.lock().unwrap().is_empty()
             || !self.carkit.lock().unwrap().is_empty()
     }
 

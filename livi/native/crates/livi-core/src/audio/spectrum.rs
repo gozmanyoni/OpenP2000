@@ -221,7 +221,7 @@ mod tests {
         let gst = Output::new(sock.clone());
         let feed = Feed::new();
         let (_state_tx, state_rx) = watch::channel(state(50));
-        tokio::spawn(follow(gst.clone(), feed.clone(), state_rx));
+        crate::spawn(follow(gst.clone(), feed.clone(), state_rx));
 
         let mut first = feed.watch();
         let second = feed.watch();

@@ -228,7 +228,7 @@ impl<M: Media> Conn<M> {
         if start > 0.0 {
             media.seek_video(start);
         }
-        let restarts = tokio::spawn(reopen_video(
+        let restarts = crate::spawn(reopen_video(
             media.clone(),
             gateway.url().into(),
             device,

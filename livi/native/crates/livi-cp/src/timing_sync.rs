@@ -51,7 +51,7 @@ impl TimingSync {
         let port = net::local_port(sock.local_addr());
         let clock = Arc::new(Mutex::new(TimingClock::new()));
         let heard = Arc::new(Mutex::new(None));
-        let answering = tokio::spawn(answer(sock.clone(), clock.clone(), heard.clone()));
+        let answering = crate::spawn(answer(sock.clone(), clock.clone(), heard.clone()));
         Ok(Self {
             clock,
             sock,
@@ -70,7 +70,7 @@ impl TimingSync {
         println!("[cpTiming] driving clock sync to {peer} (fast first requests: {fast})");
         let peer = net::v6(peer);
         let (sock, clock) = (self.sock.clone(), self.clock.clone());
-        self.tasks.push(tokio::spawn(async move {
+        self.tasks.push(crate::spawn(async move {
             let mut sent = 0u32;
             loop {
                 let pkt = lock(&clock).request();

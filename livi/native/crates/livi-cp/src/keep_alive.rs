@@ -21,7 +21,7 @@ impl KeepAlive {
         let sock = net::udp_socket()?;
         let port = net::local_port(sock.local_addr());
         let heard = Arc::new(Mutex::new(None));
-        let task = tokio::spawn(beacons(sock, heard.clone()));
+        let task = crate::spawn(beacons(sock, heard.clone()));
         Ok(Self { port, heard, task })
     }
 

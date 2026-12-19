@@ -10,6 +10,8 @@ pub mod hex;
 pub mod lfwb;
 pub mod num;
 pub mod proc;
+// OpenP2000: which spawned task a runtime worker is polling
+pub mod poll_probe;
 pub mod run;
 pub mod sys;
 pub mod time;

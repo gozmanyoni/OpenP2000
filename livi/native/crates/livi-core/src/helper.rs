@@ -232,7 +232,7 @@ impl HelperSupervisor {
         let (stop, stop_rx) = watch::channel(false);
         Self {
             stop,
-            task: tokio::spawn(run(spec, stop_rx)),
+            task: crate::spawn(run(spec, stop_rx)),
         }
     }
 

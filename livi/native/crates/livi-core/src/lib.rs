@@ -42,6 +42,8 @@ mod server;
 mod services;
 // OpenP2000: runtime stall probe and slow handler lines
 pub(crate) mod stall_probe;
+// OpenP2000: spawned tasks are named by their spawn site for the stall probe
+pub(crate) use stall_probe::spawn;
 mod system;
 #[cfg(feature = "uart-module")]
 mod uart_module;
@@ -209,12 +211,12 @@ pub async fn run(
     });
 
     if dongle::wanted(std::env::var("LIVI_DONGLE").ok()) {
-        tokio::spawn(dongle::run(core.hub.clone(), dongle_asks));
+        crate::spawn(dongle::run(core.hub.clone(), dongle_asks));
     } else {
         drop(dongle_asks);
     }
-    tokio::spawn(core.clone().save_on_apply());
-    tokio::spawn(system::wifi_options::follow(core.clone()));
+    crate::spawn(core.clone().save_on_apply());
+    crate::spawn(system::wifi_options::follow(core.clone()));
     let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
     let (outside, outside_rx) = tokio::sync::mpsc::unbounded_channel();
     let (phone, phone_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -246,16 +248,16 @@ pub async fn run(
         target_os = "ios",
         target_os = "android"
     ))]
-    tokio::spawn(audio::system_volume::follow(core.clone()));
+    crate::spawn(audio::system_volume::follow(core.clone()));
     #[cfg(target_os = "linux")]
-    tokio::spawn(system::backlight::follow(core.clone()));
+    crate::spawn(system::backlight::follow(core.clone()));
     #[cfg(feature = "uart-module")]
-    tokio::spawn(system::keys::follow(core.clone()));
+    crate::spawn(system::keys::follow(core.clone()));
     #[cfg(feature = "uart-module")]
     uart_module::start();
     #[cfg(feature = "net")]
     if update::wanted(std::env::var("LIVI_UPDATE").ok()) {
-        tokio::spawn(update::run(
+        crate::spawn(update::run(
             core.clone(),
             update_asks,
             res.installer.clone(),
@@ -305,7 +307,7 @@ pub async fn run(
             }
             return Ok(Exit::Quit);
         }
-        tokio::spawn(system::gvfs_guard::start(privileged.clone()));
+        crate::spawn(system::gvfs_guard::start(privileged.clone()));
         if cfg!(target_os = "linux") && system::wifi_ap::wanted(&core.hub.config()) {
             core.ap_ready().send_replace(false);
         }
@@ -323,7 +325,7 @@ pub async fn run(
     audio::host_output::prepare(&core.hub).await;
     let (settings, mut patches) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     let saving = core.clone();
-    tokio::spawn(async move {
+    crate::spawn(async move {
         while let Some(patch) = patches.recv().await {
             if let Err(e) = saving.set_config(&patch).await {
                 eprintln!("[core] setting from the phone not saved: {e}");

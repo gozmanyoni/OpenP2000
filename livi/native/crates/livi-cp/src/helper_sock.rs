@@ -226,11 +226,11 @@ pub(crate) mod tests {
         let listener = UnixListener::bind(path).unwrap();
         let reply = Arc::new(reply);
         let log = seen.clone();
-        tokio::spawn(async move {
+        crate::spawn(async move {
             while let Ok((sock, _)) = listener.accept().await {
                 let reply = reply.clone();
                 let log = log.clone();
-                tokio::spawn(async move {
+                crate::spawn(async move {
                     let (rd, mut wr) = sock.into_split();
                     let mut lines = BufReader::new(rd).lines();
                     if let Ok(Some(line)) = lines.next_line().await {
