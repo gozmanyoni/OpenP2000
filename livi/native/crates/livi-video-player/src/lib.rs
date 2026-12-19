@@ -98,20 +98,21 @@ pub fn registry_summary() -> String {
 /// and no device is opened for streaming.
 const PREPARE: [&str; 4] = ["appsrc", "queue", "h264parse", "capsfilter"];
 
-/// OpenP2000: the audio part of [`PREPARE`], loaded after the screen's elements; the AAC decoder
-/// is the one the media output will use ([`aac_decoder`]), loaded first of the audio part
+/// OpenP2000: the audio part of [`PREPARE`], loaded after the screen's elements, in this order:
+/// first what Siri and calls need (Opus over RTP to the audio server), then the AAC parts of a
+/// media output; the AAC decoder the media output will use ([`aac_decoder`]) comes last
 /// ([`audio_part`]).
 const PREPARE_AUDIO: [&str; 10] = [
     "rtpjitterbuffer",
-    "rtpmp4gdepay",
     "rtpopusdepay",
-    "aacparse",
     "opusdec",
     "audioconvert",
     "audioresample",
     "volume",
     "clocksync",
     "pulsesink",
+    "rtpmp4gdepay",
+    "aacparse",
 ];
 
 /// OpenP2000: the AAC decoder a media output is built with, as livi-audio picks it:
@@ -136,25 +137,31 @@ fn aac_decoder(wanted: Option<&str>, installed: impl Fn(&str) -> bool) -> &str {
     }
 }
 
-/// OpenP2000: the audio part in load order: the AAC decoder first (on the car, 2026-12-19, it was
-/// the one heavy load, libav: about 0.8 s), then [`PREPARE_AUDIO`]. A load cannot be paused
-/// once begun ([`prepare_with`]); heavy-first leaves only short loads for the time the screen's
-/// stream usually starts in, 2.5 to 3 s after the preload began.
-fn audio_part(aac: &str) -> impl Iterator<Item = &str> {
-    std::iter::once(aac).chain(PREPARE_AUDIO)
+/// OpenP2000: the audio part in load order, with whether a load is the heavy one: [`PREPARE_AUDIO`],
+/// then the AAC decoder. On the car (2026-12-19, run17) loading `avdec_aac` (the plugin and four
+/// FFmpeg libraries) first, at a lower priority, took 4 s and ran through the whole screen start;
+/// a load cannot be paused once begun ([`prepare_with`]), so the heavy one comes last and its
+/// caller may hold it back (until the video is calm or a media output asks for it).
+fn audio_part(aac: &str) -> impl Iterator<Item = (&str, bool)> {
+    PREPARE_AUDIO
+        .into_iter()
+        .map(|n| (n, false))
+        .chain(std::iter::once((aac, true)))
 }
 
 /// OpenP2000: load, once, the first registered hardware or software H.264 decoder and the
-/// plugins of [`PREPARE`], then the AAC decoder in use and those of [`PREPARE_AUDIO`].
+/// plugins of [`PREPARE`], then those of [`PREPARE_AUDIO`] and the AAC decoder in use.
 /// `LIVI_GST_PREPARE=0` turns it off. Returns the log line.
 pub fn prepare() -> Option<String> {
-    prepare_with(&|_| {})
+    prepare_with(&|_, _| true)
 }
 
-/// OpenP2000: [`prepare`], calling `before_audio` with each element's name before it loads one
-/// of the audio part (the media host pauses there while a video stream starts). The log line
-/// lists the audio part's loads with their milliseconds.
-pub fn prepare_with(before_audio: &dyn Fn(&str)) -> Option<String> {
+/// OpenP2000: [`prepare`], asking `before_audio` before each load of the audio part, with the
+/// element's name and whether it is the heavy one (the AAC decoder): it may wait there (the
+/// media host pauses while a video stream starts or an audio output is being built), and
+/// returns `false` to stop the preload for good. The log line lists the audio part's loads with
+/// their milliseconds and, when it stopped, the element it stopped before.
+pub fn prepare_with(before_audio: &dyn Fn(&str, bool) -> bool) -> Option<String> {
     static ONCE: Once = Once::new();
     let mut said = None;
     ONCE.call_once(|| {
@@ -168,31 +175,47 @@ pub fn prepare_with(before_audio: &dyn Fn(&str)) -> Option<String> {
             .into_iter()
             .find(|name| gst::ElementFactory::find(name).is_some());
         let mut missing = Vec::new();
-        let mut load = |names: &mut dyn Iterator<Item = &str>, before: &dyn Fn(&str)| {
-            let mut loaded = Vec::new();
-            for name in names {
-                before(name);
-                let t = std::time::Instant::now();
-                match gst::ElementFactory::find(name).map(|f| f.load()) {
-                    Some(Ok(_)) => loaded.push((name.to_owned(), t.elapsed().as_millis())),
-                    _ => missing.push(name.to_owned()),
+        let mut stopped = None;
+        let mut load =
+            |names: &mut dyn Iterator<Item = (&str, bool)>, before: &dyn Fn(&str, bool) -> bool| {
+                let mut loaded = Vec::new();
+                for (name, heavy) in names {
+                    if !before(name, heavy) {
+                        stopped = Some(name.to_owned());
+                        break;
+                    }
+                    let t = std::time::Instant::now();
+                    match gst::ElementFactory::find(name).map(|f| f.load()) {
+                        Some(Ok(_)) => loaded.push((name.to_owned(), t.elapsed().as_millis())),
+                        _ => missing.push(name.to_owned()),
+                    }
                 }
-            }
-            loaded
-        };
-        let video = load(&mut decoder.as_deref().into_iter().chain(PREPARE), &|_| {});
+                loaded
+            };
+        let video = load(
+            &mut decoder
+                .as_deref()
+                .into_iter()
+                .chain(PREPARE)
+                .map(|n| (n, false)),
+            &|_, _| true,
+        );
         let video_ms = started.elapsed().as_millis();
         let wanted = std::env::var("LIVI_AUDIO_AAC_DECODER").ok();
         let aac = aac_decoder(wanted.as_deref(), |n| gst::ElementFactory::find(n).is_some());
         let audio = load(&mut audio_part(aac), before_audio);
         let audio: Vec<String> = audio.iter().map(|(n, ms)| format!("{n}:{ms}")).collect();
         let line = stamped(&format!(
-            "[gst_video] prepared {} elements in {} ms (decoder {}); audio after {video_ms} ms, in {} ms (element:ms, waits included in the total): {}{}",
+            "[gst_video] prepared {} elements in {} ms (decoder {}); audio after {video_ms} ms, in {} ms (element:ms, waits included in the total): {}{}{}",
             video.len() + audio.len(),
             started.elapsed().as_millis(),
             decoder.as_deref().unwrap_or("none"),
             started.elapsed().as_millis() - video_ms,
             audio.join(" "),
+            match &stopped {
+                Some(name) => format!(", stopped before {name}"),
+                None => String::new(),
+            },
             if missing.is_empty() {
                 String::new()
             } else {
@@ -237,11 +260,22 @@ mod prepare_tests {
     }
 
     #[test]
-    fn the_aac_decoder_is_the_first_audio_load() {
-        let order: Vec<&str> = audio_part("avdec_aac").collect();
-        assert_eq!(order.first(), Some(&"avdec_aac"));
+    fn the_aac_decoder_is_the_last_audio_load_and_the_only_heavy_one() {
+        let order: Vec<(&str, bool)> = audio_part("avdec_aac").collect();
+        assert_eq!(order.last(), Some(&("avdec_aac", true)));
         assert_eq!(order.len(), PREPARE_AUDIO.len() + 1);
-        assert_eq!(&order[1..], &PREPARE_AUDIO[..]);
+        assert_eq!(order.iter().filter(|(_, heavy)| *heavy).count(), 1);
+        let names: Vec<&str> = order.iter().map(|(n, _)| *n).collect();
+        assert_eq!(&names[..PREPARE_AUDIO.len()], &PREPARE_AUDIO[..]);
+    }
+
+    #[test]
+    fn what_siri_needs_comes_before_the_aac_parts() {
+        let at = |name: &str| PREPARE_AUDIO.iter().position(|n| *n == name).unwrap();
+        for low_latency in ["rtpopusdepay", "opusdec", "pulsesink"] {
+            assert!(at(low_latency) < at("rtpmp4gdepay"), "{low_latency}");
+            assert!(at(low_latency) < at("aacparse"), "{low_latency}");
+        }
     }
 }
 

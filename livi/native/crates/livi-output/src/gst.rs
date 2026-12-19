@@ -87,22 +87,27 @@ impl Outside for Gst {
         // the commands behind this one (the phone's screen receiver, which is answered
         // within a time limit) must not wait for it. GStreamer loads plugins under its own
         // lock, so a pipeline built meanwhile is safe. Without the thread, load here.
-        // OpenP2000: on its thread, the audio half pauses while a video stream starts and runs
-        // at a lower priority (`audio_gate::preload_yield`, `LIVI_GST_PREPARE_NICE`).
+        // OpenP2000: on its thread, the audio part waits for a starting video and for any
+        // audio output's build, and loads the AAC decoder last (`preload`). Started once: the
+        // session's start asks again.
+        static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
         if std::thread::Builder::new()
             .name("gst-prepare".into())
             .spawn(|| {
                 prepare_video_first();
-                let nice = crate::audio_gate::preload_nice(
-                    std::env::var("LIVI_GST_PREPARE_NICE").ok().as_deref(),
-                );
-                if crate::audio_gate::lower_this_thread(nice) {
+                let nice =
+                    crate::preload::nice(std::env::var("LIVI_GST_PREPARE_NICE").ok().as_deref());
+                if crate::preload::lower_this_thread(nice) {
                     eprintln!(
                         "[gst_video] preload: audio part at nice {nice} (uptime {})",
                         crate::startlog::uptime_precise()
                     );
                 }
-                livi_video_player::prepare_with(&crate::audio_gate::preload_yield);
+                livi_video_player::prepare_with(&crate::preload::before);
+                crate::preload::preload_done();
             })
             .is_err()
         {
@@ -211,9 +216,9 @@ impl Outside for Gst {
             crate::late::Hold::media_from_env()
         };
         let realtime = cfg.realtime == Some(true);
-        if realtime {
-            // OpenP2000: a paused preload resumes: this output needs its plugins now.
-            crate::audio_gate::low_latency_asked();
+        if !realtime && cfg.codec == livi_audio::stream::Codec::AacLc {
+            // OpenP2000: the preload loads the AAC decoder now, even while a video starts.
+            crate::preload::aac_asked();
         }
         Late::spawn(&label, hold, move || {
             // OpenP2000: on this thread, not the command loop: a media output is not built
@@ -224,6 +229,8 @@ impl Outside for Gst {
             let pause = crate::audio_gate::RETRY_PAUSE;
             let player = crate::audio_gate::tries(&pipeline.label, tries, pause, || {
                 crate::audio_gate::wait_for_audio_server(&pipeline.label);
+                // OpenP2000: the preload loads nothing new while this builds (`preload`).
+                let _building = crate::preload::building(&pipeline.label);
                 let asked = std::time::Instant::now();
                 let player = AudioPipelinePlayer::new(&pipeline);
                 let built = asked.elapsed();

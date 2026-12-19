@@ -27,6 +27,7 @@ mod audio_gate; // OpenP2000: when a media audio output is built
 pub mod feed;
 pub mod gst;
 mod late;
+mod preload; // OpenP2000: when the plugin preload loads its audio part
 pub mod process;
 #[cfg(in_process)]
 mod shown;

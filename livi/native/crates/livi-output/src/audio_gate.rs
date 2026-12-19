@@ -17,11 +17,8 @@
 //! The first picture is the video player's count of first decoded pictures
 //! (`livi_video_player::first_pictures`), kept with or without its start trace.
 //!
-//! The same gate pauses the audio half of the host's plugin preload while a video stream starts
-//! ([`preload_yield`], `LIVI_GST_PREPARE_YIELD_MS`): on the car (2026-12-19, run16) it was still
-//! loading at the screen's SETUP, and the screen's pipeline took 225 ms to build (41 ms without
-//! it). A low-latency stream (Siri, a call) asked for meanwhile ends the pause at once
-//! ([`low_latency_asked`]): its output needs those plugins and never waits for the video.
+//! The same gate holds back the audio part of the host's plugin preload while a video stream
+//! starts (`preload`).
 //!
 //! And it spaces the low-latency and microphone prewarms out of a video's start
 //! ([`wait_for_calm`]): on the car (run16) the screen's decoder p95 rose from 27 to 64 and 128 ms
@@ -31,7 +28,6 @@
 //! picture: no decoder queue level reaches the host.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -86,8 +82,6 @@ pub struct VideoGate {
     start: Mutex<Option<Start>>,
     pictures: fn() -> u64,
     seen: Mutex<Seen>,
-    /// Low-latency streams asked for (Siri, calls): a pause that sees it move ends.
-    low_latency: AtomicU64,
 }
 
 impl VideoGate {
@@ -99,7 +93,6 @@ impl VideoGate {
                 pictures: 0,
                 moved_at: None,
             }),
-            low_latency: AtomicU64::new(0),
         }
     }
 
@@ -120,15 +113,6 @@ impl VideoGate {
         self.pictures_now(now);
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         seen.moved_at.map(|at| now.saturating_duration_since(at))
-    }
-
-    /// A low-latency stream was asked for: pauses on this gate end.
-    pub fn low_latency_asked(&self) {
-        self.low_latency.fetch_add(1, Ordering::AcqRel);
-    }
-
-    fn low_latency_count(&self) -> u64 {
-        self.low_latency.load(Ordering::Acquire)
     }
 
     /// A video stream starts (the screen's receiver or player is set up, a feed's video
@@ -164,21 +148,11 @@ impl VideoGate {
     }
 
     /// Waits while a video starts, up to `deadline` from now (zero: not at all). Returns what
-    /// ended the wait and how long it took (`None` when nothing was starting).
+    /// ended the wait and how long it took (`None` when nothing was starting). A video start
+    /// that ends while another reader of the gate took its first picture counts as the first
+    /// picture.
     pub fn defer(&self, deadline: Duration) -> Option<(&'static str, Duration)> {
-        self.wait_while_starting(deadline, false)
-    }
-
-    /// As [`Self::defer`]; with `for_low_latency`, a low-latency stream asked for meanwhile
-    /// ([`Self::low_latency_asked`]) also ends the wait. A video start that ends while another
-    /// reader of the gate took its first picture counts as the first picture.
-    pub fn wait_while_starting(
-        &self,
-        deadline: Duration,
-        for_low_latency: bool,
-    ) -> Option<(&'static str, Duration)> {
         let asked = Instant::now();
-        let low_latency = self.low_latency_count();
         let mut first = true;
         loop {
             let now = Instant::now();
@@ -191,11 +165,6 @@ impl VideoGate {
                 Video::Idle => return Some(("the video start went stale", waited)),
                 Video::Shown => return Some(("first picture decoded", waited)),
                 Video::Starting(_) if deadline.is_zero() => return None,
-                Video::Starting(_)
-                    if for_low_latency && self.low_latency_count() != low_latency =>
-                {
-                    return Some(("a low-latency stream was asked for", waited));
-                }
                 Video::Starting(_) if waited >= deadline => return Some(("deadline", waited)),
                 Video::Starting(_) => std::thread::sleep(POLL.min(deadline - waited)),
             }
@@ -253,76 +222,6 @@ pub fn defer_for_video(label: &str, realtime: bool) {
             waited.as_millis(),
             crate::startlog::uptime()
         );
-    }
-}
-
-/// A low-latency stream (Siri, a call) is asked for: a paused preload resumes.
-pub fn low_latency_asked() {
-    video().low_latency_asked();
-}
-
-/// How long the audio half of the preload waits for a starting video's first picture at most
-/// (`LIVI_GST_PREPARE_YIELD_MS`, 0: no pause).
-pub const PRELOAD_YIELD: Duration = Duration::from_millis(3000);
-
-/// On the preload's thread before it loads an audio element: while a video stream starts, waits
-/// for its first picture, a low-latency stream, or `LIVI_GST_PREPARE_YIELD_MS`. One line when
-/// it paused, one when it resumed; silent when nothing starts.
-pub fn preload_yield(element: &str) {
-    let deadline = ms_env("LIVI_GST_PREPARE_YIELD_MS", PRELOAD_YIELD);
-    preload_yield_on(video(), element, deadline);
-}
-
-fn preload_yield_on(
-    gate: &VideoGate,
-    element: &str,
-    deadline: Duration,
-) -> Option<(&'static str, Duration)> {
-    if deadline.is_zero() {
-        return None;
-    }
-    let Video::Starting(since) = gate.state(Instant::now()) else {
-        return None;
-    };
-    eprintln!(
-        "[gst_video] preload paused before {element}: a video stream started {} ms ago and shows no picture yet; waits up to {} ms (uptime {})",
-        since.as_millis(),
-        deadline.as_millis(),
-        crate::startlog::uptime_precise()
-    );
-    let ended = gate.wait_while_starting(deadline, true);
-    let (why, waited) = ended.unwrap_or(("the video start ended", Duration::ZERO));
-    eprintln!(
-        "[gst_video] preload resumes after {} ms: {why} (uptime {})",
-        waited.as_millis(),
-        crate::startlog::uptime_precise()
-    );
-    ended
-}
-
-/// The preload's thread runs at this nice value for its audio half (`LIVI_GST_PREPARE_NICE`,
-/// 0: unchanged). Loading plugins makes no thread that outlives the load, so nothing inherits it.
-pub const PRELOAD_NICE: i32 = 10;
-
-pub fn preload_nice(wanted: Option<&str>) -> i32 {
-    wanted
-        .and_then(|v| v.trim().parse::<i32>().ok())
-        .map_or(PRELOAD_NICE, |n| n.clamp(0, 19))
-}
-
-/// Lowers the calling thread's priority to `nice` (Linux; elsewhere nothing). Whether it took.
-pub fn lower_this_thread(nice: i32) -> bool {
-    if nice <= 0 {
-        return false;
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        // SAFETY: gettid has no preconditions, and setpriority only changes the calling thread.
-        unsafe { libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, nice) == 0 }
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        false
     }
 }
 
@@ -634,57 +533,6 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    fn starting_gate() -> VideoGate {
-        let gate = VideoGate::new(none_shown);
-        gate.starting(Instant::now());
-        gate
-    }
-
-    #[test]
-    fn the_preload_does_not_pause_without_a_video_start() {
-        let gate = VideoGate::new(none_shown);
-        let started = Instant::now();
-        assert_eq!(
-            preload_yield_on(&gate, "avdec_aac", Duration::from_secs(5)),
-            None
-        );
-        assert!(started.elapsed() < Duration::from_millis(100));
-    }
-
-    #[test]
-    fn the_preload_pauses_for_a_starting_video_up_to_its_deadline() {
-        let gate = starting_gate();
-        let (why, waited) =
-            preload_yield_on(&gate, "pulsesink", Duration::from_millis(60)).unwrap();
-        assert_eq!(why, "deadline");
-        assert!(waited >= Duration::from_millis(60));
-        // zero: off
-        assert_eq!(preload_yield_on(&gate, "pulsesink", Duration::ZERO), None);
-    }
-
-    #[test]
-    fn the_preload_resumes_at_the_first_picture() {
-        static N: AtomicU64 = AtomicU64::new(0);
-        fn count() -> u64 {
-            N.load(Ordering::Relaxed)
-        }
-        let gate = VideoGate::new(count);
-        gate.starting(Instant::now());
-        let flip = std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(40));
-            N.fetch_add(1, Ordering::Relaxed);
-        });
-        let (why, waited) = preload_yield_on(&gate, "opusdec", Duration::from_secs(5)).unwrap();
-        flip.join().unwrap();
-        assert_eq!(why, "first picture decoded");
-        assert!(waited < Duration::from_secs(2));
-        // the next element does not pause
-        assert_eq!(
-            preload_yield_on(&gate, "volume", Duration::from_secs(5)),
-            None
-        );
-    }
-
     #[test]
     fn a_first_picture_taken_by_another_reader_still_reads_as_the_first_picture() {
         static N: AtomicU64 = AtomicU64::new(0);
@@ -696,38 +544,12 @@ mod tests {
         let other = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             N.fetch_add(1, Ordering::Relaxed);
-            // a media output's deferral may read it first and end the start
+            // another output's deferral may read it first and end the start
             gate.state(Instant::now());
         });
-        let (why, _) = gate
-            .wait_while_starting(Duration::from_secs(5), true)
-            .unwrap();
+        let (why, _) = gate.defer(Duration::from_secs(5)).unwrap();
         other.join().unwrap();
         assert_eq!(why, "first picture decoded");
-    }
-
-    #[test]
-    fn a_low_latency_stream_ends_the_preload_pause_but_not_a_media_deferral() {
-        let gate: &'static VideoGate = Box::leak(Box::new(starting_gate()));
-        let ask = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(30));
-            gate.low_latency_asked();
-        });
-        let (why, waited) = preload_yield_on(gate, "opusdec", Duration::from_secs(5)).unwrap();
-        ask.join().unwrap();
-        assert_eq!(why, "a low-latency stream was asked for");
-        assert!(waited < Duration::from_secs(2));
-        // a media output's deferral ignores it
-        let (why, _) = gate.defer(Duration::from_millis(40)).unwrap();
-        assert_eq!(why, "deadline");
-    }
-
-    #[test]
-    fn a_low_latency_stream_asked_before_the_pause_does_not_end_it() {
-        let gate = starting_gate();
-        gate.low_latency_asked();
-        let (why, _) = preload_yield_on(&gate, "opusdec", Duration::from_millis(40)).unwrap();
-        assert_eq!(why, "deadline");
     }
 
     #[test]
@@ -795,17 +617,6 @@ mod tests {
         assert!(calm);
         assert!(waited >= Duration::from_millis(85), "{waited:?}");
         assert!(waited < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn the_preload_nice() {
-        assert_eq!(preload_nice(None), PRELOAD_NICE);
-        assert_eq!(preload_nice(Some("0")), 0);
-        assert_eq!(preload_nice(Some(" 5 ")), 5);
-        assert_eq!(preload_nice(Some("40")), 19);
-        assert_eq!(preload_nice(Some("-5")), 0);
-        assert_eq!(preload_nice(Some("x")), PRELOAD_NICE);
-        assert!(!lower_this_thread(0));
     }
 
     #[test]
