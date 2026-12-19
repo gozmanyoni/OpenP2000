@@ -2084,11 +2084,17 @@ fn snapshot(
         };
         let fingerprint = if fast {
             // Changes whenever a changed region differs; not a whole-frame hash.
+            // Each region's place and every eighth pixel of it: folding every
+            // pixel took longer than writing them (a scrolled list is about
+            // 500,000 px on each knob step) and only says that a frame changed.
             let mut h = LAST_FRAME_FINGERPRINT.with(Cell::get) | 1;
             for &(x, y, w, hgt) in &rects {
+                h = [x, y, w, hgt]
+                    .into_iter()
+                    .fold(h, |h, v| (h ^ v as u64).wrapping_mul(0x100000001b3));
                 for row in y..y + hgt {
                     let start = row * width as usize + x;
-                    h = pixels[start..start + w].iter().fold(h, fold);
+                    h = pixels[start..start + w].iter().step_by(8).fold(h, fold);
                 }
             }
             h
