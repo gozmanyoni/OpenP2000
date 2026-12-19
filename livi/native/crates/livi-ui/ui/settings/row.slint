@@ -74,6 +74,15 @@ export component RowFrame inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> clickable;
     in property <bool> focused;
+    // OpenP2000: the focus as drawn. Every row of a list binds `focused` to
+    // the one focus index, and a binding marks its dependents dirty without
+    // looking at the value: each knob step made the software renderer repaint
+    // every row of the list (and, through the fades, once more on the next
+    // tick). Copied here only when it changes, it dirties the two rows whose
+    // focus changed.
+    property <bool> shown-focus;
+    init => { self.shown-focus = self.focused; }
+    changed focused => { self.shown-focus = self.focused; }
     in property <bool> dimmed;
     in property <bool> alert;
     in property <color> icon-tint: Theme.icon-dim;
@@ -82,8 +91,8 @@ export component RowFrame inherits Rectangle {
     in property <color> badge-color;
     in property <bool> badge-has-logo;
     in property <image> badge-logo;
-    out property <bool> active: touch.pressed || touch.has-hover || root.focused;
-    out property <bool> lit: root.active && (root.clickable || root.focused);
+    out property <bool> active: touch.pressed || touch.has-hover || root.shown-focus;
+    out property <bool> lit: root.active && (root.clickable || root.shown-focus);
     in property <bool> on-paper;
     out property <bool> highlighted: root.lit;
     // Room left for a value after the whole label: labels are never cut short.
@@ -96,7 +105,6 @@ export component RowFrame inherits Rectangle {
         x: 0px;
         width: 4px;
         background: root.highlighted ? Theme.selection-edge : transparent;
-        animate background { duration: Theme.motion ? 96ms : 0ms; }
     }
     opacity: root.enabled ? 1 : 0.45;
 
@@ -106,7 +114,6 @@ export component RowFrame inherits Rectangle {
         border-top-right-radius: root.border-top-right-radius;
         border-bottom-left-radius: root.border-bottom-left-radius;
         border-bottom-right-radius: root.border-bottom-right-radius;
-        animate background { duration: Theme.motion ? 96ms : 0ms; }
     }
 
     touch := TouchArea {
@@ -170,7 +177,6 @@ export component Chevron inherits Rectangle {
         height: Metrics.icon-px * 0.7;
         source: @image-url("../icons/ArrowForwardIosOutlined.svg");
         colorize: root.active ? #ffffff : Theme.text;
-        animate x { duration: 300ms; easing: ease-in-out; }
     }
 }
 

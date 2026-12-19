@@ -5479,3 +5479,115 @@ mod framebuffer_tests {
         std::fs::remove_file(path).unwrap();
     }
 }
+
+#[cfg(test)]
+mod list_render_tests {
+    use super::*;
+
+    const W: usize = 1280;
+    const H: usize = 480;
+
+    /// One frame as the `--core` loop draws it on the unit (a reused buffer,
+    /// only what changed): the pixels drawn, 0 when nothing was.
+    fn frame(window: &MinimalSoftwareWindow, pixels: &mut [PremultipliedRgbaColor]) -> u32 {
+        advance(16);
+        let mut drawn = 0;
+        window.draw_if_needed(|r| {
+            drawn = r
+                .render(pixels, W)
+                .iter()
+                .map(|(_, s)| s.width * s.height)
+                .sum();
+        });
+        drawn
+    }
+
+    /// The same screen drawn whole into a new buffer (the next partial
+    /// frame is then a whole one again).
+    fn whole(window: &MinimalSoftwareWindow) -> Vec<PremultipliedRgbaColor> {
+        let mut pixels = vec![PremultipliedRgbaColor::default(); W * H];
+        window.request_redraw();
+        window.draw_if_needed(|r| {
+            r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            r.render(&mut pixels, W);
+            r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+        });
+        pixels
+    }
+
+    #[test]
+    fn a_knob_step_on_a_long_list_repaints_two_rows_once_and_shows_where_the_knob_is() {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(FramebufferPlatform(window.clone()))).unwrap();
+        let ui = AppWindow::new().unwrap();
+        window.set_size(PhysicalSize::new(W as u32, H as u32));
+        ui.show().unwrap();
+        ui.set_page(Page::Settings);
+        // A page as long as About: an info row per stop, Back first.
+        let s = ui.global::<SettingsState>();
+        s.set_kind(ScreenKind::List);
+        s.set_title("About".into());
+        s.set_can_back(true);
+        let n = 22;
+        s.set_focus_rows(ModelRc::from(Rc::new(VecModel::from(
+            (0..n).collect::<Vec<_>>(),
+        ))));
+        s.set_rows(ModelRc::from(Rc::new(VecModel::from(
+            (0..n)
+                .map(|i| RowData {
+                    kind: RowKind::Info,
+                    label: format!("Line {i}").into(),
+                    value: "a value".into(),
+                    focus_at: i,
+                    tool_offset: -1,
+                    enabled: true,
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        ))));
+        let focus = ui.global::<Focus>();
+        focus.set_zone(FocusZone::Main);
+        focus.set_main_index(1);
+        let mut pixels = vec![PremultipliedRgbaColor::default(); W * H];
+        assert!(frame(&window, &mut pixels) > 0);
+        assert_eq!(frame(&window, &mut pixels), 0, "nothing to draw at rest");
+
+        // A row is about 58 px high here. A step between two rows on the
+        // screen repaints those two (and Back's icon), not the whole list
+        // (about 425,000 px), and leaves nothing for a second frame.
+        let two_rows = 2 * W as u32 * 60;
+        for at in 2..5 {
+            focus.set_main_index(at);
+            let drawn = frame(&window, &mut pixels);
+            assert!(drawn > 0 && drawn <= two_rows, "step to {at}: {drawn} px");
+            assert_eq!(
+                frame(&window, &mut pixels),
+                0,
+                "no second frame after the step to {at}"
+            );
+        }
+
+        // Steps that came together (a fast turn), then one frame: the list
+        // scrolled to the last of them, nothing left over.
+        for at in 5..n {
+            focus.set_main_index(at);
+            advance(16);
+        }
+        assert!(frame(&window, &mut pixels) > 0);
+        assert_eq!(
+            frame(&window, &mut pixels),
+            0,
+            "no frame after the one for the steps"
+        );
+        // What the partial frames left on the screen is the whole picture.
+        let rgba = |p: &[PremultipliedRgbaColor]| -> Vec<[u8; 4]> {
+            p.iter()
+                .map(|c| [c.red, c.green, c.blue, c.alpha])
+                .collect()
+        };
+        assert!(
+            rgba(&pixels) == rgba(&whole(&window)),
+            "the screen shows the last step"
+        );
+    }
+}
