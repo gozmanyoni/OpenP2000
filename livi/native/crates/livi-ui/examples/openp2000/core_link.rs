@@ -184,6 +184,8 @@ pub enum Msg {
     State,
     /// A helper thread finished something the open settings page shows (the Car Setting page).
     Redraw,
+    /// The cover thread finished a picture (`artwork::Loader`).
+    Cover,
     /// Nothing arrived for a while: step the connecting overlay.
     Tick,
     Gone(String),

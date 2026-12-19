@@ -352,6 +352,40 @@ mod frame_log {
     /// blocked (`core_ms` says whether it was core's socket); CPU and faults
     /// say the thread itself was busy. Printed only for a pass that is
     /// late or slow, so a quiet loop prints nothing.
+    /// What a pass spent its time on besides the frame, from the loop's own
+    /// clocks: `state_us` reading core's state (`Status::of`, the settings
+    /// part, the cover's key), `cover_us` the cover on this thread (handing
+    /// it to the cover thread, or putting a decoded one on the screen),
+    /// `cover_worker_ms` what the cover thread's last decode took (it ran
+    /// beside the loop, not in it), `settings_us` the settings page's rows
+    /// drawn again, `tail_us` the steps after the message (reverse view,
+    /// clock, connecting overlay, side asked of core). The frame's own
+    /// render time is on the frame line.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    pub struct Detail {
+        pub state_us: u64,
+        pub cover_us: u64,
+        pub cover_worker_ms: Option<u64>,
+        pub settings_us: u64,
+        pub tail_us: u64,
+    }
+
+    impl Detail {
+        /// ` state_ms=1 cover_ms=0 ...`, as the pass line ends.
+        pub fn text(&self) -> String {
+            let ms = |us: u64| us / 1000;
+            let worker = self.cover_worker_ms.map_or_else(|| "-".to_string(), |m| m.to_string());
+            format!(
+                " state_ms={} cover_ms={} cover_worker_ms={} settings_ms={} tail_ms={}",
+                ms(self.state_us),
+                ms(self.cover_us),
+                worker,
+                ms(self.settings_us),
+                ms(self.tail_us)
+            )
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn pass_line(
         up: f64,
@@ -362,6 +396,7 @@ mod frame_log {
         core_ms: u64,
         cpu_us: u64,
         majflt: i64,
+        detail: &Detail,
     ) -> Option<String> {
         let late = due_ms.map(|due| waited_ms.saturating_sub(due));
         let slow = late.is_some_and(|l| l >= 50) || work_ms >= 50 || core_ms >= 20;
@@ -369,7 +404,8 @@ mod frame_log {
             let due = due_ms.map_or_else(|| "-".to_string(), |d| d.to_string());
             let late = late.map_or_else(|| "-".to_string(), |l| l.to_string());
             format!(
-                "pass up={up:.3} msg={kind} waited_ms={waited_ms} due_ms={due} late_ms={late} work_ms={work_ms} core_ms={core_ms} cpu_us={cpu_us} majflt={majflt}"
+                "pass up={up:.3} msg={kind} waited_ms={waited_ms} due_ms={due} late_ms={late} work_ms={work_ms} core_ms={core_ms} cpu_us={cpu_us} majflt={majflt}{}",
+                detail.text()
             )
         })
     }
@@ -381,6 +417,7 @@ mod frame_log {
         work: std::time::Duration,
         core: std::time::Duration,
         usage: ((u64, i64), (u64, i64)),
+        detail: &Detail,
     ) {
         let ((cpu0, flt0), (cpu1, flt1)) = usage;
         if let Some(line) = pass_line(
@@ -392,6 +429,7 @@ mod frame_log {
             core.as_millis() as u64,
             cpu1.saturating_sub(cpu0),
             (flt1 - flt0).max(0),
+            detail,
         ) {
             eprintln!("{line}");
         }
@@ -759,7 +797,12 @@ struct Controller {
     /// what the user changes goes to core (`core_state`).
     core: Option<livi_core_client::Client>,
     status: core_state::Status,
-    artwork: artwork::Tracker,
+    artwork: artwork::Loader,
+    /// A new session waits for its picture: the cover is not decoded for a
+    /// page that is about to be covered (set by the `--core` loop).
+    art_hold: bool,
+    /// What the pass in progress spent its time on (frame log).
+    detail: frame_log::Detail,
     /// The Media page's commands in order (`--check`), whether core got them or not.
     media_sent: Vec<MediaControl>,
     /// The first-start setup while it is open (`setup`), and what it shows
@@ -799,7 +842,9 @@ impl Controller {
             state: Self::stand_alone_state(),
             core: None,
             status: core_state::Status::default(),
-            artwork: artwork::Tracker::default(),
+            artwork: artwork::Loader::default(),
+            art_hold: false,
+            detail: frame_log::Detail::default(),
             media_sent: Vec::new(),
             setup: None,
             setup_table: Vec::new(),
@@ -873,11 +918,13 @@ impl Controller {
         // The state is read where it lies (it carries the cover as a long
         // text), so the client is lent out of `self` while it is followed.
         let core = self.core.take();
+        let t = std::time::Instant::now();
         let changed = match &core {
             Some(core) => self.follow(ui, Some(&core.mirror().json)),
             None => self.follow(ui, None),
         };
         self.core = core;
+        self.detail.state_us += t.elapsed().as_micros() as u64;
         changed
     }
 
@@ -898,17 +945,11 @@ impl Controller {
             let album_changed = status.album != old.album || (status.album.is_empty() && status.artist != old.artist);
             // Decoded only when the cover itself changed (`artwork::Tracker`).
             let none = Value::Null;
-            match self.artwork.update(core_state.unwrap_or(&none), status.artwork, album_changed) {
-                artwork::Update::Keep => {}
-                artwork::Update::Clear => {
-                    ui.set_has_artwork(false);
-                    ui.set_artwork(slint::Image::default());
-                }
-                artwork::Update::Show(cover) => {
-                    ui.set_artwork(cover.image());
-                    ui.set_has_artwork(true);
-                }
-            }
+            // With the cover thread (`--core`) a new cover is only asked for here.
+            let t = std::time::Instant::now();
+            let update = self.artwork.update(core_state.unwrap_or(&none), status.artwork, album_changed);
+            Self::apply_cover(ui, update);
+            self.detail.cover_us += t.elapsed().as_micros() as u64;
             self.status = status;
         }
         self.follow_pairing(ui, core_state);
@@ -917,6 +958,37 @@ impl Controller {
             self.state = state;
         }
         changed
+    }
+
+    fn apply_cover(ui: &AppWindow, update: artwork::Update) {
+        match update {
+            artwork::Update::Keep => {}
+            artwork::Update::Clear => {
+                ui.set_has_artwork(false);
+                ui.set_artwork(slint::Image::default());
+            }
+            artwork::Update::Show(cover) => {
+                ui.set_artwork(cover.image());
+                ui.set_has_artwork(true);
+            }
+        }
+    }
+
+    /// The cover thread's part, once a pass: a cover waiting for a page that
+    /// shows it is handed over, and a decoded one is put on the screen. The
+    /// cover is on every page but the phone's; not decoded while a new
+    /// session waits for its picture either (`art_hold`).
+    fn art_step(&mut self, ui: &AppWindow) {
+        if !self.artwork.busy() {
+            return;
+        }
+        let t = std::time::Instant::now();
+        let visible = ui.get_page() != Page::Projection && !self.art_hold;
+        if let Some((update, ms)) = self.artwork.step(visible) {
+            Self::apply_cover(ui, update);
+            self.detail.cover_worker_ms = Some(ms);
+        }
+        self.detail.cover_us += t.elapsed().as_micros() as u64;
     }
 
     /// Core's pairing request (`pairing`): shown over the page in front and
@@ -1052,13 +1124,22 @@ impl Controller {
     /// Core's state has changed: draw the open settings page again if it
     /// shows any of it, keeping the focus on a row that still exists.
     fn core_state_changed(&mut self, ui: &AppWindow) {
-        if self.follow_core_state(ui) && ui.get_page() == Page::Settings {
+        let changed = self.follow_core_state(ui);
+        self.redraw_for_state(ui, changed);
+    }
+
+    /// The second half of `core_state_changed`, apart so that the loop can
+    /// look for the host's picture between the two.
+    fn redraw_for_state(&mut self, ui: &AppWindow, changed: bool) {
+        if changed && ui.get_page() == Page::Settings {
+            let t = std::time::Instant::now();
             self.settings_screen(ui);
             let f = ui.global::<Focus>();
             let last = (self.target_count(ui) - 1).max(0);
             if f.get_main_index() > last {
                 f.set_main_index(last);
             }
+            self.detail.settings_us += t.elapsed().as_micros() as u64;
         }
     }
 
@@ -1839,6 +1920,16 @@ fn redraw_later() -> impl Fn() + Send + Clone + 'static {
     || {
         if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
             let _ = tx.send(core_link::Msg::Redraw);
+        }
+    }
+}
+
+/// For the cover thread: wakes the `--core` loop when a picture is decoded
+/// (`Msg::Cover`).
+fn cover_ready() -> impl Fn() + Send + 'static {
+    || {
+        if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+            let _ = tx.send(core_link::Msg::Cover);
         }
     }
 }
@@ -4675,6 +4766,39 @@ fn follow_core(
     *seen = now;
 }
 
+/// OpenP2000: the host's first picture is on the layer: the phone's page
+/// shows now, not when core passes the news on (seconds later on the car).
+/// Core is still asked for the projection meanwhile. Looked for before a
+/// pass's own work and between its steps, so that a slow step cannot hold
+/// the picture back. Returns whether the page was flipped.
+fn picture_mark_flip(
+    ui: &AppWindow,
+    controller: &RefCell<Controller>,
+    mark: Option<&Path>,
+    mark_wait: &mut picture_mark::Wait,
+    phone: &mut core_link::Phone,
+    seen: core_link::Seen,
+    connecting: &mut connecting::Connecting,
+) -> bool {
+    let waiting = mark.is_some() && phone.pending() && phone.look(seen) == core_link::Look::Connected;
+    if mark_wait.due(waiting, picture_mark::uptime_ms, || mark.and_then(picture_mark::read))
+        && phone.picture_on_layer()
+    {
+        eprintln!(
+            "openp2000-ui: the host's first picture is on the layer; \
+             the phone shows before core says so"
+        );
+        frame_log::reason("picture-mark");
+        ui.set_phone(PhoneState::Streaming);
+        if ui.get_page() != Page::Projection {
+            controller.borrow_mut().open_page(ui, Page::Projection);
+        }
+        connecting.follow(phone.look(seen), std::time::Instant::now());
+        return true;
+    }
+    false
+}
+
 /// What `main` hands the `--core` loop.
 struct CoreRun {
     link: core_link::Channel,
@@ -4724,6 +4848,8 @@ fn run_with_core(
     // OpenP2000: the host's first-picture mark, looked for while a session waits
     let mark = picture_mark::path();
     let mut mark_wait = picture_mark::Wait::default();
+    // The cover is decoded on a thread of its own, and only where it shows.
+    controller.borrow_mut().artwork.start_worker(cover_ready());
     // True once this connection's state has been applied: only then may the
     // UI say which side it shows, or it would take the screen from a
     // projection that was in front before the UI started.
@@ -4818,6 +4944,7 @@ fn run_with_core(
                 Msg::Absent => "no-core",
                 Msg::State => "core-state",
                 Msg::Redraw => "redraw",
+                Msg::Cover => "cover",
                 Msg::Tick if connecting.active() => "spinner",
                 Msg::Tick => "tick",
                 Msg::InputClosed => "input-closed",
@@ -4832,8 +4959,10 @@ fn run_with_core(
         let woke_usage = frame_log::enabled().then(frame_log::thread_usage);
         let mut core_time = Duration::ZERO;
         let pass_kind = frame_log::enabled().then(frame_log::reason_now);
+        controller.borrow_mut().detail = frame_log::Detail::default();
         let emit_pass = |core: Duration| {
             if let (Some(kind), Some(before)) = (pass_kind, woke_usage) {
+                let detail = controller.borrow().detail;
                 frame_log::pass(
                     kind,
                     woke.duration_since(waited_from),
@@ -4841,14 +4970,24 @@ fn run_with_core(
                     woke.elapsed(),
                     core,
                     (before, frame_log::thread_usage()),
+                    &detail,
                 );
             }
         };
+        // OpenP2000: the host's picture first, before this message's own
+        // work (a state change can take seconds on the car).
+        picture_mark_flip(ui, controller, mark.as_deref(), &mut mark_wait, &mut phone, seen, &mut connecting);
         match msg {
             // No core to wait for: the hold has ended, draw.
             Msg::Absent => {}
-            Msg::State => controller.borrow_mut().core_state_changed(ui),
+            Msg::State => {
+                let changed = controller.borrow_mut().follow_core_state(ui);
+                // Between the two halves: the host's picture, if it came.
+                picture_mark_flip(ui, controller, mark.as_deref(), &mut mark_wait, &mut phone, seen, &mut connecting);
+                controller.borrow_mut().redraw_for_state(ui, changed);
+            }
             Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
+            Msg::Cover => {}
             // The connecting overlay is stepped below, on every pass.
             Msg::Tick => {}
             Msg::InputClosed => {
@@ -4956,29 +5095,15 @@ fn run_with_core(
                 }
             }
         }
-        // OpenP2000: the host's first picture is on the layer: the phone's
-        // page shows now, not when core passes the news on (seconds later on
-        // the car). Core is still asked for the projection meanwhile.
-        let waiting = mark.is_some()
-            && phone.pending()
-            && phone.look(seen) == core_link::Look::Connected;
-        if mark_wait.due(waiting, picture_mark::uptime_ms, || {
-            mark.as_deref().and_then(picture_mark::read)
-        }) && phone.picture_on_layer()
-        {
-            eprintln!(
-                "openp2000-ui: the host's first picture is on the layer; \
-                 the phone shows before core says so"
-            );
-            frame_log::reason("picture-mark");
-            ui.set_phone(PhoneState::Streaming);
-            if ui.get_page() != Page::Projection {
-                controller.borrow_mut().open_page(ui, Page::Projection);
-            }
-            connecting.follow(phone.look(seen), std::time::Instant::now());
-        }
+        picture_mark_flip(ui, controller, mark.as_deref(), &mut mark_wait, &mut phone, seen, &mut connecting);
         // "Automatic on reverse gear" may have changed (core's state, or the
         // settings page): the view goes down or up with it.
+        let tail = std::time::Instant::now();
+        {
+            let mut c = controller.borrow_mut();
+            c.art_hold = phone.pending();
+            c.art_step(ui);
+        }
         reversing.set_auto(reverse_auto(&controller.borrow()));
         apply_reverse(ui, &mut reversing);
         // The phone's time, once it has set the clock (a new minute, or an
@@ -5008,6 +5133,7 @@ fn run_with_core(
             core_time += t.elapsed();
             shown = Some(front);
         }
+        controller.borrow_mut().detail.tail_us = tail.elapsed().as_micros() as u64;
         // Holes only on the page that shows the phone (never for a request),
         // or, while reversing, only where a see-through camera area is.
         show_video_through(if reversing.on() {
@@ -5490,19 +5616,33 @@ mod framebuffer_tests {
 
     #[test]
     fn the_frame_log_names_a_late_or_slow_pass_and_a_long_quiet() {
+        let none = frame_log::Detail::default();
         // A quiet loop prints nothing.
-        assert_eq!(frame_log::pass_line(1.0, "spinner", 100, Some(100), 3, 0, 900, 0), None);
-        assert_eq!(frame_log::pass_line(1.0, "input", 4000, None, 3, 0, 900, 0), None, "waiting is not slow");
+        assert_eq!(frame_log::pass_line(1.0, "spinner", 100, Some(100), 3, 0, 900, 0, &none), None);
+        assert_eq!(frame_log::pass_line(1.0, "input", 4000, None, 3, 0, 900, 0, &none), None, "waiting is not slow");
         // Woken 2.6 s after it meant to, with the thread's CPU nearly idle:
         // it was not scheduled.
         assert_eq!(
-            frame_log::pass_line(22.6, "spinner", 2700, Some(100), 2, 0, 400, 0).as_deref(),
-            Some("pass up=22.600 msg=spinner waited_ms=2700 due_ms=100 late_ms=2600 work_ms=2 core_ms=0 cpu_us=400 majflt=0")
+            frame_log::pass_line(22.6, "spinner", 2700, Some(100), 2, 0, 400, 0, &none).as_deref(),
+            Some("pass up=22.600 msg=spinner waited_ms=2700 due_ms=100 late_ms=2600 work_ms=2 core_ms=0 cpu_us=400 majflt=0 state_ms=0 cover_ms=0 cover_worker_ms=- settings_ms=0 tail_ms=0")
         );
         // Slow work, of which the calls to core took the time.
-        let blocked = frame_log::pass_line(5.0, "input", 1, None, 900, 880, 100, 2).unwrap();
+        let blocked = frame_log::pass_line(5.0, "input", 1, None, 900, 880, 100, 2, &none).unwrap();
         assert!(blocked.contains("late_ms=- work_ms=900 core_ms=880"), "{blocked}");
-        assert!(frame_log::pass_line(5.0, "core-seen", 1, None, 1, 25, 0, 0).is_some());
+        assert!(frame_log::pass_line(5.0, "core-seen", 1, None, 1, 25, 0, 0, &none).is_some());
+        // Where a slow pass spent its time (the detail names it).
+        let slow = frame_log::Detail {
+            state_us: 12_400,
+            cover_us: 800,
+            cover_worker_ms: Some(3_300),
+            settings_us: 55_000,
+            tail_us: 2_000,
+        };
+        let line = frame_log::pass_line(23.8, "core-state", 5, None, 80, 0, 90_000, 0, &slow).unwrap();
+        assert!(
+            line.ends_with(" state_ms=12 cover_ms=0 cover_worker_ms=3300 settings_ms=55 tail_ms=2"),
+            "{line}"
+        );
         // The gap before a frame.
         assert_eq!(frame_log::gap_line(1.0, Duration::from_millis(399)), None);
         assert_eq!(
@@ -5998,5 +6138,97 @@ mod list_render_tests {
         show_video_through(false);
         UNWRITTEN.with(|u| u.set(false));
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod loop_order_tests {
+    use super::*;
+
+    fn ui() -> AppWindow {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(FramebufferPlatform(window.clone()))).unwrap();
+        let ui = AppWindow::new().unwrap();
+        window.set_size(PhysicalSize::new(1280, 480));
+        ui.show().unwrap();
+        ui
+    }
+
+    /// A phone's session that waits for its picture, as the loop sees it.
+    fn waiting_phone() -> (core_link::Phone, core_link::Seen) {
+        let before = core_link::Seen { front: Some(livi_core_proto::state::Front::Livi), streaming: false };
+        let now = core_link::Seen { streaming: true, ..before };
+        let mut phone = core_link::Phone::default();
+        phone.follow(before, now);
+        assert!(phone.pending());
+        (phone, now)
+    }
+
+    #[test]
+    fn the_hosts_picture_flips_the_page_without_any_other_work_of_the_pass() {
+        if picture_mark::uptime_ms().is_none() {
+            return; // no boot clock on this machine
+        }
+        let ui = ui();
+        let controller = RefCell::new(Controller::new());
+        let dir = std::env::temp_dir().join(format!("ui-flip-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = dir.join(picture_mark::FILE);
+        let (mut phone, seen) = waiting_phone();
+        let mut wait = picture_mark::Wait::default();
+        let mut connecting = connecting::Connecting::default();
+        ui.set_page(Page::Home);
+        // No mark yet: nothing flips (this call also starts the wait).
+        assert!(!picture_mark_flip(&ui, &controller, Some(&mark), &mut wait, &mut phone, seen, &mut connecting));
+        assert_eq!(ui.get_page(), Page::Home);
+        // The host writes its mark: the very next call flips, whatever else a pass has to do.
+        std::fs::write(&mark, "999999999999\n").unwrap();
+        assert!(picture_mark_flip(&ui, &controller, Some(&mark), &mut wait, &mut phone, seen, &mut connecting));
+        assert_eq!(ui.get_page(), Page::Projection);
+        assert_eq!(ui.get_phone(), PhoneState::Streaming);
+        // Once flipped it does not flip again.
+        assert!(!picture_mark_flip(&ui, &controller, Some(&mark), &mut wait, &mut phone, seen, &mut connecting));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_state_change_asks_for_the_cover_and_the_loop_thread_never_decodes_it() {
+        let ui = ui();
+        let mut c = Controller::new();
+        c.artwork.start_worker(|| {});
+        let cover = artwork::sample(900, 900, image::ImageFormat::Jpeg);
+        let state = json!({"nowPlaying": {"title": "Song", "artist": "Band", "album": "Album", "playing": true, "artwork": cover}, "devices": []});
+        // The phone's page is in front: the state is followed, the cover is kept back.
+        ui.set_page(Page::Projection);
+        c.detail = frame_log::Detail::default();
+        c.follow(&ui, Some(&state));
+        assert!(!ui.get_has_artwork());
+        assert_eq!(ui.get_track_title().as_str(), "Song", "the text is followed at once");
+        assert!(c.artwork.busy());
+        for _ in 0..20 {
+            c.art_step(&ui);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!ui.get_has_artwork(), "not decoded while the cover cannot be seen");
+        // A session that waits for its picture holds it back on the home page too.
+        ui.set_page(Page::Home);
+        c.art_hold = true;
+        for _ in 0..20 {
+            c.art_step(&ui);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!ui.get_has_artwork());
+        // The page that shows it: decoded on the thread, shown by a later step.
+        c.art_hold = false;
+        for _ in 0..600 {
+            c.art_step(&ui);
+            if ui.get_has_artwork() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ui.get_has_artwork());
+        assert_eq!(ui.get_artwork().size().width, artwork::MAX_PX);
+        assert!(c.detail.cover_worker_ms.is_some(), "the pass detail names the decode");
     }
 }

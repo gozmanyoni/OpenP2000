@@ -145,6 +145,15 @@ pub enum Update {
     Show(Cover),
 }
 
+/// What a change of core's state asks of the cover, before any decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    Keep,
+    Clear,
+    /// A cover with this key is to be decoded and shown.
+    Decode(ArtKey),
+}
+
 /// Follows core's cover.
 ///
 /// - A new key is decoded and shown; a key that is gone, or a cover that
@@ -166,25 +175,164 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    /// `state`: core's state; `key`: its `ArtKey::of`; `album_changed`: see above.
-    pub fn update(&mut self, state: &Value, key: ArtKey, album_changed: bool) -> Update {
+    /// The rule alone, without decoding. `key`: the state's `ArtKey::of`;
+    /// `album_changed`: see above.
+    pub fn plan(&mut self, key: ArtKey, album_changed: bool) -> Plan {
         if key != self.seen {
             self.seen = key;
             self.hidden = false;
-            return match state["nowPlaying"]["artwork"]
-                .as_str()
-                .filter(|_| !key.is_none())
-                .and_then(decode_scaled)
-            {
-                Some(cover) => Update::Show(cover),
-                None => Update::Clear,
-            };
+            return if key.is_none() { Plan::Clear } else { Plan::Decode(key) };
         }
         if album_changed && !key.is_none() && !self.hidden {
             self.hidden = true;
-            return Update::Clear;
+            return Plan::Clear;
         }
-        Update::Keep
+        Plan::Keep
+    }
+
+    /// `state`: core's state; `key`: its `ArtKey::of`; `album_changed`: see above.
+    /// Decodes on the calling thread (the checks; the `--core` loop uses `Loader`).
+    #[allow(dead_code)]
+    pub fn update(&mut self, state: &Value, key: ArtKey, album_changed: bool) -> Update {
+        match self.plan(key, album_changed) {
+            Plan::Keep => Update::Keep,
+            Plan::Clear => Update::Clear,
+            Plan::Decode(_) => match state["nowPlaying"]["artwork"].as_str().and_then(decode_scaled) {
+                Some(cover) => Update::Show(cover),
+                None => Update::Clear,
+            },
+        }
+    }
+}
+
+/// A decoded cover from the worker: which cover it is, the picture (`None`:
+/// no image) and what decoding it cost.
+pub struct Done {
+    pub key: ArtKey,
+    pub cover: Option<Cover>,
+    pub ms: u64,
+}
+
+/// The decoding thread. Jobs are replaced, not queued: it decodes the latest
+/// asked for. Its result waits in a slot (the newest only) and `wake` is
+/// called when one is put there.
+struct Worker {
+    jobs: std::sync::mpsc::Sender<(ArtKey, String)>,
+    slot: std::sync::Arc<std::sync::Mutex<Option<Done>>>,
+}
+
+impl Worker {
+    fn start(wake: impl Fn() + Send + 'static) -> Self {
+        let (jobs, rx) = std::sync::mpsc::channel::<(ArtKey, String)>();
+        let slot: std::sync::Arc<std::sync::Mutex<Option<Done>>> = Default::default();
+        let out = slot.clone();
+        let spawned = std::thread::Builder::new().name("cover".into()).spawn(move || {
+            while let Ok(mut job) = rx.recv() {
+                // Only the latest job is of use.
+                while let Ok(newer) = rx.try_recv() {
+                    job = newer;
+                }
+                let t = std::time::Instant::now();
+                let cover = decode_scaled(&job.1);
+                let done = Done { key: job.0, cover, ms: t.elapsed().as_millis() as u64 };
+                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
+                wake();
+            }
+        });
+        if let Err(e) = spawned {
+            eprintln!("openp2000-ui: no cover thread: {e}");
+        }
+        Self { jobs, slot }
+    }
+}
+
+/// What the `--core` loop does with the cover: `Tracker`'s rule, with the
+/// decoding done on a thread of its own and only while the cover can be seen.
+///
+/// Without `start_worker` it decodes on the calling thread as `Tracker`
+/// does (the checks). With it, `update` never decodes: a cover to show is
+/// kept (its text) until `step` is told the cover is visible, then handed to
+/// the worker, and its result is taken by a later `step` (the worker wakes
+/// the loop). A result for a cover that is not the wanted one any more is
+/// dropped; the newest wanted cover wins.
+#[derive(Default)]
+pub struct Loader {
+    tracker: Tracker,
+    worker: Option<Worker>,
+    /// The cover to show once it is decoded, and its text while it waits to be sent.
+    want: Option<ArtKey>,
+    held: Option<String>,
+    sent: Option<ArtKey>,
+}
+
+impl Loader {
+    pub fn start_worker(&mut self, wake: impl Fn() + Send + 'static) {
+        self.worker = Some(Worker::start(wake));
+    }
+
+    pub fn is_async(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    /// The Controller's call on every change of what is playing.
+    pub fn update(&mut self, state: &Value, key: ArtKey, album_changed: bool) -> Update {
+        if self.worker.is_none() {
+            return self.tracker.update(state, key, album_changed);
+        }
+        match self.tracker.plan(key, album_changed) {
+            Plan::Keep => Update::Keep,
+            Plan::Clear => {
+                self.want = None;
+                self.held = None;
+                Update::Clear
+            }
+            Plan::Decode(key) => {
+                match state["nowPlaying"]["artwork"].as_str() {
+                    Some(text) => {
+                        self.want = Some(key);
+                        self.held = Some(text.to_string());
+                    }
+                    None => {
+                        self.want = None;
+                        self.held = None;
+                    }
+                }
+                // The previous cover is of another track; the placeholder
+                // shows until this one is there.
+                Update::Clear
+            }
+        }
+    }
+
+    /// A cover waits to be decoded or shown.
+    pub fn busy(&self) -> bool {
+        self.want.is_some()
+    }
+
+    /// One look at the worker. `visible`: the cover is on a page that shows
+    /// now. Returns what to show if a result is in. The second value is what
+    /// that decode cost on the worker (ms).
+    pub fn step(&mut self, visible: bool) -> Option<(Update, u64)> {
+        let worker = self.worker.as_ref()?;
+        if visible
+            && let Some(text) = self.held.take()
+            && let Some(key) = self.want
+        {
+            self.sent = Some(key);
+            let _ = worker.jobs.send((key, text));
+        }
+        let done = worker.slot.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        if self.want != Some(done.key) {
+            // Stale: another cover has been asked for since.
+            return None;
+        }
+        self.want = None;
+        self.sent = None;
+        let update = match done.cover {
+            Some(cover) => Update::Show(cover),
+            None => Update::Clear,
+        };
+        Some((update, done.ms))
     }
 }
 
@@ -306,5 +454,110 @@ mod tests {
         assert!(matches!(t.update(&none, key(&none), false), Update::Clear));
         let bad = state(Some("AAAA"));
         assert!(matches!(t.update(&bad, key(&bad), false), Update::Clear));
+    }
+
+    /// Polls `step` (visible) until a result is taken or time is out.
+    fn result(l: &mut Loader, visible: bool) -> Option<(Update, u64)> {
+        for _ in 0..400 {
+            if let Some(r) = l.step(visible) {
+                return Some(r);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    }
+
+    fn loader() -> Loader {
+        let mut l = Loader::default();
+        l.start_worker(|| {});
+        l
+    }
+
+    #[test]
+    fn the_loader_without_a_worker_decodes_at_once_like_the_tracker() {
+        let mut l = Loader::default();
+        let s = state(Some(&png(40, 40)));
+        assert!(!l.is_async());
+        assert!(matches!(l.update(&s, ArtKey::of(&s), false), Update::Show(_)));
+        assert!(l.step(true).is_none());
+    }
+
+    #[test]
+    fn with_a_worker_a_new_cover_is_not_decoded_on_the_calling_thread_and_not_while_unseen() {
+        let mut l = loader();
+        let s = state(Some(&png(600, 600)));
+        // The placeholder at once; nothing decoded in `update`.
+        assert!(matches!(l.update(&s, ArtKey::of(&s), false), Update::Clear));
+        assert!(l.busy());
+        // Not visible (the projection is in front): nothing is sent, nothing comes.
+        for _ in 0..20 {
+            assert!(l.step(false).is_none());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(l.busy());
+        // The page that shows it is visible now: decoded and handed back.
+        let (update, _ms) = result(&mut l, true).expect("a result");
+        match update {
+            Update::Show(c) => assert_eq!(c.size(), (MAX_PX, MAX_PX)),
+            _ => panic!("the cover is shown"),
+        }
+        assert!(!l.busy());
+        // Nothing again until the key changes.
+        assert!(matches!(l.update(&s, ArtKey::of(&s), false), Update::Keep));
+        assert!(l.step(true).is_none());
+    }
+
+    #[test]
+    fn the_newest_cover_wins_and_a_stale_result_is_dropped() {
+        let mut l = loader();
+        let a = state(Some(&png(500, 500)));
+        let b = state(Some(&png(100, 80)));
+        l.update(&a, ArtKey::of(&a), false);
+        // A is sent, then B is asked for before A's result is taken.
+        assert!(l.step(true).is_none() || l.busy());
+        l.update(&b, ArtKey::of(&b), false);
+        let (update, _) = result(&mut l, true).expect("a result");
+        match update {
+            Update::Show(c) => assert_eq!(c.size(), (100, 80), "B, not A"),
+            _ => panic!("shown"),
+        }
+        assert!(!l.busy());
+    }
+
+    #[test]
+    fn a_cover_that_goes_away_before_it_is_decoded_is_never_shown() {
+        let mut l = loader();
+        let a = state(Some(&png(300, 300)));
+        l.update(&a, ArtKey::of(&a), false);
+        l.step(true);
+        let none = state(None);
+        assert!(matches!(l.update(&none, ArtKey::of(&none), false), Update::Clear));
+        assert!(!l.busy());
+        // Whatever the worker finishes is stale.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(l.step(true).is_none());
+    }
+
+    #[test]
+    fn an_undecodable_cover_gives_the_placeholder_from_the_worker() {
+        let mut l = loader();
+        let bad = state(Some("AAAA"));
+        l.update(&bad, ArtKey::of(&bad), false);
+        let (update, _) = result(&mut l, true).expect("a result");
+        assert!(matches!(update, Update::Clear));
+    }
+
+    #[test]
+    fn the_worker_wakes_the_loop_when_a_result_is_in() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = Loader::default();
+        l.start_worker(move || {
+            let _ = tx.send(());
+        });
+        let s = state(Some(&png(64, 64)));
+        l.update(&s, ArtKey::of(&s), false);
+        l.step(true);
+        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("woken");
+        assert!(matches!(l.step(true), Some((Update::Show(_), _))));
     }
 }
