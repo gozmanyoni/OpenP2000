@@ -40,6 +40,8 @@ pub mod removable;
 pub mod resources;
 mod server;
 mod services;
+// OpenP2000: runtime stall probe and slow handler lines
+pub(crate) mod stall_probe;
 mod system;
 #[cfg(feature = "uart-module")]
 mod uart_module;
@@ -112,6 +114,8 @@ pub async fn run(
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let paths = &instance.paths;
+    // OpenP2000: reports stalls of this runtime (LIVI_STALL_PROBE=0: off)
+    stall_probe::start();
 
     let host = HostFacts {
         car_name: system::host::hostname().and_then(|h| system::host::car_name(&h, CAR_NAME_MAX)),
