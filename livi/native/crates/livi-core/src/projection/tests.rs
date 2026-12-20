@@ -1557,6 +1557,7 @@ fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<Str
         .map(|(mac, class)| json!({"mac": mac, "name": "Test phone", "connected": false, "class": class}))
         .collect();
     let list = json!({"ok": true, "devices": devices}).to_string();
+    let bonded: Vec<String> = bonds.iter().map(|(m, _)| m.to_uppercase()).collect();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let lines = seen.clone();
     tokio::spawn(async move {
@@ -1567,6 +1568,12 @@ fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<Str
             let line = line.trim().to_string();
             let answer = if line == "list_paired" {
                 list.clone()
+            } else if line
+                .strip_prefix("remove ")
+                .is_some_and(|m| !bonded.contains(&m.to_uppercase()))
+            {
+                // BlueZ no longer has this bond (the self-heal removed it).
+                r#"{"ok":false,"error":"org.bluez.Error.DoesNotExist: Does Not Exist"}"#.into()
             } else {
                 r#"{"ok":true}"#.into()
             };
@@ -1637,6 +1644,76 @@ async fn forgetting_a_phone_drops_it_from_the_list_and_the_paging_and_removes_it
             .iter()
             .all(|c| !matches!(c, CpCmd::Close { .. })),
         "no session to end"
+    );
+}
+
+// The self-heal removed the phone's bond (the phone forgot the unit) but devices.json keeps
+// it: the list still shows it, and Forget works although BlueZ has never heard of it.
+#[tokio::test]
+async fn a_phone_whose_bond_the_self_heal_removed_is_listed_and_can_be_forgotten() {
+    let mut rig = Rig::new();
+    rig.hub.update(|s| s.config.wireless_cp_enabled = true);
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0a", "Phone Alpha");
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0b", "Phone Bravo");
+    let helper = fake_helper(&rig, &[("AA:BB:CC:DD:EE:0B", 0x5a_020c)]);
+    let names: Vec<_> = listed(&rig).into_iter().filter_map(|d| d.name).collect();
+    assert_eq!(
+        names.len(),
+        2,
+        "the phone without a bond is still listed: {names:?}"
+    );
+
+    rig.p.forget_device("aa:bb:cc:dd:ee:0a");
+    let names: Vec<_> = listed(&rig).into_iter().filter_map(|d| d.name).collect();
+    assert_eq!(names, ["Phone Bravo"], "the entry is gone");
+    assert_eq!(
+        paged(&rig),
+        ["AA:BB:CC:DD:EE:0B"],
+        "the forgotten phone is not paged again"
+    );
+    let file = std::fs::read_to_string(rig.dir.0.join("devices.json")).unwrap();
+    assert!(!file.contains("ee:0a"), "devices.json: {file}");
+    let lines = helper_lines(&helper, |l| l.iter().any(|l| l.starts_with("remove"))).await;
+    assert!(
+        lines.contains(&"remove aa:bb:cc:dd:ee:0a".to_string()),
+        "{lines:?}"
+    );
+    // Core's own state is fine afterwards: it still forgets the other phone.
+    rig.p.forget_device("aa:bb:cc:dd:ee:0b");
+    assert!(listed(&rig).is_empty());
+    assert!(paged(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn forget_all_copes_with_phones_whose_bond_is_gone() {
+    let mut rig = Rig::new();
+    rig.hub.update(|s| s.config.wireless_cp_enabled = true);
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0a", "Phone Alpha");
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0b", "Phone Bravo");
+    let helper = fake_helper(&rig, &[("AA:BB:CC:DD:EE:0B", 0x5a_020c)]);
+
+    rig.p.forget_all_devices();
+    assert!(listed(&rig).is_empty());
+    assert!(paged(&rig).is_empty(), "nothing is paged");
+    let file = std::fs::read_to_string(rig.dir.0.join("devices.json")).unwrap();
+    assert!(
+        !file.contains("ee:0a") && !file.contains("ee:0b"),
+        "devices.json: {file}"
+    );
+    let lines = helper_lines(&helper, |l| {
+        l.iter().filter(|l| l.starts_with("remove")).count() >= 2
+    })
+    .await;
+    let mut removed: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("remove"))
+        .cloned()
+        .collect();
+    removed.sort();
+    assert_eq!(
+        removed,
+        ["remove aa:bb:cc:dd:ee:0a", "remove aa:bb:cc:dd:ee:0b"],
+        "the unknown one is tried too and does not stop the rest"
     );
 }
 
@@ -2755,9 +2832,17 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
 
     held.p.publish_held = Some(false);
     held.device(1, false, "02:00:00:00:00:01", "02:00:00:00:00:02");
-    assert_eq!(frames(&mut held_frames), 0, "nothing published inside the turn");
+    assert_eq!(
+        frames(&mut held_frames),
+        0,
+        "nothing published inside the turn"
+    );
     held.p.end_turn();
-    assert_eq!(frames(&mut held_frames), 1, "one publish at the end of the turn");
+    assert_eq!(
+        frames(&mut held_frames),
+        1,
+        "one publish at the end of the turn"
+    );
     assert_eq!(held.p.publish_held, None);
 
     at_once.device(1, false, "02:00:00:00:00:01", "02:00:00:00:00:02");
@@ -2767,9 +2852,17 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
     assert_eq!(a.devices, b.devices);
     assert_eq!(a.sessions, b.sessions);
     assert_eq!(a.front, b.front);
-    assert_eq!(held.drain(), at_once.drain(), "the same commands to the stack");
+    assert_eq!(
+        held.drain(),
+        at_once.drain(),
+        "the same commands to the stack"
+    );
 
     held.p.publish_held = Some(false);
     held.p.end_turn();
-    assert_eq!(frames(&mut held_frames), 0, "a turn that asked for nothing publishes nothing");
+    assert_eq!(
+        frames(&mut held_frames),
+        0,
+        "a turn that asked for nothing publishes nothing"
+    );
 }

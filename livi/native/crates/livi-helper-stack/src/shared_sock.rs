@@ -76,6 +76,10 @@ async fn handle(
         return run_subscriber(stream, deps.events.clone(), "shared-sock").await;
     }
 
+    if verb == "remove" {
+        // OpenP2000: a phone the unit forgets has no pairing grace left to protect.
+        deps.pairing.forget(arg);
+    }
     let json = match verb {
         "list_paired" | "list_devices" | "scan" | "pair" | "connect" | "disconnect-profile"
         | "connect-full" | "disconnect" | "remove" => {
@@ -266,6 +270,22 @@ async fn device_call(
     Ok(())
 }
 
+/// OpenP2000: a bond BlueZ no longer has (the unit's self-heal removed it when the phone
+/// forgot the unit) is as removed as one just removed: "Forget" must not fail for it.
+#[cfg(feature = "bluez")]
+fn forgotten_ok(result: Result<(), BtError>) -> Result<(), BtError> {
+    match result {
+        Err(e) if is_unknown_device(&e.to_string()) => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(feature = "bluez")]
+fn is_unknown_device(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("doesnotexist") || m.contains("does not exist")
+}
+
 #[cfg(feature = "bluez")]
 pub(crate) async fn remove_device(bus: &Bus, adapter: &str, mac: &str) -> Result<(), BtError> {
     if mac.is_empty() {
@@ -444,7 +464,21 @@ async fn bluez_verb(bus: &Bus, verb: &str, arg: &str, deps: &SharedSockDeps) -> 
         }
         "connect-full" => action(device_call(bus, adapter, arg, "Connect", None).await),
         "disconnect" => action(device_call(bus, adapter, arg, "Disconnect", None).await),
-        "remove" => action(remove_device(bus, adapter, arg).await),
+        "remove" => action(forgotten_ok(remove_device(bus, adapter, arg).await)),
         other => err_json(&format!("unknown command: {other}")),
+    }
+}
+
+#[cfg(all(test, feature = "bluez"))]
+mod forget_tests {
+    use super::*;
+
+    #[test]
+    fn a_bond_bluez_does_not_have_counts_as_removed() {
+        let unknown = BtError::Other("org.bluez.Error.DoesNotExist: Does Not Exist".into());
+        assert!(forgotten_ok(Err(unknown)).is_ok());
+        let other = BtError::Other("org.bluez.Error.Failed: busy".into());
+        assert!(forgotten_ok(Err(other)).is_err());
+        assert!(forgotten_ok(Ok(())).is_ok());
     }
 }

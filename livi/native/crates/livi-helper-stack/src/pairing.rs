@@ -138,6 +138,12 @@ impl Pairing {
             .any(|(m, _)| m.eq_ignore_ascii_case(mac))
     }
 
+    /// The unit forgot this phone: its pairing grace (if any) is dropped, so it does not hold
+    /// the radio from the other phones. (OpenP2000.)
+    pub fn forget(&self, mac: &str) {
+        self.inner.lock().unwrap().grace.remove(&mac.to_uppercase());
+    }
+
     /// The phone has a pairing request open or is in its pairing grace (`PAIR_GRACE`).
     /// (OpenP2000.)
     pub fn protected(&self, mac: &str) -> bool {
@@ -360,6 +366,20 @@ mod tests {
         tokio::time::advance(Duration::from_secs(2)).await;
         assert!(!pairing.protected(PHONE), "the grace runs out");
         assert!(!pairing.open(none));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forgetting_a_phone_drops_its_grace() {
+        let pairing = Pairing::default();
+        let id = asked(&pairing);
+        pairing.answer(id, true);
+        assert!(pairing.protected(PHONE));
+        pairing.forget(&PHONE.to_lowercase());
+        assert!(!pairing.protected(PHONE), "no grace left");
+        assert!(
+            !pairing.open(|_: &str| false),
+            "the radio is free for the others"
+        );
     }
 
     #[tokio::test(start_paused = true)]
