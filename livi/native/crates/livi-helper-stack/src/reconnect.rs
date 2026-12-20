@@ -174,9 +174,15 @@ pub trait Paging {
         async {}
     }
 
-    /// The phone has a pairing request waiting for the user: it is neither paged nor
-    /// dropped meanwhile. (OpenP2000.)
+    /// The phone has a pairing request waiting for the user, or is in the grace after one
+    /// (`pairing::PAIR_GRACE`): it is neither paged nor dropped meanwhile. (OpenP2000.)
     fn pairing(&self, _mac: &str) -> bool {
+        false
+    }
+
+    /// Some phone is pairing or in its pairing grace: no phone is paged meanwhile. Ends the
+    /// grace of each phone for which `has_session` holds. (OpenP2000.)
+    fn pairing_any(&self, _has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
         false
     }
 }
@@ -193,6 +199,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
     let mut first_for: Option<String> = None;
     let mut first_left: u32 = 0;
     let mut paused = false;
+    let mut pair_paused = false;
 
     while radio.alive() {
         match pace.wait() {
@@ -214,6 +221,17 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         attempts.retain(|mac, _| listed(mac));
         next_try.retain(|mac, _| listed(mac));
         stale_since.retain(|mac, _| listed(mac));
+        // OpenP2000: a phone that pairs gets the radio to itself until its grace is over.
+        let pairing =
+            radio.pairing_any(&|m: &str| state.link_active(m) || state.wireless_active(m));
+        if pairing != pair_paused {
+            pair_paused = pairing;
+            if pairing {
+                println!("[bt] paging paused: a phone is pairing");
+            } else {
+                println!("[bt] paging resumed: pairing over");
+            }
+        }
         idle = targets.is_empty();
         if targets.is_empty() {
             continue;
@@ -289,9 +307,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
             }
         }
 
-        // OpenP2000: no page while a session is up or being set up (links, pokes and the
-        // stale-link drop above still run).
-        if last_first && paused {
+        // OpenP2000: no page while a session is up or being set up, or while a phone pairs
+        // (links, pokes and the stale-link drop above still run).
+        if (last_first && paused) || pair_paused {
             continue;
         }
         if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
@@ -421,7 +439,11 @@ impl Paging for Bluez {
     }
 
     fn pairing(&self, mac: &str) -> bool {
-        self.pairing.pending(mac)
+        self.pairing.protected(mac)
+    }
+
+    fn pairing_any(&self, has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
+        self.pairing.open(has_session)
     }
 }
 
@@ -780,5 +802,95 @@ mod tests {
         assert!(last_first(None));
         assert!(last_first(Some("1".into())));
         assert!(!last_first(Some("0".into())));
+    }
+
+    /// A radio whose phone's link is up with no session; it pages through a real `Pairing`.
+    struct Linked {
+        looks: AtomicU32,
+        pairing: crate::pairing::Pairing,
+        paged: AtomicU32,
+        dropped: AtomicU32,
+    }
+
+    impl Paging for Arc<Linked> {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn alive(&self) -> bool {
+            self.looks.fetch_sub(1, Ordering::SeqCst) > 0
+        }
+        async fn page(&self, _mac: &str, _wake: Option<&str>) -> Option<bool> {
+            self.paged.fetch_add(1, Ordering::SeqCst);
+            Some(false)
+        }
+        async fn link(&self, mac: &str) -> Link {
+            // BB's link is up until the loop drops it.
+            if mac == "BB" && self.dropped.load(Ordering::SeqCst) == 0 {
+                Link::Up
+            } else {
+                Link::Down
+            }
+        }
+        async fn disconnect(&self, _mac: &str) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+        fn pairing(&self, mac: &str) -> bool {
+            self.pairing.protected(mac)
+        }
+        fn pairing_any(&self, has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
+            self.pairing.open(has_session)
+        }
+    }
+
+    fn linked(looks: u32) -> Arc<Linked> {
+        Arc::new(Linked {
+            looks: AtomicU32::new(looks),
+            pairing: crate::pairing::Pairing::default(),
+            paged: AtomicU32::new(0),
+            dropped: AtomicU32::new(0),
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phone_that_just_paired_keeps_its_link_and_no_phone_is_paged() {
+        // Without a pairing, BB's idle link is dropped after 10 s and AA is paged.
+        let radio = linked(30);
+        run(radio.clone(), two()).await;
+        assert!(radio.dropped.load(Ordering::SeqCst) > 0);
+        assert!(radio.paged.load(Ordering::SeqCst) > 0);
+        // After an accepted pairing, 60 s of looks neither drop it nor page anyone.
+        let radio = linked(60);
+        let id = radio.pairing.ask("BB", "Phone", None, |_| {});
+        assert!(radio.pairing.answer(id, true));
+        run(radio.clone(), two()).await;
+        assert_eq!(radio.dropped.load(Ordering::SeqCst), 0);
+        assert_eq!(radio.paged.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_grace_ends_with_the_session_and_paging_resumes() {
+        let radio = linked(6);
+        let id = radio.pairing.ask("BB", "Phone", None, |_| {});
+        radio.pairing.answer(id, true);
+        let state = two();
+        state.wireless_up("BB");
+        run(radio.clone(), state.clone()).await;
+        assert!(
+            !radio.pairing.protected("BB"),
+            "the session ended the grace"
+        );
+        state.wireless_down("BB");
+        radio.looks.store(20, Ordering::SeqCst);
+        run(radio.clone(), state).await;
+        assert!(radio.paged.load(Ordering::SeqCst) > 0, "paging resumed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_declined_pairing_does_not_hold_paging_back() {
+        let radio = linked(6);
+        let id = radio.pairing.ask("BB", "Phone", None, |_| {});
+        radio.pairing.answer(id, false);
+        run(radio.clone(), two()).await;
+        assert!(radio.paged.load(Ordering::SeqCst) > 0);
     }
 }

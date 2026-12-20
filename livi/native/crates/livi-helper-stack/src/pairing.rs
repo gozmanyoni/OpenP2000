@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use livi_core_proto::aa_events::AaHelperEvent;
+use tokio::time::Instant;
 
 use crate::livi_sock::Broadcaster;
 
@@ -15,6 +16,27 @@ use crate::livi_sock::Broadcaster;
 /// this for its agent. (OpenP2000.)
 pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
 const PIN_WAIT: Duration = Duration::from_secs(50);
+
+/// How long a phone that asked to pair is protected after the request and again after the
+/// user accepts it: the reconnect loop neither drops its link for want of a CarPlay session
+/// nor pages any phone. An iPhone finishes its side of the pairing and asks "Use CarPlay?"
+/// only after the unit's prompt is answered; dropping the link 10 s after the answer (the
+/// rule for a known phone with no session) cut that set-up and the phone asked to pair again
+/// (stick-20261221-forget-pairing). The grace ends early when that phone's session starts,
+/// and at once when the request is declined or goes unanswered. (OpenP2000.)
+pub const PAIR_GRACE: Duration = Duration::from_secs(90);
+
+/// `LIVI_BT_PAIR_GRACE_MS`: the grace in milliseconds; `0` switches it off (the phone is then
+/// protected only while the prompt is open, as before). Anything else unreadable means the
+/// default. (OpenP2000.)
+fn grace_from(var: Option<String>) -> Duration {
+    var.and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(PAIR_GRACE, Duration::from_millis)
+}
+
+fn grace() -> Duration {
+    grace_from(std::env::var("LIVI_BT_PAIR_GRACE_MS").ok())
+}
 
 type Answer = Box<dyn FnOnce(bool) + Send>;
 
@@ -31,6 +53,23 @@ struct Inner {
     waiting: HashMap<u32, (String, Answer)>,
     dialing: Option<String>,
     pin: Option<tokio::sync::oneshot::Sender<String>>,
+    /// Phones in their pairing grace, by upper-case address, and when it ends. (OpenP2000.)
+    grace: HashMap<String, Instant>,
+}
+
+impl Inner {
+    fn start_grace(&mut self, mac: &str) {
+        let len = grace();
+        if !len.is_zero() {
+            self.grace.insert(mac.to_uppercase(), Instant::now() + len);
+        }
+    }
+
+    fn graced(&self, mac: &str) -> bool {
+        self.grace
+            .get(&mac.to_uppercase())
+            .is_some_and(|end| Instant::now() < *end)
+    }
 }
 
 impl Pairing {
@@ -57,6 +96,7 @@ impl Pairing {
             inner.next = inner.next.wrapping_add(1);
             let id = inner.next;
             inner.waiting.insert(id, (mac.to_string(), Box::new(then)));
+            inner.start_grace(mac);
             id
         };
         println!("[pairing] {mac} asks to pair, waiting for the user");
@@ -98,14 +138,66 @@ impl Pairing {
             .any(|(m, _)| m.eq_ignore_ascii_case(mac))
     }
 
+    /// The phone has a pairing request open or is in its pairing grace (`PAIR_GRACE`).
+    /// (OpenP2000.)
+    pub fn protected(&self, mac: &str) -> bool {
+        self.pending(mac) || self.inner.lock().unwrap().graced(mac)
+    }
+
+    /// Some phone has a pairing request open or is in its grace: no phone is paged meanwhile,
+    /// as a page on the one radio can collide with the pairing. First ends the grace of each
+    /// phone for which `has_session` holds, and forgets graces that ran out, with a line for
+    /// each. (OpenP2000.)
+    pub fn open(&self, has_session: impl Fn(&str) -> bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let now = Instant::now();
+        inner.grace.retain(|mac, end| {
+            if has_session(mac) {
+                println!("[pairing] {mac} has a session: pairing grace over");
+                false
+            } else if now >= *end {
+                println!("[pairing] {mac} no session within the pairing grace: grace over");
+                false
+            } else {
+                true
+            }
+        });
+        !inner.waiting.is_empty() || !inner.grace.is_empty()
+    }
+
     pub fn answer(&self, id: u32, accept: bool) -> bool {
-        let Some((_, then)) = self.inner.lock().unwrap().waiting.remove(&id) else {
+        let Some((mac, then)) = ({
+            let mut inner = self.inner.lock().unwrap();
+            let found = inner.waiting.remove(&id);
+            // OpenP2000: an accepted request starts the grace again from now; a declined or
+            // unanswered one ends it, unless the same phone has another request open: BlueZ
+            // rejects the pairing, no CarPlay set-up follows, so there is nothing to protect
+            // and no reason to hold the other phones' pages back.
+            if let Some((mac, _)) = &found {
+                if accept {
+                    inner.start_grace(mac);
+                } else if !inner
+                    .waiting
+                    .values()
+                    .any(|(m, _)| m.eq_ignore_ascii_case(mac))
+                {
+                    inner.grace.remove(&mac.to_uppercase());
+                }
+            }
+            found
+        }) else {
             return false;
         };
         println!(
             "[pairing] {} by the user",
             if accept { "accepted" } else { "declined" }
         );
+        if accept && !grace().is_zero() {
+            println!(
+                "[pairing] {mac} kept and other phones not paged for up to {} s or until its session",
+                grace().as_secs()
+            );
+        }
         then(accept);
         self.events
             .push_json(AaHelperEvent::PairingDone { id }.to_line());
@@ -243,5 +335,73 @@ mod tests {
         let pairing = Pairing::default();
         assert!(!pairing.asked("aa:bb", "", None).await);
         assert!(pairing.inner.lock().unwrap().waiting.is_empty());
+    }
+
+    const PHONE: &str = "AA:BB:CC:DD:EE:FF";
+
+    fn asked(pairing: &Pairing) -> u32 {
+        pairing.ask(PHONE, "Phone", None, |_| {})
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pairing_phone_is_protected_through_its_grace() {
+        let pairing = Pairing::default();
+        let none = |_: &str| false;
+        assert!(!pairing.open(none));
+        let id = asked(&pairing);
+        assert!(pairing.protected("aa:bb:cc:dd:ee:ff"));
+        assert!(!pairing.protected("11:22:33:44:55:66"));
+        tokio::time::advance(Duration::from_secs(20)).await;
+        assert!(pairing.answer(id, true));
+        // The answer starts the grace again: 20 s after the request plus 90 s still holds.
+        tokio::time::advance(PAIR_GRACE - Duration::from_secs(1)).await;
+        assert!(pairing.protected(PHONE), "grace extended by the answer");
+        assert!(pairing.open(none), "other phones are not paged");
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(!pairing.protected(PHONE), "the grace runs out");
+        assert!(!pairing.open(none));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_ends_the_grace() {
+        let pairing = Pairing::default();
+        let id = asked(&pairing);
+        pairing.answer(id, true);
+        assert!(
+            pairing.open(|m| m == "11:22:33:44:55:66"),
+            "another phone's session"
+        );
+        assert!(!pairing.open(|m| m == PHONE));
+        assert!(!pairing.protected(PHONE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_declined_or_unanswered_pairing_ends_the_grace_at_once() {
+        let pairing = Pairing::default();
+        let id = asked(&pairing);
+        assert!(pairing.open(|_| false));
+        pairing.answer(id, false);
+        assert!(!pairing.protected(PHONE));
+        assert!(!pairing.open(|_| false));
+        assert!(!pairing.asked(PHONE, "", None).await, "no answer declines");
+        assert!(!pairing.protected(PHONE));
+        assert!(!pairing.open(|_| false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_declined_request_keeps_the_grace_of_another_open_one() {
+        let pairing = Pairing::default();
+        let first = asked(&pairing);
+        let _second = asked(&pairing);
+        pairing.answer(first, false);
+        assert!(pairing.inner.lock().unwrap().graced(PHONE));
+    }
+
+    #[test]
+    fn the_grace_is_read_in_milliseconds() {
+        assert_eq!(grace_from(None), PAIR_GRACE);
+        assert_eq!(grace_from(Some("5000".into())), Duration::from_secs(5));
+        assert_eq!(grace_from(Some("0".into())), Duration::ZERO);
+        assert_eq!(grace_from(Some("soon".into())), PAIR_GRACE);
     }
 }
