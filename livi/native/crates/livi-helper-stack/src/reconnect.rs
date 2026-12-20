@@ -366,6 +366,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         }
         if radio.pairing(mac) {
             stale_since.remove(mac);
+            // OpenP2000: a phone that pairs again starts afresh: no backoff, no strikes, and
+            // one given up on (key missing) is paged again once its grace is over.
+            attempts.remove(mac);
+            next_try.remove(mac);
+            strikes.remove(mac);
+            if held.remove(mac).is_some() {
+                println!("[bt] {mac} pairs again: paged again after its pairing");
+            }
             continue;
         }
         // OpenP2000: an answer to an earlier page that came late, and phones given up on.
@@ -1193,5 +1201,20 @@ mod tests {
             2,
             "paged again after the session"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phone_that_pairs_again_is_a_target_again() {
+        let radio = refusing(Some(Refusal::KeyMissing), 30);
+        *radio.script.lock().unwrap() = Box::new({
+            let radio = Arc::downgrade(&radio);
+            move |left| {
+                if let Some(radio) = radio.upgrade() {
+                    *radio.pairing.lock().unwrap() = (23..=25).contains(&left);
+                }
+            }
+        });
+        run(radio.clone(), one()).await;
+        assert_eq!(radio.paged.load(Ordering::SeqCst), 2, "paged again after the pairing");
     }
 }
