@@ -133,7 +133,7 @@ case "$mode" in
         # under the start-up load (car logs 2026-12-16/17); offline it is ~490 ms of qemu-arm
         # time against 2.4 ms for the M2 crypto itself.
         "$@" -v "$cache/stickroot:/stickroot:ro" -v "$cache/sysroot:/sysroot" \
-            -e AWS_LC_SYS_NO_JITTER_ENTROPY=1 -e "OPENP2000_CORE_URL_VIDEO=${OPENP2000_CORE_URL_VIDEO:-1}" \
+            -e AWS_LC_SYS_NO_JITTER_ENTROPY=1 -e "OPENP2000_CORE_URL_VIDEO=${OPENP2000_CORE_URL_VIDEO:-0}" \
             -e CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
             -e CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++ \
             -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc \
@@ -146,8 +146,11 @@ case "$mode" in
                 # OPENP2000_CORE_URL_VIDEO=0: core without the phone-video-from-a-URL path (livi-cp
                 # feature url-video), so without OpenSSL: no libssl/libcrypto to map and relocate
                 # at start (about 0.5-1 MB read from the flash; the P2000 profile has that path
-                # off anyway). Every other feature stays as in the default. Off by default.
-                if [ "$OPENP2000_CORE_URL_VIDEO" = 0 ]; then
+                # off anyway). Every other feature stays as in the default. This is the default
+                # of the P2000 build; OPENP2000_CORE_URL_VIDEO=1 builds core with url-video
+                # (and OpenSSL) as before.
+                if [ "$OPENP2000_CORE_URL_VIDEO" != 1 ]; then
+                    echo "core: without url-video (OPENP2000_CORE_URL_VIDEO=1 builds it with)"
                     cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml --target armv7-unknown-linux-gnueabihf --profile embedded \
                         -p livi-core --no-default-features --features livi-core/p2000,livi-core/sdr,livi-core/mutter,livi-core/net,livi-core/video-files
                     core=""
