@@ -199,7 +199,10 @@ pub const fn audio_sink() -> (&'static str, &'static str) {
 /// libX11 off the flash before the first CarPlay picture; `pipewiresink` is a thin plugin on
 /// libpipewire, which the audio server's own processes have read already.
 ///
-/// * unset, or anything else: the platform's sink for every stream (`audio_sink`), as before
+/// * unset: [`UNSET_CHOICE`]: the platform's sink, or in the P2000 build (feature `p2000`)
+///   `pipewiresink-music`, the setting its car tests ran with
+/// * anything else (`pulsesink`, `platform`, empty): the platform's sink for every stream
+///   (`audio_sink`), as before
 /// * `pipewiresink`: every stream. Only where the platform's sink is `pulsesink`
 /// * `pipewiresink-music`: the music and media streams only; Siri, calls and navigation prompts
 ///   (the low-latency shapes, whose delay `livi-audio` reads off the sink's ring buffer) keep
@@ -213,14 +216,27 @@ pub enum SinkChoice {
 
 pub const PIPEWIRE_SINK: (&str, &str) = ("pipewiresink", "target-object");
 
+/// What an unset `LIVI_AUDIO_SINK` means: music through `pipewiresink` in the P2000 build
+/// (feature `p2000`, which `livi-output/arkfb-sink` turns on), the platform's sink elsewhere.
+pub const UNSET_CHOICE: SinkChoice = if cfg!(feature = "p2000") {
+    SinkChoice::PipewireMusic
+} else {
+    SinkChoice::Platform
+};
+
 pub fn sink_choice(var: Option<&str>, platform: (&str, &str)) -> SinkChoice {
+    sink_choice_or(var, platform, UNSET_CHOICE)
+}
+
+fn sink_choice_or(var: Option<&str>, platform: (&str, &str), unset: SinkChoice) -> SinkChoice {
     if platform.0 != "pulsesink" {
         return SinkChoice::Platform;
     }
     match var.map(str::trim) {
+        None => unset,
         Some("pipewiresink") => SinkChoice::PipewireAll,
         Some("pipewiresink-music") => SinkChoice::PipewireMusic,
-        _ => SinkChoice::Platform,
+        Some(_) => SinkChoice::Platform,
     }
 }
 
@@ -310,8 +326,10 @@ mod tests {
     fn the_audio_sink_choice_follows_the_switch() {
         let pulse = ("pulsesink", "device");
         let alsa = ("alsasink", "device");
-        assert_eq!(sink_choice(None, pulse), SinkChoice::Platform);
+        assert_eq!(sink_choice(None, pulse), UNSET_CHOICE);
         assert_eq!(sink_choice(Some("pulsesink"), pulse), SinkChoice::Platform);
+        assert_eq!(sink_choice(Some("platform"), pulse), SinkChoice::Platform);
+        assert_eq!(sink_choice(Some(""), pulse), SinkChoice::Platform);
         assert_eq!(
             sink_choice(Some(" pipewiresink "), pulse),
             SinkChoice::PipewireAll
@@ -325,6 +343,22 @@ mod tests {
             sink_choice(Some("pipewiresink"), alsa),
             SinkChoice::Platform
         );
+        assert_eq!(sink_choice(None, alsa), SinkChoice::Platform);
+        // unset: the build's choice
+        for unset in [SinkChoice::Platform, SinkChoice::PipewireMusic] {
+            assert_eq!(sink_choice_or(None, pulse, unset), unset);
+            assert_eq!(sink_choice_or(None, alsa, unset), SinkChoice::Platform);
+            assert_eq!(
+                sink_choice_or(Some("pulsesink"), pulse, unset),
+                SinkChoice::Platform
+            );
+        }
+        let want = if cfg!(feature = "p2000") {
+            SinkChoice::PipewireMusic
+        } else {
+            SinkChoice::Platform
+        };
+        assert_eq!(UNSET_CHOICE, want);
         let platform = audio_sink();
         for low in [false, true] {
             assert_eq!(sink_for_choice(SinkChoice::Platform, low), platform);

@@ -33,8 +33,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [features]
-# P2000: the ARK video-layer sink (LIVI_GST_SINK=arkfb), see livi-video-player.
-arkfb-sink = ["livi-video-player/arkfb-sink"]
+# P2000: the ARK video-layer sink (LIVI_GST_SINK=arkfb), see livi-video-player. It is the
+# P2000 host build, so it also brings the P2000 audio defaults (livi-output-proto/p2000, and a
+# 1000 ms settle cap in audio_gate).
+arkfb-sink = ["livi-video-player/arkfb-sink", "livi-output-proto/p2000"]
 
 [build-dependencies]
 livi-cfg.workspace = true

@@ -9,5 +9,10 @@ license.workspace = true
 [dependencies]
 livi-base.workspace = true
 
+[features]
+# OpenP2000: the P2000 build's defaults (music through pipewiresink when LIVI_AUDIO_SINK is
+# unset). livi-output's arkfb-sink feature turns it on.
+p2000 = []
+
 [lints]
 workspace = true
