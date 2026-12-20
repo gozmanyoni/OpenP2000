@@ -35,10 +35,6 @@ pub enum OutputEvent {
     },
     Started {
         plane: u32,
-        /// OpenP2000: the host's boot clock in ms when it said started (none from an older
-        /// host), and when core read it from the host's socket.
-        sent_ms: Option<u64>,
-        read: Instant,
     },
     AudioStarted {
         stream: u32,
@@ -503,11 +499,7 @@ impl Output {
                 });
             }
             REPLY_STARTED => {
-                let _ = self.inner.events.send(OutputEvent::Started {
-                    plane: id,
-                    sent_ms: livi_output_proto::parse_started(rest),
-                    read,
-                });
+                let _ = self.inner.events.send(OutputEvent::Started { plane: id });
             }
             REPLY_AUDIO_PORTS => {
                 if let Some(w) = self.state().audio_waiters.remove(&id) {

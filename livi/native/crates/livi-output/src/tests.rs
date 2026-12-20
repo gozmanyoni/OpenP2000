@@ -1578,7 +1578,7 @@ fn a_players_keyframe_ask_reaches_core_once() {
 fn starts(f: &Fixture) -> usize {
     f.replies()
         .iter()
-        .filter(|r| r.0 == REPLY_STARTED && r.1 == MAIN_PLANE)
+        .filter(|r| **r == (REPLY_STARTED, MAIN_PLANE, vec![]))
         .count()
 }
 
@@ -1603,13 +1603,6 @@ fn the_first_frame_shown_after_activation_is_reported_once() {
     f.send(OP_SET_ACTIVE, 42, &[1]);
     f.frame_in(0, &nal(KEYFRAME, 4));
     assert_eq!(starts(&f), 2);
-
-    // OpenP2000: each says when, on the boot clock, for core's line on the hops
-    let now = super::boot_ms().unwrap();
-    for r in f.replies().iter().filter(|r| r.0 == REPLY_STARTED) {
-        let sent = livi_output_proto::parse_started(&r.2).unwrap();
-        assert!(sent <= now && now - sent < 1000, "{sent} {now}");
-    }
 }
 
 // OpenP2000: the main screen is said started at its first picture out, not its first keyframe

@@ -866,18 +866,12 @@ impl Projection {
                     Err(broadcast::error::RecvError::Closed) => created = None,
                 },
                 ev = next_of(&mut host) => match ev {
-                    Ok(OutputEvent::Started { plane: PLANE_MAIN, sent_ms, read }) => {
-                        println!(
-                            "[core] main video: first frame at the decoder{}",
-                            screens::hops(sent_ms, read)
-                        );
+                    Ok(OutputEvent::Started { plane: PLANE_MAIN }) => {
+                        println!("[core] main video: first frame at the decoder");
                         self.main_video_shown();
                     }
-                    Ok(OutputEvent::Started { plane: PLANE_AIRPLAY, sent_ms, read }) => {
-                        println!(
-                            "[core] airplay video: first frame at the decoder{}",
-                            screens::hops(sent_ms, read)
-                        );
+                    Ok(OutputEvent::Started { plane: PLANE_AIRPLAY }) => {
+                        println!("[core] airplay video: first frame at the decoder");
                         self.ap_video_shown();
                     }
                     // OpenP2000: the player skips its backlog at the next keyframe
