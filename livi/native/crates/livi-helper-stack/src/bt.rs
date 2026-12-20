@@ -1199,6 +1199,8 @@ pub async fn adapter_address(conn: &Connection, adapter: &str) -> Result<[u8; 6]
 
 pub fn drop_link(conn: &Connection, adapter: &str, mac: String) {
     let (conn, adapter) = (conn.clone(), adapter.to_string());
+    // OpenP2000: every disconnect the helper starts says why.
+    println!("[bt] {mac} disconnecting: its CarPlay runs over USB");
     tokio::spawn(async move {
         if let Err(e) = crate::livi_sock::device_disconnect(&conn, &adapter, &mac).await {
             eprintln!("[helperd] {mac} stays on bluetooth: {e}");

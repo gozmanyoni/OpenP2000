@@ -902,7 +902,10 @@ impl Paging for Bluez {
     }
 
     async fn disconnect(&self, mac: &str) {
-        let _ = disconnect(&self.conn, &device_path(&self.adapter, mac)).await;
+        // OpenP2000: the reason is on the loop's line before; a failure gets its own.
+        if let Err(e) = disconnect(&self.conn, &device_path(&self.adapter, mac)).await {
+            println!("[bt] {mac} disconnect failed: {e}");
+        }
     }
 
     fn pairing(&self, mac: &str) -> bool {

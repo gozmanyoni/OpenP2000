@@ -175,7 +175,18 @@ where
             Err(e) => err_json(&e.to_string()),
         },
         CpRequest::Disconnect(mac) => match bluez.as_ref() {
-            Some(bluez) => action(device_disconnect(&bluez.bus, &bluez.adapter, &mac).await),
+            Some(bluez) => {
+                // OpenP2000: every disconnect the helper starts says why, and how it went.
+                let done = device_disconnect(&bluez.bus, &bluez.adapter, &mac).await;
+                println!(
+                    "[bt] {mac} disconnected for core (CarPlay leaves Bluetooth): {}",
+                    match &done {
+                        Ok(()) => "ok".to_string(),
+                        Err(e) => format!("failed ({e})"),
+                    }
+                );
+                action(done)
+            }
             None => match cfg.disconnect.clone() {
                 Some(drop) => match tokio::task::spawn_blocking(move || drop(mac)).await {
                     Ok(done) => action(done),
