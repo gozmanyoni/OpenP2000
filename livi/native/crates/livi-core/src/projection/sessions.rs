@@ -323,9 +323,42 @@ impl Projection {
             self.tell(link, Do::Close);
             return;
         }
-        let Some(gone) = self.devices.registry.forget(id) else {
+        let Some(gone) = self.forget_entry(id) else {
             return;
         };
+        if let Some(mac) = gone.bt_mac() {
+            tokio::spawn(self.devices.shared.clone().unpair(mac.to_string()));
+        }
+        self.publish();
+    }
+
+    // OpenP2000: "Forget all phones" on the unit's screen. Every entry goes
+    // as with `forget_device` (its session ends), then every phone bond
+    // BlueZ holds is removed, also one devices.json never had.
+    pub(super) fn forget_all_devices(&mut self) {
+        let ids: Vec<String> = self
+            .devices
+            .registry
+            .entries()
+            .iter()
+            .map(devices::Entry::id)
+            .filter(|id| !id.is_empty())
+            .collect();
+        println!("[core] forget all: {} phones", ids.len());
+        let mut macs = Vec::new();
+        for id in &ids {
+            if let Some(gone) = self.forget_entry(id) {
+                macs.extend(gone.bt_mac().map(str::to_string));
+            }
+        }
+        tokio::spawn(self.devices.shared.clone().unpair_phones(macs));
+        self.publish();
+    }
+
+    /// Takes the entry out of the list (and so out of the paging list at
+    /// the next publish) and ends its sessions; the bond is the caller's.
+    fn forget_entry(&mut self, id: &str) -> Option<devices::Entry> {
+        let gone = self.devices.registry.forget(id)?;
         if let Some((position, _)) = self.ap_session_of(&gone.ids()) {
             let link = self.sessions[position as usize - 1].link;
             self.tell(link, Do::Close);
@@ -351,10 +384,7 @@ impl Projection {
                 self.tell(s.link, Do::Close);
             }
         }
-        if let Some(mac) = gone.bt_mac() {
-            tokio::spawn(self.devices.shared.clone().unpair(mac.to_string()));
-        }
-        self.publish();
+        Some(gone)
     }
 
     pub(super) fn publish(&mut self) {

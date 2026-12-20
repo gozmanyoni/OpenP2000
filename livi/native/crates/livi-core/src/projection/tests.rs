@@ -1545,6 +1545,177 @@ async fn the_phones_seen_make_the_device_list() {
         }));
 }
 
+// OpenP2000: "Forget" and "Forget all phones" on the unit's screen.
+
+/// A stand-in for the helper's shared socket: answers every request, keeps
+/// the lines and lists `bonds` (mac, Bluetooth class) as paired.
+fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<String>>> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::UnixListener::bind(rig.dir.0.join("livi-shared.sock")).unwrap();
+    let devices: Vec<Value> = bonds
+        .iter()
+        .map(|(mac, class)| json!({"mac": mac, "name": "Test phone", "connected": false, "class": class}))
+        .collect();
+    let list = json!({"ok": true, "devices": devices}).to_string();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let lines = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            let (read, mut write) = sock.into_split();
+            let mut line = String::new();
+            let _ = BufReader::new(read).read_line(&mut line).await;
+            let line = line.trim().to_string();
+            let answer = if line == "list_paired" {
+                list.clone()
+            } else {
+                r#"{"ok":true}"#.into()
+            };
+            lines.lock().unwrap().push(line);
+            let _ = write.write_all(format!("{answer}\n").as_bytes()).await;
+        }
+    });
+    seen
+}
+
+/// The helper's lines once `done` holds for them (2 s at most).
+async fn helper_lines(
+    seen: &std::sync::Mutex<Vec<String>>,
+    done: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    for _ in 0..200 {
+        if done(&seen.lock().unwrap()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    seen.lock().unwrap().clone()
+}
+
+fn known_phone(rig: &mut Rig, mac: &str, name: &str) {
+    rig.p
+        .on_event(CpEvent::HelperPresence(HelperPresence::Device {
+            ids: Ids {
+                bt_mac: Some(mac.into()),
+                ..Default::default()
+            },
+            name: Some(name.into()),
+        }));
+}
+
+fn paged(rig: &Rig) -> Vec<String> {
+    rig.p.targets().into_iter().map(|(mac, _)| mac).collect()
+}
+
+#[tokio::test]
+async fn forgetting_a_phone_drops_it_from_the_list_and_the_paging_and_removes_its_bond() {
+    let mut rig = Rig::new();
+    rig.hub.update(|s| s.config.wireless_cp_enabled = true);
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0a", "Phone Alpha");
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0b", "Phone Bravo");
+    let mut both = paged(&rig);
+    both.sort();
+    assert_eq!(both, ["AA:BB:CC:DD:EE:0A", "AA:BB:CC:DD:EE:0B"]);
+    let helper = fake_helper(&rig, &[("AA:BB:CC:DD:EE:0A", 0x5a_020c)]);
+
+    rig.p.forget_device("aa:bb:cc:dd:ee:0a");
+    let names: Vec<_> = listed(&rig).into_iter().filter_map(|d| d.name).collect();
+    assert_eq!(names, ["Phone Bravo"], "gone from the list core publishes");
+    assert_eq!(paged(&rig), ["AA:BB:CC:DD:EE:0B"], "no longer paged");
+    let file = std::fs::read_to_string(rig.dir.0.join("devices.json")).unwrap();
+    assert!(
+        !file.contains("ee:0a") && file.contains("ee:0b"),
+        "devices.json: {file}"
+    );
+    let lines = helper_lines(&helper, |l| l.iter().any(|l| l.starts_with("remove"))).await;
+    assert_eq!(
+        lines,
+        ["disconnect aa:bb:cc:dd:ee:0a", "remove aa:bb:cc:dd:ee:0a"],
+        "the link is dropped, then the bond removed (BlueZ RemoveDevice)"
+    );
+    assert!(
+        rig.drain()
+            .iter()
+            .all(|c| !matches!(c, CpCmd::Close { .. })),
+        "no session to end"
+    );
+}
+
+#[tokio::test]
+async fn forgetting_the_phone_in_a_session_ends_the_session_and_removes_its_bond() {
+    let mut rig = Rig::new();
+    rig.connect(1, false);
+    rig.device(1, false, "AA:BB:CC:DD:EE:0C", "cc:dd:ee:ff:00:0c");
+    assert_eq!(listed(&rig)[0].session, Some(1));
+    let helper = fake_helper(&rig, &[]);
+    rig.drain();
+
+    rig.p.forget_device("aa:bb:cc:dd:ee:0c");
+    assert!(listed(&rig).is_empty());
+    assert!(paged(&rig).is_empty());
+    tokio::time::sleep(FORGET_GRACE + std::time::Duration::from_millis(100)).await;
+    assert!(
+        rig.drain().contains(&CpCmd::Close { id: 1 }),
+        "the session is closed"
+    );
+    let lines = helper_lines(&helper, |l| l.len() >= 2).await;
+    assert!(
+        lines.contains(&"remove aa:bb:cc:dd:ee:0c".to_string()),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn forgetting_all_phones_empties_the_list_ends_the_session_and_removes_every_phone_bond() {
+    let mut rig = Rig::new();
+    rig.hub.update(|s| s.config.wireless_cp_enabled = true);
+    known_phone(&mut rig, "aa:bb:cc:dd:ee:0a", "Phone Alpha");
+    rig.connect(2, false);
+    rig.device(2, false, "AA:BB:CC:DD:EE:0B", "cc:dd:ee:ff:00:0b");
+    assert_eq!(listed(&rig).len(), 2);
+    assert_eq!(paged(&rig), ["AA:BB:CC:DD:EE:0A"]);
+    // Bonded: Alpha, a phone the list never had, and an audio device (kept).
+    let helper = fake_helper(
+        &rig,
+        &[
+            ("AA:BB:CC:DD:EE:0A", 0x5a_020c),
+            ("AA:BB:CC:DD:EE:0D", 0x5a_020c),
+            ("AA:BB:CC:DD:EE:0E", 0x24_0404),
+        ],
+    );
+    rig.drain();
+
+    rig.p.forget_all_devices();
+    assert!(listed(&rig).is_empty());
+    assert!(paged(&rig).is_empty(), "nothing is paged");
+    let file = std::fs::read_to_string(rig.dir.0.join("devices.json")).unwrap();
+    assert!(
+        !file.contains("ee:0a") && !file.contains("ee:0b"),
+        "devices.json: {file}"
+    );
+    tokio::time::sleep(FORGET_GRACE + std::time::Duration::from_millis(100)).await;
+    assert!(rig.drain().contains(&CpCmd::Close { id: 2 }));
+    let lines = helper_lines(&helper, |l| {
+        l.iter().filter(|l| l.starts_with("remove")).count() >= 3
+    })
+    .await;
+    let mut removed: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("remove"))
+        .cloned()
+        .collect();
+    removed.sort();
+    assert_eq!(
+        removed,
+        [
+            "remove aa:bb:cc:dd:ee:0a",
+            "remove aa:bb:cc:dd:ee:0b",
+            "remove aa:bb:cc:dd:ee:0d"
+        ],
+        "each phone bond once, the audio device kept: {lines:?}"
+    );
+    assert_eq!(lines[0], "list_paired");
+}
+
 #[tokio::test]
 async fn the_camera_comes_to_the_front_while_reversing() {
     let mut rig = Rig::new();

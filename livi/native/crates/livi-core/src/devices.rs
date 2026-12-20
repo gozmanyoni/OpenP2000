@@ -772,6 +772,23 @@ impl Shared {
         }
     }
 
+    // OpenP2000: "Forget all phones". The bonds of `known` (the forgotten
+    // entries) and every phone bond the helper lists, each once.
+    pub async fn unpair_phones(self, known: Vec<String>) {
+        let listed = self.paired().await.unwrap_or_default();
+        let mut macs: Vec<String> = known.iter().map(|m| norm_mac(m)).collect();
+        for d in listed.iter().filter(|d| phone_like(class_of(d))) {
+            if let Some(mac) = d.get("mac").and_then(Value::as_str) {
+                macs.push(norm_mac(mac));
+            }
+        }
+        macs.sort();
+        macs.dedup();
+        for mac in macs {
+            self.clone().unpair(mac).await;
+        }
+    }
+
     async fn paired(&self) -> Option<Vec<Value>> {
         let answer = self
             .request("list_paired".into(), Duration::from_secs(5))

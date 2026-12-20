@@ -513,6 +513,10 @@ impl Core {
                 let _ = self.asks.commands.send(UiCommand::ForgetDevice(id));
                 Ok(())
             }
+            Action::ForgetAllDevices => {
+                let _ = self.asks.commands.send(UiCommand::ForgetAllDevices);
+                Ok(())
+            }
             Action::ConnectDevice { id } => {
                 tokio::spawn(self.shared.clone().connect_paired(id));
                 Ok(())

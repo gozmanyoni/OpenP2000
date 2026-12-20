@@ -94,6 +94,8 @@ pub enum Action {
     ForgetDevice {
         id: String,
     },
+    // OpenP2000: every phone the unit knows (its list and its Bluetooth bonds)
+    ForgetAllDevices,
     ConnectDevice {
         id: String,
     },
