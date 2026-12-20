@@ -624,7 +624,7 @@ struct Decoding {
     glshader: Option<gst::Element>,
     #[cfg(feature = "arkfb-sink")]
     arkfb: Option<arkfb::ArkFb>,
-    /// OpenP2000: start-up timing lines (`LIVI_GST_START_TRACE=0` turns them off).
+    /// OpenP2000: start-up timing lines (only with `LIVI_GST_START_TRACE=1`).
     trace: Option<Arc<start_trace::StartTrace>>,
     /// OpenP2000: the pictures fed and not decoded yet (`catch_up`).
     backlog: Arc<catch_up::Backlog>,

@@ -74,9 +74,9 @@ pub(crate) fn count_first_picture(dec: &gst::Element) {
     }
 }
 
-/// Off with `LIVI_GST_START_TRACE=0`.
+/// On with `LIVI_GST_START_TRACE=1` (default off; the first-picture count above runs either way).
 pub(crate) fn enabled() -> bool {
-    !std::env::var("LIVI_GST_START_TRACE").is_ok_and(|v| v.trim() == "0")
+    std::env::var("LIVI_GST_START_TRACE").is_ok_and(|v| v.trim() == "1")
 }
 
 /// What the first buffer into appsrc held.

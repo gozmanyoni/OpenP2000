@@ -17,7 +17,8 @@
 //! decoder output pts newest:h older:i`
 //!
 //! A flush (stream restart) zeroes the counts. Cost per picture: four probe calls, each a
-//! mutex lock and a few adds. `LIVI_GST_HOLD_TRACE=0` leaves the probes out.
+//! mutex lock and a few adds. Only with `LIVI_GST_HOLD_TRACE=1`
+//! (default off: no probes).
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -26,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use crate::Say;
 
 pub(crate) fn enabled() -> bool {
-    !std::env::var("LIVI_GST_HOLD_TRACE").is_ok_and(|v| v.trim() == "0")
+    std::env::var("LIVI_GST_HOLD_TRACE").is_ok_and(|v| v.trim() == "1")
 }
 
 const FIRST_REPORT: u32 = 60;

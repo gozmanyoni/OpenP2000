@@ -15,7 +15,7 @@
 //! ARK layer the moment it is put on screen). Columns are matched by order: a picture skipped
 //! before the decoder (a flush, waiting for a keyframe) shifts the later ones, so the counts are
 //! printed too. Written once, in a few packed lines, when the window is over (on the next
-//! picture) or when the player goes. `LIVI_VIDEO_START_TRACE=0` turns it off (default on).
+//! picture) or when the player goes. `LIVI_VIDEO_START_TRACE=1` turns it on (default off).
 
 use std::fmt::Write as _;
 use std::sync::Mutex;
@@ -35,7 +35,7 @@ pub fn on() -> bool {
 }
 
 fn on_from(v: Option<&str>) -> bool {
-    v.is_none_or(|v| v.trim() != "0")
+    v.is_some_and(|v| v.trim() == "1")
 }
 
 #[derive(Debug, Default)]
@@ -212,8 +212,8 @@ mod tests {
 
     #[test]
     fn the_switch() {
-        assert!(on_from(None));
-        assert!(on_from(Some("1")));
-        assert!(!on_from(Some(" 0 ")));
+        assert!(!on_from(None), "off unless asked for");
+        assert!(on_from(Some(" 1 ")));
+        assert!(!on_from(Some("0")));
     }
 }
