@@ -22,7 +22,7 @@
 // - LAST and LABELS: a row put last on its page; a row named differently.
 //
 // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
-// in the P2000 tree; the driving side since 2026-12-16): Devices; CarPlay (auto
+// in the P2000 tree; the driving side since 2026-12-16): Phones (LIVI's Devices); CarPlay (auto
 // connect, phone appearance, four volumes, driving side); Car (camera on reverse gear, then the six rows of the stock Car
 // Setting page); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
 // Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
@@ -166,8 +166,10 @@ pub const MOVE: &[(&str, &str)] = &[
 pub const LAST: &[&str] = &["system/restart"];
 
 /// Named differently (the row and its own page): on LIVI's Audio page "Music"
-/// is a volume by its place, on the CarPlay page it has to say so.
+/// is a volume by its place, on the CarPlay page it has to say so. The unit
+/// knows phones only: Devices is Phones (forget them there, 2026-12-21).
 pub const LABELS: &[(&str, &str)] = &[
+    ("devices", "Phones"),
     ("audio:audioVolume", "Music volume"),
     ("audio:navVolume", "Navigation volume"),
     ("audio:voiceAssistantVolume", "Voice assistant volume"),
@@ -525,6 +527,8 @@ mod tests {
             ["devices", "carplay", "car", "system"],
             "General, Video, Appearance and an empty Audio are gone; no Developer page without the flag"
         );
+        let phones = tree.children().iter().find(|c| c.route_key() == Some("devices")).unwrap();
+        assert_eq!(phones.label.text, "Phones", "the unit knows phones only");
     }
 
     #[test]

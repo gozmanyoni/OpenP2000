@@ -179,8 +179,8 @@ restarts and runs as a stand-alone UI while there is no core.
   leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
   frame.
 - The settings pages show core's state (`openp2000/core_state.rs`): Settings >
-  Devices lists the paired phones, choosing one asks core for its session,
-  and what is changed on a page goes to core as `setConfig`. The home page's
+  Phones lists the paired phones (see below), and what is changed on a page
+  goes to core as `setConfig`. The home page's
   track title follows `nowPlaying`. Without a core the stand-alone state is
   shown.
 - The listener's `{"signal":"headlight","on":bool}` lines are passed to core
@@ -213,6 +213,34 @@ Settings.
 
 Before this the UI drew no prompt, so every request went unanswered and was
 declined after 10 s: no phone could pair from the screen.
+
+## Settings > Phones
+
+LIVI's Devices page, named Phones on the P2000 (`profile::LABELS`), drawn by
+`openp2000/phones.rs` from the same state publish as before:
+
+- the list: each phone core knows, by name, "Connected" while it has a
+  session, then "Forget all phones". Without phones: "No phones yet. Pair
+  from your phone's Bluetooth settings."
+- a push (or touch) on a phone opens its page: Status, CarPlay (Show, while
+  it has a session: core's `selectDevice` and the phone's picture, as the
+  list's push did before) and "Forget this phone". Back returns to the list
+  on that phone.
+- Forget and Forget all ask first, on the page a pairing request uses:
+  Cancel has the focus, Back or Home cancels, touch takes the buttons. When
+  the phone is in a CarPlay session it says "CarPlay ends now."
+- Forget sends core `forgetDevice` (the entry in `devices.json`, its
+  session after a short grace, then the helper's `disconnect` and `remove`,
+  which is BlueZ `RemoveDevice`; the phone leaves the paging list at the
+  next publish). Forget all sends `forgetAllDevices` (OpenP2000): every
+  entry as above, then every phone bond the helper lists, also one core's
+  list never had. The adapter stays discoverable and pairable throughout.
+- a pairing request that comes while a "Forget …?" is open replaces it
+  (nothing is forgotten) and returns to the Phones page.
+
+A touch on a settings row that opens a page (SettingsRow's `open`) now opens
+it, as the knob's push does; before, only switches and buttons took touch.
+`--check` draws `phones-*.png`.
 
 ## Reverse view
 

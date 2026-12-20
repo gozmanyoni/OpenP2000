@@ -61,6 +61,9 @@ mod setup;
 
 #[path = "openp2000/pairing.rs"]
 mod pairing;
+// Settings > Phones: forget a phone, or all of them.
+#[path = "openp2000/phones.rs"]
+mod phones;
 // `--core`: the top bar's clock, from the phone's time and offset.
 #[path = "openp2000/clock.rs"]
 mod clock;
@@ -825,6 +828,13 @@ struct Controller {
     pairing: Option<pairing::Prompt>,
     pairing_over: Option<Page>,
     pairing_answered: Option<u32>,
+    /// Settings > Phones: the phone page open, the "Forget …?" shown, the
+    /// focus to return to when it is cancelled, and the actions sent from
+    /// the page (`--check` and tests read them; core gets them).
+    phones: phones::Phones,
+    forget: Option<phones::Confirm>,
+    forget_focus: i32,
+    phone_actions: Vec<Action>,
 }
 
 impl Controller {
@@ -856,6 +866,10 @@ impl Controller {
             pairing: None,
             pairing_over: None,
             pairing_answered: None,
+            phones: phones::Phones::default(),
+            forget: None,
+            forget_focus: 0,
+            phone_actions: Vec::new(),
             held: HashSet::new(),
             pressed: 0,
             released: 0,
@@ -1012,6 +1026,11 @@ impl Controller {
             return;
         }
         println!("[ui] pairing: a phone asks to pair, shown");
+        // A "Forget …?" open is dropped (nothing forgotten); the request
+        // covers the Phones page under it.
+        if self.forget.take().is_some() && ui.get_page() == Page::Interaction {
+            ui.set_page(Page::Settings);
+        }
         if shown.is_none() {
             self.pairing_over = Some(ui.get_page());
         }
@@ -1023,39 +1042,128 @@ impl Controller {
 
     fn show_pairing(&self, ui: &AppWindow) {
         let Some(p) = &self.pairing else { return };
-        let v = &p.view;
-        let s = ui.global::<InteractionState>();
-        s.set_title(v.title.as_str().into());
-        s.set_message(v.message.as_str().into());
-        s.set_code(v.code.as_str().into());
-        s.set_has_progress(false);
-        s.set_progress(0.0);
-        s.set_detail(v.detail.as_str().into());
-        s.set_hint(v.hint.as_str().into());
-        s.set_alert(v.alert);
-        let mut at = 0;
-        let choices: Vec<InteractionChoice> = v
-            .choices
-            .iter()
-            .map(|c| InteractionChoice {
-                label: c.label.as_str().into(),
-                outlined: c.outlined,
-                enabled: c.enabled,
-                focus_at: if c.enabled {
-                    at += 1;
-                    at - 1
-                } else {
-                    -1
-                },
-            })
-            .collect();
-        s.set_choices(ModelRc::from(Rc::new(VecModel::from(choices))));
-        let f = ui.global::<Focus>();
-        f.set_editing(false);
-        f.set_zone(FocusZone::Main);
-        f.set_main_index(p.focus as i32);
+        show_interaction(ui, &p.view, p.focus);
     }
 
+    /// The "Forget …?" of Settings > Phones, on the page a pairing request uses.
+    fn show_forget(&self, ui: &AppWindow) {
+        let Some(c) = &self.forget else { return };
+        show_interaction(ui, &c.view, c.focus);
+    }
+
+    fn forget_outcome(&mut self, ui: &AppWindow, outcome: phones::Outcome) {
+        match outcome {
+            phones::Outcome::Nothing => {}
+            phones::Outcome::Moved => self.show_forget(ui),
+            phones::Outcome::Cancel => self.close_forget(ui, false),
+            phones::Outcome::Forget(action) => {
+                let all = action == Action::ForgetAllDevices;
+                println!("[ui] phones: {}", if all { "forget all" } else { "forget one" });
+                self.phone_act(action);
+                self.close_forget(ui, true);
+            }
+        }
+    }
+
+    /// Back to Settings > Phones: after a Forget on the list (core's next
+    /// state shows the change), after a Cancel where it was.
+    fn close_forget(&mut self, ui: &AppWindow, forgotten: bool) {
+        self.forget = None;
+        if ui.get_page() != Page::Interaction {
+            return;
+        }
+        ui.set_page(Page::Settings);
+        if forgotten {
+            self.phones.open = None;
+        }
+        self.settings_screen(ui);
+        self.enter_main(ui);
+        if !forgotten {
+            ui.global::<Focus>().set_main_index(self.forget_focus);
+        }
+    }
+
+    /// A touch on the "Forget …?" buttons.
+    fn forget_touch(&mut self, ui: &AppWindow, choice: usize) {
+        let outcome = self.forget.as_ref().map_or(phones::Outcome::Nothing, |c| c.touch(choice));
+        self.forget_outcome(ui, outcome);
+    }
+
+    /// An action of Settings > Phones: to core (kept for the checks).
+    fn phone_act(&mut self, action: Action) {
+        self.phone_actions.push(action.clone());
+        match &self.core {
+            Some(core) => core.act(action),
+            None => self.unavailable_actions += 1,
+        }
+    }
+
+    /// Whether the open settings page is Settings > Phones.
+    fn on_phones(&self) -> bool {
+        self.settings()
+            .node(&self.route)
+            .and_then(livi_ui_model::settings::node::Node::route_key)
+            == Some(phones::ROUTE)
+    }
+
+    /// A push or touch on row `index` of Settings > Phones.
+    fn phones_step(&mut self, ui: &AppWindow, index: usize) {
+        match self.phones.step(index, &self.state) {
+            phones::Step::Nothing => {}
+            phones::Step::Open(id) => {
+                self.phones.open = Some(id);
+                self.settings_screen(ui);
+                self.enter_main(ui);
+            }
+            phones::Step::Ask(confirm) => {
+                self.forget_focus = ui.global::<Focus>().get_main_index();
+                self.forget = Some(confirm);
+                ui.set_page(Page::Interaction);
+                self.show_forget(ui);
+            }
+            phones::Step::Show(id) => {
+                self.phone_act(Action::SelectDevice { id });
+                self.open_page(ui, Page::Projection);
+            }
+        }
+    }
+}
+
+/// A pairing request or a "Forget …?" on LIVI's interaction page.
+fn show_interaction(ui: &AppWindow, v: &livi_ui_model::interaction::InteractionView, focus: usize) {
+    let s = ui.global::<InteractionState>();
+    s.set_title(v.title.as_str().into());
+    s.set_message(v.message.as_str().into());
+    s.set_code(v.code.as_str().into());
+    s.set_has_progress(false);
+    s.set_progress(0.0);
+    s.set_detail(v.detail.as_str().into());
+    s.set_hint(v.hint.as_str().into());
+    s.set_alert(v.alert);
+    let mut at = 0;
+    let choices: Vec<InteractionChoice> = v
+        .choices
+        .iter()
+        .map(|c| InteractionChoice {
+            label: c.label.as_str().into(),
+            outlined: c.outlined,
+            enabled: c.enabled,
+            focus_at: if c.enabled {
+                at += 1;
+                at - 1
+            } else {
+                -1
+            },
+        })
+        .collect();
+    s.set_choices(ModelRc::from(Rc::new(VecModel::from(choices))));
+    let f = ui.global::<Focus>();
+    f.set_editing(false);
+    f.set_zone(FocusZone::Main);
+    f.set_main_index(focus as i32);
+}
+
+impl Controller {
     /// The request is gone (answered, or closed by core): back to the page it covered.
     fn close_pairing(&mut self, ui: &AppWindow) {
         self.pairing = None;
@@ -1096,6 +1204,9 @@ impl Controller {
     fn pairing_touch(&mut self, ui: &AppWindow, choice: usize) {
         if ui.global::<ReverseState>().get_shown() {
             return;
+        }
+        if self.pairing.is_none() {
+            return self.forget_touch(ui, choice);
         }
         let outcome = self
             .pairing
@@ -1156,6 +1267,11 @@ impl Controller {
         if !self.settings().node(&self.route).is_some_and(web_setting::is_page) {
             web_setting::forget_wifi();
         }
+        // Settings > Phones: a phone's page is open only while the page is.
+        let on_phones = self.on_phones();
+        if !on_phones {
+            self.phones.open = None;
+        }
         let s = ui.global::<SettingsState>();
         // Every settings page has the back chevron as its first focus stop:
         // on a child page it goes one page up, on the main page to Home.
@@ -1171,6 +1287,11 @@ impl Controller {
         };
         match screen {
             Screen::List { title, rows, .. } => {
+                let (title, rows) = if on_phones {
+                    self.phones.screen(title, rows, &self.state)
+                } else {
+                    (title, rows)
+                };
                 s.set_title(title.into());
                 s.set_kind(ScreenKind::List);
                 self.rows = rows;
@@ -1188,7 +1309,14 @@ impl Controller {
                     self.rows
                         .iter()
                         .enumerate()
-                        .map(|(i, row)| row_data(row, i as i32))
+                        .map(|(i, row)| {
+                            let mut data = row_data(row, i as i32);
+                            // Phones' Forget buttons are drawn as buttons (`phones_step` acts).
+                            if on_phones && row.kind == ModelRowKind::Button {
+                                data.kind = RowKind::Button;
+                            }
+                            data
+                        })
                         .collect::<Vec<_>>(),
                 ))));
             }
@@ -1347,6 +1475,12 @@ impl Controller {
     /// and Show/Hide) was pushed or touched: the change is made in place,
     /// the page drawn again and the focus kept.
     fn press(&mut self, ui: &AppWindow, index: usize) {
+        if ui.get_page() == Page::Settings
+            && ui.global::<SettingsState>().get_kind() == ScreenKind::List
+            && self.on_phones()
+        {
+            return self.phones_step(ui, index);
+        }
         let Some(change) = self
             .rows
             .get(index)
@@ -1367,6 +1501,21 @@ impl Controller {
         }
     }
 
+    /// A touch on a row that opens a page (SettingsRow's `open`, with the
+    /// row's node): the same as the knob's push on it.
+    fn open_touch(&mut self, ui: &AppWindow, node: usize) {
+        if ui.get_page() != Page::Settings || ui.global::<SettingsState>().get_kind() != ScreenKind::List {
+            return;
+        }
+        let Some(at) = self.rows.iter().position(|r| r.node == node && r.kind != ModelRowKind::Device) else {
+            return;
+        };
+        let f = ui.global::<Focus>();
+        f.set_zone(FocusZone::Main);
+        f.set_main_index(at as i32 + i32::from(ui.global::<SettingsState>().get_can_back()));
+        self.activate(ui);
+    }
+
     fn enter_main(&self, ui: &AppWindow) {
         let f = ui.global::<Focus>();
         f.set_zone(FocusZone::Main);
@@ -1375,6 +1524,7 @@ impl Controller {
     }
 
     fn open_page(&mut self, ui: &AppWindow, page: Page) {
+        self.forget = None;
         // The setup waits behind CarPlay, where it was, and is back with Home.
         if let Some(flow) = &mut self.setup {
             flow.hidden = page == Page::Projection;
@@ -1425,6 +1575,16 @@ impl Controller {
     }
 
     fn back(&mut self, ui: &AppWindow) {
+        // Settings > Phones: from a phone's page to the list, on that phone.
+        if ui.get_page() == Page::Settings
+            && self.on_phones()
+            && let Some(at) = self.phones.back(&self.state)
+        {
+            self.settings_screen(ui);
+            self.enter_main(ui);
+            ui.global::<Focus>().set_main_index(at as i32 + 1);
+            return;
+        }
         if ui.get_page() == Page::Settings && !self.route.is_empty() {
             let popped = self.route.pop();
             self.settings_screen(ui);
@@ -1452,6 +1612,7 @@ impl Controller {
                 }
                 let index = index.saturating_sub(usize::from(s.get_can_back()));
                 match s.get_kind() {
+                    ScreenKind::List if self.on_phones() => self.phones_step(ui, index),
                     ScreenKind::List => {
                         if let Some(row) = self.rows.get(index).cloned().filter(|row| row.enabled) {
                             if row.kind == ModelRowKind::Device {
@@ -1804,6 +1965,19 @@ impl Controller {
             }
             return true;
         }
+        if self.forget.is_some() && ui.get_page() == Page::Interaction {
+            // A "Forget …?" takes the knob until it is answered; Home cancels it.
+            if ui.global::<ReverseState>().get_shown() || (repeat && code == "Enter") {
+                return true;
+            }
+            if code == "Home" {
+                self.home(ui);
+            } else if let (Some(key), Some(confirm)) = (setup::Key::of(code), self.forget.as_mut()) {
+                let outcome = confirm.key(key);
+                self.forget_outcome(ui, outcome);
+            }
+            return true;
+        }
         if self.setup_shown() {
             // The reverse view covers the setup: its keys wait (the `--core`
             // loop drops them before they come here). Home stays on the setup.
@@ -1956,7 +2130,7 @@ fn show_graph(s: &SettingsState, g: &dsp_eq::Graph) {
 
 /// One row of a settings list for the Slint view. A paired phone is drawn
 /// as the desktop UI draws it (`livi-ui/src/settings_ui/render.rs`), without
-/// its "delete" tool: forgetting a phone is left to the pairing itself.
+/// its "delete" tool: the phone's own page (Settings > Phones) forgets it.
 fn row_data(row: &Row, focus_at: i32) -> RowData {
     let device = row.device.as_ref();
     let image = device.map_or(row.icon, |d| Some(d.protocol_icon));
@@ -2597,7 +2771,7 @@ fn profile_checks(
     let full = tree(Profile::FULL);
     let p2000 = tree(Profile { p2000: true, developer: false });
     let developer = tree(Profile { p2000: true, developer: true });
-    let sections = ["Devices", "CarPlay", "Car", "Audio", "System"];
+    let sections = ["Phones", "CarPlay", "Car", "Audio", "System"];
     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
     assert!(full.find(&["general", "screenSettings"]).is_some());
     assert!(full.find(&["video", "clusterVideo"]).is_some());
@@ -2634,7 +2808,7 @@ fn profile_checks(
     }
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     for (label, name) in [
-        ("Devices", "settings-devices"),
+        ("Phones", "settings-devices"),
         ("CarPlay", "settings-carplay"),
         ("Car", "settings-car"),
         ("Audio", "settings-audio"),
@@ -4057,6 +4231,7 @@ fn check(
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
     artwork_checks(ui, c, &mut capture)?;
     pairing_checks(ui, c, &mut capture)?;
+    phones_checks(ui, c, &mut capture)?;
     tap(ui, "Home")?;
     reverse_checks(ui, &mut capture, &last)?;
     reverse_auto_checks(ui, c, &mut capture, &last)?;
@@ -4132,6 +4307,128 @@ fn pairing_checks(
     tap(ui, "Escape")?;
     assert_eq!((ui.get_page(), ui.global::<SettingsState>().get_title().to_string()), (Page::Settings, title));
     feed(json!({"devices": []}));
+    tap(ui, "Home")?;
+    assert_eq!(c.borrow().held.len(), 0, "all key press/release pairs balanced");
+    Ok(())
+}
+
+/// Two invented phones as core lists them: the first in a CarPlay session.
+fn two_phones() -> Value {
+    json!({"devices": [
+        {"id": "aa:00:00:00:00:01", "name": "Test Phone One", "protocol": "carplay", "lastTransport": "wifi",
+         "status": "active", "session": 1, "batteryLevel": 64.0},
+        {"id": "aa:00:00:00:00:02", "name": "Test Phone Two", "protocol": "carplay", "status": "offline"}
+    ]})
+}
+
+/// Settings > Phones (`openp2000/phones.rs`): the list, a phone's page,
+/// "Forget …?" (Cancel first; Back and Cancel forget nothing), Forget one
+/// and Forget all (the actions core gets), the empty page; by knob and by
+/// touch; a pairing request over an open "Forget …?" (`phones-*.png`).
+fn phones_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let feed = |state: Value| {
+        let changed = c.borrow_mut().follow(ui, Some(&state));
+        c.borrow_mut().redraw_for_state(ui, changed);
+        settle(ui);
+    };
+    let index = || ui.global::<Focus>().get_main_index();
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let labels = || c.borrow().rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>();
+    let sent = || c.borrow().phone_actions.clone();
+    let one = |n: u8| Action::ForgetDevice { id: format!("aa:00:00:00:00:0{n}") };
+    tap(ui, "Home")?;
+    ui.invoke_home_open(HomeTile::Settings);
+    let list_title = if Profile::detect().p2000 { "Phones" } else { "Devices" };
+    let at = c.borrow().rows.iter().position(|r| r.label == list_title).ok_or("no Phones row")?;
+    down_enter(ui, 1 + at)?;
+    assert_eq!(title(), list_title);
+    feed(two_phones());
+    assert_eq!(labels(), ["Test Phone One", "Test Phone Two", phones::FORGET_ALL]);
+    assert_eq!(c.borrow().rows[0].value, phones::CONNECTED, "the connected phone is marked");
+    capture("phones-list")?;
+    // The knob: a phone's page, Back to the list on that phone.
+    down_enter(ui, 2)?;
+    assert_eq!((title().as_str(), index()), ("Test Phone Two", 0), "a page opens on Back");
+    assert_eq!(labels(), ["Status", phones::FORGET_THIS]);
+    capture("phones-phone")?;
+    tap(ui, "Escape")?;
+    assert_eq!((title().as_str(), index()), (list_title, 2), "back on the phone's row");
+    // Forget: asked first, Cancel has the focus; Cancel and Back forget nothing.
+    tap(ui, "Enter")?;
+    down_enter(ui, 2)?;
+    assert_eq!(ui.get_page(), Page::Interaction);
+    let s = ui.global::<InteractionState>();
+    assert_eq!(s.get_message().as_str(), "Forget Test Phone Two?");
+    assert_eq!((index(), s.get_choices().row_data(0).map(|c| c.label.to_string())), (0, Some("Cancel".into())));
+    capture("phones-forget")?;
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), title().as_str(), index()), (Page::Settings, "Test Phone Two", 2), "Cancel: where it was");
+    tap(ui, "Enter")?;
+    tap(ui, "Right")?;
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), index()), (Page::Settings, 2), "Back cancels");
+    assert!(sent().is_empty(), "nothing forgotten yet");
+    tap(ui, "Enter")?;
+    tap(ui, "Right")?;
+    capture("phones-forget-focus")?;
+    tap(ui, "Enter")?;
+    assert_eq!(sent(), [one(2)]);
+    assert_eq!((ui.get_page(), title().as_str(), index()), (Page::Settings, list_title, 0), "back on the list");
+    // Core's next state: the phone is gone.
+    feed(json!({"devices": [two_phones()["devices"][0].clone()]}));
+    assert_eq!(labels(), ["Test Phone One", phones::FORGET_ALL]);
+    // The phone in a session: the "Forget …?" says CarPlay ends.
+    down_enter(ui, 1)?;
+    down_enter(ui, 3)?;
+    assert_eq!(ui.global::<InteractionState>().get_hint().as_str(), "CarPlay ends now.");
+    capture("phones-forget-connected")?;
+    tap(ui, "Escape")?;
+    tap(ui, "Escape")?;
+    // Forget all.
+    down_enter(ui, 2)?;
+    assert_eq!(ui.global::<InteractionState>().get_message().as_str(), "Forget the one phone?");
+    tap(ui, "Right")?;
+    tap(ui, "Enter")?;
+    assert_eq!(sent(), [one(2), Action::ForgetAllDevices]);
+    feed(json!({"devices": []}));
+    assert_eq!(labels(), [phones::EMPTY]);
+    capture("phones-empty")?;
+    // Touch: a phone's row, its Forget, Cancel; again, Forget; Forget all.
+    feed(two_phones());
+    let s = ui.global::<SettingsState>();
+    s.invoke_press(1);
+    assert_eq!(title(), "Test Phone Two");
+    s.invoke_press(1);
+    assert_eq!(ui.get_page(), Page::Interaction);
+    ui.global::<InteractionState>().invoke_choose(0);
+    assert_eq!((ui.get_page(), title().as_str()), (Page::Settings, "Test Phone Two"));
+    s.invoke_press(1);
+    ui.global::<InteractionState>().invoke_choose(1);
+    assert_eq!(sent().last(), Some(&one(2)));
+    s.invoke_press(2);
+    ui.global::<InteractionState>().invoke_choose(1);
+    assert_eq!(sent().last(), Some(&Action::ForgetAllDevices));
+    // A pairing request over an open "Forget …?": the request is shown, nothing
+    // is forgotten, and once it is answered the Phones page is back.
+    let before = sent().len();
+    s.invoke_press(2);
+    assert_eq!(ui.get_page(), Page::Interaction);
+    feed(json!({"devices": two_phones()["devices"], "interaction": {"kind": "pairing", "id": 40, "name": "Test Phone Three", "mac": "AA:00:00:00:00:03", "passkey": 123456}}));
+    assert!(c.borrow().forget.is_none() && c.borrow().pairing.is_some());
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), title().as_str()), (Page::Settings, list_title));
+    assert_eq!(sent().len(), before);
+    feed(json!({"devices": []}));
+    // Touching the Phones row on the Settings page opens it too.
+    tap(ui, "Escape")?;
+    assert!(c.borrow().route.is_empty());
+    let node = c.borrow().rows[at].node;
+    s.invoke_open(node as i32);
+    assert_eq!(title(), list_title);
     tap(ui, "Home")?;
     assert_eq!(c.borrow().held.len(), 0, "all key press/release pairs balanced");
     Ok(())
@@ -4494,6 +4791,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.global::<SettingsState>().on_toggle(move |i| {
         if let Some(ui) = weak.upgrade() {
             c.borrow_mut().toggle(&ui, i.max(0) as usize);
+        }
+    });
+    // Touching a row that opens a page opens it (Settings > Phones, ...).
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_open(move |node| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().open_touch(&ui, node.max(0) as usize);
         }
     });
     // Touching a button row with its own change (SSH access) presses it.
@@ -6230,5 +6535,177 @@ mod loop_order_tests {
         assert!(ui.get_has_artwork());
         assert_eq!(ui.get_artwork().size().width, artwork::MAX_PX);
         assert!(c.detail.cover_worker_ms.is_some(), "the pass detail names the decode");
+    }
+}
+
+#[cfg(test)]
+mod phones_tests {
+    //! Settings > Phones driven as the unit drives it: keys through
+    //! `Controller::key`, touch through `press` and the interaction buttons.
+    use super::*;
+
+    fn ui() -> AppWindow {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(FramebufferPlatform(window.clone()))).unwrap();
+        let ui = AppWindow::new().unwrap();
+        window.set_size(PhysicalSize::new(1280, 480));
+        ui.show().unwrap();
+        ui
+    }
+
+    fn key(ui: &AppWindow, c: &mut Controller, name: &str) {
+        let text = key_text(name).unwrap();
+        c.key(ui, text.as_str(), true);
+        c.key(ui, text.as_str(), false);
+    }
+
+    fn keys(ui: &AppWindow, c: &mut Controller, names: &[&str]) {
+        for name in names {
+            key(ui, c, name);
+        }
+    }
+
+    /// Settings opened and the knob turned to Phones and pushed; core's
+    /// state `state` (as the `--core` loop feeds it).
+    fn on_phones(ui: &AppWindow, c: &mut Controller, state: &Value) {
+        c.open_page(ui, Page::Settings);
+        let at = c.rows.iter().position(|r| r.label == "Phones" || r.label == "Devices").unwrap();
+        for _ in 0..=at {
+            key(ui, c, "Down");
+        }
+        key(ui, c, "Enter");
+        assert!(c.on_phones());
+        feed(ui, c, state);
+    }
+
+    fn feed(ui: &AppWindow, c: &mut Controller, state: &Value) {
+        let changed = c.follow(ui, Some(state));
+        c.redraw_for_state(ui, changed);
+    }
+
+    fn labels(c: &Controller) -> Vec<String> {
+        c.rows.iter().map(|r| r.label.clone()).collect()
+    }
+
+    fn focus(ui: &AppWindow) -> i32 {
+        ui.global::<Focus>().get_main_index()
+    }
+
+    fn forget(n: u8) -> Action {
+        Action::ForgetDevice { id: format!("aa:00:00:00:00:0{n}") }
+    }
+
+    #[test]
+    fn the_knob_reaches_the_phones_and_a_phone_page_and_back_leaves_without_change() {
+        let ui = ui();
+        let mut c = Controller::new();
+        on_phones(&ui, &mut c, &two_phones());
+        assert_eq!(labels(&c), ["Test Phone One", "Test Phone Two", phones::FORGET_ALL]);
+        assert_eq!(c.rows[0].value, phones::CONNECTED);
+        let data = ui.global::<SettingsState>().get_rows();
+        assert_eq!(data.row_data(2).unwrap().kind, RowKind::Button, "Forget all is drawn as a button");
+        assert_eq!(c.target_count(&ui), 4, "Back, two phones, Forget all");
+        keys(&ui, &mut c, &["Down", "Down", "Enter"]);
+        assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Test Phone Two");
+        assert_eq!(focus(&ui), 0);
+        keys(&ui, &mut c, &["Escape"]);
+        assert_eq!(focus(&ui), 2, "on the phone's row again");
+        keys(&ui, &mut c, &["Escape"]);
+        assert!(c.route.is_empty(), "Back leaves Phones");
+        assert!(c.phone_actions.is_empty(), "nothing sent");
+    }
+
+    #[test]
+    fn forget_asks_first_with_cancel_focused_and_then_sends_forget_device() {
+        let ui = ui();
+        let mut c = Controller::new();
+        on_phones(&ui, &mut c, &two_phones());
+        keys(&ui, &mut c, &["Down", "Down", "Enter", "Down", "Down", "Enter"]);
+        assert_eq!(ui.get_page(), Page::Interaction);
+        assert_eq!(focus(&ui), 0, "Cancel first");
+        keys(&ui, &mut c, &["Enter"]);
+        assert_eq!((ui.get_page(), focus(&ui)), (Page::Settings, 2), "Cancel: back where it was");
+        keys(&ui, &mut c, &["Enter", "Right", "Escape"]);
+        assert_eq!(ui.get_page(), Page::Settings, "Back cancels");
+        assert!(c.phone_actions.is_empty());
+        keys(&ui, &mut c, &["Enter", "Right", "Enter"]);
+        assert_eq!(c.phone_actions, [forget(2)]);
+        assert_eq!((ui.get_page(), focus(&ui)), (Page::Settings, 0));
+        assert_eq!(c.phones.open, None, "back on the list");
+        // Core's next state drops the phone; the list follows.
+        feed(&ui, &mut c, &json!({"devices": [two_phones()["devices"][0].clone()]}));
+        assert_eq!(labels(&c), ["Test Phone One", phones::FORGET_ALL]);
+    }
+
+    #[test]
+    fn forgetting_the_connected_phone_says_carplay_ends() {
+        let ui = ui();
+        let mut c = Controller::new();
+        on_phones(&ui, &mut c, &two_phones());
+        keys(&ui, &mut c, &["Down", "Enter"]);
+        assert_eq!(labels(&c), ["Status", "CarPlay", phones::FORGET_THIS]);
+        keys(&ui, &mut c, &["Down", "Down", "Down", "Enter"]);
+        let s = ui.global::<InteractionState>();
+        assert_eq!(s.get_message().as_str(), "Forget Test Phone One?");
+        assert_eq!(s.get_hint().as_str(), "CarPlay ends now.");
+        keys(&ui, &mut c, &["Right", "Enter"]);
+        assert_eq!(c.phone_actions, [forget(1)]);
+    }
+
+    #[test]
+    fn forget_all_asks_and_sends_forget_all_and_the_empty_page_says_how_to_pair() {
+        let ui = ui();
+        let mut c = Controller::new();
+        on_phones(&ui, &mut c, &two_phones());
+        keys(&ui, &mut c, &["Down", "Down", "Down", "Enter"]);
+        assert_eq!(ui.global::<InteractionState>().get_message().as_str(), "Forget all 2 phones?");
+        keys(&ui, &mut c, &["Right", "Enter"]);
+        assert_eq!(c.phone_actions, [Action::ForgetAllDevices]);
+        feed(&ui, &mut c, &json!({"devices": []}));
+        assert_eq!(labels(&c), [phones::EMPTY]);
+        keys(&ui, &mut c, &["Down", "Enter"]);
+        assert_eq!(ui.get_page(), Page::Settings, "the empty page does nothing on a push");
+        assert_eq!(c.phone_actions.len(), 1);
+    }
+
+    #[test]
+    fn touch_opens_a_phone_cancels_and_forgets() {
+        let ui = ui();
+        let mut c = Controller::new();
+        on_phones(&ui, &mut c, &two_phones());
+        c.press(&ui, 1);
+        assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Test Phone Two");
+        c.press(&ui, 1);
+        assert_eq!(ui.get_page(), Page::Interaction);
+        c.pairing_touch(&ui, 0);
+        assert_eq!(ui.get_page(), Page::Settings);
+        assert!(c.phone_actions.is_empty());
+        c.press(&ui, 1);
+        c.pairing_touch(&ui, 1);
+        assert_eq!(c.phone_actions, [forget(2)]);
+        c.press(&ui, 2);
+        c.pairing_touch(&ui, 1);
+        assert_eq!(c.phone_actions, [forget(2), Action::ForgetAllDevices]);
+    }
+
+    #[test]
+    fn home_or_a_pairing_request_drops_an_open_question_without_forgetting() {
+        let ui = ui();
+        let mut c = Controller::new();
+        on_phones(&ui, &mut c, &two_phones());
+        keys(&ui, &mut c, &["Down", "Down", "Down", "Enter"]);
+        keys(&ui, &mut c, &["Home"]);
+        assert_eq!((ui.get_page(), c.forget.is_none()), (Page::Home, true));
+        on_phones(&ui, &mut c, &two_phones());
+        keys(&ui, &mut c, &["Down", "Down", "Down", "Enter"]);
+        let mut asking = two_phones();
+        asking["interaction"] = json!({"kind": "pairing", "id": 9, "name": "Test Phone Three", "mac": "AA:00:00:00:00:03", "passkey": 123456});
+        feed(&ui, &mut c, &asking);
+        assert!(c.forget.is_none() && c.pairing.is_some());
+        assert_eq!(ui.get_page(), Page::Interaction);
+        keys(&ui, &mut c, &["Escape"]);
+        assert_eq!(ui.get_page(), Page::Settings, "the Phones page is back");
+        assert!(c.on_phones());
+        assert!(c.phone_actions.is_empty());
     }
 }
