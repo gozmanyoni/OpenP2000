@@ -89,6 +89,28 @@ fn bt_mac_in(dir: &Path, adapter: &str) -> Result<Option<String>, ()> {
         .find_map(|name| mac_in(&dir.join(name).join("address"))))
 }
 
+/// OpenP2000: an adapter's address as bluetoothd gave it, kept for the process. `busctl` maps
+/// libsystemd-shared and libcrypto (about 2 MiB read from the P2000's flash, and a fork, exec
+/// and relocation each time), and `ConfigSource::refresh` asks on every config, system and panel
+/// change. An adapter's address does not change while it is there, so `busctl` runs until it
+/// has answered once; a lookup that found nothing (bluetoothd not up yet) is tried again.
+static FROM_BLUEZ: std::sync::Mutex<BTreeMap<String, String>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn remembered_lookup(
+    found: &std::sync::Mutex<BTreeMap<String, String>>,
+    adapter: &str,
+    look: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    let mut found = found.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mac) = found.get(adapter) {
+        return Some(mac.clone());
+    }
+    let mac = look(adapter)?;
+    found.insert(adapter.to_string(), mac.clone());
+    Some(mac)
+}
+
 fn busctl(adapter: &str, properties: &[&str]) -> Option<String> {
     let out = Command::new("busctl")
         .args(["--system", "get-property", "org.bluez"])
@@ -163,7 +185,11 @@ pub fn bt_mac(adapter: &str) -> Option<String> {
     match bt_mac_in(Path::new(BT_SYSFS), adapter) {
         Ok(Some(mac)) => Some(mac),
         Ok(None) if cfg!(target_os = "linux") => {
-            bluez_mac(if adapter.is_empty() { "hci0" } else { adapter })
+            remembered_lookup(
+                &FROM_BLUEZ,
+                if adapter.is_empty() { "hci0" } else { adapter },
+                bluez_mac,
+            )
         }
         Ok(None) | Err(()) => None,
     }
@@ -343,6 +369,36 @@ mod tests {
         assert!(!is_mac("aa:bb:cc:dd:ee"));
         assert!(!is_mac("aa:bb:cc:dd:ee:fg"));
         assert!(!is_mac("aab:b:cc:dd:ee:ff"));
+    }
+
+    #[test]
+    fn bluetoothd_is_asked_until_it_answered_once() {
+        let found = std::sync::Mutex::new(BTreeMap::new());
+        let asked = std::cell::Cell::new(0);
+        let look = |answer: Option<&'static str>| {
+            let asked = &asked;
+            move |adapter: &str| {
+                asked.set(asked.get() + 1);
+                answer.map(|a| format!("{a} {adapter}"))
+            }
+        };
+        // bluetoothd not up yet: nothing kept, asked again next time
+        assert_eq!(remembered_lookup(&found, "hci0", look(None)), None);
+        assert_eq!(remembered_lookup(&found, "hci0", look(None)), None);
+        assert_eq!(asked.get(), 2);
+        // its first answer is kept: no more lookups for that adapter
+        let first = remembered_lookup(&found, "hci0", look(Some("11:22:33:44:55:66")));
+        assert_eq!(first.as_deref(), Some("11:22:33:44:55:66 hci0"));
+        for _ in 0..5 {
+            assert_eq!(remembered_lookup(&found, "hci0", look(Some("other"))), first);
+        }
+        assert_eq!(asked.get(), 3);
+        // another adapter is its own lookup
+        assert_eq!(
+            remembered_lookup(&found, "hci1", look(Some("AA:00:00:00:00:01"))).as_deref(),
+            Some("AA:00:00:00:00:01 hci1")
+        );
+        assert_eq!(asked.get(), 4);
     }
 
     #[test]

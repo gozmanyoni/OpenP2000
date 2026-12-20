@@ -412,7 +412,7 @@ pub fn start(core: &Arc<Core>, user_data: &Path) -> Leaving {
         (&VEHICLE, vehicle_of),
     ];
     for (kind, of) in files {
-        crate::spawn(follow(core.hub.watch(), Writer::new(user_data, kind), of));
+        tokio::spawn(follow(core.hub.watch(), Writer::new(user_data, kind), of));
     }
     Leaving { ask, saved }
 }

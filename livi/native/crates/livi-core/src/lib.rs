@@ -255,7 +255,7 @@ pub async fn run(
     tokio::spawn(vehicle::api::forward_host(inside.clone()));
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if vehicle::car_bridge::wanted(std::env::var("LIVI_CAR_BRIDGE").ok()) {
-        crate::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
+        tokio::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
     } else {
         println!("[core] car bridge not started (LIVI_CAR_BRIDGE=1 starts it)");
     }
