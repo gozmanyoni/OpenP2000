@@ -760,16 +760,30 @@ impl Shared {
         }
     }
 
-    pub async fn unpair(self, mac: String) {
-        let _ = self
+    // OpenP2000: one line each for the disconnect and the removal, as the
+    // helper answered them; true when the bond is gone. The caller has taken
+    // the entry off the list already, whatever the answer.
+    pub async fn unpair(self, mac: String) -> bool {
+        let disconnect = self
             .request(format!("disconnect {mac}"), Duration::from_secs(10))
             .await;
-        if let Err(e) = self
+        println!(
+            "[devices] unpair {mac}: disconnect {}",
+            unpair_outcome(&disconnect)
+        );
+        let remove = self
             .request(format!("remove {mac}"), Duration::from_secs(10))
-            .await
-        {
-            eprintln!("[devices] unpair {mac}: {e}");
+            .await;
+        let removed = answered_ok(&remove);
+        if removed {
+            println!("[devices] unpair {mac}: remove ok");
+        } else {
+            println!(
+                "[devices] unpair {mac}: remove {}; off the list, the bond may stay on the unit",
+                unpair_outcome(&remove)
+            );
         }
+        removed
     }
 
     // OpenP2000: "Forget all phones". The bonds of `known` (the forgotten
@@ -784,9 +798,15 @@ impl Shared {
         }
         macs.sort();
         macs.dedup();
+        let (mut removed, mut kept) = (0, 0);
         for mac in macs {
-            self.clone().unpair(mac).await;
+            if self.clone().unpair(mac).await {
+                removed += 1;
+            } else {
+                kept += 1;
+            }
         }
+        println!("[devices] forget all: {removed} bonds removed, {kept} not");
     }
 
     async fn paired(&self) -> Option<Vec<Value>> {
@@ -868,6 +888,30 @@ impl Shared {
     }
 }
 
+// OpenP2000: the helper's answer to a request was {"ok":true}.
+fn answered_ok(answer: &Result<Value, String>) -> bool {
+    matches!(answer, Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true))
+}
+
+// OpenP2000: a helper answer for the unpair lines: "ok", "not connected"
+// (BlueZ's NotConnected to a disconnect), or "failed (why)". No names.
+fn unpair_outcome(answer: &Result<Value, String>) -> String {
+    let why = match answer {
+        _ if answered_ok(answer) => return "ok".into(),
+        Ok(v) => v
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("refused")
+            .to_string(),
+        Err(e) => e.clone(),
+    };
+    if why.contains("NotConnected") || why.contains("Not Connected") {
+        "not connected".into()
+    } else {
+        format!("failed ({why})")
+    }
+}
+
 pub fn phone_like(class: u64) -> bool {
     class == 0 || (class >> 8) & 0x1f != u64::from(BT_MAJOR_AUDIO)
 }
@@ -912,6 +956,51 @@ mod tests {
         d.page(targets.clone(), true);
         assert_eq!(d.sent, Some(targets));
         assert!(!d.ap_ready(true));
+    }
+
+    #[test]
+    fn unpair_answers_read_plainly() {
+        let ok = Ok(serde_json::json!({"ok": true}));
+        assert!(answered_ok(&ok));
+        assert_eq!(unpair_outcome(&ok), "ok");
+        let gone = Ok(serde_json::json!({"ok": false, "error": "org.bluez.Error.Failed: x"}));
+        assert!(!answered_ok(&gone));
+        assert_eq!(unpair_outcome(&gone), "failed (org.bluez.Error.Failed: x)");
+        let idle = Ok(
+            serde_json::json!({"ok": false, "error": "org.bluez.Error.NotConnected: Not Connected"}),
+        );
+        assert_eq!(unpair_outcome(&idle), "not connected");
+        let silent: Result<Value, String> = Err("timed out".into());
+        assert!(!answered_ok(&silent));
+        assert_eq!(unpair_outcome(&silent), "failed (timed out)");
+    }
+
+    // OpenP2000: a helper that fails the removal; unpair says so.
+    #[tokio::test]
+    async fn unpair_tells_whether_the_bond_went() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = TempDir::new();
+        let path = dir.0.join("shared.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                let _ = stream.read_line(&mut line).await;
+                let answer = if line.starts_with("remove AA:BB:CC:DD:EE:02") {
+                    r#"{"ok":false,"error":"org.bluez.Error.Failed: busy"}"#
+                } else {
+                    r#"{"ok":true}"#
+                };
+                let _ = stream
+                    .get_mut()
+                    .write_all(format!("{answer}\n").as_bytes())
+                    .await;
+            }
+        });
+        let shared = Shared::new(&path);
+        assert!(shared.clone().unpair("AA:BB:CC:DD:EE:01".into()).await);
+        assert!(!shared.unpair("AA:BB:CC:DD:EE:02".into()).await);
     }
 
     #[test]
