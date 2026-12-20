@@ -80,8 +80,19 @@ pub use web::{WebHost, set_web_host};
 /// OpenP2000: the time of the first line of the process, for `startup_step`.
 static UP: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-/// OpenP2000: one line with the time since `[core] up` at the end of a start-up step.
+/// OpenP2000: whether core prints its start-up step lines (`[core] startup:` and
+/// `[core] config steps:`): only with `LIVI_START_STEPS=1`.
+pub(crate) fn start_steps() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| switch(std::env::var("LIVI_START_STEPS").ok(), false))
+}
+
+/// OpenP2000: one line with the time since `[core] up` at the end of a start-up step
+/// (`LIVI_START_STEPS=1`).
 pub(crate) fn startup_step(what: &str) {
+    if !start_steps() {
+        return;
+    }
     let since = UP.get_or_init(std::time::Instant::now).elapsed();
     println!("[core] startup: {what} (+{} ms since up)", since.as_millis());
 }

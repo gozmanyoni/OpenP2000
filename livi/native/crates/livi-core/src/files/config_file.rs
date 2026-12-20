@@ -230,15 +230,18 @@ impl ConfigFile {
         } else if !exact {
             println!("[core] config left as it is ({why})");
         }
-        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-        println!(
-            "[core] config steps: read {:.0} ms, merge {:.0} ms, corrections {:.0} ms, compare {:.0} ms, write {:.0} ms",
-            ms(read_ms),
-            ms(merge_ms - read_ms),
-            ms(fix_ms - merge_ms),
-            ms(compare_ms - fix_ms),
-            ms(began.elapsed() - compare_ms),
-        );
+        // OpenP2000: step times only with LIVI_START_STEPS=1
+        if crate::start_steps() {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+            println!(
+                "[core] config steps: read {:.0} ms, merge {:.0} ms, corrections {:.0} ms, compare {:.0} ms, write {:.0} ms",
+                ms(read_ms),
+                ms(merge_ms - read_ms),
+                ms(fix_ms - merge_ms),
+                ms(compare_ms - fix_ms),
+                ms(began.elapsed() - compare_ms),
+            );
+        }
         config
     }
 
