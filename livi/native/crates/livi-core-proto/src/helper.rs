@@ -54,20 +54,16 @@ pub fn board_mfi() -> bool {
 /// OpenP2000: `LIVI_HELPER_START_NICE`, the nice value the helper process starts at (core sets
 /// it before the exec), until its Bluetooth adapter is up. On a one-core machine the helper's
 /// load and Bluetooth start waited behind the rest of the start-up (car log 2026-12-19: 1.66 s
-/// from its start to its first line, 3 s more to the adapter). Unset: -5. `0` (or anything
-/// that is not a number from -10 to -1): off, the helper starts at core's own priority.
+/// from its start to its first line, 3 s more to the adapter). A number from -10 to -1 (the
+/// car tests used -5) turns it on. Unset, `0` or anything else: off, the helper starts at core's
+/// own priority (the setting the car ran with: the boost never showed a gain on its own).
 pub const START_NICE: &str = "LIVI_HELPER_START_NICE";
-pub const START_NICE_DEFAULT: i32 = -5;
 
 pub fn start_nice(var: Option<String>) -> Option<i32> {
-    match var {
-        None => Some(START_NICE_DEFAULT),
-        Some(v) => v
-            .trim()
-            .parse::<i32>()
-            .ok()
-            .filter(|n| (-10..=-1).contains(n)),
-    }
+    var?.trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|n| (-10..=-1).contains(n))
 }
 
 pub fn kernel_bluetooth() -> bool {
@@ -282,8 +278,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_helper_starts_at_nice_minus_5_unless_told_otherwise() {
-        assert_eq!(start_nice(None), Some(-5));
+    fn the_helper_start_priority_is_off_unless_asked_for() {
+        assert_eq!(start_nice(None), None);
+        assert_eq!(start_nice(Some("-5".into())), Some(-5));
         assert_eq!(start_nice(Some("-3".into())), Some(-3));
         assert_eq!(start_nice(Some(" -10\n".into())), Some(-10));
         assert_eq!(start_nice(Some("0".into())), None);

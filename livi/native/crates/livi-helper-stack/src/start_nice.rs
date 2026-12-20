@@ -3,8 +3,8 @@
 // Additional terms: see NOTICE
 
 //! OpenP2000: the end of the helper's start priority. Core starts the helper at the nice value
-//! of `LIVI_HELPER_START_NICE` (`livi_core_proto::helper::start_nice`, -5 unless told
-//! otherwise), so that its load and its Bluetooth start do not wait behind the rest of the
+//! of `LIVI_HELPER_START_NICE` (`livi_core_proto::helper::start_nice`; off unless set to
+//! -10..-1), so that its load and its Bluetooth start do not wait behind the rest of the
 //! start-up on a one-core machine. The helper puts its threads back to nice 0 once: when its
 //! Bluetooth adapter is up, when it has none to start, or after [`CAP`] at the latest.
 
