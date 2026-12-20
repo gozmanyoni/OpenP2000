@@ -194,6 +194,64 @@ pub const fn audio_sink() -> (&'static str, &'static str) {
     }
 }
 
+/// OpenP2000: which streams play through PipeWire's own GStreamer sink instead of `pulsesink`
+/// (`LIVI_AUDIO_SINK`). `pulsesink` pulls libpulse, libsndfile with its five codec libraries and
+/// libX11 off the flash before the first CarPlay picture; `pipewiresink` is a thin plugin on
+/// libpipewire, which the audio server's own processes have read already.
+///
+/// * unset, or anything else: the platform's sink for every stream (`audio_sink`), as before
+/// * `pipewiresink`: every stream. Only where the platform's sink is `pulsesink`
+/// * `pipewiresink-music`: the music and media streams only; Siri, calls and navigation prompts
+///   (the low-latency shapes, whose delay `livi-audio` reads off the sink's ring buffer) keep
+///   `pulsesink`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinkChoice {
+    Platform,
+    PipewireAll,
+    PipewireMusic,
+}
+
+pub const PIPEWIRE_SINK: (&str, &str) = ("pipewiresink", "target-object");
+
+pub fn sink_choice(var: Option<&str>, platform: (&str, &str)) -> SinkChoice {
+    if platform.0 != "pulsesink" {
+        return SinkChoice::Platform;
+    }
+    match var.map(str::trim) {
+        Some("pipewiresink") => SinkChoice::PipewireAll,
+        Some("pipewiresink-music") => SinkChoice::PipewireMusic,
+        _ => SinkChoice::Platform,
+    }
+}
+
+/// The choice from the environment, read once.
+pub fn selected_choice() -> SinkChoice {
+    static CHOICE: std::sync::OnceLock<SinkChoice> = std::sync::OnceLock::new();
+    *CHOICE.get_or_init(|| {
+        let choice = sink_choice(
+            std::env::var("LIVI_AUDIO_SINK").ok().as_deref(),
+            audio_sink(),
+        );
+        if choice != SinkChoice::Platform {
+            eprintln!("[audio] LIVI_AUDIO_SINK: {choice:?}");
+        }
+        choice
+    })
+}
+
+/// The sink element and its device property for one stream. `low_latency` is true for Siri,
+/// calls and navigation prompts.
+pub fn sink_for(low_latency: bool) -> (&'static str, &'static str) {
+    sink_for_choice(selected_choice(), low_latency)
+}
+
+pub fn sink_for_choice(choice: SinkChoice, low_latency: bool) -> (&'static str, &'static str) {
+    match (choice, low_latency) {
+        (SinkChoice::PipewireAll, _) | (SinkChoice::PipewireMusic, false) => PIPEWIRE_SINK,
+        _ => audio_sink(),
+    }
+}
+
 pub fn file_body(from: f64, path: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(8 + path.len());
     out.extend_from_slice(&from.to_le_bytes());
@@ -247,6 +305,37 @@ pub fn parse_file_tags(mut rest: &[u8]) -> Option<FileTags> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_audio_sink_choice_follows_the_switch() {
+        let pulse = ("pulsesink", "device");
+        let alsa = ("alsasink", "device");
+        assert_eq!(sink_choice(None, pulse), SinkChoice::Platform);
+        assert_eq!(sink_choice(Some("pulsesink"), pulse), SinkChoice::Platform);
+        assert_eq!(
+            sink_choice(Some(" pipewiresink "), pulse),
+            SinkChoice::PipewireAll
+        );
+        assert_eq!(
+            sink_choice(Some("pipewiresink-music"), pulse),
+            SinkChoice::PipewireMusic
+        );
+        // a platform whose sink is not pulsesink never switches
+        assert_eq!(
+            sink_choice(Some("pipewiresink"), alsa),
+            SinkChoice::Platform
+        );
+        let platform = audio_sink();
+        for low in [false, true] {
+            assert_eq!(sink_for_choice(SinkChoice::Platform, low), platform);
+            assert_eq!(sink_for_choice(SinkChoice::PipewireAll, low), PIPEWIRE_SINK);
+        }
+        assert_eq!(
+            sink_for_choice(SinkChoice::PipewireMusic, false),
+            PIPEWIRE_SINK
+        );
+        assert_eq!(sink_for_choice(SinkChoice::PipewireMusic, true), platform);
+    }
 
     #[test]
     fn file_tags_round_trip() {

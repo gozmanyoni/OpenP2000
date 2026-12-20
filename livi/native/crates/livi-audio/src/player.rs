@@ -11,7 +11,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_audio as gst_audio;
-use livi_output_proto::audio::audio_sink;
+use livi_output_proto::audio::{PIPEWIRE_SINK, audio_sink, sink_for};
 
 use crate::stream::{
     Codec, OPUS_RTP_CLOCK_RATE, RTP_HEADER_LEN, aac_raw_caps, alac_caps, opus_timestamp_scale,
@@ -225,8 +225,41 @@ fn syncs_in_sink(cfg: &Config) -> bool {
     cfg.realtime && (matches!(cfg.codec, Codec::Opus | Codec::AacLc) || pcm_through_jitter(cfg))
 }
 
+/// The `pipewiresink` element for a stream: `sync` as for `pulsesink` (only a low-latency
+/// stream that syncs in the sink), none of the audio base sink's buffer properties. A
+/// low-latency stream also takes the `sync=` of `LIVI_AUDIO_REALTIME_SINK_ARGS` (the car sets
+/// `sync=false` there; the other words are `pulsesink`'s) so that the switch changes the
+/// sink and nothing else.
+fn pipewire_chain(cfg: &Config, extra: &str, realtime_args: &str) -> String {
+    let sync = cfg.realtime && syncs_in_sink(cfg);
+    let sync_arg = if cfg.realtime {
+        realtime_args
+            .split_whitespace()
+            .filter(|w| w.starts_with("sync="))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} name={SINK_NAME} sync={sync} {sync_arg} {extra}",
+        PIPEWIRE_SINK.0
+    )
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 fn sink_chain(cfg: &Config) -> String {
-    let (element, _device_property) = audio_sink();
+    let (element, _device_property) = sink_for(cfg.realtime || cfg.paced);
+    // OpenP2000: `pipewiresink` (LIVI_AUDIO_SINK) is not an audio base sink: it has no
+    // buffer-time or latency-time, the stream's own latency is the graph's. Extra properties
+    // for it come from `LIVI_AUDIO_PW_SINK_ARGS`.
+    if element == PIPEWIRE_SINK.0 {
+        let extra = std::env::var("LIVI_AUDIO_PW_SINK_ARGS").unwrap_or_default();
+        let realtime = std::env::var("LIVI_AUDIO_REALTIME_SINK_ARGS").unwrap_or_default();
+        return pipewire_chain(cfg, &extra, &realtime);
+    }
     if cfg.realtime {
         // Extra sink properties for the low-latency streams (Siri, calls), for
         // hosts whose audio server quantum is larger than the sink's default
@@ -811,7 +844,7 @@ impl Player {
         };
 
         if let Some(device) = cfg.device.as_deref().filter(|d| !d.is_empty()) {
-            let (_, device_property) = audio_sink();
+            let (_, device_property) = sink_for(cfg.realtime || cfg.paced);
             let sink = pipeline.by_name(SINK_NAME)?;
             let default = sink.property_value(device_property);
             sink.set_property(device_property, device);
@@ -1416,6 +1449,46 @@ mod tests {
                 "queue",
                 audio_sink().0,
             ]
+        );
+    }
+
+    #[test]
+    fn a_pipewire_sink_has_no_buffer_properties() {
+        for (realtime, paced) in [(false, false), (false, true), (true, false)] {
+            let mut c = cfg(Codec::Opus, realtime);
+            c.paced = paced;
+            let chain = pipewire_chain(&c, "", "");
+            assert!(
+                chain.starts_with("pipewiresink name=audio-sink sync="),
+                "{chain}"
+            );
+            assert!(
+                !chain.contains("buffer-time") && !chain.contains("latency-time"),
+                "{chain}"
+            );
+        }
+        let music = cfg(Codec::AacLc, false);
+        assert_eq!(
+            pipewire_chain(
+                &music,
+                "stream-properties=props,node.latency=1024/48000",
+                "sync=true"
+            ),
+            "pipewiresink name=audio-sink sync=false stream-properties=props,node.latency=1024/48000"
+        );
+    }
+
+    #[test]
+    fn a_pipewire_sink_keeps_the_realtime_sync_word_only() {
+        let call = cfg(Codec::Opus, true);
+        assert_eq!(
+            pipewire_chain(&call, "", "sync=false buffer-time=100000"),
+            "pipewiresink name=audio-sink sync=true sync=false"
+        );
+        let c = cfg(Codec::AacLc, false);
+        assert_eq!(
+            pipewire_chain(&c, "", "sync=true"),
+            "pipewiresink name=audio-sink sync=false"
         );
     }
 

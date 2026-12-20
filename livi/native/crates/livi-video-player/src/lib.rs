@@ -145,11 +145,34 @@ fn aac_decoder(wanted: Option<&str>, installed: impl Fn(&str) -> bool) -> &str {
 /// FFmpeg libraries) first, at a lower priority, took 4 s and ran through the whole screen start;
 /// a load cannot be paused once begun ([`prepare_with`]), so the heavy one comes last and its
 /// caller may hold it back (until the video is calm or a media output asks for it).
-fn audio_part(aac: &str) -> impl Iterator<Item = (&str, bool)> {
-    PREPARE_AUDIO
+#[cfg(test)]
+fn audio_part(aac: &str) -> Vec<(&str, bool)> {
+    audio_part_for(aac, livi_output_proto::audio::SinkChoice::Platform)
+}
+
+/// [`audio_part`] for an audio sink choice (`LIVI_AUDIO_SINK`): `pipewiresink` takes the place
+/// of `pulsesink` in the order; with `pipewiresink-music` the streams that keep `pulsesink`
+/// (Siri, calls, prompts) get it last, after the AAC decoder, so its libraries are not read
+/// before the first picture.
+fn audio_part_for(aac: &str, choice: livi_output_proto::audio::SinkChoice) -> Vec<(&str, bool)> {
+    use livi_output_proto::audio::SinkChoice;
+    let mut part: Vec<(&str, bool)> = PREPARE_AUDIO
         .into_iter()
-        .map(|n| (n, false))
-        .chain(std::iter::once((aac, true)))
+        .map(|n| {
+            let n = match (n, choice) {
+                ("pulsesink", SinkChoice::PipewireAll | SinkChoice::PipewireMusic) => {
+                    livi_output_proto::audio::PIPEWIRE_SINK.0
+                }
+                _ => n,
+            };
+            (n, false)
+        })
+        .collect();
+    part.push((aac, true));
+    if choice == SinkChoice::PipewireMusic {
+        part.push(("pulsesink", false));
+    }
+    part
 }
 
 /// OpenP2000: load, once, the first registered hardware or software H.264 decoder and the
@@ -206,7 +229,10 @@ pub fn prepare_with(before_audio: &dyn Fn(&str, bool) -> bool) -> Option<String>
         let video_ms = started.elapsed().as_millis();
         let wanted = std::env::var("LIVI_AUDIO_AAC_DECODER").ok();
         let aac = aac_decoder(wanted.as_deref(), |n| gst::ElementFactory::find(n).is_some());
-        let audio = load(&mut audio_part(aac), before_audio);
+        let audio = load(
+            &mut audio_part_for(aac, livi_output_proto::audio::selected_choice()).into_iter(),
+            before_audio,
+        );
         let audio: Vec<String> = audio.iter().map(|(n, ms)| format!("{n}:{ms}")).collect();
         let line = stamped(&format!(
             "[gst_video] prepared {} elements in {} ms (decoder {}); audio after {video_ms} ms, in {} ms (element:ms, waits included in the total): {}{}{}",
@@ -263,8 +289,37 @@ mod prepare_tests {
     }
 
     #[test]
+    fn a_pipewire_sink_takes_the_place_of_pulsesink_in_the_preload() {
+        use livi_output_proto::audio::SinkChoice;
+        let names = |c| -> Vec<&str> {
+            audio_part_for("avdec_aac", c)
+                .iter()
+                .map(|(n, _)| *n)
+                .collect()
+        };
+        let platform = names(SinkChoice::Platform);
+        assert_eq!(
+            platform,
+            audio_part("avdec_aac")
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+        );
+        assert!(platform.contains(&"pulsesink") && !platform.contains(&"pipewiresink"));
+        let all = names(SinkChoice::PipewireAll);
+        assert!(all.contains(&"pipewiresink") && !all.contains(&"pulsesink"));
+        assert_eq!(all.len(), platform.len());
+        let at = |l: &[&str], n: &str| l.iter().position(|x| *x == n).unwrap();
+        assert_eq!(at(&all, "pipewiresink"), at(&platform, "pulsesink"));
+        let music = names(SinkChoice::PipewireMusic);
+        assert_eq!(music.last(), Some(&"pulsesink"));
+        assert_eq!(music[music.len() - 2], "avdec_aac");
+        assert!(music.contains(&"pipewiresink"));
+    }
+
+    #[test]
     fn the_aac_decoder_is_the_last_audio_load_and_the_only_heavy_one() {
-        let order: Vec<(&str, bool)> = audio_part("avdec_aac").collect();
+        let order: Vec<(&str, bool)> = audio_part("avdec_aac");
         assert_eq!(order.last(), Some(&("avdec_aac", true)));
         assert_eq!(order.len(), PREPARE_AUDIO.len() + 1);
         assert_eq!(order.iter().filter(|(_, heavy)| *heavy).count(), 1);
