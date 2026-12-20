@@ -219,13 +219,14 @@ declined after 10 s: no phone could pair from the screen.
 LIVI's Devices page, named Phones on the P2000 (`profile::LABELS`), drawn by
 `openp2000/phones.rs` from the same state publish as before:
 
-- the list: each phone core knows, by name, "Connected" while it has a
-  session, then "Forget all phones". Without phones: "No phones yet. Pair
+- the list: each phone core knows, by name (with "· Connected" while it
+  has a session) and a "Forget" button; then, while a phone has a session,
+  "CarPlay on <name>" with "Show" (core's `selectDevice` and the phone's
+  picture); then "Forget all phones". Without phones: "No phones yet. Pair
   from your phone's Bluetooth settings."
-- a push (or touch) on a phone opens its page: Status, CarPlay (Show, while
-  it has a session: core's `selectDevice` and the phone's picture, as the
-  list's push did before) and "Forget this phone". Back returns to the list
-  on that phone.
+- a push (or touch) anywhere on a phone's row asks "Forget <name>?" at once.
+  There is no page per phone any more: its rows looked like plain text and
+  hid Forget one level down (2026-12-21), and Show was its only other row.
 - Forget and Forget all ask first, on the page a pairing request uses:
   Cancel has the focus, Back or Home cancels, touch takes the buttons. When
   the phone is in a CarPlay session it says "CarPlay ends now."
