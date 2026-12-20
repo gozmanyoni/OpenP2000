@@ -176,7 +176,7 @@ impl Projection {
             CpEvent::VideoCodec { .. } => {}
             CpEvent::PhoneUtcOffset { minutes } => {
                 if crate::gnss::timezone::settable() {
-                    crate::spawn(crate::gnss::timezone::apply_phone_offset(minutes));
+                    tokio::spawn(crate::gnss::timezone::apply_phone_offset(minutes));
                 } else {
                     self.hub
                         .update(|s| s.system.utc_offset_minutes = Some(minutes));

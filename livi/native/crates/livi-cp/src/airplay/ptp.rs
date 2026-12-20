@@ -155,8 +155,8 @@ impl Ptp {
             clocks: clocks.clone(),
             base,
             tasks: [
-                crate::spawn(drain(event)),
-                crate::spawn(follow(general, clocks, base)),
+                tokio::spawn(drain(event)),
+                tokio::spawn(follow(general, clocks, base)),
             ],
         });
         *shared = Arc::downgrade(&listener);

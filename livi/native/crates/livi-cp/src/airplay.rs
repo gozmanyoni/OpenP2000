@@ -257,7 +257,7 @@ pub async fn serve(listener: Listener, ctx: Arc<AirplayCtx>) {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
-                crate::spawn(connection(stream, peer, ctx.clone()));
+                tokio::spawn(connection(stream, peer, ctx.clone()));
             }
             Err(e) => {
                 println!("{TAG} accept failed: {e}");
@@ -897,7 +897,7 @@ fn event_port(
         }
     };
     let port = net::local_port(listener.local_addr());
-    crate::spawn(async move {
+    tokio::spawn(async move {
         let Ok(Ok((stream, _))) = tokio::time::timeout(CONNECT_WITHIN, listener.accept()).await
         else {
             return;
@@ -1024,7 +1024,7 @@ fn screen_proxy(key: [u8; 32], media: Arc<dyn AirplayMedia>) -> u16 {
         }
     };
     let port = net::local_port(listener.local_addr());
-    crate::spawn(async move {
+    tokio::spawn(async move {
         let Ok(Ok((mut phone, _))) = tokio::time::timeout(CONNECT_WITHIN, listener.accept()).await
         else {
             println!("{TAG} screen: the phone did not connect");

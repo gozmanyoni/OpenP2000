@@ -53,7 +53,7 @@ impl Projection {
     fn fetch_theme(&mut self, configured: String) {
         self.theme_asked = configured.clone();
         let (dir, id, ready) = (self.themes.clone(), configured, self.theme_ready.0.clone());
-        crate::spawn(async move {
+        tokio::spawn(async move {
             match theme_catalog::fetch(&dir, &id).await {
                 Ok(theme) => {
                     println!("[core] car maker theme {id} fetched");

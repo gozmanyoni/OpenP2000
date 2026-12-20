@@ -48,7 +48,7 @@ pub fn prepare() {
         Ok(false) => {}
         Ok(true) => {
             println!("[setup] {} written, restarting wireplumber", file.display());
-            crate::spawn(async {
+            tokio::spawn(async {
                 let restart = privileged::quietly(
                     &privileged::systemctl(),
                     &["--user", "restart", "wireplumber"],

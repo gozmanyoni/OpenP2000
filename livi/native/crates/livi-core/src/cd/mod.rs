@@ -542,7 +542,7 @@ fn lookup(
     had: Option<Names>,
     to: mpsc::UnboundedSender<Found>,
 ) -> Option<tokio::task::AbortHandle> {
-    let task = crate::spawn(async move {
+    let task = tokio::spawn(async move {
         let n = match had {
             Some(n) => n,
             None => {

@@ -229,7 +229,7 @@ impl Projection {
         self.cp.stack(id, cmd);
         if key == Key::SelectDown {
             let cp = self.cp.clone();
-            crate::spawn(async move {
+            tokio::spawn(async move {
                 tokio::time::sleep(SELECT_RELEASE).await;
                 cp.stack(id, StackCmd::KnobSelect(false));
             });
@@ -288,7 +288,7 @@ impl Projection {
         self.aa.session(id, SessionCmd::Command(command));
         if key == Key::SelectDown {
             let aa = self.aa.clone();
-            crate::spawn(async move {
+            tokio::spawn(async move {
                 tokio::time::sleep(SELECT_RELEASE).await;
                 aa.session(id, SessionCmd::Command(Command::SelectUp));
             });

@@ -82,7 +82,7 @@ impl Buffered {
         let listener = net::tcp_listener()?;
         let port = net::local_port(listener.local_addr());
         let (control, seen) = watch::channel(Control::default());
-        let task = crate::spawn(async move {
+        let task = tokio::spawn(async move {
             let Ok(Ok((stream, _))) = tokio::time::timeout(CONNECT_WITHIN, listener.accept()).await
             else {
                 return;

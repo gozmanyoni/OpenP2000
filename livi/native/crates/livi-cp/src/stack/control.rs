@@ -81,14 +81,9 @@ impl<M: Media> Conn<M> {
             bound = true;
             Ok(ours.to_vec())
         };
-        // OpenP2000: the step's time while core's stall probe is on
-        let clock = livi_base::poll_probe::StepClock::start();
         let result = session
             .handle(&req.body, &self.ctx.helper, &mut check)
             .await;
-        if let Some(clock) = clock {
-            println!("{}", clock.wall_line("[cp] MFi4 auth-setup"));
-        }
         if bound {
             println!("[cpStack] MFi4: this pair-verify is bound to the mutual authentication");
         }
@@ -155,12 +150,9 @@ impl<M: Media> Conn<M> {
             return octet(result, "MFi4 pair-setup");
         }
         if path.ends_with("/pair-setup") {
-            // OpenP2000: the step's time and CPU while core's stall probe is on
-            let clock = livi_base::poll_probe::StepClock::start();
             let body = self
                 .pair_setup
                 .handle(&req.body, &self.ctx.identity, &self.ctx.pairings);
-            step_line(clock, "pair-setup", &req.body, &body);
             return Response {
                 headers: vec![("Content-Type".into(), PAIRING.into())],
                 body,
@@ -168,12 +160,9 @@ impl<M: Media> Conn<M> {
             };
         }
         if path.ends_with("/pair-verify") {
-            // OpenP2000: the step's time and CPU while core's stall probe is on
-            let clock = livi_base::poll_probe::StepClock::start();
             let body = self
                 .pair_verify
                 .handle(&req.body, &self.ctx.identity, &self.ctx.pairings);
-            step_line(clock, "pair-verify", &req.body, &body);
             return Response {
                 headers: vec![("Content-Type".into(), PAIRING.into())],
                 body,
@@ -186,14 +175,7 @@ impl<M: Media> Conn<M> {
             return self.mfi4_auth_setup(req).await;
         }
         if path.ends_with("/auth-setup") {
-            // OpenP2000: the step's time while core's stall probe is on (it waits for the
-            // helper's MFi chip, so the thread's CPU is not what it cost)
-            let clock = livi_base::poll_probe::StepClock::start();
-            let answer = auth_setup::handle(&req.body, &self.ctx.helper).await;
-            if let Some(clock) = clock {
-                println!("{}", clock.wall_line("[cp] auth-setup"));
-            }
-            return match answer {
+            return match auth_setup::handle(&req.body, &self.ctx.helper).await {
                 Ok(Some(body)) => Response {
                     headers: vec![("Content-Type".into(), OCTET.into())],
                     body,
@@ -303,49 +285,5 @@ mod setup_sent_tests {
         );
         let up = uptime();
         assert!(up == "?" || up.parse::<f64>().is_ok(), "{up}");
-    }
-}
-
-/// OpenP2000: the state byte (TLV type 6) of a pairing message, 0 if it has none.
-fn pairing_state(tlv: &[u8]) -> u8 {
-    let mut rest = tlv;
-    while let [kind, len, tail @ ..] = rest {
-        let len = usize::from(*len);
-        if *kind == 6 && len == 1 {
-            return tail.first().copied().unwrap_or(0);
-        }
-        rest = tail.get(len..).unwrap_or(&[]);
-    }
-    0
-}
-
-/// OpenP2000: `[cp] pair-verify M1->M2 took N ms (thread cpu M ms)` for a pairing step that
-/// ran on this thread, while core's stall probe is on.
-fn step_line(
-    clock: Option<livi_base::poll_probe::StepClock>,
-    what: &str,
-    ask: &[u8],
-    answer: &[u8],
-) {
-    if let Some(clock) = clock {
-        let step = format!(
-            "[cp] {what} M{}->M{}",
-            pairing_state(ask),
-            pairing_state(answer)
-        );
-        println!("{}", clock.line(&step));
-    }
-}
-
-#[cfg(test)]
-mod step_tests {
-    use super::pairing_state;
-
-    #[test]
-    fn the_pairing_state_is_read_from_its_tlv() {
-        assert_eq!(pairing_state(&[3, 2, 9, 9, 6, 1, 3, 5, 0]), 3);
-        assert_eq!(pairing_state(&[6, 1, 2]), 2);
-        assert_eq!(pairing_state(&[1, 40, 0]), 0);
-        assert_eq!(pairing_state(&[]), 0);
     }
 }

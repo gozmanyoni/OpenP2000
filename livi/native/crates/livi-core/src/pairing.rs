@@ -29,7 +29,7 @@ pub async fn run(shared: Shared, hub: Arc<Hub>) {
                 let ours = pairs(&hub.watch().borrow().system.bluetooth, &mac);
                 if !ours && !hub.config().pairing_enabled {
                     println!("[pairing] {mac} asks to pair, pairing is off, declined");
-                    crate::spawn(answer(shared.clone(), id, false));
+                    tokio::spawn(answer(shared.clone(), id, false));
                     continue;
                 }
                 hub.update(|s| {

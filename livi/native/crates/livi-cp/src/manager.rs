@@ -258,7 +258,7 @@ pub fn start<M: Media>(
     events: mpsc::UnboundedSender<CpEvent>,
 ) -> CpHandle {
     let (cmds, cmd_rx) = mpsc::unbounded_channel();
-    crate::spawn(run(listener, ctx, cmd_rx, events));
+    tokio::spawn(run(listener, ctx, cmd_rx, events));
     CpHandle { cmds }
 }
 
@@ -359,7 +359,7 @@ impl<M: Media> Manager<M> {
         });
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
         let forward = self.stack_events.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             while let Some(ev) = ev_rx.recv().await {
                 if forward.send((id, ev)).is_err() {
                     return;
@@ -516,7 +516,7 @@ impl<M: Media> Manager<M> {
                     return;
                 }
                 let helper = self.ctx.helper.clone();
-                crate::spawn(async move {
+                tokio::spawn(async move {
                     match helper.disconnect_bt(&mac).await {
                         Ok(()) => {
                             println!("[CpSession] BT disconnected for {mac} — iAP2 moves to tunnel")
@@ -563,7 +563,7 @@ impl<M: Media> Manager<M> {
         } else {
             RESTART_EVERY
         };
-        let timer = crate::spawn(async move {
+        let timer = tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             let _ = ticks.send((key, attempt));
         });
@@ -577,7 +577,7 @@ impl<M: Media> Manager<M> {
         println!("[CpManager] {udid} hears the start again ({attempt}/{RESTART_TRIES})");
         let helper = self.ctx.helper.clone();
         let target = udid.to_string();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             let _ = helper.start_wired(&target).await;
         });
         if attempt < RESTART_TRIES {
@@ -594,7 +594,7 @@ impl<M: Media> Manager<M> {
         }
         let stuck = self.stuck.clone();
         let key = udid.to_string();
-        let timer = crate::spawn(async move {
+        let timer = tokio::spawn(async move {
             tokio::time::sleep(STUCK_AFTER).await;
             let _ = stuck.send(key);
         });
@@ -609,7 +609,7 @@ impl<M: Media> Manager<M> {
         println!("[CpManager] {udid} never opened carplay after the start, resetting its USB");
         let helper = self.ctx.helper.clone();
         let target = udid.to_string();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             if let Err(e) = helper.reset_wired(&target).await {
                 eprintln!("[CpManager] {target}: usb reset not done: {e}");
             }
@@ -1041,7 +1041,7 @@ impl<M: Media> Manager<M> {
                     self.close(id);
                 }
                 let helper = self.ctx.helper.clone();
-                crate::spawn(async move {
+                tokio::spawn(async move {
                     let _ = helper.drop_iap2().await;
                 });
             }
@@ -1086,7 +1086,6 @@ impl Notices {
 /// OpenP2000: `stack::run` on the CarPlay lane (`livi_base::lane`, `LIVI_LANES=0` keeps it on
 /// the caller's runtime). The socket was accepted on the caller's runtime; it moves to the lane
 /// as a plain socket and is registered there.
-#[track_caller]
 fn run_stack<M: Media>(
     sock: TcpStream,
     ctx: Arc<StackCtx<M>>,
@@ -1094,7 +1093,7 @@ fn run_stack<M: Media>(
     events: mpsc::UnboundedSender<StackEvent>,
 ) {
     if livi_base::lane::handle(livi_base::lane::CP).is_none() {
-        crate::spawn(stack::run(sock, ctx, cmds, events));
+        tokio::spawn(stack::run(sock, ctx, cmds, events));
         return;
     }
     let plain = match sock.into_std() {
@@ -1144,7 +1143,7 @@ mod tests {
             let lines = Arc::new(Mutex::new(Vec::new()));
             let subscriber = Arc::new(tokio::sync::Mutex::new(None));
             let (log, sub) = (lines.clone(), subscriber.clone());
-            crate::spawn(async move {
+            tokio::spawn(async move {
                 while let Ok((sock, _)) = listener.accept().await {
                     let (rd, mut wr) = sock.into_split();
                     let mut reader = BufReader::new(rd);

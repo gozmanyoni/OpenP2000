@@ -127,7 +127,7 @@ impl Projection {
         let paging_stopped = self.devices.stop_paging();
         let (ended, sessions_ended) = oneshot::channel();
         let aa = self.aa.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             paging_stopped.await;
             let _ = sessions_ended.await;
             aa.phones_gone().await;
@@ -312,7 +312,7 @@ impl Projection {
                     .and_then(|e| e.bt_mac().map(str::to_string))
                     .or_else(|| id.contains(':').then(|| id.to_string()));
                 if let Some(mac) = mac {
-                    crate::spawn(self.devices.shared.clone().wake(mac, protocol));
+                    tokio::spawn(self.devices.shared.clone().wake(mac, protocol));
                 }
             }
         }
@@ -337,7 +337,7 @@ impl Projection {
                 self.sessions[i].index
             );
             let (cp, aa) = (self.cp.clone(), self.aa.clone());
-            crate::spawn(async move {
+            tokio::spawn(async move {
                 tokio::time::sleep(FORGET_GRACE).await;
                 match session {
                     Link::Cp(id) => cp.send(CpCmd::Close { id }),
@@ -352,7 +352,7 @@ impl Projection {
             }
         }
         if let Some(mac) = gone.bt_mac() {
-            crate::spawn(self.devices.shared.clone().unpair(mac.to_string()));
+            tokio::spawn(self.devices.shared.clone().unpair(mac.to_string()));
         }
         self.publish();
     }

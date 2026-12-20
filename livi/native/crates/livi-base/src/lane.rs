@@ -19,7 +19,6 @@
 //! and sockets, or with the process.
 
 use std::future::Future;
-use std::panic::Location;
 use std::sync::{Mutex, OnceLock};
 
 use tokio::runtime::Handle;
@@ -85,15 +84,12 @@ pub fn start(name: &str) -> std::io::Result<Handle> {
     Ok(handle)
 }
 
-/// Spawns `task` on the lane `name` (traced for core's stall probe by the caller's site), or on
-/// the caller's runtime when lanes are off.
-#[track_caller]
+/// Spawns `task` on the lane `name`, or on the caller's runtime when lanes are off.
 pub fn spawn<F>(name: &'static str, task: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    let task = crate::poll_probe::traced(Location::caller(), task);
     match handle(name) {
         Some(lane) => lane.spawn(task),
         None => tokio::spawn(task),

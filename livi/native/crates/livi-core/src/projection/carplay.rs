@@ -55,7 +55,7 @@ impl GstMedia {
         let latest = video_status.clone();
         let output_delays = Arc::new(Mutex::new(HashMap::new()));
         let delays = output_delays.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(OutputEvent::AudioStarted {
@@ -861,7 +861,7 @@ impl ConfigSource {
         let source = self.clone();
         let mut state = self.state.clone();
         let mut panels = self.panels.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             let mut seen = None;
             let mut panels_moved = true;
             loop {

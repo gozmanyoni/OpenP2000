@@ -35,20 +35,6 @@ pub mod vehicle_state;
 pub(crate) mod video_playback;
 pub(crate) mod video_proxy;
 
-/// OpenP2000: `tokio::spawn` with the task named by its spawn site for core's stall probe
-/// (`livi_base::poll_probe`; nothing is counted unless core turned the probe on).
-#[track_caller]
-pub(crate) fn spawn<F>(task: F) -> tokio::task::JoinHandle<F::Output>
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    tokio::spawn(livi_base::poll_probe::traced(
-        std::panic::Location::caller(),
-        task,
-    ))
-}
-
 #[cfg(test)]
 mod test_tls;
 #[cfg(test)]

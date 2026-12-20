@@ -203,7 +203,7 @@ impl GstAaMedia {
             .find(|o| is_call(o))
             .map(|o| o.stream);
         let (me, helper) = (self.clone(), helper.clone());
-        crate::spawn(async move {
+        tokio::spawn(async move {
             let stream = match open {
                 Some(stream) => stream,
                 None => loop {
@@ -257,7 +257,7 @@ impl GstAaMedia {
             self.close_mic_tap(tap);
         }
         let helper = helper.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             let _ = helper.set_sco_sink(None).await;
         });
         let streams: Vec<u32> = {
@@ -449,7 +449,7 @@ impl AaMedia for GstAaMedia {
         };
         let fallback = config_level(&self.state.borrow(), kind);
         let (gst, audio, opened) = (self.gst.clone(), self.audio.clone(), self.opened.clone());
-        crate::spawn(async move {
+        tokio::spawn(async move {
             let (stream, _, _) = gst.open_audio(&[0; 32], &opts).await;
             let (output, level, active) = {
                 let mut a = lock(&audio);
@@ -521,18 +521,18 @@ pub async fn hands_free_io(
             Io::Call(false) => media.stop_call(&helper),
             Io::WiredPhones(ids) => {
                 let helper = helper.clone();
-                crate::spawn(async move {
+                tokio::spawn(async move {
                     if let Err(e) = helper.set_wired_phones(&ids).await {
                         eprintln!("[core] wired phones not sent: {e}");
                     }
                 });
             }
             Io::Nudge(mac) => {
-                crate::spawn(shared.clone().nudge_hfp(mac));
+                tokio::spawn(shared.clone().nudge_hfp(mac));
             }
             Io::FindPhones => {
                 let (back, shared) = (back.clone(), shared.clone());
-                crate::spawn(async move {
+                tokio::spawn(async move {
                     let _ = back.send(Back::Phones(shared.connected_phones().await));
                 });
             }

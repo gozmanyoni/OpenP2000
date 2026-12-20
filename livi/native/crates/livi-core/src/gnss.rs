@@ -354,7 +354,7 @@ async fn until(at: Option<Instant>) {
 async fn carry_out_job(core: &Core, job: Job) {
     match job {
         Job::ApplyTimezone(zone) => {
-            crate::spawn(timezone::apply(zone));
+            tokio::spawn(timezone::apply(zone));
         }
         Job::SaveTimezone(zone) => {
             if let Err(e) = core.set_config(&json!({ "timezone": zone })).await {
@@ -362,7 +362,7 @@ async fn carry_out_job(core: &Core, job: Job) {
             }
         }
         Job::StepClock(step) => {
-            crate::spawn(clock::step(step));
+            tokio::spawn(clock::step(step));
         }
     }
 }

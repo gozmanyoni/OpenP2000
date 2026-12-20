@@ -19,11 +19,6 @@
 //!   blocked counts: `[core] stall probe: runtime quiet N ms ...`;
 //! - [`Timed`] gives `[core] slow: <what> took N ms` for a handler that took [`SLOW`] or more.
 //!
-//! - [`spawn`] names a task by its spawn site: a single poll of 200 ms or more gives `[core]
-//!   long poll: <crate/file.rs:line> ran N ms without yielding`, and the probe line adds the
-//!   sites whose tasks ran most over its window and what each thread is polling right now
-//!   (`livi_base::poll_probe`).
-//!
 //! `LIVI_STALL_PROBE=0` turns the probe off (the slow handler lines stay; they cost one clock
 //! read per handler).
 
@@ -49,11 +44,6 @@ pub fn start() {
     if !enabled() {
         return;
     }
-    livi_base::poll_probe::enable();
-    // OpenP2000: `LIVI_STALL_PROBE_CPU=0` leaves the thread CPU out of the long-poll lines
-    if std::env::var("LIVI_STALL_PROBE_CPU").map_or(true, |v| v.trim() != "0") {
-        livi_base::poll_probe::enable_cpu();
-    }
     let beat = Arc::new(AtomicU64::new(since_start(Instant::now())));
     tokio::spawn(tick(beat.clone(), |line| println!("{line}")));
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -65,19 +55,6 @@ pub fn start() {
             eprintln!("[core] stall probe: no watching thread: {e}");
         }
     }
-}
-
-/// `tokio::spawn` with the task named by its spawn site for the probe (see the module notes).
-#[track_caller]
-pub fn spawn<F>(task: F) -> tokio::task::JoinHandle<F::Output>
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    tokio::spawn(livi_base::poll_probe::traced(
-        std::panic::Location::caller(),
-        task,
-    ))
 }
 
 fn epoch() -> Instant {
@@ -198,7 +175,6 @@ pub fn kind(msg: &impl std::fmt::Debug) -> String {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod watch {
     use super::*;
-    use livi_base::poll_probe::{self, SiteStats};
 
     /// How often the thread looks at the tick task's beat.
     const EVERY: Duration = Duration::from_millis(100);
@@ -210,7 +186,7 @@ mod watch {
     const LINES: u32 = 10;
 
     pub fn run(beat: &AtomicU64) {
-        let mut base: Option<(Instant, Vec<Thread>, Vec<SiteStats>)> = None;
+        let mut base: Option<(Instant, Vec<Thread>)> = None;
         let mut last_line: Option<Instant> = None;
         let mut lines = 0;
         loop {
@@ -227,8 +203,8 @@ mod watch {
                 lines = 0;
                 continue;
             }
-            let Some((since, before, sites_before)) = base.as_ref() else {
-                base = Some((woke, threads(), poll_probe::sites()));
+            let Some((since, before)) = base.as_ref() else {
+                base = Some((woke, threads()));
                 continue;
             };
             let due = last_line.is_none_or(|at| woke.saturating_duration_since(at) >= AGAIN);
@@ -236,16 +212,14 @@ mod watch {
                 continue;
             }
             let now = threads();
-            let sites_now = poll_probe::sites();
             let window = woke.saturating_duration_since(*since);
             println!(
-                "{}{}",
-                probe_line(quiet, late, window, before, &now, &system()),
-                tasks_part(sites_before, &sites_now, &poll_probe::polling())
+                "{}",
+                probe_line(quiet, late, window, before, &now, &system())
             );
             lines += 1;
             last_line = Some(woke);
-            base = Some((woke, now, sites_now));
+            base = Some((woke, now));
         }
     }
 
@@ -280,8 +254,6 @@ pub struct Thread {
     pub state: char,
     /// User and system time, in clock ticks.
     pub ticks: u64,
-    /// OpenP2000: the user part of `ticks`.
-    pub user_ticks: u64,
     pub majflt: u64,
     pub wchan: String,
 }
@@ -300,7 +272,6 @@ pub fn parse_stat(tid: u32, stat: &str) -> Option<Thread> {
         name,
         state: rest.first()?.chars().next()?,
         ticks: field(14)? + field(15)?,
-        user_ticks: field(14)?,
         majflt: field(12)?,
         wchan: String::new(),
     })
@@ -346,10 +317,8 @@ pub fn probe_line(
     for t in now {
         let prev = before.iter().find(|b| b.tid == t.tid);
         let cpu = prev.map_or(0, |p| t.ticks.saturating_sub(p.ticks)) * per_tick;
-        let user = prev.map_or(0, |p| t.user_ticks.saturating_sub(p.user_ticks)) * per_tick;
         let faults = prev.map_or(0, |p| t.majflt.saturating_sub(p.majflt));
-        // OpenP2000: the lanes (`livi_base::lane`) are shown like the workers
-        let worker = t.name.starts_with("tokio-rt") || t.name.starts_with("lane-");
+        let worker = t.name.starts_with("tokio-rt");
         if !worker && cpu == 0 && faults == 0 && t.state == 'S' {
             continue;
         }
@@ -358,14 +327,8 @@ pub fn probe_line(
         } else {
             format!(" in {}", t.wchan)
         };
-        // OpenP2000: user and system time apart (kernel work charged to the thread shows as sys)
-        let split = if cpu > 0 {
-            format!(" (usr {user} sys {})", cpu.saturating_sub(user))
-        } else {
-            String::new()
-        };
         parts.push(format!(
-            "{}/{} {} cpu+{cpu} ms{split} majflt+{faults}{wchan}",
+            "{}/{} {} cpu+{cpu} ms majflt+{faults}{wchan}",
             t.name, t.tid, t.state
         ));
     }
@@ -380,50 +343,6 @@ pub fn probe_line(
         late.as_millis(),
         window.as_millis()
     )
-}
-
-/// How many spawn sites the probe line names.
-const BUSIEST: usize = 5;
-
-/// The probe line's task part: the spawn sites whose tasks ran most since `before` (at least
-/// 1 ms; with their poll count and longest single poll), then what each thread is polling now.
-pub fn tasks_part(
-    before: &[livi_base::poll_probe::SiteStats],
-    now: &[livi_base::poll_probe::SiteStats],
-    polling: &[livi_base::poll_probe::Polling],
-) -> String {
-    let mut ran: Vec<(u64, u64, u64, &str)> = now
-        .iter()
-        .map(|s| {
-            let prev = before.iter().find(|b| b.name == s.name);
-            let busy = s.busy_us.saturating_sub(prev.map_or(0, |p| p.busy_us)) / 1000;
-            let polls = s.polls.saturating_sub(prev.map_or(0, |p| p.polls));
-            (busy, polls, s.longest_us / 1000, s.name.as_str())
-        })
-        .filter(|(busy, ..)| *busy > 0)
-        .collect();
-    ran.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.3.cmp(b.3)));
-    let busiest = if ran.is_empty() {
-        "none".to_string()
-    } else {
-        ran.iter()
-            .take(BUSIEST)
-            .map(|(busy, polls, longest, name)| {
-                format!("{name} {busy} ms in {polls} polls (longest {longest} ms)")
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let mut part = format!("; tasks ran: {busiest}");
-    if !polling.is_empty() {
-        let now = polling
-            .iter()
-            .map(|p| format!("{} in {} for {} ms", p.tid, p.name, p.for_ms))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = write!(part, "; polling now: {now}");
-    }
-    part
 }
 
 #[cfg(test)]
@@ -492,8 +411,8 @@ mod tests {
         let stat = "698 (tokio-rt-worker) D 645 640 640 0 -1 4194624 1499 0 48 0 120 108 0 0 20 0 9 0 939 1 2 3";
         let t = parse_stat(698, stat).unwrap();
         assert_eq!(
-            (t.name.as_str(), t.state, t.ticks, t.user_ticks, t.majflt),
-            ("tokio-rt-worker", 'D', 228, 120, 48)
+            (t.name.as_str(), t.state, t.ticks, t.majflt),
+            ("tokio-rt-worker", 'D', 228, 48)
         );
         let odd = "7 (a) b (c)) S 1 1 1 0 -1 0 0 0 5 0 3 4 0 0";
         let t = parse_stat(7, odd).unwrap();
@@ -511,7 +430,6 @@ mod tests {
             name: name.into(),
             state,
             ticks,
-            user_ticks: ticks / 4,
             majflt,
             wchan: wchan.into(),
         };
@@ -520,7 +438,6 @@ mod tests {
             t(699, "tokio-rt-worker", 'S', 50, 3, ""),
             t(700, "radio", 'S', 5, 0, ""),
             t(701, "log-fd1", 'S', 5, 0, ""),
-            t(702, "lane-cp", 'S', 8, 0, ""),
         ];
         let now = [
             t(
@@ -534,7 +451,6 @@ mod tests {
             t(699, "tokio-rt-worker", 'R', 90, 3, "0"),
             t(700, "radio", 'S', 5, 0, "do_select"),
             t(701, "log-fd1", 'S', 6, 0, "pipe_read"),
-            t(702, "lane-cp", 'S', 8, 0, "do_epoll_wait"),
         ];
         let ms = tick_ms();
         let line = probe_line(
@@ -550,13 +466,9 @@ mod tests {
             format!(
                 "[core] stall probe: runtime quiet 612 ms, the probe thread woke 3 ms late; over the last 412 ms: \
                  tokio-rt-worker/698 D cpu+0 ms majflt+4 in folio_wait_bit_common, \
-                 tokio-rt-worker/699 R cpu+{} ms (usr {} sys {}) majflt+0, \
-                 log-fd1/701 S cpu+{ms} ms (usr 0 sys {ms}) majflt+0 in pipe_read, \
-                 lane-cp/702 S cpu+0 ms majflt+0 in do_epoll_wait; \
+                 tokio-rt-worker/699 R cpu+{} ms majflt+0, log-fd1/701 S cpu+{ms} ms majflt+0 in pipe_read; \
                  system: running 6, blocked 2",
-                40 * ms,
-                10 * ms,
-                30 * ms
+                40 * ms
             )
         );
     }
@@ -575,55 +487,6 @@ mod tests {
         assert_eq!(me.state, 'R');
         assert!(watch::system().starts_with("running "));
         assert!(!watch::system().contains('?'));
-    }
-
-    #[test]
-    fn the_task_part_names_the_busiest_sites_and_the_polls_in_progress() {
-        use livi_base::poll_probe::{Polling, SiteStats};
-        let s = |name: &str, busy_ms: u64, polls, longest_ms: u64| SiteStats {
-            name: name.into(),
-            busy_us: busy_ms * 1000,
-            polls,
-            longest_us: longest_ms * 1000,
-        };
-        let before = [
-            s("livi-cp/stack.rs:368", 100, 10, 0),
-            s("livi-core/hub.rs:9", 5, 3, 0),
-        ];
-        let now = [
-            s("livi-cp/stack.rs:368", 920, 52, 310),
-            s("livi-core/hub.rs:9", 5, 3, 0),
-            s("livi-core/media.rs:40", 40, 400, 2),
-        ];
-        let polling = [Polling {
-            tid: 745,
-            name: "livi-cp/stack.rs:368".into(),
-            for_ms: 1830,
-        }];
-        assert_eq!(
-            tasks_part(&before, &now, &polling),
-            "; tasks ran: livi-cp/stack.rs:368 820 ms in 42 polls (longest 310 ms), \
-             livi-core/media.rs:40 40 ms in 400 polls (longest 2 ms); \
-             polling now: 745 in livi-cp/stack.rs:368 for 1830 ms"
-        );
-        assert_eq!(tasks_part(&now, &now, &[]), "; tasks ran: none");
-    }
-
-    #[test]
-    fn a_spawned_task_runs_and_is_counted_for_its_site() {
-        livi_base::poll_probe::enable();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let line = line!() + 1;
-        let got = rt.block_on(async { spawn(async { 41 + 1 }).await.unwrap() });
-        assert_eq!(got, 42);
-        let name = format!("livi-core/stall_probe.rs:{line}");
-        let site = livi_base::poll_probe::sites()
-            .into_iter()
-            .find(|s| s.name == name)
-            .unwrap_or_else(|| panic!("{name} not among the sites"));
-        assert_eq!(site.polls, 1);
     }
 
     #[test]

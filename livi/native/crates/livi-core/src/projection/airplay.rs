@@ -159,7 +159,7 @@ pub fn start(
         remotes: Mutex::new(HashMap::new()),
         told: Mutex::new(told),
     });
-    crate::spawn(follow_volume(media.clone()));
+    tokio::spawn(follow_volume(media.clone()));
     let ctx = Arc::new(AirplayCtx {
         media,
         identity: identity.clone(),
@@ -171,7 +171,7 @@ pub fn start(
         txt: receiver.txt,
         sample_rate,
     });
-    crate::spawn(serve(receiver.listener, ctx));
+    tokio::spawn(serve(receiver.listener, ctx));
 }
 
 pub struct Airplay {

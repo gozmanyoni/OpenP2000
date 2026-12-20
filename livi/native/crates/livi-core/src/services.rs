@@ -59,7 +59,7 @@ struct Watched {
 
 fn watch_compositor(mut child: Child, quit: Arc<Notify>) -> Watched {
     let (stop, stop_rx) = oneshot::channel();
-    let task = crate::spawn(async move {
+    let task = tokio::spawn(async move {
         let _lifeline = crate::system::child::hold_lifeline(&mut child);
         tokio::select! {
             status = child.wait() => {
@@ -308,10 +308,10 @@ impl Services {
             _ => None,
         };
         let ctrl = CompositorControl::connect(ctrl_path);
-        crate::spawn(follow_displays(ctrl.displays(), hub.clone()));
-        crate::spawn(follow_blurs(ctrl.blurs(), hub.clone()));
+        tokio::spawn(follow_displays(ctrl.displays(), hub.clone()));
+        tokio::spawn(follow_blurs(ctrl.blurs(), hub.clone()));
         if let Some(blur) = asks.blur.take() {
-            crate::spawn(follow_blur(blur, ctrl.clone()));
+            tokio::spawn(follow_blur(blur, ctrl.clone()));
         }
         let gst = Output::new(paths.runtime.join("gst.sock"));
         if let Some(launch) = host_launch(&res, user_data, None) {
@@ -354,14 +354,14 @@ impl Services {
             println!("[core] running without a UI");
         }
         let compositor = compositor.map(|child| watch_compositor(child, quit));
-        crate::spawn(spectrum::follow(
+        tokio::spawn(spectrum::follow(
             gst.clone(),
             asks.spectrum.clone(),
             state.clone(),
         ));
-        crate::spawn(crate::vehicle::blinker::run(hub.clone(), gst.clone()));
-        crate::spawn(crate::audio::heard::follow(hub.clone(), gst.clone()));
-        crate::spawn(crate::camera::run(
+        tokio::spawn(crate::vehicle::blinker::run(hub.clone(), gst.clone()));
+        tokio::spawn(crate::audio::heard::follow(hub.clone(), gst.clone()));
+        tokio::spawn(crate::camera::run(
             hub.clone(),
             gst.clone(),
             livi_media::planes::CameraPlane::new(gst.clone(), ctrl.clone()),
@@ -369,13 +369,13 @@ impl Services {
             settings.clone(),
             host_ready_rx,
         ));
-        crate::spawn(follow_display_mode(hub.applied(), ctrl.clone()));
-        crate::spawn(follow_screen_mm(hub.clone()));
-        crate::spawn(forward_touches(
+        tokio::spawn(follow_display_mode(hub.applied(), ctrl.clone()));
+        tokio::spawn(follow_screen_mm(hub.clone()));
+        tokio::spawn(forward_touches(
             ctrl.touches(),
             asks.input_from_compositor.clone(),
         ));
-        crate::spawn(follow_fullscreen(
+        tokio::spawn(follow_fullscreen(
             ctrl.fullscreen_changes(),
             hub.clone(),
             settings.clone(),
@@ -384,7 +384,7 @@ impl Services {
         if let Some(radio_asks) = asks.radio.take() {
             asks.router
                 .adapt(crate::media::Kind::Radio, crate::radio::now);
-            crate::spawn(crate::radio::run(
+            tokio::spawn(crate::radio::run(
                 hub.clone(),
                 gst.clone(),
                 radio_asks,
@@ -396,16 +396,16 @@ impl Services {
         }
         #[cfg(not(all(usb_host, feature = "sdr")))]
         let _ = (asks.radio.take(), resume_radio);
-        crate::spawn(crate::library::run(hub.clone()));
+        tokio::spawn(crate::library::run(hub.clone()));
         asks.router.wait_for(resume_media.clone());
-        crate::spawn(crate::media::run(
+        tokio::spawn(crate::media::run(
             asks.router.clone(),
             hub.clone(),
             asks.activity.subscribe(),
         ));
         if let Some(cd_asks) = asks.cd.take() {
             asks.router.adapt(crate::media::Kind::Cd, crate::cd::now);
-            crate::spawn(crate::cd::run(
+            tokio::spawn(crate::cd::run(
                 hub.clone(),
                 gst.clone(),
                 cd_asks,
@@ -416,7 +416,7 @@ impl Services {
             ));
         }
         if let Some(files_asks) = asks.files.take() {
-            crate::spawn(crate::local::run(
+            tokio::spawn(crate::local::run(
                 hub.clone(),
                 gst.clone(),
                 video.clone(),
@@ -429,7 +429,7 @@ impl Services {
         if let Some(line_asks) = asks.line.take() {
             asks.router
                 .adapt(crate::media::Kind::Line, crate::line::now);
-            crate::spawn(crate::line::run(
+            tokio::spawn(crate::line::run(
                 hub.clone(),
                 gst.clone(),
                 line_asks,
@@ -454,21 +454,21 @@ impl Services {
             settings,
             video: video.clone(),
         };
-        crate::spawn(follow_sounding(
+        tokio::spawn(follow_sounding(
             hub.clone(),
             gst.sounding(),
             asks.activity.subscribe(),
         ));
         carplay.start(hub, &ctrl, &gst, plane.clone(), clusters.clone(), asks);
 
-        crate::spawn(follow_display(
+        tokio::spawn(follow_display(
             ctrl.ui(),
             gst.clone(),
             res,
             user_data.to_path_buf(),
             host_ready,
         ));
-        crate::spawn(follow_state(
+        tokio::spawn(follow_state(
             state.clone(),
             ui_path,
             ctrl,
@@ -477,10 +477,10 @@ impl Services {
             video,
             clusters.clone(),
         ));
-        crate::spawn(follow_audio_output(state.clone(), gst.clone()));
-        crate::spawn(follow_muted(state.clone(), gst.clone()));
-        crate::spawn(crate::audio::eq::follow(state.clone(), gst.clone()));
-        crate::spawn(follow_host(gst, plane, airplay_plane, clusters, state));
+        tokio::spawn(follow_audio_output(state.clone(), gst.clone()));
+        tokio::spawn(follow_muted(state.clone(), gst.clone()));
+        tokio::spawn(crate::audio::eq::follow(state.clone(), gst.clone()));
+        tokio::spawn(follow_host(gst, plane, airplay_plane, clusters, state));
 
         Self {
             helper,
@@ -600,7 +600,7 @@ impl CarPlay {
         let (events_tx, events) = mpsc::unbounded_channel();
         let cp = livi_cp::manager::start(self.listener, ctx, events_tx);
         if crate::projection::cp_radio::wanted(std::env::var("LIVI_CP_RADIO").ok()) {
-            crate::spawn(crate::projection::cp_radio::run(hub.clone(), cp.clone()));
+            tokio::spawn(crate::projection::cp_radio::run(hub.clone(), cp.clone()));
         } else {
             println!("[core] CarPlay radio view not started (LIVI_CP_RADIO=1 starts it)");
         }
@@ -636,7 +636,7 @@ impl CarPlay {
         );
         let (phone_io, phone_asks) = mpsc::unbounded_channel();
         let (phone_answers, phone_back) = mpsc::unbounded_channel();
-        crate::spawn(crate::projection::android_auto::hands_free_io(
+        tokio::spawn(crate::projection::android_auto::hands_free_io(
             phone_asks,
             aa_media.clone(),
             AaHelperSock::new(&self.sockets.android_auto),
@@ -666,7 +666,7 @@ impl CarPlay {
             wants,
         );
         projection.hear_airplay(self.airplay_events, self.airplay_audio);
-        crate::spawn(projection.run(events, aa_events, asks, state));
+        tokio::spawn(projection.run(events, aa_events, asks, state));
     }
 }
 

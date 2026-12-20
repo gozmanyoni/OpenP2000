@@ -691,7 +691,7 @@ impl Devices {
         }
         self.sent = Some(targets.clone());
         let helper = self.helper.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             if let Err(e) = helper.send_reconnect_targets(&targets).await {
                 eprintln!("[devices] paging list not sent: {e}");
             }
@@ -721,7 +721,7 @@ impl Devices {
 
     pub fn seek(&self, ms: u32, bt_mac: Option<String>) {
         let helper = self.helper.clone();
-        crate::spawn(async move {
+        tokio::spawn(async move {
             if let Err(e) = helper.seek(ms, bt_mac.as_deref()).await {
                 eprintln!("[devices] seek to {ms} ms not sent: {e}");
             }
