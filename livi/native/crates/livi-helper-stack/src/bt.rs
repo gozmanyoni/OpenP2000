@@ -545,6 +545,23 @@ pub async fn register_again(
     settle(conn, adapter, alias, wireless, true).await
 }
 
+/// Powers the adapter off and on (`Adapter1.Powered`), as `bluetoothctl power off/on` does:
+/// powering on resets the controller (HCI Reset), which ended a controller that answered
+/// "busy" to every connection on the car (2026-12-17). Every link of the adapter drops. BlueZ
+/// keeps the bonds, the agent and the profiles (they belong to bluetoothd, which serves its
+/// SDP records again on power on); the name, discoverable timeout, discoverable and pairable
+/// state are applied again as at the start (`settle`). (OpenP2000.)
+pub async fn power_cycle(
+    conn: &Connection,
+    adapter: &str,
+    alias: &str,
+    wireless: Wireless,
+) -> Result<(), BtError> {
+    let adapter_path = format!("/org/bluez/{adapter}");
+    set_prop(conn, &adapter_path, "Powered", Variant::from(false)).await?;
+    settle(conn, adapter, alias, wireless, true).await
+}
+
 /// The adapter's name, discoverable timeout, power (when `power`), discoverable and
 /// pairable state.
 async fn settle(

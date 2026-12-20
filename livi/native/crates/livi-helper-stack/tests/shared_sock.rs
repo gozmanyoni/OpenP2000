@@ -71,6 +71,36 @@ async fn every_phone_leaves_the_dongles_access_point() {
     let _ = std::fs::remove_file(&path);
 }
 
+// OpenP2000: a removal asked for by core (Forget) is noted for the reconnect loop's power
+// cycle, whatever BlueZ answered.
+#[tokio::test]
+async fn a_removed_bond_is_noted_for_the_radio_reset() {
+    let path = path("remove");
+    let d = SharedSockDeps {
+        bluetooth: Some(Arc::new(|_: &str, _: &str| Ok(()))),
+        ..deps()
+    };
+    let pairing = d.pairing.clone();
+    let server = tokio::spawn({
+        let path = path.clone();
+        async move { serve(path.as_ref(), None, d).await }
+    });
+    listening(&path).await;
+    assert_eq!(pairing.removed_at(), None);
+    assert_eq!(
+        request(&path, "disconnect AA:BB:CC:DD:EE:01").await,
+        "{\"ok\":true}"
+    );
+    assert_eq!(pairing.removed_at(), None, "a disconnect is no removal");
+    assert_eq!(
+        request(&path, "remove AA:BB:CC:DD:EE:01").await,
+        "{\"ok\":true}"
+    );
+    assert!(pairing.removed_at().is_some());
+    server.abort();
+    let _ = std::fs::remove_file(&path);
+}
+
 #[tokio::test]
 async fn the_player_state_and_the_events_reach_their_ends() {
     let path = path("player");

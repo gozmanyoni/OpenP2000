@@ -55,6 +55,9 @@ struct Inner {
     pin: Option<tokio::sync::oneshot::Sender<String>>,
     /// Phones in their pairing grace, by upper-case address, and when it ends. (OpenP2000.)
     grace: HashMap<String, Instant>,
+    /// When the unit last removed a phone's bond on request (Forget), until the reconnect
+    /// loop has acted on it. (OpenP2000.)
+    removed_at: Option<Instant>,
 }
 
 impl Inner {
@@ -142,6 +145,25 @@ impl Pairing {
     /// the radio from the other phones. (OpenP2000.)
     pub fn forget(&self, mac: &str) {
         self.inner.lock().unwrap().grace.remove(&mac.to_uppercase());
+    }
+
+    /// The unit removed a phone's bond on request (Forget, Forget all): the reconnect loop
+    /// powers the adapter off and on once the removals are done. (OpenP2000.)
+    pub fn bond_removed(&self) {
+        self.inner.lock().unwrap().removed_at = Some(Instant::now());
+    }
+
+    /// When the last bond removal was, until `removal_done` with that time. (OpenP2000.)
+    pub fn removed_at(&self) -> Option<Instant> {
+        self.inner.lock().unwrap().removed_at
+    }
+
+    /// The loop acted on the removal at `at`; a later one stays. (OpenP2000.)
+    pub fn removal_done(&self, at: Instant) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.removed_at == Some(at) {
+            inner.removed_at = None;
+        }
     }
 
     /// The phone has a pairing request open or is in its pairing grace (`PAIR_GRACE`).
@@ -380,6 +402,22 @@ mod tests {
             !pairing.open(|_: &str| false),
             "the radio is free for the others"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_bond_removal_is_kept_until_the_loop_acted_on_it() {
+        let pairing = Pairing::default();
+        assert_eq!(pairing.removed_at(), None);
+        pairing.bond_removed();
+        let first = pairing.removed_at().unwrap();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        pairing.bond_removed();
+        let second = pairing.removed_at().unwrap();
+        assert!(second > first, "the last removal counts");
+        pairing.removal_done(first);
+        assert_eq!(pairing.removed_at(), Some(second), "a later removal stays");
+        pairing.removal_done(second);
+        assert_eq!(pairing.removed_at(), None);
     }
 
     #[tokio::test(start_paused = true)]

@@ -137,6 +137,10 @@ async fn handle(
         }
         other => err_json(&format!("unknown command: {other}")),
     };
+    if verb == "remove" {
+        // OpenP2000: the reconnect loop power-cycles the adapter once the removals are done.
+        deps.pairing.bond_removed();
+    }
     reply(&mut stream, &json).await
 }
 

@@ -294,6 +294,8 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), 
             ap_iface: b.cp.wifi_iface.clone(),
             pairing: b.pairing.clone(),
             refusals: Default::default(),
+            alias: b.identity.name.clone(),
+            wireless,
         },
         b.state.clone(),
     ));

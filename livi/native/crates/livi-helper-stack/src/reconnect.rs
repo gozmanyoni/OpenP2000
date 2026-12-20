@@ -102,6 +102,56 @@ pub fn refusal_of(error: &str) -> Option<Refusal> {
     }
 }
 
+/// A page answer that says BlueZ or the controller is still busy with an earlier connection
+/// attempt: `br-connection-busy` (`org.bluez.Error.InProgress`), or SDP's "Operation already in
+/// progress". (OpenP2000.)
+pub fn busy_of(error: &str) -> bool {
+    error.contains("br-connection-busy")
+        || error.contains("org.bluez.Error.InProgress")
+        || error.contains("Operation already in progress")
+}
+
+/// Busy answers (`busy_of`) with no session and no link in between after which the adapter is
+/// powered off and on. Pages go out one at a time (`Paging::page_running`), so a busy answer
+/// means BlueZ or the controller still holds an attempt the loop no longer waits for; one can
+/// be a race with the phone's own connection or core's wake, two in a row is the state seen
+/// on the car (2026-12-17 and 2026-12-21) that only Bluetooth off and on, or a reboot, ended.
+/// (OpenP2000.)
+const BUSY_RESETS: u32 = 2;
+/// At most one adapter power cycle for busy answers in this time.
+const BUSY_RESET_GAP: Duration = Duration::from_secs(300);
+/// The power cycle after Forget waits this long after the last bond removal, so that the
+/// removals of "Forget all" are done first.
+const FORGET_SETTLE: Duration = Duration::from_secs(3);
+/// No power cycle after Forget within this time of the last one.
+const FORGET_GAP: Duration = Duration::from_secs(30);
+/// A power cycle after Forget that stays held back (a session, a call, a pairing, a link) for
+/// this long is dropped.
+const FORGET_GIVE_UP: Duration = Duration::from_secs(60);
+/// How often the loop asks BlueZ whether a link is up while a power cycle after Forget waits.
+const QUIET_RECHECK: Duration = Duration::from_secs(5);
+
+/// `LIVI_BT_BUSY_RESET` (default on, `0` switches it off): the adapter power cycles after busy
+/// answers and after Forget. (OpenP2000.)
+fn busy_reset(var: Option<String>) -> bool {
+    var.is_none_or(|v| v.trim() != "0")
+}
+
+/// What keeps an adapter power cycle back, which would drop every Bluetooth link: a CarPlay
+/// session (or one being set up), a hands-free call, a phone that pairs. A link with no
+/// session (audio, say) is checked separately (`Paging::quiet`). (OpenP2000.)
+fn reset_blocker(session: bool, call: bool, pairing: bool) -> Option<&'static str> {
+    if session {
+        Some("a CarPlay session is up")
+    } else if call {
+        Some("a call is up")
+    } else if pairing {
+        Some("a phone is pairing")
+    } else {
+        None
+    }
+}
+
 /// Strikes in a row after which a phone is not paged again this boot; its bond is kept. A
 /// strike is an authentication failure, a refused connection or a link dropped for want of
 /// a session. Only a session or a new pairing clears them: a page that brings the link up
@@ -323,9 +373,141 @@ pub trait Paging {
     fn page_running(&self) -> bool {
         false
     }
+
+    /// Busy answers (`busy_of`) to pages since the last call, late ones included; taken.
+    /// (OpenP2000.)
+    fn take_busy(&self) -> u32 {
+        0
+    }
+
+    /// No Bluetooth link of the adapter is up, with any device. Asked only when a power cycle
+    /// is due; false when unsure. (OpenP2000.)
+    fn quiet(&self) -> impl Future<Output = bool> + Send {
+        async { true }
+    }
+
+    /// Powers the adapter off and on and applies the start-up settings again. (OpenP2000.)
+    fn reset_radio(&self) -> impl Future<Output = Result<(), String>> + Send {
+        async { Err("no adapter to reset".to_string()) }
+    }
+
+    /// When the unit last removed a phone's bond on request (Forget), until
+    /// `forgotten_done` with that time. (OpenP2000.)
+    fn forgotten(&self) -> Option<Instant> {
+        None
+    }
+
+    fn forgotten_done(&self, _at: Instant) {}
 }
 
 pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+    let resets = busy_reset(std::env::var("LIVI_BT_BUSY_RESET").ok());
+    run_with(radio, state, resets).await
+}
+
+/// Adapter power cycles: after busy answers and after Forget. (OpenP2000.)
+#[derive(Default)]
+struct Resets {
+    busy: u32,
+    last: Option<Instant>,
+    /// The rate limit was told for the current run of busy answers.
+    told: bool,
+    /// When BlueZ may next be asked whether a link is up (Forget).
+    next_quiet_check: Option<Instant>,
+}
+
+impl Resets {
+    async fn cycle(&mut self, radio: &impl Paging, why: &str) {
+        let line = match radio.reset_radio().await {
+            Ok(()) => "adapter powered off and on, discoverable and pairable again".to_string(),
+            Err(e) => format!("failed: {e}"),
+        };
+        println!("[bt] radio reset ({why}): {line}");
+        self.last = Some(Instant::now());
+        self.busy = 0;
+        self.told = false;
+        self.next_quiet_check = None;
+    }
+
+    fn since_last(&self) -> Option<Duration> {
+        self.last.map(|t| t.elapsed())
+    }
+
+    /// The busy recovery: once `BUSY_RESETS` busy answers came with no session and no link
+    /// in between, at most once per `BUSY_RESET_GAP`.
+    async fn after_busy(&mut self, radio: &impl Paging, blocked: Option<&str>) {
+        if self.busy < BUSY_RESETS || blocked.is_some() {
+            return;
+        }
+        if let Some(since) = self.since_last().filter(|s| *s < BUSY_RESET_GAP) {
+            if !std::mem::replace(&mut self.told, true) {
+                println!(
+                    "[bt] busy answers ({} in a row), radio reset again in {} s at the soonest",
+                    self.busy,
+                    (BUSY_RESET_GAP - since).as_secs()
+                );
+            }
+            return;
+        }
+        if !radio.quiet().await {
+            // A link is up, so the radio works: start counting again.
+            println!(
+                "[bt] busy answers ({} in a row) but a Bluetooth link is up: no radio reset",
+                self.busy
+            );
+            self.busy = 0;
+            return;
+        }
+        let why = format!("{} busy answers in a row", self.busy);
+        self.cycle(radio, &why).await;
+    }
+
+    /// One power cycle after Forget / Forget all, once the removals are done and nothing
+    /// holds it back; the state in which the owner needed a reboot (2026-12-21).
+    async fn after_forget(&mut self, radio: &impl Paging, blocked: Option<&str>) {
+        let Some(at) = radio.forgotten() else {
+            return;
+        };
+        let waited = at.elapsed();
+        if waited < FORGET_SETTLE {
+            return;
+        }
+        if let Some(since) = self.since_last().filter(|s| *s < FORGET_GAP) {
+            println!(
+                "[bt] radio reset after forget skipped: one ran {} s ago",
+                since.as_secs()
+            );
+            radio.forgotten_done(at);
+            return;
+        }
+        let give_up = waited >= FORGET_GIVE_UP;
+        if let Some(why) = blocked {
+            if give_up {
+                println!("[bt] radio reset after forget skipped: {why}");
+                radio.forgotten_done(at);
+            }
+            return;
+        }
+        if self.next_quiet_check.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        if !radio.quiet().await {
+            if give_up {
+                println!("[bt] radio reset after forget skipped: a Bluetooth link is up");
+                radio.forgotten_done(at);
+                self.next_quiet_check = None;
+            } else {
+                self.next_quiet_check = Some(Instant::now() + QUIET_RECHECK);
+            }
+            return;
+        }
+        radio.forgotten_done(at);
+        self.cycle(radio, "phones forgotten").await;
+    }
+}
+
+async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool) {
+    let mut resets = Resets::default();
     let mut turn: usize = 0;
     let mut attempts: HashMap<String, u32> = HashMap::new();
     let mut next_try: HashMap<String, Instant> = HashMap::new();
@@ -374,6 +556,23 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
             } else {
                 println!("[bt] paging resumed: pairing over");
             }
+        }
+        // OpenP2000: the adapter power cycles, before the look at the targets (after Forget
+        // all there are none).
+        resets.busy += radio.take_busy();
+        if state.session_active() {
+            resets.busy = 0;
+        }
+        if resets_on {
+            let blocked = reset_blocker(
+                state.session_active() || state.wired_setting_up(),
+                state.in_call(),
+                pairing,
+            );
+            resets.after_forget(&radio, blocked).await;
+            resets.after_busy(&radio, blocked).await;
+        } else if let Some(at) = radio.forgotten() {
+            radio.forgotten_done(at);
         }
         idle = targets.is_empty();
         if targets.is_empty() {
@@ -500,6 +699,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
         match radio.page(mac, wake).await {
             None => continue,
             Some(true) => {
+                resets.busy = 0;
                 // OpenP2000: the end of a run of failed pages is worth a line.
                 if let Some(failed) = attempts.remove(mac) {
                     println!("[bt] reconnect: {mac} answered the page after {failed} failed");
@@ -568,6 +768,10 @@ pub struct Bluez {
     pub pairing: crate::pairing::Pairing,
     /// Refusals read from page answers, by phone, until the loop takes them. (OpenP2000.)
     pub refusals: Refusals,
+    /// The adapter's name and the wireless profiles, applied again after a power cycle.
+    /// (OpenP2000.)
+    pub alias: String,
+    pub wireless: crate::bluetoothd::Wireless,
 }
 
 /// Refusals read from page answers, by phone, and the pages whose answer is still out.
@@ -577,6 +781,7 @@ pub struct Bluez {
 pub struct Refusals {
     by_phone: Arc<std::sync::Mutex<HashMap<String, Refusal>>>,
     running: Arc<std::sync::atomic::AtomicU32>,
+    busy: Arc<std::sync::atomic::AtomicU32>,
 }
 
 #[cfg(feature = "bluez")]
@@ -584,6 +789,9 @@ impl Refusals {
     fn note(&self, mac: &str, error: &str) {
         if let Some(why) = refusal_of(error) {
             self.by_phone.lock().unwrap().insert(mac.to_string(), why);
+        }
+        if busy_of(error) {
+            self.busy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -713,6 +921,37 @@ impl Paging for Bluez {
         self.refusals.running()
     }
 
+    fn take_busy(&self) -> u32 {
+        self.refusals
+            .busy
+            .swap(0, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn quiet(&self) -> bool {
+        any_link_up(&self.conn, &self.adapter).await == Some(false)
+    }
+
+    async fn reset_radio(&self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            crate::bt::power_cycle(&self.conn, &self.adapter, &self.alias, self.wireless)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err("no BlueZ adapter here".to_string())
+        }
+    }
+
+    fn forgotten(&self) -> Option<Instant> {
+        self.pairing.removed_at()
+    }
+
+    fn forgotten_done(&self, at: Instant) {
+        self.pairing.removal_done(at);
+    }
+
     async fn forget_bond(&self, mac: &str) -> bool {
         let adapter = format!("/org/bluez/{}", self.adapter);
         let Ok(device) = zbus::ObjectPath::try_from(device_path(&self.adapter, mac)) else {
@@ -738,6 +977,35 @@ fn device_path(adapter: &str, mac: &str) -> String {
         adapter,
         mac.replace(':', "_").to_uppercase()
     )
+}
+
+/// Whether any device of the adapter has its link up (`Device1.Connected`); none when BlueZ
+/// does not answer. One `GetManagedObjects`, asked only when a power cycle is due. (OpenP2000.)
+#[cfg(feature = "bluez")]
+async fn any_link_up(conn: &Connection, adapter: &str) -> Option<bool> {
+    let reply = conn
+        .call_method(
+            Some("org.bluez"),
+            "/",
+            Some("org.freedesktop.DBus.ObjectManager"),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
+        .ok()?;
+    let objects: HashMap<
+        zbus::OwnedObjectPath,
+        HashMap<String, HashMap<String, zbus::OwnedVariant>>,
+    > = reply.body().deserialize().ok()?;
+    let prefix = format!("/org/bluez/{adapter}/dev_");
+    Some(objects.iter().any(|(path, ifaces)| {
+        path.as_str().starts_with(&prefix)
+            && ifaces
+                .get("org.bluez.Device1")
+                .and_then(|props| props.get("Connected"))
+                .and_then(|v| bool::try_from(v.try_clone().ok()?).ok())
+                == Some(true)
+    }))
 }
 
 #[cfg(feature = "bluez")]
@@ -1391,6 +1659,14 @@ mod tests {
         session_on_answer: Option<Arc<HelperState>>,
         sessions: Mutex<Vec<Instant>>,
         macs: Mutex<Vec<String>>,
+        /// Every page is answered "br-connection-busy".
+        busy_answer: bool,
+        busy: AtomicU32,
+        /// Some Bluetooth link of the adapter is up (not quiet).
+        links_up: std::sync::atomic::AtomicBool,
+        quiet_asked: AtomicU32,
+        resets: Mutex<Vec<Instant>>,
+        forgot: Mutex<Option<Instant>>,
     }
 
     impl Sim {
@@ -1459,6 +1735,9 @@ mod tests {
                 self.up.store(true, Ordering::SeqCst);
             }
             *self.last.lock().unwrap() = if took { None } else { self.answer };
+            if self.busy_answer {
+                self.busy.fetch_add(1, Ordering::SeqCst);
+            }
             Some(false)
         }
         async fn link(&self, _mac: &str) -> Link {
@@ -1475,6 +1754,26 @@ mod tests {
         }
         fn refused(&self, _mac: &str) -> Option<Refusal> {
             self.last.lock().unwrap().take()
+        }
+        fn take_busy(&self) -> u32 {
+            self.busy.swap(0, Ordering::SeqCst)
+        }
+        async fn quiet(&self) -> bool {
+            self.quiet_asked.fetch_add(1, Ordering::SeqCst);
+            !self.links_up.load(Ordering::SeqCst)
+        }
+        async fn reset_radio(&self) -> Result<(), String> {
+            self.resets.lock().unwrap().push(Instant::now());
+            Ok(())
+        }
+        fn forgotten(&self) -> Option<Instant> {
+            *self.forgot.lock().unwrap()
+        }
+        fn forgotten_done(&self, at: Instant) {
+            let mut forgot = self.forgot.lock().unwrap();
+            if *forgot == Some(at) {
+                *forgot = None;
+            }
         }
     }
 
@@ -1617,5 +1916,173 @@ mod tests {
             "{:?}",
             pages.iter().map(|p| *p - start).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn busy_answers_are_told_apart() {
+        assert!(busy_of("org.bluez.Error.InProgress: br-connection-busy"));
+        assert!(busy_of("org.bluez.Error.InProgress: In Progress"));
+        assert!(busy_of("Operation already in progress (114)"));
+        assert!(!busy_of(
+            "org.bluez.Error.Failed: br-connection-page-timeout"
+        ));
+        assert!(!busy_of(""));
+    }
+
+    #[test]
+    fn the_busy_reset_is_on_unless_switched_off() {
+        assert!(busy_reset(None));
+        assert!(busy_reset(Some("1".into())));
+        assert!(!busy_reset(Some("0".into())));
+    }
+
+    #[test]
+    fn a_session_a_call_or_a_pairing_keeps_the_reset_back() {
+        assert_eq!(reset_blocker(false, false, false), None);
+        assert!(reset_blocker(true, false, false).is_some());
+        assert!(reset_blocker(false, true, false).is_some());
+        assert!(reset_blocker(false, false, true).is_some());
+    }
+
+    fn resets(radio: &Sim, start: Instant) -> Vec<u64> {
+        let resets = radio.resets.lock().unwrap();
+        resets.iter().map(|t| (*t - start).as_secs()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_busy_answers_power_cycle_the_radio_at_most_once_per_five_minutes() {
+        let radio = Arc::new(Sim {
+            busy_answer: true,
+            ..Sim::new(700)
+        });
+        let start = Instant::now();
+        run_with(radio.clone(), one(), true).await;
+        let at = resets(&radio, start);
+        assert_eq!(at.first(), Some(&3), "after the second busy answer: {at:?}");
+        assert_eq!(at.len(), 3, "{at:?}");
+        assert!(at.windows(2).all(|w| w[1] - w[0] >= 300), "{at:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_power_cycle_while_a_link_is_up_or_a_call_runs_or_when_switched_off() {
+        let radio = Arc::new(Sim {
+            busy_answer: true,
+            ..Sim::new(100)
+        });
+        radio.links_up.store(true, Ordering::SeqCst);
+        run_with(radio.clone(), one(), true).await;
+        assert!(radio.resets.lock().unwrap().is_empty(), "link up");
+
+        let radio = Arc::new(Sim {
+            busy_answer: true,
+            ..Sim::new(100)
+        });
+        let state = one();
+        state.set_call_probe(Arc::new(|| true));
+        run_with(radio.clone(), state, true).await;
+        assert!(radio.resets.lock().unwrap().is_empty(), "in a call");
+        assert_eq!(radio.quiet_asked.load(Ordering::SeqCst), 0);
+
+        let radio = Arc::new(Sim {
+            busy_answer: true,
+            ..Sim::new(100)
+        });
+        run_with(radio.clone(), one(), false).await;
+        assert!(radio.resets.lock().unwrap().is_empty(), "switched off");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_power_cycle_during_a_session() {
+        let radio = Arc::new(Sim {
+            busy_answer: true,
+            ..Sim::new(100)
+        });
+        let state = one();
+        state.wireless_up("BB");
+        run_with(radio.clone(), state, true).await;
+        assert!(radio.resets.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forgetting_phones_power_cycles_the_radio_once_the_removals_are_done() {
+        // Forget all: no targets left, the last removal just now.
+        let radio = Arc::new(Sim::new(30));
+        *radio.forgot.lock().unwrap() = Some(Instant::now());
+        let start = Instant::now();
+        run_with(radio.clone(), Arc::new(HelperState::default()), true).await;
+        assert_eq!(resets(&radio, start), [3]);
+        assert_eq!(*radio.forgot.lock().unwrap(), None);
+        // Switched off: nothing, and the mark goes.
+        let radio = Arc::new(Sim::new(30));
+        *radio.forgot.lock().unwrap() = Some(Instant::now());
+        run_with(radio.clone(), Arc::new(HelperState::default()), false).await;
+        assert!(radio.resets.lock().unwrap().is_empty());
+        assert_eq!(*radio.forgot.lock().unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_forget_power_cycle_waits_for_quiet_and_gives_up_after_a_minute() {
+        let radio = Arc::new(Sim::new(100));
+        radio.links_up.store(true, Ordering::SeqCst);
+        *radio.forgot.lock().unwrap() = Some(Instant::now());
+        run_with(radio.clone(), Arc::new(HelperState::default()), true).await;
+        assert!(radio.resets.lock().unwrap().is_empty());
+        assert_eq!(*radio.forgot.lock().unwrap(), None, "given up");
+        let asked = radio.quiet_asked.load(Ordering::SeqCst);
+        assert!((10..=14).contains(&asked), "BlueZ asked every 5 s: {asked}");
+        // The link drops within the minute: the cycle runs then.
+        let radio = Arc::new(Sim::new(100));
+        radio.links_up.store(true, Ordering::SeqCst);
+        *radio.forgot.lock().unwrap() = Some(Instant::now());
+        let r = radio.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            r.links_up.store(false, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        run_with(radio.clone(), Arc::new(HelperState::default()), true).await;
+        let at = resets(&radio, start);
+        assert_eq!(at.len(), 1, "{at:?}");
+        assert!((20..=25).contains(&at[0]), "{at:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_forget_power_cycle_waits_for_a_pairing() {
+        let radio = Arc::new(Sim::new(30));
+        *radio.forgot.lock().unwrap() = Some(Instant::now());
+        // A phone pairs right after the forget: no cycle while its request is open.
+        struct WithPairing(Arc<Sim>, crate::pairing::Pairing);
+        impl Paging for WithPairing {
+            fn ready(&self) -> bool {
+                true
+            }
+            fn alive(&self) -> bool {
+                self.0.alive()
+            }
+            async fn page(&self, mac: &str, wake: Option<&str>) -> Option<bool> {
+                self.0.page(mac, wake).await
+            }
+            fn pairing_any(&self, has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
+                self.1.open(has_session)
+            }
+            async fn reset_radio(&self) -> Result<(), String> {
+                self.0.reset_radio().await
+            }
+            fn forgotten(&self) -> Option<Instant> {
+                self.0.forgotten()
+            }
+            fn forgotten_done(&self, at: Instant) {
+                self.0.forgotten_done(at)
+            }
+        }
+        let pairing = crate::pairing::Pairing::default();
+        pairing.ask("CC", "Phone", None, |_| {});
+        run_with(
+            WithPairing(radio.clone(), pairing),
+            Arc::new(HelperState::default()),
+            true,
+        )
+        .await;
+        assert!(radio.resets.lock().unwrap().is_empty());
     }
 }
