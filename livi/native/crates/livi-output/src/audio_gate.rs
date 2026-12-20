@@ -16,7 +16,8 @@
 //!   (15 before), pictures waited 125 ms at the sink and 5 were dropped. The build now also waits
 //!   until the fed-and-not-decoded count (`livi_video_player::start_queued`) stays at most
 //!   `LIVI_AUDIO_SETTLE_QUEUED` (default 2) for `LIVI_AUDIO_SETTLE_QUIET_MS` (default 300), and in
-//!   any case ends `LIVI_AUDIO_SETTLE_MAX_MS` (default 2500) after the first picture.
+//!   any case ends `LIVI_AUDIO_SETTLE_MAX_MS` (default 2500; 1000 in the P2000 build, `arkfb-sink`,
+//!   the value its car tests ran with) after the first picture.
 //!   `LIVI_AUDIO_SETTLE=0` turns this off. The stream is answered at once and its packets are held
 //!   meanwhile (`late::Hold`, extended by the cap);
 //! * not before the audio server: the same output started before pipewire-pulse was up. Every
@@ -90,10 +91,19 @@ pub struct Settle {
     pub quiet: Duration,
 }
 
+/// OpenP2000: the settle cap. The P2000 build (`arkfb-sink`) uses the 1000 ms its car tests ran
+/// with (speedtest13 on; the 2500 ms cap was reached in speedtest12 and not needed); elsewhere
+/// it stays 2500 ms.
+const SETTLE_MAX: Duration = if cfg!(feature = "arkfb-sink") {
+    Duration::from_millis(1000)
+} else {
+    Duration::from_millis(2500)
+};
+
 impl Settle {
     pub const DEFAULT: Self = Self {
         on: true,
-        max: Duration::from_millis(2500),
+        max: SETTLE_MAX,
         queued: 2,
         quiet: Duration::from_millis(300),
     };
@@ -828,7 +838,7 @@ mod tests {
         let t = Instant::now();
         *FIRST.lock().unwrap() = Some(t);
         QUEUED.store(17, Ordering::Relaxed);
-        let cfg = Settle::DEFAULT;
+        let cfg = CAP_2500;
         let mut w = SettleWatch::default();
         assert!(matches!(
             w.look(t, &cfg, &PROBE),
@@ -936,7 +946,7 @@ mod tests {
         let t = Instant::now();
         *FIRST.lock().unwrap() = Some(t);
         QUEUED.store(40, Ordering::Relaxed);
-        let cfg = Settle::DEFAULT;
+        let cfg = CAP_2500;
         let mut w = SettleWatch::default();
         assert!(matches!(
             w.look(t + MS(2499), &cfg, &PROBE),
@@ -949,7 +959,7 @@ mod tests {
     fn no_first_picture_or_an_old_one_waits_for_nothing() {
         player!(FIRST, QUEUED, PROBE);
         let t = Instant::now();
-        let cfg = Settle::DEFAULT;
+        let cfg = CAP_2500;
         QUEUED.store(40, Ordering::Relaxed);
         assert_eq!(SettleWatch::default().look(t, &cfg, &PROBE), Settling::No);
         *FIRST.lock().unwrap() = Some(t);
@@ -1020,6 +1030,19 @@ mod tests {
         });
         assert_eq!(r, None);
         assert!(lines.into_inner().unwrap().is_empty());
+    }
+
+    /// The cap the tests above were written for (the default outside the P2000 build).
+    const CAP_2500: Settle = Settle {
+        max: Duration::from_millis(2500),
+        ..Settle::DEFAULT
+    };
+
+    #[test]
+    fn the_p2000_build_caps_the_settle_at_1000_ms() {
+        let want = if cfg!(feature = "arkfb-sink") { 1000 } else { 2500 };
+        assert_eq!(Settle::DEFAULT.max, MS(want));
+        assert_eq!(Settle::from_vars(|_| None).extra_hold(), MS(want));
     }
 
     #[test]
