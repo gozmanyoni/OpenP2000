@@ -664,8 +664,6 @@ async fn client(core: Arc<Core>, stream: UnixStream) -> io::Result<()> {
                 }
                 dec.push(&buf[..n]);
                 while let Some(msg) = dec.next_message::<ToCore>() {
-                    // OpenP2000: a message that holds this client's loop gets a line
-                    let _t = crate::stall_probe::Timed::of("UI message", &msg);
                     match msg {
                         Ok(ToCore::Resync) => patches = welcome(&core, &mut wr).await?,
                         Ok(ToCore::Action { id, action }) => {
@@ -698,11 +696,7 @@ async fn client(core: Arc<Core>, stream: UnixStream) -> io::Result<()> {
                 }
             }
             patch = patches.recv() => match patch {
-                Ok(frame) => {
-                    let what = format!("state patch to {client} ({} B)", frame.len());
-                    let _t = crate::stall_probe::Timed::new(what);
-                    wr.write_all(&frame).await?;
-                }
+                Ok(frame) => wr.write_all(&frame).await?,
                 Err(broadcast::error::RecvError::Lagged(_)) => patches = welcome(&core, &mut wr).await?,
                 Err(broadcast::error::RecvError::Closed) => break,
             },
