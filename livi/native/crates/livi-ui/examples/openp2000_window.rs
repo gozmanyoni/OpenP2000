@@ -1,0 +1,240 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+//! A desktop window around the P2000 UI, to try it without a unit.
+//!
+//! It starts `openp2000_simulator` the way the unit does (`--core`, the MCU
+//! listener's lines on stdin) with a file as its framebuffer, shows that file,
+//! and turns the mouse into the listener's touch lines. The UI drawn is the
+//! unit's own; only the panel and the listener are stand-ins. No phone,
+//! vehicle or audio service is started.
+//!
+//! ```sh
+//! M=native/Cargo.toml
+//! cargo build --manifest-path $M -p livi-ui --example openp2000_simulator --no-default-features
+//! cargo run --manifest-path $M -p livi-ui --example openp2000_window \
+//!   --no-default-features --features simulator-window
+//! ```
+//!
+//! Options: `--width N --height N` (default 400x240, the PCM 3.0's panel),
+//! `--scale N` (default 2), `--setup` (show the first-start setup).
+//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off).
+
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::rc::Rc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use slint::platform::Key;
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, SharedString};
+
+slint::slint! {
+    #[edition = "1.19"]
+    export component Panel inherits Window {
+        in property <image> frame;
+        in property <length> panel-width;
+        in property <length> panel-height;
+        callback touch(bool, float, float);
+        callback key(string, bool) -> bool;
+        title: "OpenP2000";
+        width: root.panel-width;
+        height: root.panel-height;
+        background: black;
+        forward-focus: keys;
+        keys := FocusScope {
+            key-pressed(e) => {
+                if (e.repeat) { return accept; }
+                return root.key(e.text, true) ? accept : reject;
+            }
+            key-released(e) => { return root.key(e.text, false) ? accept : reject; }
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.frame;
+                image-fit: fill;
+                image-rendering: pixelated;
+            }
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        root.touch(true, self.mouse-x / self.width, self.mouse-y / self.height);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        root.touch(false, 0, 0);
+                    }
+                }
+                moved => { root.touch(true, self.mouse-x / self.width, self.mouse-y / self.height); }
+            }
+        }
+    }
+}
+
+/// The running UI; stopped with the window.
+struct Unit {
+    child: Child,
+    lines: ChildStdin,
+    dir: PathBuf,
+    reverse: bool,
+}
+
+impl Unit {
+    fn send(&mut self, line: &Value) {
+        if let Err(e) = writeln!(self.lines, "{line}") {
+            eprintln!("the UI takes no more input: {e}");
+        }
+    }
+}
+
+impl Drop for Unit {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// One axis as the PCM 3.x MCU sends it: an 8-bit panel value times 255.
+fn raw(fraction: f32) -> u32 {
+    (fraction.clamp(0.0, 1.0) * 255.0).round() as u32 * 255
+}
+
+fn key_name(text: &str) -> Option<&'static str> {
+    let is = |key: Key| text == SharedString::from(key).as_str();
+    Some(match text {
+        _ if is(Key::LeftArrow) => "Left",
+        _ if is(Key::RightArrow) => "Right",
+        _ if is(Key::UpArrow) => "Up",
+        _ if is(Key::DownArrow) => "Down",
+        _ if is(Key::Return) => "Enter",
+        _ if is(Key::Escape) || is(Key::Backspace) => "Back",
+        "h" | "H" => "Home",
+        _ => return None,
+    })
+}
+
+/// The framebuffer file (blue, green, red, alpha) as a picture. Holes for the
+/// video layer are zeros and so stay transparent: black in this window.
+fn picture(bgra: &[u8], width: u32, height: u32) -> Image {
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
+    for (out, p) in buffer.make_mut_slice().iter_mut().zip(bgra.as_chunks::<4>().0) {
+        *out = Rgba8Pixel::new(p[2], p[1], p[0], p[3]);
+    }
+    Image::from_rgba8(buffer)
+}
+
+fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Error>> {
+    let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
+    if !simulator.is_file() {
+        return Err(format!("{} is not built", simulator.display()).into());
+    }
+    let dir = std::env::temp_dir().join(format!("openp2000-window-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let mut child = Command::new(simulator)
+        .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
+        .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
+        .arg("--raw-framebuffer")
+        .arg(dir.join("fb"))
+        .arg("--output")
+        .arg(dir.join("out"))
+        // No LIVI core that happens to run on this computer.
+        .env("LIVI_CORE_SOCKET", dir.join("no-core.sock"))
+        .env("OPENP2000_PROFILE", "p2000")
+        .env("OPENP2000_SETUP", if setup { "1" } else { "0" })
+        .env("OPENP2000_SETUP_FILE", dir.join("setup.conf"))
+        .env("OPENP2000_UI_SETTINGS_FILE", dir.join("ui-settings.conf"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let lines = child.stdin.take().ok_or("no stdin")?;
+    Ok(Unit {
+        child,
+        lines,
+        dir,
+        reverse: false,
+    })
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
+            Ok(args.next().ok_or(format!("{arg} needs a number"))?.parse()?)
+        };
+        match arg.as_str() {
+            "--width" => width = number()?,
+            "--height" => height = number()?,
+            "--scale" => scale = number()?.clamp(1, 4),
+            "--setup" => setup = true,
+            _ => return Err(format!("unknown argument {arg}").into()),
+        }
+    }
+    let unit = Rc::new(RefCell::new(start((width, height), setup)?));
+    let framebuffer = unit.borrow().dir.join("fb");
+    let panel = Panel::new()?;
+    panel.set_panel_width((width * scale) as f32);
+    panel.set_panel_height((height * scale) as f32);
+
+    let u = unit.clone();
+    let finger = RefCell::new(None);
+    panel.on_touch(move |down, x, y| {
+        let now = down.then(|| (raw(x), raw(y)));
+        // As the listener: a line for a change only.
+        if finger.replace(now) == now {
+            return;
+        }
+        u.borrow_mut().send(&match now {
+            Some((x, y)) => json!({"signal":"touch","pressed":true,"x":x,"y":y}),
+            None => json!({"signal":"touch","pressed":false}),
+        });
+    });
+    let u = unit.clone();
+    panel.on_key(move |text, down| {
+        let mut unit = u.borrow_mut();
+        if let Some(name) = key_name(&text) {
+            unit.send(&json!({"key":name,"pressed":down}));
+        } else if text.eq_ignore_ascii_case("r") {
+            if down {
+                unit.reverse = !unit.reverse;
+                let on = unit.reverse;
+                unit.send(&json!({"signal":"reverse","on":on}));
+            }
+        } else {
+            return false;
+        }
+        true
+    });
+
+    let timer = slint::Timer::default();
+    let weak = panel.as_weak();
+    let mut last = Vec::new();
+    let u = unit.clone();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(25), move || {
+        if let Ok(Some(status)) = u.borrow_mut().child.try_wait() {
+            eprintln!("the UI ended: {status}");
+            let _ = slint::quit_event_loop();
+            return;
+        }
+        if let Some(frame) = changed(&framebuffer, &mut last, width, height)
+            && let Some(panel) = weak.upgrade()
+        {
+            panel.set_frame(frame);
+        }
+    });
+    panel.run()?;
+    Ok(())
+}
+
+/// The framebuffer's picture if it is not the one last seen.
+fn changed(path: &Path, last: &mut Vec<u8>, width: u32, height: u32) -> Option<Image> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() != (width * height * 4) as usize || bytes == *last {
+        return None;
+    }
+    let image = picture(&bytes, width, height);
+    *last = bytes;
+    Some(image)
+}

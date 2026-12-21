@@ -43,6 +43,39 @@ through the platform FocusScope and LIVI's existing `keys::decide` model.
 Repeated directions move focus, held Enter cannot repeatedly activate a page,
 and key release does not duplicate navigation.
 
+## Touch
+
+The MCU listener's touch lines work in `--interactive` and `--core`
+(`openp2000/touch.rs`):
+
+```json
+{"signal":"touch","pressed":true,"x":32512,"y":32512}
+{"signal":"touch","pressed":false}
+```
+
+Raw values run from 0 to 65025 (an 8-bit panel value times 255). A press line
+while the finger is down moves it. `--touch-matrix A,B,C,D,E,F` maps raw
+fractions to screen fractions, in the form LIVI's touch calibration computes;
+the default leaves them as they are. The line format comes from static analysis
+of the PCM 3.x MCU firmware and has not been seen on a unit. Touches are not
+passed to a phone session yet.
+
+## In a window
+
+`openp2000_window` runs this program as the unit does, shows its framebuffer
+in a desktop window and sends the mouse as touch lines:
+
+```sh
+cargo build --manifest-path native/Cargo.toml -p livi-ui \
+  --example openp2000_simulator --no-default-features
+cargo run --manifest-path native/Cargo.toml -p livi-ui \
+  --example openp2000_window --no-default-features --features simulator-window
+```
+
+It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
+`--scale` change that, `--setup` shows the first-start setup. Keys: arrows,
+Enter, Escape (Back), H (Home), R (reverse gear on and off).
+
 ## Home screen
 
 One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
