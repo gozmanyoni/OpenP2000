@@ -18,8 +18,9 @@
 // below the camera's automatic switch. The defaults in `ITEMS` are the values
 // of the image's default file, so a missing file changes nothing.
 //
-// The page exists only where the tool does (`available()`); on the desktop
-// and in the simulator it is not part of the schema. Paths can be moved for
+// The page exists only where the tool does (`available()`) and the image has
+// the default file (`node()`); on the desktop and in the simulator it is not
+// part of the schema. Paths can be moved for
 // tests: OPENP2000_CAR_SETTINGS_FILE, OPENP2000_CAR_SETTINGS_DEFAULT and
 // OPENP2000_MCU_READY.
 
@@ -218,9 +219,11 @@ pub fn write_atomic(path: &Path, values: &Values) -> std::io::Result<()> {
     result
 }
 
-/// The page, for the Car section; `None` where the tool is not installed.
+/// The page, for the Car section; `None` where the tool is not installed or
+/// the image has no default file (`CAR_SETTINGS=0`, the PCM 3.0): a change
+/// sends all six values, and the BMW ones in `ITEMS` are not checked there.
 pub fn node() -> Option<Node> {
-    available().then(page)
+    (available() && etc_file().is_file()).then(page)
 }
 
 pub fn page() -> Node {
@@ -552,6 +555,10 @@ mod tests {
         assert!(!available(), "not executable yet");
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(available());
+        assert!(node().is_some());
+        std::fs::rename(dir.join("etc.conf"), dir.join("etc.aside")).unwrap();
+        assert!(node().is_none(), "no page without the image default");
+        std::fs::rename(dir.join("etc.aside"), dir.join("etc.conf")).unwrap();
         assert_eq!(
             load(),
             [2, 2, 0, 0, 1, 1],
