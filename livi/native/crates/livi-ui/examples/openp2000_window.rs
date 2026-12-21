@@ -21,8 +21,12 @@
 //! `--scale N` (default 2), `--setup` (show the first-start setup),
 //! `--panel shifted,mirrored,swapped` (one or more: a touch panel that is off,
 //! for the calibration), `--state DIR` (keep the settings and the calibration
-//! there for the next start; without it they are gone with the window).
-//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off).
+//! there for the next start; without it they are gone with the window),
+//! `--mcu DIR` (a checkout of OpenP2000: mouse and keys go through its
+//! simulated MCU and the real listener instead of straight to the UI).
+//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off). With
+//! `--mcu` only what the PCM 3.0 has: Left and Right turn the knob, Enter
+//! pushes it, Escape is Back.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -78,15 +82,20 @@ slint::slint! {
 /// The running UI; stopped with the window.
 struct Unit {
     child: Child,
-    lines: ChildStdin,
+    /// The simulated MCU between this window and the UI (`--mcu`).
+    mcu: Option<Child>,
+    /// To the simulated MCU, else to the UI; `None` once closed.
+    lines: Option<ChildStdin>,
     dir: PathBuf,
     reverse: bool,
 }
 
 impl Unit {
     fn send(&mut self, line: &Value) {
-        if let Err(e) = writeln!(self.lines, "{line}") {
-            eprintln!("the UI takes no more input: {e}");
+        if let Some(lines) = &mut self.lines
+            && let Err(e) = writeln!(lines, "{line}")
+        {
+            eprintln!("no more input is taken: {e}");
         }
     }
 }
@@ -95,6 +104,11 @@ impl Drop for Unit {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // Not killed: it ends with its input, and takes the listener with it.
+        drop(self.lines.take());
+        if let Some(mcu) = &mut self.mcu {
+            let _ = mcu.wait();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -158,15 +172,37 @@ fn picture(bgra: &[u8], width: u32, height: u32) -> Image {
 
 /// `kept`: where the settings stay (`--state`). `calibrate`: the calibration
 /// opens as on the unit, when none is saved; otherwise only when asked for.
-fn start(size: (u32, u32), setup: bool, calibrate: bool, kept: Option<&Path>) -> Result<Unit, Box<dyn std::error::Error>> {
+/// `openp2000`: the checkout whose simulated MCU stands in between (`--mcu`).
+fn start(
+    size: (u32, u32),
+    setup: bool,
+    calibrate: bool,
+    kept: Option<&Path>,
+    openp2000: Option<&Path>,
+) -> Result<Unit, Box<dyn std::error::Error>> {
     let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
     if !simulator.is_file() {
         return Err(format!("{} is not built", simulator.display()).into());
+    }
+    let player = openp2000.map(|dir| dir.join("kernel-boot/k612/tools/p2000-mcu-sim.py"));
+    if let Some(player) = player.as_ref().filter(|p| !p.is_file()) {
+        return Err(format!("--mcu: there is no {}", player.display()).into());
     }
     let dir = std::env::temp_dir().join(format!("openp2000-window-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
     let state = kept.unwrap_or(&dir);
     std::fs::create_dir_all(state)?;
+    let mut mcu = player
+        .map(|player| {
+            Command::new("python3")
+                .arg("-I")
+                .arg(player)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+        })
+        .transpose()?;
+    let heard = mcu.as_mut().and_then(|mcu| mcu.stdout.take());
     let mut child = Command::new(simulator)
         .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
         .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
@@ -182,12 +218,13 @@ fn start(size: (u32, u32), setup: bool, calibrate: bool, kept: Option<&Path>) ->
         .env("OPENP2000_UI_SETTINGS_FILE", state.join("ui-settings.conf"))
         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
-        .stdin(Stdio::piped())
+        .stdin(heard.map_or_else(Stdio::piped, Stdio::from))
         .stdout(Stdio::null())
         .spawn()?;
-    let lines = child.stdin.take().ok_or("no stdin")?;
+    let lines = mcu.as_mut().unwrap_or(&mut child).stdin.take();
     Ok(Unit {
         child,
+        mcu,
         lines,
         dir,
         reverse: false,
@@ -197,6 +234,7 @@ fn start(size: (u32, u32), setup: bool, calibrate: bool, kept: Option<&Path>) ->
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
     let (mut panel_faults, mut kept) = (Vec::new(), None::<PathBuf>);
+    let mut openp2000 = None::<PathBuf>;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
@@ -215,6 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or("--panel needs shifted, mirrored or swapped, or several with commas")?;
             }
             "--state" => kept = Some(std::path::absolute(args.next().ok_or("--state needs a directory")?)?),
+            "--mcu" => openp2000 = Some(args.next().ok_or("--mcu needs the OpenP2000 directory")?.into()),
             _ => return Err(format!("unknown argument {arg}").into()),
         }
     }
@@ -223,6 +262,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         setup,
         setup || !panel_faults.is_empty() || kept.is_some(),
         kept.as_deref(),
+        openp2000.as_deref(),
     )?));
     let framebuffer = unit.borrow().dir.join("fb");
     let panel = Panel::new()?;

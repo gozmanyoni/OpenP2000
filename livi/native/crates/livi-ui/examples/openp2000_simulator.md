@@ -101,6 +101,12 @@ It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
 one of these the calibration opens at the start as on the unit. Keys: arrows,
 Enter, Escape (Back), H (Home), R (reverse gear on and off).
 
+`--mcu DIR`, with a checkout of OpenP2000, puts its simulated MCU
+(`kernel-boot/k612/tools/p2000-mcu-sim.py`) and the real MCU listener between
+the window and the UI: mouse and keys become MCU frames on a simulated serial
+port. It needs `python3` and `cc`. Only the keys a PCM 3.0 has then work: Left
+and Right turn the knob, Enter pushes it, Escape is Back.
+
 ## Home screen
 
 One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
