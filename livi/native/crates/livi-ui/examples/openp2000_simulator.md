@@ -130,11 +130,16 @@ touched by them. Home (`ui/home_compact.slint`) shows five tiles in two rows of
 three: CarPlay, Android Auto, Media, Phones and Settings. Turning the knob walks through them, Up and Down change the row. Back
 on a page a tile opened leads Home. Android
 Auto opens the projection page under its own name; no phone support is implied.
+Both have plain icons unless the build finds their logos in `ui/assets/local/`
+(not in the repository, `ui/assets/README.md`).
 
 On every page but Home a column on the right (`ui/side_bar.slint`) replaces the
 top bar: clock, phone,
 a Home button and, on lists longer than the page, up and down buttons that move
-four rows. The first-start setup is `ui/setup_compact.slint`. The accent is red
+four rows. Settings > Phones has a bin on each phone, an open icon on the
+CarPlay row and one full-width "Forget all"; without phones it shows the card
+the CarPlay and Android Auto pages have (`ui/notice.slint`). Buttons are
+rounded, page titles have no line under them. The first-start setup is `ui/setup_compact.slint`. The accent is red
 unless `OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every
 tile by knob and touch and uses the column's buttons (`compact-*.png`).
 

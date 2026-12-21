@@ -1351,8 +1351,9 @@ impl Controller {
                     (title, rows)
                 };
                 // The small panel says it in a card, as CarPlay's page does.
+                let compact = ui.global::<Ui>().get_compact();
                 let empty = on_phones
-                    && ui.global::<Ui>().get_compact()
+                    && compact
                     && rows.first().is_some_and(|r| r.label == phones::EMPTY);
                 let (head, text) = phones::EMPTY.split_once(". ").filter(|_| empty).unwrap_or_default();
                 s.set_empty_title(head.into());
@@ -1380,6 +1381,14 @@ impl Controller {
                             // (`phones_step` acts).
                             if on_phones && row.kind == ModelRowKind::Button {
                                 data.kind = RowKind::Button;
+                                if compact {
+                                    match row.button.as_str() {
+                                        phones::FORGET => data.button_icon = icon("DeleteOutlined"),
+                                        phones::SHOW => data.button_icon = icon("OpenInFull"),
+                                        _ => data.wide_button = true,
+                                    }
+                                    data.has_button_icon = !data.wide_button;
+                                }
                             }
                             data
                         })
@@ -4609,6 +4618,24 @@ fn phones_checks(
     let drawn = ui.global::<SettingsState>().get_rows();
     assert!((0..4).all(|i| drawn.row_data(i).unwrap().kind == RowKind::Button), "drawn as buttons");
     capture("phones-list")?;
+    if ui.global::<Ui>().get_compact() {
+        // The small panel: the bin on the second phone, and the last row, a
+        // button from edge to edge; touched where they are drawn.
+        for (x, y, message) in [(306.0, 103.0, "Forget Test Phone Two?"), (30.0, 180.0, "Forget all 2 phones?")] {
+            touch_at(ui, x, y);
+            assert_eq!(ui.get_page(), Page::Interaction, "{message}");
+            assert_eq!(ui.global::<InteractionState>().get_message().as_str(), message);
+            tap(ui, "Escape")?;
+            assert_eq!(ui.get_page(), Page::Settings);
+        }
+        ui.global::<Focus>().set_main_index(4);
+        settle(ui);
+        capture("compact-phones-forget-all")?;
+        ui.global::<Focus>().set_main_index(2);
+        settle(ui);
+        capture("compact-phones-focus")?;
+        ui.global::<Focus>().set_main_index(0);
+    }
     // The knob: a phone's row asks at once, Cancel has the focus; Cancel and Back forget nothing.
     down_enter(ui, 2)?;
     assert_eq!(ui.get_page(), Page::Interaction);

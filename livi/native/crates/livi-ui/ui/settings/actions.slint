@@ -11,20 +11,25 @@ export component RowButton inherits Rectangle {
     in property <bool> outlined;
     in property <bool> enabled: true;
     in property <bool> focused;
+    // Ui.compact: an icon in place of the text.
+    in property <image> icon;
+    in property <bool> has-icon;
     callback clicked();
 
     property <bool> lit: touch.has-hover || touch.pressed || root.focused;
     property <bool> filled: root.focused || (!root.outlined && Focus.zone != FocusZone.main);
 
-    width: Ui.compact ? max(88px, label.preferred-width + 24px) : max(140px, label.preferred-width + 48px);
+    width: Ui.compact ? (root.has-icon ? 52px : max(88px, label.preferred-width + 24px)) : max(140px, label.preferred-width + 48px);
     height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
-    border-radius: 0px;
+    // The small panel's buttons are rounded like its tiles and side buttons.
+    border-radius: Ui.compact ? 7px : 0px;
     opacity: root.enabled ? 1 : 0.45;
-    background: root.lit ? Theme.selection : Theme.panel;
-    border-width: 1px;
-    border-color: root.lit ? Theme.selection-edge : #555555;
+    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.lit ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
+        : root.lit ? Theme.selection : Theme.panel;
+    border-width: Ui.compact && root.lit ? 2px : 1px;
+    border-color: root.lit ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : #555555;
     drop-shadow-blur: 0;
-    drop-shadow-color: Theme.highlight.with-alpha(0.55);
+    drop-shadow-color: Ui.compact ? transparent : Theme.highlight.with-alpha(0.55);
     Rectangle {
         border-radius: 0px;
         border-width: 0;
@@ -32,10 +37,17 @@ export component RowButton inherits Rectangle {
     }
     label := Text {
         text: root.text;
+        visible: !root.has-icon;
         font-size: max(16px, Metrics.row-font * 0.85);
         font-weight: 500;
         letter-spacing: 0.4px;
         color: root.lit ? #ffffff : Theme.text;
+    }
+    if root.has-icon: Image {
+        width: 22px;
+        height: 22px;
+        source: root.icon;
+        colorize: Theme.text;
     }
     touch := TouchArea {
         enabled: root.enabled;

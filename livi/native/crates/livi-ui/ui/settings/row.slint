@@ -43,6 +43,11 @@ export struct RowData {
     node: int,
     focus-at: int,
     button: string,
+    // OpenP2000 (Ui.compact): the button's icon in place of its text; a button
+    // as wide as the list, without a label.
+    has-button-icon: bool,
+    button-icon: image,
+    wide-button: bool,
     outlined: bool,
     dimmed: bool,
     has-badge: bool,
@@ -203,7 +208,7 @@ export component SettingsRow inherits RowFrame {
     badge-has-logo: root.data.badge-has-logo;
     badge-logo: root.data.badge-logo;
     label: root.data.label;
-    two-lines: Ui.compact && root.data.label.character-count > 20 && root.data.value == "" && (root.data.kind == RowKind.button || root.data.kind == RowKind.info);
+    two-lines: Ui.compact && root.data.label.character-count > (root.data.has-button-icon ? 24 : 20) && root.data.value == "" && (root.data.kind == RowKind.button || root.data.kind == RowKind.info);
     dimmed: root.data.dimmed;
     alert: root.data.alert;
     enabled: root.data.kind == RowKind.button || root.data.kind == RowKind.device || root.data.enabled;
@@ -221,6 +226,8 @@ export component SettingsRow inherits RowFrame {
     if root.data.kind == RowKind.button: RowButton {
         y: (parent.height - self.height) / 2;
         text: root.data.button;
+        icon: root.data.button-icon;
+        has-icon: root.data.has-button-icon;
         outlined: root.data.outlined;
         enabled: root.data.enabled;
         focused: root.focused;

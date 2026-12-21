@@ -22,9 +22,11 @@ component Chip inherits Rectangle {
 
     height: Metrics.pill-h-small;
     width: label.preferred-width + (Ui.compact ? 20px : 36px);
-    background: root.focused || touch.pressed ? Theme.selection : Theme.surface;
-    border-width: 1px;
-    border-color: root.focused ? Theme.selection-edge : Theme.divider;
+    border-radius: Ui.compact ? 7px : 0px;
+    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.focused ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
+        : root.focused || touch.pressed ? Theme.selection : Theme.surface;
+    border-width: Ui.compact && root.focused ? 2px : 1px;
+    border-color: root.focused ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : Theme.divider;
     label := Text {
         width: parent.width;
         height: parent.height;

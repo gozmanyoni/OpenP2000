@@ -354,7 +354,18 @@ export component SettingsView inherits Rectangle {
                                     background: Theme.primary;
                                 }
                             }
-                            if r.kind != RowKind.progress && r.kind != RowKind.picture && r.kind != RowKind.curve: SettingsRow {
+                            if r.wide-button: RowButton {
+                                x: Metrics.row-pad;
+                                y: 2px;
+                                width: parent.width - 2 * Metrics.row-pad;
+                                height: parent.height - 2px;
+                                text: r.button;
+                                enabled: r.enabled;
+                                outlined: r.outlined;
+                                focused: r.focus-at >= 0 && parent.rel == 0;
+                                clicked => { SettingsState.press(i); }
+                            }
+                            if r.kind != RowKind.progress && r.kind != RowKind.picture && r.kind != RowKind.curve && !r.wide-button: SettingsRow {
                                 width: parent.width;
                                 height: parent.height;
                                 data: r;
