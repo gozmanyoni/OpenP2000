@@ -746,14 +746,14 @@ pub mod tests {
         assert_eq!(fresh, p2000_defaults(), "the panel does not override it");
         assert_ne!(fresh, defaults());
 
-        let touch = TempDir::new();
-        fs::create_dir_all(touch.0.join("LIVI")).unwrap();
-        let file = json!({ "carPlayPrimaryInput": "touch", "projectionHeight": 720 });
-        fs::write(touch.0.join("LIVI/config.json"), file.to_string()).unwrap();
-        let config = file_in(&touch).load_with(&HostFacts::default(), true);
-        assert_eq!(config.car_play_primary_input, PrimaryInput::Touch);
+        let knob = TempDir::new();
+        fs::create_dir_all(knob.0.join("LIVI")).unwrap();
+        let file = json!({ "carPlayPrimaryInput": "knob", "projectionHeight": 720 });
+        fs::write(knob.0.join("LIVI/config.json"), file.to_string()).unwrap();
+        let config = file_in(&knob).load_with(&HostFacts::default(), true);
+        assert_eq!(config.car_play_primary_input, PrimaryInput::Knob);
         assert_eq!(config.projection_height, 720);
-        assert_eq!(config.projection_width, 1280);
+        assert_eq!(config.projection_width, 800);
         assert_eq!(config.projection_video_codec, VideoCodecPolicy::H264);
 
         let plain = TempDir::new();

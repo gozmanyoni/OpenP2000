@@ -1283,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn the_p2000_profile_advertises_one_knob_driven_h264_display() {
+    fn the_p2000_profile_advertises_one_touch_h264_display() {
         let cfg = livi_core_proto::config::p2000_defaults();
         assert!(!cluster_displayed(&cfg));
         let sc = stack_config(
@@ -1295,12 +1295,11 @@ mod tests {
             &livi_theme(),
         );
         assert!(sc.info.cluster.is_none());
-        assert_eq!(sc.info.main.primary_input_device, Some(3));
-        assert_eq!(sc.info.main.fps, Some(i64::from(cfg.projection_fps)));
-        assert_eq!(cfg.projection_fps, 60);
+        assert_eq!(sc.info.main.primary_input_device, Some(1));
+        assert_eq!(sc.info.main.fps, Some(30));
         assert_eq!(
             (sc.info.main.width_pixels, sc.info.main.height_pixels),
-            (1280, 480)
+            (800, 480)
         );
         assert!(!sc.info.video_playback);
         let mut info = livi_cp::info::build(&sc.info);

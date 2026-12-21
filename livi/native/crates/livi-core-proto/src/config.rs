@@ -1002,13 +1002,22 @@ pub fn p2000_defaults() -> Config {
         cluster: false,
         aux: false,
     };
-    c.projection_width = 1280;
+    // Twice the PCM 3.0's 400x240 panel; the video layer halves it. Android Auto has no
+    // smaller picture.
+    c.projection_width = 800;
     c.projection_height = 480;
+    // One Cortex-A5 core for the whole unit.
+    c.projection_fps = 30;
+    c.wireless_aa_enabled = true;
     c.car_play_hls_video = false;
     c.projection_video_codec = VideoCodecPolicy::H264;
-    c.car_play_primary_input = PrimaryInput::Knob;
     c.car_play_home_on_show = false;
-    c.bind_knob_wheel();
+    // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
+    // CarPlay wheel.
+    c.car_play_primary_input = PrimaryInput::Touch;
+    let [left, right] = KNOB_WHEEL_CODES;
+    c.bindings.knob_left = left.into();
+    c.bindings.knob_right = right.into();
     c
 }
 
@@ -1243,18 +1252,21 @@ mod tests {
     fn the_p2000_profile_changes_only_its_own_keys() {
         let (stock, p) = (defaults(), p2000_defaults());
         assert_eq!(p.dashboard, PerScreen::default());
-        assert_eq!((p.projection_width, p.projection_height), (1280, 480));
-        assert_eq!(p.projection_fps, stock.projection_fps);
+        assert_eq!((p.projection_width, p.projection_height), (800, 480));
+        assert_eq!(p.projection_fps, 30);
+        assert!(p.wireless_aa_enabled && p.wireless_cp_enabled == stock.wireless_cp_enabled);
         assert!(!p.car_play_hls_video);
         assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
-        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
+        assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
         assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
         let mut same = p.clone();
         same.dashboard = stock.dashboard;
-        same.projection_height = 720;
+        same.projection_width = stock.projection_width;
+        same.projection_height = stock.projection_height;
+        same.projection_fps = stock.projection_fps;
+        same.wireless_aa_enabled = stock.wireless_aa_enabled;
         same.car_play_hls_video = true;
         same.projection_video_codec = VideoCodecPolicy::Auto;
-        same.car_play_primary_input = PrimaryInput::Touch;
         same.car_play_home_on_show = true;
         same.bindings.knob_left = String::new();
         same.bindings.knob_right = String::new();
@@ -1262,7 +1274,7 @@ mod tests {
     }
 
     #[test]
-    fn the_knob_profile_puts_rotation_on_the_carplay_wheel() {
+    fn the_p2000_profile_puts_rotation_on_the_carplay_wheel() {
         let p = p2000_defaults();
         assert_eq!(
             [
