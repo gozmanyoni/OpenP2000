@@ -227,7 +227,17 @@ mod linux {
         changed
     }
 
+    /// OpenP2000: `LIVI_BT_EXTERNAL=1`: the image starts bluetoothd itself, with both
+    /// plugins off and the class set. Nothing is checked or restarted here (without
+    /// systemd a changed file only cost the wait below, at every start).
+    fn external(var: Option<std::ffi::OsString>) -> bool {
+        var.is_some_and(|v| v == "1")
+    }
+
     pub fn setup(wireless: Wireless) {
+        if external(std::env::var_os("LIVI_BT_EXTERNAL")) {
+            return;
+        }
         let dropin_was_ours = Path::new(DROPIN_CFG).exists();
         let plugins = wireless.disabled_plugins();
         let mut changed = write_noplugin_dropin(&plugins);
