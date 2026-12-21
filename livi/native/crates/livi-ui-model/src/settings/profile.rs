@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Yoni Gozman
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// OpenP2000 (fork only): the settings tree of the BMW P2000 head unit.
+// OpenP2000 (fork only): the settings tree of the P2000 head unit.
 //
-// The unit has one 1280x480 screen, an iDrive knob, CarPlay only, no
+// The unit has one small screen (PCM 3.0: 400x240) with touch, a knob, no
 // cluster or second screen, no Wi-Fi settings of its own and no GPS, so most
 // of LIVI's desktop settings either do nothing there or can break the unit.
 // `apply` rewrites the tree LIVI builds (`settings::raw_schema`) from the
@@ -67,10 +67,9 @@ pub const DROP: &[&str] = &[
     "audio:audioOutputDevice",
     "audio:audioInputDevice",
     "audio:huVolumeLinkSystem",
-    // Fixed radios; CarPlay only.
+    // Fixed radios.
     "general/connections:btAdapter",
     "general/connections/wifi",
-    "general/connections:wirelessAaEnabled",
     "general/connections:pairingEnabled",
     "general/gps",
     // No CD drive or line input; the radio's stations and scan are on the Media page, and gain and
@@ -96,7 +95,7 @@ pub const DROP: &[&str] = &[
     "car:carPlayClusterEta",
     "car:carPlayClusterSpeedLimit",
     // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no system sounds,
-    // one (dark) look, no overlay messages; wireless CarPlay is all there is.
+    // one (dark) look, no overlay messages; wireless CarPlay is always on.
     "car:speedUnit",
     "car:temperatureUnit",
     "general/connections:wirelessCpEnabled",
@@ -155,6 +154,7 @@ pub const MOVE: &[(&str, &str)] = &[
     // Where the phone puts its side dock (the driver's side). A change ends
     // the session (core's restart list); the phone connects again.
     ("car:hand", "carplay"),
+    ("general/connections:wirelessAaEnabled", "carplay"),
     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
     // The stock Car Setting rows, all of them, in the stock order.
     ("car/carSetting:mcuCar.reverseCamera", "car"),
@@ -431,6 +431,7 @@ mod tests {
         "carplay:voiceAssistantVolume",
         "carplay:callVolume",
         "carplay:hand",
+        "carplay:wirelessAaEnabled",
         "car:autoSwitchOnReverse",
         "media:airplayEnabled",
         "system/about:page=About",
@@ -538,13 +539,13 @@ mod tests {
     }
 
     #[test]
-    fn the_p2000_tree_has_no_cluster_aux_window_wifi_aa_or_gps_rows() {
+    fn the_p2000_tree_has_no_cluster_aux_window_wifi_or_gps_rows() {
         for profile in [P2000, P2000_DEV] {
             let tree = apply_as(raw_schema(), profile);
             for at in addresses(&tree) {
                 let lower = at.to_ascii_lowercase();
                 for word in [
-                    "cluster", "aux", "window", "wifi", "wirelessaa", "gps", "dashboard",
+                    "cluster", "aux", "window", "wifi", "gps", "dashboard",
                     "uizoom", "brightness", "poweroff", "softwareupdate", "btadapter",
                 ] {
                     assert!(!lower.contains(word), "{at} contains {word}");
@@ -577,7 +578,7 @@ mod tests {
         }
     }
 
-    /// The CarPlay page is the unit's own: seven of LIVI's rows, unchanged but
+    /// The CarPlay page is the unit's own: eight of LIVI's rows, unchanged but
     /// for the volumes' and the driving side's names.
     #[test]
     fn the_carplay_page_has_the_session_rows_with_volume_names() {
@@ -595,7 +596,8 @@ mod tests {
                 "Navigation volume",
                 "Voice assistant volume",
                 "Call volume",
-                "Driving side"
+                "Driving side",
+                "Wireless Android Auto"
             ]
         );
         for row in &page.children()[2..6] {

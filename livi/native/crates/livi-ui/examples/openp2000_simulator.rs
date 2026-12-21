@@ -3002,7 +3002,7 @@ fn kept_checks(
     };
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
+    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side", "Wireless Android Auto"]);
     assert!(kept::wait_idle(Duration::from_secs(5)));
     let on = c.borrow().rows[auto].checked;
     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");

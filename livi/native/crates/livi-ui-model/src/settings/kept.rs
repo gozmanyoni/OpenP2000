@@ -8,8 +8,8 @@
 // access point's passphrase and is deliberately not in the NAND state), so a
 // row changed on a settings page was back at its default after the next
 // start. The rows of the P2000 tree that are core's (`settings::profile`:
-// CarPlay with the driving side, the camera's automatic switch on Car, and AirPlay's
-// switch on Media) are therefore also
+// CarPlay with the driving side and Android Auto's switch, the camera's automatic switch on
+// Car, and AirPlay's switch on Media) are therefore also
 // written here, to a small file of their own:
 //
 //   $OPENP2000_UI_SETTINGS_FILE     /newroot/var/lib/openp2000/ui-settings.conf on the unit
@@ -71,7 +71,7 @@ pub enum Form {
 
 /// Core's configuration keys that are kept, and what a value looks like.
 /// The same list, in the same order, is in `carplay-config.sh`.
-pub const KEYS: [(&str, Form); 9] = [
+pub const KEYS: [(&str, Form); 10] = [
     ("autoConn", Form::Switch),
     ("appearanceMode", Form::Appearance),
     ("audioVolume", Form::Level),
@@ -79,6 +79,7 @@ pub const KEYS: [(&str, Form); 9] = [
     ("voiceAssistantVolume", Form::Level),
     ("callVolume", Form::Level),
     ("hand", Form::Hand),
+    ("wirelessAaEnabled", Form::Switch),
     ("autoSwitchOnReverse", Form::Switch),
     ("airplayEnabled", Form::Switch),
 ];
@@ -120,7 +121,7 @@ pub fn valid(form: Form, text: &str) -> bool {
 }
 
 /// One value per key, `None` where the file has none.
-pub type Values = [Option<String>; 9];
+pub type Values = [Option<String>; 10];
 
 /// The valid lines of a file; anything else in it is left out (as the boot
 /// script ignores it). The last valid line of a key counts.
@@ -179,7 +180,7 @@ struct Pending {
 }
 
 static PENDING: Mutex<Pending> = Mutex::new(Pending {
-    changes: [None, None, None, None, None, None, None, None, None],
+    changes: [None, None, None, None, None, None, None, None, None, None],
     due: None,
     waiting: false,
 });
@@ -337,7 +338,7 @@ mod tests {
             let text = text_of(form, value).unwrap_or_else(|| panic!("{key}: {value}"));
             assert!(valid(form, &text), "{key}={text}");
         }
-        // and a row of the P2000 tree: CarPlay's seven, Car's switch and Media's AirPlay switch,
+        // and a row of the P2000 tree: CarPlay's eight, Car's switch and Media's AirPlay switch,
         // nothing else of core's
         let tree = apply_as(
             crate::settings::raw_schema(),
@@ -396,7 +397,7 @@ mod tests {
         let v = parse(text);
         assert_eq!(
             v,
-            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None]
+            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None, None]
         );
         assert_eq!(
             render(&v).lines().skip(2).collect::<Vec<_>>(),
