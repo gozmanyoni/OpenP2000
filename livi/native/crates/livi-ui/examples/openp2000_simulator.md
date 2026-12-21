@@ -123,6 +123,21 @@ Every settings page has the back chevron in its header, as its first focus
 stop (a page opens with the focus on it): pushed or touched, it leads one page
 up, and from the main Settings page to Home, the same way as the Back key.
 
+## Small panels (PCM 3.0, 400x240)
+
+Below 600x320 (`Ui.compact`) the UI has layouts of its own; 1280x480 is not
+touched by them. Home (`ui/home_compact.slint`) shows five tiles in two rows of
+three: CarPlay, Android Auto, Media, Phones and Settings. Turning the knob walks through them, Up and Down change the row. Back
+on a page a tile opened leads Home. Android
+Auto opens the projection page under its own name; no phone support is implied.
+
+On every page but Home a column on the right (`ui/side_bar.slint`) replaces the
+top bar: clock, phone,
+a Home button and, on lists longer than the page, up and down buttons that move
+four rows. The first-start setup is `ui/setup_compact.slint`. The accent is red
+unless `OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every
+tile by knob and touch and uses the column's buttons (`compact-*.png`).
+
 ## Settings on the P2000
 
 On the P2000 (`p2000-mcu-ready` installed, or `OPENP2000_PROFILE=p2000`) the

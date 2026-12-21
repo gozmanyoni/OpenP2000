@@ -38,4 +38,21 @@ fn main() {
     table.push_str("];\n");
     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("icons.rs");
     std::fs::write(out, table).unwrap();
+
+    // OpenP2000: the phone logos, where this machine has them (not in the
+    // repository, ui/assets/README.md); without them the UI has icons of its own.
+    let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
+    println!("cargo:rerun-if-changed={}", assets.display());
+    let mut logos = String::new();
+    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png")] {
+        let path = assets.join("local").join(file);
+        let value = if path.is_file() {
+            format!("Some(include_bytes!({:?}))", path.display().to_string())
+        } else {
+            "None".into()
+        };
+        writeln!(logos, "pub static {name}: Option<&[u8]> = {value};").unwrap();
+    }
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("logos.rs");
+    std::fs::write(out, logos).unwrap();
 }

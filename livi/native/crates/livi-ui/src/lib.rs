@@ -577,7 +577,10 @@ fn wire(ui: &AppWindow, client: &Client) {
                     HomeTile::Carplay => "/projection",
                     HomeTile::Media if ui.get_home_media_enabled() => "/media",
                     HomeTile::Media => return,
-                    HomeTile::Settings => "/settings",
+                    // The small panel's own tiles; this UI's settings have no
+                    // paths into the P2000's tree.
+                    HomeTile::AndroidAuto => "/projection",
+                    _ => "/settings",
                 };
                 open_path(&ui, path);
                 keys_ui::home_destination_opened(&ui);

@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): what a page of the small panel (Ui.compact) says while
+// it has nothing to show: CarPlay and Android Auto without a phone, Phones
+// without a paired one.
+
+import { Theme } from "theme.slint";
+
+export component NoticeCard inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint;
+    in property <string> title;
+    in property <string> text;
+    height: 124px;
+    border-radius: 9px;
+    background: Theme.text.with-alpha(0.10);
+    Image {
+        x: 18px;
+        width: 60px;
+        height: 60px;
+        source: root.icon;
+        colorize: root.tint;
+    }
+    Text {
+        x: 96px;
+        y: 28px;
+        width: parent.width - self.x - 10px;
+        text: root.title;
+        font-size: 19px;
+        font-weight: 700;
+        overflow: elide;
+        color: Theme.text;
+    }
+    Text {
+        x: 96px;
+        y: 56px;
+        width: parent.width - self.x - 10px;
+        text: root.text;
+        font-size: 15px;
+        wrap: word-wrap;
+        color: Theme.text-secondary;
+    }
+}

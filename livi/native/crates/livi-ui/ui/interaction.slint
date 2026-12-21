@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme } from "theme.slint";
+import { Theme, Ui } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { RowButton } from "settings/actions.slint";
+import { Metrics } from "settings/metrics.slint";
 
 export struct InteractionChoice {
     label: string,
@@ -36,29 +37,29 @@ export component InteractionPage inherits Rectangle {
             width: flick.content-width;
             height: flick.content-height;
             alignment: center;
-            padding: 24px;
-            spacing: 16px;
+            padding: Ui.compact ? 8px : 24px;
+            spacing: Ui.compact ? 5px : 16px;
             Text {
                 text: InteractionState.title;
                 color: Theme.text-secondary;
-                font-size: 18px;
+                font-size: Ui.compact ? 14px : 18px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
             Text {
                 text: InteractionState.message;
                 color: Theme.text;
-                font-size: 26px;
+                font-size: Ui.compact ? 20px : 26px;
                 font-weight: 500;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
             if InteractionState.code != "": Text {
                 text: InteractionState.code;
-                height: 60px;
+                height: Ui.compact ? 46px : 60px;
                 vertical-alignment: center;
                 color: Theme.primary;
-                font-size: 48px;
+                font-size: Ui.compact ? 40px : 48px;
                 font-weight: 700;
                 letter-spacing: 4px;
                 horizontal-alignment: center;
@@ -94,9 +95,10 @@ export component InteractionPage inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 16px;
-                padding-top: 16px;
+                padding-top: Ui.compact ? 8px : 16px;
                 height: 52px;
                 for c[i] in InteractionState.choices: RowButton {
+                    height: Ui.compact ? 44px : max(44px, Metrics.touch-size - 8px);
                     text: c.label;
                     outlined: c.outlined;
                     enabled: c.enabled;

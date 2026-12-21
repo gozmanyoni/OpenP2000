@@ -13,6 +13,8 @@
 // boxes: the software renderer rasterises a Path over its whole box, so a
 // box is kept as small as its shape.
 
+import { Ui } from "theme.slint";
+
 // A path in a box of a view: (x, y, w, h) in view units, commands relative
 // to the box's top-left corner. Empty commands: nothing.
 export struct ReversePath {
@@ -80,9 +82,13 @@ component BoxPath inherits Path {
 }
 
 export component ReverseView inherits Rectangle {
+    // The small panel: the sensor panel without its empty sides, so that the
+    // camera area gets the width (its content moves left by `panel-shift`).
+    property <length> panel-full: ReverseState.panel-view-width * root.u;
+    property <length> panel-shift: (root.panel-full - root.panel-width) / 2;
     // Scale from the P2000's 480-pixel height.
     property <length> u: root.height / 480;
-    property <length> panel-width: ReverseState.panel-view-width * root.u;
+    property <length> panel-width: Ui.compact ? 140px : root.panel-full;
 
     // The view takes every touch: nothing under it reacts while reversing.
     TouchArea { }
@@ -133,7 +139,7 @@ export component ReverseView inherits Rectangle {
             y: 18 * root.u;
             text: "Check the surroundings";
             color: #ffffff;
-            font-size: 21 * root.u;
+            font-size: Ui.compact ? 14px : 21 * root.u;
             font-weight: 300;
         }
     }
@@ -151,28 +157,32 @@ export component ReverseView inherits Rectangle {
             height: parent.height;
             background: #2a2e36;
         }
-        // Keep sensor coordinates independent of the body artwork.
-        Image {
-            source: @image-url("assets/amber/sedan.png");
-            image-fit: contain;
-            x: (ReverseState.panel-view-width / 2 - 1.10 * ReverseState.px-per-m) * root.u;
-            y: (ReverseState.panel-view-height / 2 - 2.265 * ReverseState.px-per-m) * root.u;
-            width: 2.20 * ReverseState.px-per-m * root.u;
-            height: 4.53 * ReverseState.px-per-m * root.u;
-        }
-        for b in ReverseState.unlit: BoxPath {
-            box: b;
-            kx: root.u;
-            ky: root.u;
-            fill: Pdc.unlit;
-        }
-        // A zone fills inwards from its outer band to the band of the
-        // obstacle's distance, all in that distance's colour.
-        for z in ReverseState.zones: BoxPath {
-            box: z.path;
-            kx: root.u;
-            ky: root.u;
-            fill: Pdc.colour(z.level);
+        Rectangle {
+            x: -root.panel-shift;
+            width: root.panel-full;
+            // Keep sensor coordinates independent of the body artwork.
+            Image {
+                source: @image-url("assets/amber/sedan.png");
+                image-fit: contain;
+                x: (ReverseState.panel-view-width / 2 - 1.10 * ReverseState.px-per-m) * root.u;
+                y: (ReverseState.panel-view-height / 2 - 2.265 * ReverseState.px-per-m) * root.u;
+                width: 2.20 * ReverseState.px-per-m * root.u;
+                height: 4.53 * ReverseState.px-per-m * root.u;
+            }
+            for b in ReverseState.unlit: BoxPath {
+                box: b;
+                kx: root.u;
+                ky: root.u;
+                fill: Pdc.unlit;
+            }
+            // A zone fills inwards from its outer band to the band of the
+            // obstacle's distance, all in that distance's colour.
+            for z in ReverseState.zones: BoxPath {
+                box: z.path;
+                kx: root.u;
+                ky: root.u;
+                fill: Pdc.colour(z.level);
+            }
         }
     }
 }

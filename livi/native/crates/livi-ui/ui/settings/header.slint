@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme } from "../theme.slint";
+import { Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 
 export component SettingsHeader inherits Rectangle {
@@ -17,7 +17,8 @@ export component SettingsHeader inherits Rectangle {
 
     height: Metrics.header-h;
 
-    Rectangle {
+    // The small panel's pages have no line under their titles.
+    if !Ui.compact: Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: @linear-gradient(90deg, #ffffff80 0%, #77777760 70%, transparent 100%);
@@ -43,10 +44,14 @@ export component SettingsHeader inherits Rectangle {
 
     Text {
         x: root.can-back ? Metrics.slot-left + 8px : 8px;
-        width: root.width - self.x - Metrics.slot-right;
+        // Compact: the whole header, and two smaller lines for a title that also
+        // says how the last change went.
+        property <bool> long: Ui.compact && root.title.character-count > 24;
+        width: root.width - self.x - (Ui.compact && !root.show-apply ? 0px : Metrics.slot-right);
         text: root.title;
         color: Theme.text;
-        font-size: Metrics.title-px;
+        font-size: self.long ? 15px : Metrics.title-px;
+        wrap: self.long ? word-wrap : no-wrap;
         font-weight: 500;
         horizontal-alignment: left;
         vertical-alignment: center;

@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
 };
-use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, VecModel};
+use slint::platform::{Key, Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 
 slint::include_modules!();
 
@@ -716,6 +716,34 @@ fn prerender_art(ui: &AppWindow) {
     }
 }
 
+/// The phone logos this machine had at build time (`build.rs`).
+mod logos {
+    include!(concat!(env!("OUT_DIR"), "/logos.rs"));
+}
+
+/// The phones' tiles with their logos where the build has them; otherwise the
+/// plain icons of the `Art` global stay.
+fn set_logos(ui: &AppWindow) {
+    let load = |bytes: Option<&[u8]>| -> Option<slint::Image> {
+        let image = image::load_from_memory(bytes?)
+            .inspect_err(|e| eprintln!("openp2000-ui: a phone logo does not decode: {e}"))
+            .ok()?
+            .into_rgba8();
+        let (width, height) = image.dimensions();
+        Some(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height)))
+    };
+    let art = ui.global::<Art>();
+    let none = slint::Color::default();
+    if let Some(image) = load(logos::CARPLAY) {
+        art.set_carplay(image);
+        art.set_carplay_tint(none);
+    }
+    if let Some(image) = load(logos::ANDROID_AUTO) {
+        art.set_android_auto(image);
+        art.set_android_auto_tint(none);
+    }
+}
+
 /// `--bake-art DIR`: rasterise the home artwork for this window size and write
 /// it as `DIR/svg-<name>.omart` (see `baked_image`). Run by
 /// `sh platform/p2000/build.sh art`, never on the unit.
@@ -761,11 +789,23 @@ fn set_late_icons(ui: &AppWindow) {
 /// where they are: the order on screen is `AppWindow.home-tiles`.
 fn tile_page(tile: HomeTile) -> Page {
     match tile {
-        HomeTile::Carplay => Page::Projection,
+        HomeTile::Carplay | HomeTile::AndroidAuto => Page::Projection,
         HomeTile::Media => Page::Media,
-        HomeTile::Settings => Page::Settings,
+        HomeTile::Settings | HomeTile::Phones => Page::Settings,
     }
 }
+
+/// The settings page a tile of the small panel's Home opens, as the rows that
+/// lead to it from the main settings page.
+fn tile_settings(tile: HomeTile) -> &'static [&'static str] {
+    match tile {
+        HomeTile::Phones => &["Phones"],
+        _ => &[],
+    }
+}
+
+/// The tiles in a row of the small panel's Home (`home_compact.slint`).
+const COMPACT_COLUMNS: i32 = 3;
 
 /// The home tile at a knob focus position, if there is one.
 fn home_tile(ui: &AppWindow, index: i32) -> Option<HomeTile> {
@@ -800,6 +840,9 @@ struct Controller {
     // Built on first use: the schema is only needed once Settings is opened.
     settings: std::cell::OnceCell<Settings>,
     route: Vec<usize>,
+    /// The route's length on the page a Home tile opened: Back there leads Home,
+    /// not to the settings page above it.
+    entry: usize,
     rows: Vec<Row>,
     state: Value,
     held: HashSet<String>,
@@ -861,6 +904,7 @@ impl Controller {
         Self {
             settings: std::cell::OnceCell::new(),
             route: vec![],
+            entry: 0,
             rows: vec![],
             state: Self::stand_alone_state(),
             core: None,
@@ -1306,6 +1350,13 @@ impl Controller {
                 } else {
                     (title, rows)
                 };
+                // The small panel says it in a card, as CarPlay's page does.
+                let empty = on_phones
+                    && ui.global::<Ui>().get_compact()
+                    && rows.first().is_some_and(|r| r.label == phones::EMPTY);
+                let (head, text) = phones::EMPTY.split_once(". ").filter(|_| empty).unwrap_or_default();
+                s.set_empty_title(head.into());
+                s.set_empty_text(text.into());
                 s.set_title(title.into());
                 s.set_kind(ScreenKind::List);
                 self.rows = rows;
@@ -1547,6 +1598,7 @@ impl Controller {
             ui.global::<SetupState>().set_shown(!flow.hidden);
         }
         self.route.clear();
+        self.entry = 0;
         ui.set_simulator_replay_active(false);
         ui.set_page(page);
         if page == Page::Settings {
@@ -1565,6 +1617,24 @@ impl Controller {
         }
     }
 
+    /// A Home tile, pushed or touched.
+    fn open_tile(&mut self, ui: &AppWindow, tile: HomeTile) {
+        ui.set_projection_android(tile == HomeTile::AndroidAuto);
+        self.open_page(ui, tile_page(tile));
+        for label in tile_settings(tile) {
+            let Some(node) = self.rows.iter().find(|r| r.label == *label && r.enabled).map(|r| r.node) else {
+                break;
+            };
+            if !self.settings().opens(&self.route, node) {
+                break;
+            }
+            self.route.push(node);
+            self.settings_screen(ui);
+        }
+        self.entry = self.route.len();
+        self.enter_main(ui);
+    }
+
     fn home(&mut self, ui: &AppWindow) {
         self.open_page(ui, Page::Home);
     }
@@ -1581,6 +1651,8 @@ impl Controller {
                 let s = ui.global::<SettingsState>();
                 let base = i32::from(s.get_can_back());
                 base + match s.get_kind() {
+                    // The empty Phones page's card is not a stop.
+                    ScreenKind::List if !s.get_empty_title().is_empty() => 0,
                     ScreenKind::List => self.rows.len() as i32,
                     ScreenKind::Select => s.get_picks().row_count() as i32,
                     ScreenKind::Number => 3,
@@ -1595,7 +1667,7 @@ impl Controller {
     }
 
     fn back(&mut self, ui: &AppWindow) {
-        if ui.get_page() == Page::Settings && !self.route.is_empty() {
+        if ui.get_page() == Page::Settings && self.route.len() > self.entry {
             let popped = self.route.pop();
             self.settings_screen(ui);
             self.enter_main(ui);
@@ -1615,7 +1687,7 @@ impl Controller {
         match ui.get_page() {
             Page::Home => {
                 if let Some(tile) = home_tile(ui, index as i32) {
-                    self.open_page(ui, tile_page(tile));
+                    self.open_tile(ui, tile);
                 }
             }
             Page::Settings => {
@@ -2089,6 +2161,17 @@ impl Controller {
             repeat,
             keyboard: false,
         };
+        if ui.get_page() == Page::Home && ui.global::<Ui>().get_compact() && matches!(code, "ArrowUp" | "ArrowDown") {
+            // Two rows of tiles: up and down keep the column.
+            // (the lower row's free place stands for its last tile).
+            let (at, last) = (f.get_main_index(), self.target_count(ui) - 1);
+            if code == "ArrowDown" && at < COMPACT_COLUMNS {
+                f.set_main_index((at + COMPACT_COLUMNS).min(last));
+            } else if code == "ArrowUp" && at >= COMPACT_COLUMNS {
+                f.set_main_index(at - COMPACT_COLUMNS);
+            }
+            return true;
+        }
         let outcome = decide(code, ctx, &self.state["config"]);
         match outcome {
             Outcome::EnterMain => self.enter_main(ui),
@@ -2683,8 +2766,7 @@ fn settings_back_checks(
     let f = ui.global::<Focus>();
     let open = |ui: &AppWindow| -> Result<(), String> {
         tap(ui, "Home")?;
-        tap(ui, "Right")?;
-        tap(ui, "Right")?;
+        turn_to(ui, HomeTile::Settings)?;
         tap(ui, "Enter")
     };
     let at_root = || {
@@ -2799,6 +2881,110 @@ fn kept_checks(
     assert!(!file.with_extension("conf.tmp").exists());
     tap(ui, "Escape")?;
     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "CarPlay");
+    Ok(())
+}
+
+/// From the first tile of Home, the knob turned to `tile`.
+fn turn_to(ui: &AppWindow, tile: HomeTile) -> Result<(), String> {
+    let at = ui.get_home_tiles().iter().position(|t| t == tile).ok_or("no such tile")?;
+    for _ in 0..at {
+        tap(ui, "Right")?;
+    }
+    Ok(())
+}
+
+/// A finger on the panel at a pixel, down and up.
+fn touch_at(ui: &AppWindow, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+    ui.window().dispatch_event(WindowEvent::PointerExited);
+    settle(ui);
+}
+
+/// The small panel's Home and side column (`Ui.compact`): every tile opens
+/// its own page, pushed and touched where it is drawn; Back leads Home from
+/// there and up one page from a page below it; the side column's Home and
+/// scroll buttons work. From and back to Home.
+fn compact_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let f = ui.global::<Focus>();
+    let s = ui.global::<SettingsState>();
+    let titles = ["", "", "", "Phones", "Settings"];
+    let opened = |i: usize| {
+        let tile = home_tile(ui, i as i32);
+        assert_eq!(Some(ui.get_page()), tile.map(tile_page), "tile {i}");
+        assert_eq!(ui.get_projection_android(), tile == Some(HomeTile::AndroidAuto), "tile {i}");
+        if ui.get_page() == Page::Settings {
+            assert_eq!(s.get_title(), titles[i], "tile {i}");
+        }
+        assert_eq!(f.get_main_index(), 0, "tile {i}: on Back, as every page starts");
+    };
+    let side = ui.global::<Ui>().get_side_bar();
+    let (width, height) = (ui.global::<Ui>().get_width(), ui.global::<Ui>().get_height());
+    let home_button = (width - side / 2.0, height - 20.0);
+    for i in 0..titles.len() {
+        tap(ui, "Home")?;
+        for _ in 0..i {
+            tap(ui, "Right")?;
+        }
+        tap(ui, "Enter")?;
+        opened(i);
+        capture(&format!("compact-tile-{i}"))?;
+        tap(ui, "Escape")?;
+        assert_eq!((ui.get_page(), f.get_main_index()), (Page::Home, 0), "Back from tile {i}");
+        // The tile's outer corner and its middle, then the column's Home button.
+        let (column, row) = ((i % 3) as f32, (i / 3) as f32);
+        for (dx, dy) in [(0.5, 0.5), (0.06, 0.04)] {
+            touch_at(ui, 4.0 + (column + dx) * (width - 8.0) / 3.0, (row + dy) * height / 2.0);
+            opened(i);
+            touch_at(ui, home_button.0, home_button.1);
+            assert_eq!(ui.get_page(), Page::Home, "the Home button from tile {i}");
+            assert_eq!((f.get_zone(), f.get_main_index()), (FocusZone::Main, 0), "the knob goes on from there");
+        }
+    }
+    // The lower row's free place: down from the third tile reaches the last one.
+    tap(ui, "Home")?;
+    f.set_main_index(2);
+    tap(ui, "Down")?;
+    assert_eq!(f.get_main_index(), 4);
+    tap(ui, "Down")?;
+    assert_eq!(f.get_main_index(), 4);
+    tap(ui, "Up")?;
+    assert_eq!(f.get_main_index(), 1);
+    // From Settings itself Back on Phones leads to Settings.
+    tap(ui, "Home")?;
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    down_enter(ui, 1)?;
+    assert_eq!(s.get_title(), "Phones");
+    tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
+    // A list longer than the page: down to its end and up again by touch, the
+    // focus left where it was.
+    tap(ui, "Home")?;
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    let car = c.borrow().rows.iter().position(|r| r.label == "Car").ok_or("Car")?;
+    down_enter(ui, 1 + car)?;
+    let print = |v: Value| v["frame_fingerprint"].clone();
+    let top = print(capture("compact-scroll-top")?);
+    let (up, down) = ((width - side / 2.0, 108.0), (width - side / 2.0, 158.0));
+    touch_at(ui, up.0, up.1);
+    assert_eq!(print(capture("compact-scroll-top")?), top, "nothing above the first row");
+    touch_at(ui, down.0, down.1);
+    let end = print(capture("compact-scroll-end")?);
+    assert_ne!(end, top);
+    touch_at(ui, down.0, down.1);
+    assert_eq!(print(capture("compact-scroll-end")?), end, "nothing below the last row");
+    touch_at(ui, up.0, up.1);
+    assert_eq!(print(capture("compact-scroll-top")?), top);
+    assert_eq!((c.borrow().route.len(), f.get_main_index()), (1, 0));
+    tap(ui, "Home")?;
     Ok(())
 }
 
@@ -2951,8 +3137,7 @@ fn reverse_auto_checks(
     // Home -> Settings -> ... -> the row, with the knob.
     let flip = |ui: &AppWindow| -> Result<(), Box<dyn std::error::Error>> {
         tap(ui, "Home")?;
-        tap(ui, "Right")?;
-        tap(ui, "Right")?;
+        turn_to(ui, HomeTile::Settings)?;
         tap(ui, "Enter")?;
         let stack = c.borrow().settings().find(keys).ok_or("no automatic reverse row")?;
         for &at in &stack {
@@ -3599,7 +3784,7 @@ fn media_checks(
     assert_eq!(index(), 0, "the turn stops at Back");
     tap(ui, "Enter")?;
     assert_eq!(ui.get_page(), Page::Home, "the chevron leads Home");
-    ui.global::<Focus>().set_main_index(1);
+    turn_to(ui, HomeTile::Media)?;
     tap(ui, "Enter")?;
     assert_eq!(ui.get_page(), Page::Media);
     ui.invoke_media_back();
@@ -4127,8 +4312,7 @@ fn setup_checks(
     //    country step always, on the saved country); Later goes back there.
     assert!(first_setup::done());
     tap(ui, "Home")?;
-    tap(ui, "Right")?;
-    tap(ui, "Right")?;
+    turn_to(ui, HomeTile::Settings)?;
     tap(ui, "Enter")?;
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
@@ -4171,11 +4355,18 @@ fn check(
     c.borrow_mut().home(ui);
     let first = capture("home")?;
     assert_eq!(ui.get_page(), Page::Home);
-    assert_eq!(
-        ui.get_home_tiles().iter().collect::<Vec<_>>(),
-        [HomeTile::Carplay, HomeTile::Media, HomeTile::Settings],
-        "one page of three tiles"
-    );
+    let compact = ui.global::<Ui>().get_compact();
+    let tiles: Vec<HomeTile> = ui.get_home_tiles().iter().collect();
+    if compact {
+        assert_eq!(
+            tiles,
+            [HomeTile::Carplay, HomeTile::AndroidAuto, HomeTile::Media, HomeTile::Phones, HomeTile::Settings],
+            "two rows of three"
+        );
+    } else {
+        assert_eq!(tiles, [HomeTile::Carplay, HomeTile::Media, HomeTile::Settings], "one page of three tiles");
+    }
+    let last_tile = tiles.len() as i32 - 1;
     assert_eq!(index(), 0, "CarPlay has the focus");
     assert_eq!(zone(), FocusZone::Main);
     dispatch(ui, "Right", true)?;
@@ -4186,24 +4377,25 @@ fn check(
     assert_ne!(media_focus["frame_fingerprint"], first["frame_fingerprint"]);
     tap(ui, "Right")?;
     assert_eq!(index(), 2);
-    tap(ui, "Right")?;
-    assert_eq!(index(), 2, "no second page: the focus stops at Settings");
+    for _ in 2..=last_tile {
+        tap(ui, "Right")?;
+    }
+    assert_eq!(index(), last_tile, "no second page: the focus stops at Settings");
     capture("home-settings")?;
     assert_eq!(ui.get_page(), Page::Home);
-    for _ in 0..4 {
+    for _ in 0..=last_tile + 1 {
         tap(ui, "Left")?;
     }
     assert_eq!(index(), 0);
     tap(ui, "Down")?;
-    assert_eq!(index(), 1);
+    assert_eq!(index(), if compact { COMPACT_COLUMNS } else { 1 });
     tap(ui, "Up")?;
     assert_eq!(index(), 0);
     // Back on Home does nothing (no side menu).
     tap(ui, "Escape")?;
     assert_eq!((ui.get_page(), zone(), index()), (Page::Home, FocusZone::Main, 0));
     assert_eq!(capture("home-back")?["frame_fingerprint"], first["frame_fingerprint"]);
-    tap(ui, "Right")?;
-    tap(ui, "Right")?;
+    turn_to(ui, HomeTile::Settings)?;
     tap(ui, "Enter")?;
     assert_eq!(ui.get_page(), Page::Settings);
     capture("settings")?;
@@ -4245,13 +4437,13 @@ fn check(
     tap(ui, "Enter")?;
     tap(ui, "Escape")?;
     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
-    tap(ui, "Right")?;
+    turn_to(ui, HomeTile::Media)?;
     tap(ui, "Enter")?;
     assert_eq!(ui.get_page(), Page::Media, "the Media tile");
     capture("media-disconnected")?;
     media_checks(ui, c, &mut capture)?;
     tap(ui, "Home")?;
-    tap(ui, "Right")?;
+    turn_to(ui, HomeTile::Media)?;
     tap(ui, "Enter")?;
     assert_eq!(ui.get_page(), Page::Media);
     tap(ui, "Home")?;
@@ -4266,7 +4458,7 @@ fn check(
     dispatch(ui, "Enter", false)?;
     for _ in 0..10 {
         tap(ui, "Home")?;
-        tap(ui, "Right")?;
+        turn_to(ui, HomeTile::Media)?;
         tap(ui, "Enter")?;
         tap(ui, "Escape")?;
     }
@@ -4288,6 +4480,9 @@ fn check(
     ui.invoke_page_chosen(Page::Home);
     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
+    if compact {
+        compact_checks(ui, c, &mut capture)?;
+    }
     artwork_checks(ui, c, &mut capture)?;
     pairing_checks(ui, c, &mut capture)?;
     phones_checks(ui, c, &mut capture)?;
@@ -4537,7 +4732,9 @@ fn artwork_checks(
     };
     assert_eq!((w, h), (artwork::MAX_PX, artwork::MAX_PX), "the 600 px cover is scaled down");
     let home_art = fingerprint(capture("artwork-home")?);
-    assert_ne!(home_art, home_plain, "the Media tile shows the cover");
+    // The small panel's Home has tiles only, no cover.
+    let on_home = !ui.global::<Ui>().get_compact();
+    assert_eq!(home_art != home_plain, on_home, "the Media tile shows the cover");
     show(true);
     let media_art = fingerprint(capture("artwork-media")?);
     assert_ne!(media_art, media_plain, "the Media page shows the cover");
@@ -4552,7 +4749,7 @@ fn artwork_checks(
     // Its own cover arrives: shown, and a different picture.
     feed(now(Some(&other), "Next album"));
     assert!(ui.get_has_artwork());
-    assert_ne!(fingerprint(capture("artwork-home-other")?), home_art);
+    assert_eq!(fingerprint(capture("artwork-home-other")?) != home_art, on_home);
     // Not an image: the placeholder.
     feed(now(Some("AAAA"), "Next album"));
     assert!(!ui.get_has_artwork());
@@ -4806,6 +5003,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     window.set_size(PhysicalSize::new(width, height));
+    // Known before the window's own handlers run: the small panel has layouts,
+    // tiles and colours of its own.
+    let size = ui.global::<Ui>();
+    size.set_width(width as f32);
+    size.set_height(height as f32);
+    if size.get_compact() {
+        set_logos(&ui);
+        theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
+        if theme.get_primary_override().alpha() == 0 {
+            let red = slint::Color::from_rgb_u8(0xf0, 0x38, 0x32);
+            theme.set_primary_override(red);
+            theme.set_highlight_override(red);
+        }
+    }
     ui.set_product_name("OpenP2000".into());
     ui.set_app("OpenP2000".into());
     // `--core`: the phone's time once it has set it (`clock`), blank before.

@@ -247,7 +247,99 @@ component PhonePlayer inherits Rectangle {
         }
     }
 
-    if !root.wide-phone: VerticalLayout {
+    // The small panel: cover and text beside each other, then three large
+    // buttons, then the time, each with a height of its own.
+    property <bool> compact-phone: Ui.compact && !root.art-stop && !root.extras && !root.has-placeholder;
+    if root.compact-phone: Rectangle {
+        Rectangle {
+            x: 14px;
+            y: 46px;
+            width: 94px;
+            height: 94px;
+            clip: true;
+            border-radius: 7px;
+            background: root.show-spectrum ? transparent : Theme.text.with-alpha(0.10);
+            if !root.show-spectrum: Image {
+                width: parent.width * (root.has-artwork ? 1 : 0.5);
+                height: self.width;
+                source: root.has-artwork ? root.artwork : @image-url("icons/MusicNoteOutlined.svg");
+                colorize: root.has-artwork ? transparent : Theme.primary;
+                image-fit: contain;
+            }
+            if root.show-spectrum: Spectrum {
+                width: parent.width;
+                height: parent.height;
+                bands: root.bands;
+            }
+            TouchArea {
+                clicked => {
+                    root.show-spectrum = !root.show-spectrum;
+                    root.spectrum-changed(root.show-spectrum);
+                }
+            }
+        }
+        Text {
+            x: 120px;
+            y: 50px;
+            width: parent.width - self.x - 8px;
+            height: 30px;
+            text: root.track-title == "" ? "No media playing" : root.track-title;
+            color: Theme.text;
+            font-size: 21px;
+            font-weight: 700;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 120px;
+            y: 82px;
+            width: parent.width - self.x - 8px;
+            height: 24px;
+            text: root.artist;
+            color: Theme.text;
+            font-size: 17px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 120px;
+            y: 108px;
+            width: parent.width - self.x - 8px;
+            height: 22px;
+            text: root.album;
+            color: Theme.text-secondary;
+            font-size: 15px;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Transport {
+            y: 148px;
+            width: parent.width;
+            height: self.size;
+            focus-base: root.off;
+            playing: root.playing;
+            size: 56px;
+            gap: 32px;
+            prev => { root.prev(); }
+            play-pause => { root.play-pause(); }
+            next => { root.next(); }
+        }
+        Progress {
+            x: 14px;
+            y: 210px;
+            width: parent.width - 22px;
+            height: 26px;
+            focused: root.can-seek && Focus.main(root.off + 3);
+            progress: root.progress;
+            can-seek: root.can-seek;
+            total-ms: root.total-ms;
+            elapsed-ms: root.elapsed-ms;
+            bar-height: 6px;
+            seek(f) => { root.seek(f); }
+        }
+    }
+
+    if !root.wide-phone && !root.compact-phone: VerticalLayout {
         padding-top: geo.page-pad * 1px;
         padding-left: geo.page-pad * 1px;
         padding-right: geo.page-pad * 1px;
@@ -467,7 +559,7 @@ export component MediaPage inherits Rectangle {
         height: Metrics.header-h;
         width: root.width * 0.4;
         Image {
-            x: 24px;
+            x: Ui.compact ? 0.5rem + (Metrics.slot-left - self.width) / 2 : 24px;
             width: Metrics.icon-px;
             height: self.width;
             source: @image-url("icons/ArrowBackIosOutlined.svg");

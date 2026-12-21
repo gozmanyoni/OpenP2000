@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the column on the right of a small panel
+// (Ui.compact), in place of the top bar: height is what 400x240 has least of.
+// The clock, the phone and the way Home; long lists put their up and down
+// buttons between them (settings/view.slint, `SideButton`).
+
+import { Theme } from "theme.slint";
+import { PhoneState } from "nav.slint";
+
+export component SideButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 48px;
+    height: 44px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: touch.pressed ? Theme.primary : Theme.text.with-alpha(0.22);
+    background: touch.pressed ? Theme.primary.with-alpha(0.55) : Theme.text.with-alpha(0.10);
+    opacity: root.enabled ? 1 : 0.35;
+    Image {
+        width: 26px;
+        height: 26px;
+        source: root.icon;
+        colorize: Theme.text;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SideBar inherits Rectangle {
+    in property <string> clock;
+    in property <PhoneState> phone;
+    in property <bool> home-shown;
+    callback home();
+    Text {
+        y: 8px;
+        height: 22px;
+        width: parent.width;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 17px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.phone != PhoneState.none: Image {
+        x: 7px;
+        y: 38px;
+        width: 20px;
+        height: 20px;
+        source: @image-url("icons/SmartphoneOutlined.svg");
+        colorize: root.phone == PhoneState.streaming ? #4cd964 : Theme.text;
+    }
+    if root.phone != PhoneState.none: Image {
+        x: 29px;
+        y: 38px;
+        width: 20px;
+        height: 20px;
+        source: @image-url("icons/BluetoothOutlined.svg");
+        colorize: Theme.text;
+    }
+    if root.home-shown: SideButton {
+        x: 4px;
+        y: parent.height - self.height - 6px;
+        icon: @image-url("icons/HomeOutlined.svg");
+        clicked => { root.home(); }
+    }
+}

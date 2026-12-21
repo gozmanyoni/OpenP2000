@@ -1,0 +1,82 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): Home on a small panel (Ui.compact, the Porsche PCM
+// 3.0's 400x240). Every destination at once, in two rows of three: nothing to
+// swipe on a resistive touch screen. Turning the knob walks through the tiles
+// in reading order, Up and Down change the row (the platform's keys).
+
+import { Art, Theme } from "theme.slint";
+import { Focus, FocusZone } from "focus.slint";
+import { HomeTile } from "home.slint";
+
+component Tile inherits Rectangle {
+    in property <HomeTile> tile;
+    in property <bool> selected;
+    callback open();
+    property <bool> lit: root.selected || touch.pressed;
+
+    face := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 7px;
+        width: 84px;
+        height: 84px;
+        border-radius: 11px;
+        border-width: root.lit ? 2px : 1px;
+        border-color: root.lit ? Theme.primary : Theme.text.with-alpha(0.28);
+        background: touch.pressed ? Theme.primary.with-alpha(0.55) : root.selected ? Theme.primary.with-alpha(0.26) : Theme.text.with-alpha(0.12);
+        Image {
+            width: 60px;
+            height: 60px;
+            source: root.tile == HomeTile.carplay ? Art.carplay
+                : root.tile == HomeTile.android-auto ? Art.android-auto
+                : root.tile == HomeTile.media ? @image-url("icons/MusicNoteOutlined.svg")
+                : root.tile == HomeTile.phones ? @image-url("icons/SmartphoneOutlined.svg")
+                : @image-url("icons/SettingsOutlined.svg");
+            colorize: root.tile == HomeTile.carplay ? Art.carplay-tint
+                : root.tile == HomeTile.android-auto ? Art.android-auto-tint
+                : root.tile == HomeTile.media ? #ff4a45
+                : #ececf0;
+        }
+    }
+    Text {
+        y: face.y + face.height + 3px;
+        width: parent.width;
+        height: 20px;
+        text: root.tile == HomeTile.carplay ? "CarPlay"
+            : root.tile == HomeTile.android-auto ? "Android Auto"
+            : root.tile == HomeTile.media ? "Media"
+            : root.tile == HomeTile.phones ? "Phones"
+            : "Settings";
+        font-size: 16px;
+        font-weight: root.selected ? 700 : 500;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // The whole cell, not the drawn button only: neighbours touch, so no tap
+    // between two tiles is lost.
+    touch := TouchArea {
+        clicked => { root.open(); }
+    }
+}
+
+export component CompactHome inherits Rectangle {
+    in property <[HomeTile]> tiles;
+    callback open(HomeTile);
+    property <int> columns: 3;
+    property <length> side: 4px;
+    property <length> cell-w: (root.width - 2 * root.side) / root.columns;
+    property <length> cell-h: root.height / 2;
+    background: Theme.background;
+    for tile[i] in root.tiles: Tile {
+        x: root.side + mod(i, root.columns) * root.cell-w;
+        y: floor(i / root.columns) * root.cell-h;
+        width: root.cell-w;
+        height: root.cell-h;
+        tile: tile;
+        selected: Focus.zone == FocusZone.main && Focus.main-index == i;
+        open => { root.open(tile); }
+    }
+}

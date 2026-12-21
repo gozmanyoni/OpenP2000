@@ -39,6 +39,12 @@ export global Art {
     in property <image> ridge: @image-url("assets/ridge.png");
     in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
     in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
+    // The phones' tiles on the small panel. A platform that has the logos sets
+    // them and clears the tint; these are plain icons.
+    in property <image> carplay: @image-url("icons/PlayCircleOutlined.svg");
+    in property <color> carplay-tint: #4cd964;
+    in property <image> android-auto: @image-url("icons/NavigationOutlined.svg");
+    in property <color> android-auto-tint: #4da3ff;
     out property <length> emblem-size: 46px * Ui.nbt-scale;
     // Settings preview for pages without an illustration (settings/view.slint),
     // drawn at AppWindow.settings-preview-size.
@@ -55,4 +61,9 @@ export global Ui {
     out property <length> icon-size: xs-icons ? 28px : 40px;
     out property <length> nav-width: xs-icons ? 56px : 88px;
     out property <length> nav-pad: 7px;
+    // OpenP2000 (fork only): a small panel (the Porsche PCM 3.0's 400x240). It has
+    // layouts of its own: tiles in two rows on Home, and a column on the right
+    // (side_bar.slint) in place of the top bar.
+    out property <bool> compact: width < 600px && height < 320px;
+    out property <length> side-bar: 56px;
 }

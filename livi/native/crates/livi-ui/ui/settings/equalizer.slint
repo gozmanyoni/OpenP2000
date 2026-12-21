@@ -21,7 +21,7 @@ component Chip inherits Rectangle {
     callback clicked();
 
     height: Metrics.pill-h-small;
-    width: label.preferred-width + 36px;
+    width: label.preferred-width + (Ui.compact ? 20px : 36px);
     background: root.focused || touch.pressed ? Theme.selection : Theme.surface;
     border-width: 1px;
     border-color: root.focused ? Theme.selection-edge : Theme.divider;
@@ -62,11 +62,11 @@ export component EqualizerBody inherits Rectangle {
     property <bool> adjusting: root.has-sel && Focus.editing;
 
     property <length> top-h: Metrics.pill-h-small;
-    property <length> label-h: 28px;
-    property <length> gutter: 64px;
+    property <length> label-h: Ui.compact ? 18px : 28px;
+    property <length> gutter: Ui.compact ? 40px : 64px;
     property <length> plot-x: root.gutter;
-    property <length> plot-y: root.top-h + 12px;
-    property <length> plot-w: root.width - root.gutter - 8px;
+    property <length> plot-y: root.top-h + (Ui.compact ? 6px : 12px);
+    property <length> plot-w: root.width - root.gutter - (Ui.compact ? 2px : 8px);
     property <length> plot-h: root.height - root.plot-y - root.label-h;
     property <length> col-w: root.plot-w / max(1, root.gains.length);
     property <length> zero-y: root.gy(18);
@@ -76,13 +76,13 @@ export component EqualizerBody inherits Rectangle {
         return root.plot-h * (0.06 + (1 - g / 36) * 0.88);
     }
 
-    min-height: 220px;
+    min-height: Ui.compact ? 150px : 220px;
 
     // Preset, Reset and the readout.
     HorizontalLayout {
         y: 0;
         height: root.top-h;
-        spacing: 12px;
+        spacing: Ui.compact ? 8px : 12px;
         Chip {
             text: "Preset: " + root.preset;
             focused: Focus.main(root.base);
@@ -94,14 +94,15 @@ export component EqualizerBody inherits Rectangle {
             clicked => { root.open-reset(); }
         }
         Rectangle { horizontal-stretch: 1; }
-        Text {
+        // The small panel has room for the band's value only.
+        if !Ui.compact: Text {
             text: !root.has-sel ? "Turn to choose a band" : root.adjusting ? "Turn to set, push to finish" : "Push to adjust";
             color: Theme.text-secondary;
             font-size: Metrics.pill-font-small;
             vertical-alignment: center;
         }
         if root.has-sel: Text {
-            text: root.texts[root.sel] + " at " + root.names[root.sel];
+            text: Ui.compact ? root.names[root.sel] : root.texts[root.sel] + " at " + root.names[root.sel];
             color: root.adjusting ? Theme.primary : Theme.text;
             font-size: Metrics.row-font;
             font-weight: 600;
@@ -128,7 +129,7 @@ export component EqualizerBody inherits Rectangle {
         height: 20px;
         Text {
             x: 0;
-            width: root.gutter - 12px;
+            width: root.gutter - (Ui.compact ? 5px : 12px);
             height: parent.height;
             text: g == 18 ? "0 dB" : (g > 18 ? "+" : "") + (g - 18) * 2 / 3;
             color: g == 18 ? Theme.text : Theme.text-secondary;
@@ -167,12 +168,16 @@ export component EqualizerBody inherits Rectangle {
             background: parent.on ? Theme.primary : Theme.primary.with-alpha(0.38);
         }
         Text {
+            x: Ui.compact ? -parent.width : 0px;
             y: root.plot-h;
-            width: parent.width;
+            width: Ui.compact ? 3 * parent.width : parent.width;
             height: root.label-h;
+            // Seventeen pixels a band on the small panel: every third label, the
+            // selected band's name is above the graph.
             text: root.labels[i];
+            visible: !Ui.compact || mod(i, 3) == 0;
             color: parent.on ? Theme.primary : Theme.text-secondary;
-            font-size: 17px;
+            font-size: Ui.compact ? 11px : 17px;
             font-weight: parent.on ? 700 : 500;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -214,6 +219,7 @@ export component EqualizerBody inherits Rectangle {
         y: self.dot-y > root.plot-y + 30px ? self.dot-y - 32px : self.dot-y + 14px;
         width: root.col-w * 2;
         height: 20px;
+        visible: !Ui.compact;
         text: root.texts[root.sel];
         color: #ffffff;
         font-size: 17px;

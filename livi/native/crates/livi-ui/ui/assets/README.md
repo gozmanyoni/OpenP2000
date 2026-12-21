@@ -21,6 +21,14 @@ the shape of the boot logo) on a dark disc: original OpenP2000 vector artwork
 under GPL-3.0-or-later. It sits in the status strip and returns Home when
 touched. No car maker's logo or badge is included in this interface.
 
+## Phone logos
+
+The small panel's tiles for CarPlay and Android Auto have plain icons here. The
+logos themselves are trademarks of Apple Inc. and Google LLC and are not part of
+this repository. A build takes them from `local/carplay.png` and
+`local/android-auto.png` (60 x 60, the size they are drawn at) if they exist;
+that directory is ignored by git. Images built with them are not for publishing.
+
 ## Rendered illustrations
 
 The following transparent PNGs were created with the built-in imagegen tool on

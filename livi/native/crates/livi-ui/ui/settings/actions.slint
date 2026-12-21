@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme } from "../theme.slint";
+import { Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { Focus, FocusZone } from "../focus.slint";
 
@@ -16,8 +16,8 @@ export component RowButton inherits Rectangle {
     property <bool> lit: touch.has-hover || touch.pressed || root.focused;
     property <bool> filled: root.focused || (!root.outlined && Focus.zone != FocusZone.main);
 
-    width: max(140px, label.preferred-width + 48px);
-    height: max(44px, Metrics.touch-size - 8px);
+    width: Ui.compact ? max(88px, label.preferred-width + 24px) : max(140px, label.preferred-width + 48px);
+    height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
     border-radius: 0px;
     opacity: root.enabled ? 1 : 0.45;
     background: root.lit ? Theme.selection : Theme.panel;

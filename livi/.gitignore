@@ -87,3 +87,6 @@ START-HERE.txt
 
 # Dependencies retained from the archived Electron checkout
 node_modules/
+
+# Phone logos (trademarks), only on the owner's machine: see ui/assets/README.md
+/native/crates/livi-ui/ui/assets/local/

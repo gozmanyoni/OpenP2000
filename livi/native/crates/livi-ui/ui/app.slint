@@ -25,6 +25,9 @@ import { HomePage, HomeTile } from "home.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
 import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
+import { CompactHome } from "home_compact.slint";
+import { CompactSetupPage } from "setup_compact.slint";
+import { SideBar } from "side_bar.slint";
 
 export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
 
@@ -48,7 +51,12 @@ export component AppWindow inherits Window {
     }
     in-out property <Page> page: Page.home;
     // The home tiles in screen order; the knob's focus index is a position here.
-    in property <[HomeTile]> home-tiles: [HomeTile.carplay, HomeTile.media, HomeTile.settings];
+    in property <[HomeTile]> home-tiles: Ui.compact ? [
+        HomeTile.carplay, HomeTile.android-auto, HomeTile.media,
+        HomeTile.phones, HomeTile.settings,
+    ] : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
+    // The tile that opened the projection page (Ui.compact names the page after it).
+    in property <bool> projection-android: false;
     // Sizes at which home artwork is drawn (see the Art global).
     out property <length> home-media-note-size: home.media-note-size;
     // The Settings preview (settings/view.slint) fills the page right of
@@ -188,8 +196,16 @@ export component AppWindow inherits Window {
         view-area: root.view-area;
     }
 
-    property <length> chrome-height: root.nav-hidden ? 0px : 62px * Ui.nbt-scale;
-    if !root.nav-hidden && !root.reversing: Rectangle {
+    property <length> chrome-height: root.nav-hidden || Ui.compact ? 0px : 62px * Ui.nbt-scale;
+    // The small panel's column on the right, in place of the top bar; Home has
+    // the whole width for its tiles.
+    property <length> side-width: root.nav-hidden || !Ui.compact || root.page == Page.home ? 0px : Ui.side-bar;
+    if root.side-width > 0px && !root.reversing: Rectangle {
+        x: root.width - self.width;
+        width: root.side-width;
+        background: Theme.background;
+    }
+    if !root.nav-hidden && !root.reversing && !Ui.compact: Rectangle {
         y: 0px;
         height: root.chrome-height;
         background: Theme.background;
@@ -239,14 +255,16 @@ export component AppWindow inherits Window {
         }
     }
     HorizontalLayout {
+        x: 0px;
         y: root.chrome-height;
+        width: root.width - root.side-width;
         height: root.height - root.chrome-height;
         page-area := Rectangle {
             horizontal-stretch: 1;
             visible: !root.reversing;
             home := HomePage {
-                visible: root.page == Page.home;
-                interactive: root.page == Page.home;
+                visible: root.page == Page.home && !Ui.compact;
+                interactive: root.page == Page.home && !Ui.compact;
                 width: parent.width;
                 height: parent.height;
                 tiles: root.home-tiles;
@@ -256,6 +274,12 @@ export component AppWindow inherits Window {
                 artwork: root.artwork;
                 has-artwork: root.has-artwork;
                 media-enabled: root.home-media-enabled;
+                open(i) => { root.home-open(i); }
+            }
+            if Ui.compact && root.page == Page.home: CompactHome {
+                width: parent.width;
+                height: parent.height;
+                tiles: root.home-tiles;
                 open(i) => { root.home-open(i); }
             }
             if root.page == Page.projection && !root.simulator-replay-active: ProjectionPage {
@@ -289,6 +313,7 @@ export component AppWindow inherits Window {
                 mirror-idle <=> root.mirror-idle;
                 mirror-leave => { root.mirror-leave(); }
                 can-back: root.projection-can-back;
+                android: root.projection-android;
                 back => { root.projection-back(); }
             }
             if root.page == Page.media && root.local-video: Rectangle {
@@ -367,7 +392,9 @@ export component AppWindow inherits Window {
                 back => { root.media-back(); }
             }
             if root.page == Page.settings: SettingsView {
-                width: parent.width;
+                // Under the side column too: it puts its scroll buttons there.
+                x: 0px;
+                width: parent.width + root.side-width;
                 height: parent.height;
             }
             if root.page == Page.interaction: InteractionPage {
@@ -385,9 +412,29 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.side-width > 0px && !root.reversing: SideBar {
+        x: root.width - self.width;
+        y: 0px;
+        width: root.side-width;
+        height: root.height;
+        clock: root.clock;
+        phone: root.phone;
+        home-shown: root.page != Page.interaction;
+        home => {
+            root.page = Page.home;
+            root.page-chosen(Page.home);
+        }
+    }
+
     // OpenP2000: the first-start setup, over the pages and under the volume,
     // the connecting overlay and the reverse view.
-    if SetupState.shown && !root.reversing: SetupPage {
+    if SetupState.shown && !root.reversing && !Ui.compact: SetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
+    if SetupState.shown && !root.reversing && Ui.compact: CompactSetupPage {
         x: 0px;
         y: 0px;
         width: root.width;

@@ -450,7 +450,7 @@ export component SliderBody inherits VerticalLayout {
 
     alignment: center;
     spacing: 8px;
-    if Amber.illustrated(root.title) && Theme.dark: Rectangle {
+    if Amber.illustrated(root.title) && Theme.dark && !Ui.compact: Rectangle {
         height: Ui.height * 0.24;
         Image {
             width: parent.height * 1.75;
@@ -462,7 +462,7 @@ export component SliderBody inherits VerticalLayout {
     Text {
         height: Ui.height * 0.19;
         text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
-        font-size: 84px * Ui.nbt-scale;
+        font-size: Ui.compact ? 46px : 84px * Ui.nbt-scale;
         font-weight: 700;
         color: Theme.text;
         horizontal-alignment: center;
@@ -475,6 +475,8 @@ export component SliderBody inherits VerticalLayout {
         Text { text: "−"; color: Theme.text; font-size: 48px * Ui.nbt-scale; vertical-alignment: center; }
         Slider {
             standalone: true;
+            // Something to hit with a finger on the small panel.
+            min-height: Ui.compact ? 56px : Metrics.pill-h;
             focused: root.focused;
             level: root.level;
             moved(v) => { root.moved(v); }

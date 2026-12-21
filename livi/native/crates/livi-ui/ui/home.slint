@@ -7,7 +7,9 @@ import { Art, Theme, Ui } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { PhoneState } from "nav.slint";
 
-export enum HomeTile { carplay, media, settings }
+// The first three are the wide Home's; the others are only on the small
+// panel's (home_compact.slint). Phones is a page of the settings tree.
+export enum HomeTile { carplay, media, settings, android-auto, phones }
 
 // Only the narrow leading edge moves. Text and activation follow the knob immediately.
 component Destination inherits Rectangle {
