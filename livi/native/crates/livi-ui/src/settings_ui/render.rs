@@ -167,6 +167,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
         CustomPage::SshAccess => "SSH access",
         CustomPage::WifiPassword => "Wi-Fi password",
         CustomPage::FirstSetup => "Setup",
+        CustomPage::TouchPanel => "Touch",
     }
 }
 

@@ -11,8 +11,13 @@
 //!
 //! NOT PROVEN: found by static analysis of the MCU firmware, not yet seen on
 //! a unit. Which way the axes run and how far a finger reaches on the glass is
-//! left to the matrix (`--touch-matrix`), in the form LIVI's own touch
-//! calibration computes (`settings::custom::touch::solve`).
+//! left to the matrix: the saved calibration (`calibrate`,
+//! `settings::touch_panel`), else `--touch-matrix`.
+//!
+//! A finger held still for `HOLD` anywhere opens the calibration: the way in
+//! when nothing on the screen can be hit any more.
+
+use std::time::{Duration, Instant};
 
 use livi_core_proto::config::TOUCH_IDENTITY;
 use serde_json::Value;
@@ -44,39 +49,115 @@ pub fn signal(line: &Value) -> Option<Signal> {
     })
 }
 
-/// `a,b,c,d,e,f`: screen x = a*x + b*y + c and y = d*x + e*y + f, all as
-/// fractions (0 to 1) of the raw range and of the screen.
-pub fn parse_matrix(text: &str) -> Option<[f64; 6]> {
-    let values: Vec<f64> = text
-        .split(',')
-        .map(|v| v.trim().parse().ok().filter(|v: &f64| v.is_finite()))
-        .collect::<Option<_>>()?;
-    values.try_into().ok()
+/// How long a finger has to rest to open the calibration.
+pub const HOLD: Duration = Duration::from_secs(10);
+/// How far it may move meanwhile (a fraction of the raw range).
+const REST: f64 = 0.06;
+
+/// A raw value as a fraction of the raw range.
+fn fraction(x: u16, y: u16) -> (f64, f64) {
+    (f64::from(x) / RAW_MAX, f64::from(y) / RAW_MAX)
 }
 
 /// Follows one finger and says what the UI's window is to be told.
 #[derive(Debug)]
 pub struct Touch {
     matrix: [f64; 6],
+    /// Without a saved calibration, and after a Reset.
+    default: [f64; 6],
     size: (f32, f32),
     /// Where the finger is, while the UI has its press.
     at: Option<LogicalPosition>,
     /// A press the UI was not given: nothing until the finger is lifted.
     ignored: bool,
+    /// A finger is on the glass, whoever is told of it.
+    pressed: bool,
+    /// The finger on the glass is the calibration's (`raw`).
+    raw: bool,
+    /// Since when it has rested, and where.
+    rest: Option<(Instant, (f64, f64))>,
 }
 
 impl Touch {
     pub fn new(matrix: Option<[f64; 6]>, (width, height): (u32, u32)) -> Self {
+        let default = matrix.unwrap_or(TOUCH_IDENTITY);
         Self {
-            matrix: matrix.unwrap_or(TOUCH_IDENTITY),
+            matrix: default,
+            default,
             size: (width as f32, height as f32),
             at: None,
             ignored: false,
+            pressed: false,
+            raw: false,
+            rest: None,
+        }
+    }
+
+    /// The calibration to use; `None`: the default.
+    pub fn set_matrix(&mut self, matrix: Option<[f64; 6]>) {
+        self.matrix = matrix.unwrap_or(self.default);
+    }
+
+    /// Follows a resting finger; for every line, before `heard` or `raw`.
+    pub fn watch(&mut self, signal: Signal, now: Instant) {
+        let Signal::Down { x, y } = signal else {
+            self.pressed = false;
+            self.rest = None;
+            return;
+        };
+        let at = fraction(x, y);
+        let moved = |from: (f64, f64)| (at.0 - from.0).abs().max((at.1 - from.1).abs()) > REST;
+        // Only from its landing on: once it has opened the calibration, or
+        // the calibration has it, it does not count again until it is lifted.
+        if !self.pressed || self.rest.is_some_and(|(_, from)| moved(from)) {
+            self.rest = Some((now, at));
+        }
+        self.pressed = true;
+    }
+
+    /// The time until a resting finger opens the calibration.
+    pub fn hold_left(&self, now: Instant) -> Option<Duration> {
+        self.rest.map(|(since, _)| (since + HOLD).saturating_duration_since(now))
+    }
+
+    /// Whether the finger has rested long enough; true once per touch.
+    pub fn held(&mut self, now: Instant) -> bool {
+        let held = self.hold_left(now) == Some(Duration::ZERO);
+        if held {
+            self.rest = None;
+        }
+        held
+    }
+
+    /// Takes the finger away from the UI without a click; what is left of
+    /// this touch is for nobody.
+    pub fn cancel(&mut self) -> Vec<WindowEvent> {
+        if self.at.take().is_none() {
+            return Vec::new();
+        }
+        self.ignored = true;
+        vec![WindowEvent::PointerExited]
+    }
+
+    /// The finger for the calibration, without the matrix: where it is, or
+    /// `Some(None)` when it is lifted; `None` for a touch that is not for it.
+    pub fn raw(&mut self, signal: Signal, covered: bool) -> Option<Option<(f64, f64)>> {
+        self.rest = None;
+        match signal {
+            Signal::Down { x, y } => {
+                self.ignored |= covered && !self.raw;
+                self.raw = !self.ignored;
+                self.raw.then(|| Some(fraction(x, y)))
+            }
+            Signal::Up => {
+                self.ignored = false;
+                std::mem::take(&mut self.raw).then_some(None)
+            }
         }
     }
 
     fn position(&self, x: u16, y: u16) -> LogicalPosition {
-        let (x, y) = (f64::from(x) / RAW_MAX, f64::from(y) / RAW_MAX);
+        let (x, y) = fraction(x, y);
         let [a, b, c, d, e, f] = self.matrix;
         // Inside the last pixel: an edge touch still hits what is there.
         let place = |v: f64, size: f32| (v as f32 * size).clamp(0.0, size - 1.0);
@@ -98,7 +179,9 @@ impl Touch {
                     self.at = Some(position);
                     return vec![WindowEvent::PointerMoved { position }];
                 }
-                self.ignored |= covered;
+                // (the calibration closed with the finger still down: nothing
+                // under it gets that touch)
+                self.ignored |= covered || self.raw;
                 if self.ignored {
                     return Vec::new();
                 }
@@ -107,6 +190,7 @@ impl Touch {
             }
             Signal::Up => {
                 self.ignored = false;
+                self.raw = false;
                 match self.at.take() {
                     // A lifted finger points at nothing: no hover stays behind.
                     Some(position) => vec![
@@ -191,18 +275,67 @@ mod tests {
 
     #[test]
     fn a_matrix_turns_the_axes() {
-        assert_eq!(parse_matrix("1,0,0,0,1,0"), Some(TOUCH_IDENTITY));
-        for bad in ["", "1,0,0,0,1", "1,0,0,0,1,0,0", "1,0,x,0,1,0", "1,0,NaN,0,1,0"] {
-            assert_eq!(parse_matrix(bad), None, "{bad}");
-        }
+        let pressed = |t: &mut Touch| {
+            let events = t.heard(down(MAX, MAX), false);
+            t.heard(Signal::Up, false);
+            match events[..] {
+                [WindowEvent::PointerPressed { position, .. }] => (position.x, position.y),
+                _ => panic!("{events:?}"),
+            }
+        };
         // Both axes the other way round.
-        let mut t = Touch::new(parse_matrix("-1,0,1,0,-1,1"), (400, 240));
-        assert_eq!(
-            t.heard(down(MAX, MAX), false),
-            [WindowEvent::PointerPressed {
-                position: LogicalPosition::new(0.0, 0.0),
-                button: PointerEventButton::Left
-            }]
-        );
+        let mut t = Touch::new(Some([-1.0, 0.0, 1.0, 0.0, -1.0, 1.0]), (400, 240));
+        assert_eq!(pressed(&mut t), (0.0, 0.0));
+        // A saved calibration instead, and the default again.
+        t.set_matrix(Some([1.0, 0.0, 0.0, 0.0, -1.0, 1.0]));
+        assert_eq!(pressed(&mut t), (399.0, 0.0));
+        t.set_matrix(None);
+        assert_eq!(pressed(&mut t), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_resting_finger_counts_once_and_a_moving_one_never() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut t = pcm30();
+        assert_eq!(t.hold_left(start), None);
+        t.watch(down(20000, 20000), start);
+        // The panel's last bit flickers.
+        t.watch(down(20255, 19745), at(5));
+        assert_eq!(t.hold_left(at(6)), Some(Duration::from_secs(4)));
+        assert!(!t.held(at(9)) && t.held(at(10)));
+        t.watch(down(20000, 20000), at(11));
+        assert!(!t.held(at(40)), "not again before it is lifted");
+        t.watch(Signal::Up, at(40));
+        // A list drawn along: the time starts anew with every bit of the way.
+        for s in 0..30 {
+            t.watch(down(1000 + s * 2000, 20000), at(50 + u64::from(s) * 3));
+            assert!(!t.held(at(50 + u64::from(s) * 3)));
+        }
+        t.watch(Signal::Up, at(150));
+        assert!(!t.held(at(200)));
+    }
+
+    #[test]
+    fn the_calibration_gets_the_finger_raw_and_the_page_nothing_of_it() {
+        let mut t = Touch::new(Some([0.0; 6]), (400, 240));
+        // The finger that opened it: taken from the page, not a cross.
+        t.heard(down(1, 1), false);
+        assert_eq!(t.cancel(), [WindowEvent::PointerExited]);
+        assert!(t.cancel().is_empty());
+        assert_eq!(t.raw(down(1, 1), false), None);
+        assert_eq!(t.raw(Signal::Up, false), None);
+        // The next one, whatever the matrix.
+        assert_eq!(t.raw(down(MAX, 0), false), Some(Some((1.0, 0.0))));
+        // Reverse begins: it still ends here.
+        assert_eq!(t.raw(down(MAX, 0), true), Some(Some((1.0, 0.0))));
+        assert_eq!(t.raw(Signal::Up, true), Some(None));
+        assert_eq!(t.raw(down(1, 1), true), None, "under the reverse view");
+        assert_eq!(t.raw(Signal::Up, false), None);
+        // Closed with the finger down: the page under it gets no press.
+        t.raw(down(1, 1), false);
+        assert!(t.heard(down(1, 1), false).is_empty());
+        assert!(t.heard(Signal::Up, false).is_empty());
+        assert_eq!(t.heard(down(1, 1), false).len(), 1);
     }
 }

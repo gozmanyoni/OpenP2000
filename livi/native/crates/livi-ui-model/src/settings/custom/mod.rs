@@ -73,6 +73,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
         CustomPage::SshAccess => crate::settings::ssh_access::rows(),
         CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
         CustomPage::FirstSetup => crate::settings::first_setup::rows(),
+        CustomPage::TouchPanel => crate::settings::touch_panel::rows(),
         _ => return None,
     })
 }

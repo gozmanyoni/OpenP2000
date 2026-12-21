@@ -17,7 +17,7 @@ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
 use livi_ui_model::settings::profile::{self, Profile};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_ui_model::settings::{
-    dsp_eq, first_setup, raw_schema, schema, ssh_access, web_setting, wifi_country,
+    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -58,6 +58,9 @@ mod reverse;
 // The listener's touch lines as pointer events.
 #[path = "openp2000/touch.rs"]
 mod touch;
+// The touch panel's calibration.
+#[path = "openp2000/calibrate.rs"]
+mod calibrate;
 // The first-start setup (welcome, Wi-Fi country, clock) over the UI.
 #[path = "openp2000/setup.rs"]
 mod setup;
@@ -891,6 +894,12 @@ struct Controller {
     phone_actions: Vec<Action>,
     /// The Media page's sources (`media`, `media_ui`).
     media: media_ui::Shown,
+    /// The touch panel's calibration while it is open, what a button on
+    /// Settings > System > Touch asked for, and a matrix the loop is to give
+    /// its `Touch` (`Some(None)`: the default).
+    calibration: Option<calibrate::Calibration>,
+    touch_ask: Option<touch_panel::Ask>,
+    touch_matrix: Option<Option<[f64; 6]>>,
 }
 
 impl Controller {
@@ -928,6 +937,9 @@ impl Controller {
             forget_focus: 0,
             phone_actions: Vec::new(),
             media: media_ui::Shown::default(),
+            calibration: None,
+            touch_ask: None,
+            touch_matrix: None,
             held: HashSet::new(),
             pressed: 0,
             released: 0,
@@ -968,6 +980,9 @@ impl Controller {
         // Settings > System > Setup's "Run again": this UI's, never core's.
         let (changes, again) = first_setup::take(changes);
         self.setup_again |= again;
+        // Settings > System > Touch: likewise.
+        let (changes, ask) = touch_panel::take(changes);
+        self.touch_ask = ask.or(self.touch_ask);
         // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
         livi_ui_model::settings::kept::observe(&changes);
         for change in changes {
@@ -1568,6 +1583,11 @@ impl Controller {
         if std::mem::take(&mut self.setup_again) {
             return self.start_setup(ui, true);
         }
+        match self.touch_ask.take() {
+            Some(touch_panel::Ask::Calibrate) => return self.start_calibration(ui, std::time::Instant::now()),
+            Some(touch_panel::Ask::Reset) => self.keep_calibration(touch_panel::Saved::Default),
+            None => {}
+        }
         self.settings_screen(ui);
         let f = ui.global::<Focus>();
         let last = (self.target_count(ui) - 1).max(0);
@@ -1901,6 +1921,69 @@ impl Controller {
         self.show_setup(ui);
     }
 
+    /// Opens the touch panel's calibration over the page shown. The phone's
+    /// picture is left first: its keys would go to the phone.
+    fn start_calibration(&mut self, ui: &AppWindow, now: std::time::Instant) {
+        if ui.get_page() == Page::Projection {
+            self.home(ui);
+        }
+        println!("[ui] touch: calibration open");
+        self.calibration = Some(calibrate::Calibration::new(now));
+        self.show_calibration(ui);
+    }
+
+    fn show_calibration(&self, ui: &AppWindow) {
+        let s = ui.global::<TouchCalibrationState>();
+        if let Some(c) = &self.calibration {
+            let view = c.view();
+            s.set_target_x(view.target.0 as f32);
+            s.set_target_y(view.target.1 as f32);
+            s.set_title(view.title.into());
+            s.set_hint(view.hint.as_str().into());
+        }
+        s.set_active(self.calibration.is_some());
+    }
+
+    /// Closed; without a new matrix the one in use stays.
+    fn close_calibration(&mut self, ui: &AppWindow) {
+        self.calibration = None;
+        self.show_calibration(ui);
+        self.redraw_settings(ui);
+    }
+
+    /// Used from now on (`touch_matrix`), and from the file at the next start.
+    fn keep_calibration(&mut self, saved: touch_panel::Saved) {
+        self.touch_matrix = Some(saved.matrix());
+        match touch_panel::save(saved) {
+            Ok(()) => println!("[ui] touch: {saved:?} saved"),
+            Err(e) => eprintln!("openp2000-ui: the touch calibration was not saved: {e}"),
+        }
+    }
+
+    /// The panel's raw finger for the calibration; whether the screen changed.
+    fn calibration_heard(&mut self, ui: &AppWindow, finger: Option<(f64, f64)>, now: std::time::Instant) -> bool {
+        let Some(c) = &mut self.calibration else {
+            return false;
+        };
+        match c.heard(finger, now) {
+            calibrate::Step::Nothing => return false,
+            calibrate::Step::Changed => self.show_calibration(ui),
+            calibrate::Step::Done(m) => {
+                self.keep_calibration(touch_panel::Saved::Matrix(m));
+                self.close_calibration(ui);
+            }
+        }
+        true
+    }
+
+    /// Its time has run out: closed, nothing changed.
+    fn calibration_tick(&mut self, ui: &AppWindow, now: std::time::Instant) {
+        if self.calibration.as_ref().is_some_and(|c| c.left(now).is_zero()) {
+            println!("[ui] touch: calibration given up, nothing changed");
+            self.close_calibration(ui);
+        }
+    }
+
     fn setup_key(&mut self, ui: &AppWindow, key: setup::Key) {
         if let Some(flow) = &mut self.setup {
             let outcome = flow.key(key);
@@ -2060,6 +2143,13 @@ impl Controller {
         }
         self.pressed += 1;
         let repeat = !self.held.insert(code.into());
+        if self.calibration.is_some() {
+            // The crosses take the keys: Back and Home close them.
+            if !repeat && matches!(code, "Escape" | "Home") {
+                self.close_calibration(ui);
+            }
+            return true;
+        }
         if self.pairing.is_some() && ui.get_page() == Page::Interaction {
             // A pairing request takes the knob until it is answered or gone.
             if ui.global::<ReverseState>().get_shown() || (repeat && code == "Enter") {
@@ -2437,6 +2527,53 @@ fn dispatch_touch(ui: &AppWindow, events: Vec<WindowEvent>) -> bool {
     }
     any
 }
+
+/// A touch line: for the calibration while it is open, else for the page.
+/// Whether the screen may have changed.
+fn hear_touch(
+    ui: &AppWindow,
+    c: &RefCell<Controller>,
+    touch: &mut touch::Touch,
+    signal: touch::Signal,
+    covered: bool,
+    now: std::time::Instant,
+) -> bool {
+    touch.watch(signal, now);
+    if c.borrow().calibration.is_none() {
+        return dispatch_touch(ui, touch.heard(signal, covered));
+    }
+    let taken = dispatch_touch(ui, touch.cancel());
+    let finger = touch.raw(signal, covered);
+    finger.is_some_and(|f| c.borrow_mut().calibration_heard(ui, f, now)) || taken
+}
+
+/// After every message: a finger that has rested long enough opens the
+/// calibration, an open one runs out, and a new matrix goes into use.
+fn follow_calibration(
+    ui: &AppWindow,
+    c: &RefCell<Controller>,
+    touch: &mut touch::Touch,
+    covered: bool,
+    now: std::time::Instant,
+) {
+    if touch.held(now) && !covered && touch_panel::available() && c.borrow().calibration.is_none() {
+        dispatch_touch(ui, touch.cancel());
+        c.borrow_mut().start_calibration(ui, now);
+    }
+    let mut c = c.borrow_mut();
+    c.calibration_tick(ui, now);
+    if let Some(matrix) = c.touch_matrix.take() {
+        touch.set_matrix(matrix);
+    }
+}
+
+/// When `follow_calibration` has something to do next, if at all.
+fn calibration_wait(c: &Controller, touch: &touch::Touch, now: std::time::Instant) -> Option<Duration> {
+    let open = c.calibration.as_ref().map(|c| c.left(now));
+    let hold = touch.hold_left(now).filter(|_| touch_panel::available());
+    open.into_iter().chain(hold).min()
+}
+
 fn tap(ui: &AppWindow, name: &str) -> Result<(), String> {
     dispatch(ui, name, true)?;
     dispatch(ui, name, false)?;
@@ -2458,7 +2595,8 @@ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
         "projection":if ui.get_simulator_replay_active(){"simulator_replay"}else{"not_connected"},
         "replay_label":ui.get_simulator_replay_label().as_str(),
         "reverse":ui.global::<ReverseState>().get_shown(),
-        "setup":c.setup_state(),"setup_shown":ui.global::<SetupState>().get_shown(),"clock":ui.get_clock().as_str(),
+        "setup":c.setup_state(),"setup_shown":ui.global::<SetupState>().get_shown(),
+        "touch_calibration":ui.global::<TouchCalibrationState>().get_active(),"clock":ui.get_clock().as_str(),
         "renderer":"Slint software","hardware_decode_qualified":false})
 }
 
@@ -2993,6 +3131,141 @@ fn compact_checks(
     touch_at(ui, up.0, up.1);
     assert_eq!(print(capture("compact-scroll-top")?), top);
     assert_eq!((c.borrow().route.len(), f.get_main_index()), (1, 0));
+    tap(ui, "Home")?;
+    Ok(())
+}
+
+/// The calibration's file in the output directory, none yet.
+fn calibration_test_files(output: &Path) -> std::io::Result<()> {
+    let dir = output.join("touch-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    // SAFETY: before any other thread exists (called from main, before the UI is built).
+    unsafe { std::env::set_var(touch_panel::FILE_ENV, dir.join("touch.conf")) };
+    Ok(())
+}
+
+/// The calibration on a panel that is mirrored and shifted: opened by a
+/// resting finger where nothing can be hit; left alone, cancelled or not
+/// proven it changes nothing; done, a touch opens the tile it is on, also
+/// after a restart; Reset. From and back to Home.
+fn calibration_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use livi_ui_model::settings::custom::touch::TARGETS;
+    let start = std::time::Instant::now();
+    let at = |s: u64| start + Duration::from_secs(s);
+    let size = (ui.global::<Ui>().get_width() as u32, ui.global::<Ui>().get_height() as u32);
+    let mut touch = touch::Touch::new(None, size);
+    let panel = |(x, y): (f64, f64)| {
+        let step = |v: f64| (v * 255.0).round() as u16 * 255;
+        touch::Signal::Down { x: step(0.95 - x * 0.85), y: step(y * 0.8 + 0.12) }
+    };
+    let press = |touch: &mut touch::Touch, target: (f64, f64), s: u64| {
+        hear_touch(ui, c, touch, panel(target), false, at(s));
+        hear_touch(ui, c, touch, touch::Signal::Up, false, at(s));
+        follow_calibration(ui, c, touch, false, at(s));
+        settle(ui);
+    };
+    let open = || ui.global::<TouchCalibrationState>().get_active();
+    let settings_tile = (0.5, 0.75);
+    assert_eq!(home_tile(ui, 4), Some(HomeTile::Settings));
+
+    tap(ui, "Home")?;
+    let home = capture("touch-home")?["frame_fingerprint"].clone();
+    assert_eq!(touch_panel::load(), touch_panel::Saved::Nothing);
+    press(&mut touch, (0.17, 0.25), 0);
+    assert_eq!(ui.get_page(), Page::Media, "CarPlay touched, the tile on the other side opens");
+    tap(ui, "Home")?;
+
+    // A finger rests on a tile: the calibration, and no click on the tile.
+    let hold = |touch: &mut touch::Touch, s: u64| {
+        hear_touch(ui, c, touch, panel(settings_tile), false, at(s));
+        assert_eq!(calibration_wait(&c.borrow(), touch, at(s)), Some(touch::HOLD));
+        follow_calibration(ui, c, touch, false, at(s + 9));
+        assert!(!open());
+        follow_calibration(ui, c, touch, false, at(s + 10));
+        assert!(open());
+        hear_touch(ui, c, touch, touch::Signal::Up, false, at(s + 11));
+        settle(ui);
+        assert_eq!(ui.get_page(), Page::Home, "no click from the resting finger");
+    };
+    hold(&mut touch, 0);
+    capture("touch-cross-1")?;
+    // Left alone.
+    follow_calibration(ui, c, &mut touch, false, at(10 + 29));
+    assert!(open());
+    follow_calibration(ui, c, &mut touch, false, at(10 + 30));
+    assert!(!open());
+    assert_eq!(capture("touch-home")?["frame_fingerprint"], home);
+
+    // Back closes it, other keys do nothing.
+    hold(&mut touch, 100);
+    tap(ui, "Right")?;
+    tap(ui, "Enter")?;
+    assert!(open() && ui.get_page() == Page::Home);
+    tap(ui, "Escape")?;
+    assert!(!open());
+
+    // A cross missed: refused, from the first cross again. Then right, but
+    // not proven in time.
+    hold(&mut touch, 200);
+    for target in [TARGETS[0], TARGETS[1], (0.5, 0.5), TARGETS[3]] {
+        press(&mut touch, target, 211);
+    }
+    capture("touch-refused")?;
+    for target in TARGETS {
+        press(&mut touch, target, 212);
+    }
+    capture("touch-prove")?;
+    press(&mut touch, (0.2, 0.8), 213);
+    capture("touch-missed")?;
+    follow_calibration(ui, c, &mut touch, false, at(212 + 15));
+    assert!(!open());
+    assert_eq!(touch_panel::load(), touch_panel::Saved::Nothing, "nothing saved by any of these");
+
+    // Done: from now on a touch is where the finger is.
+    hold(&mut touch, 300);
+    for target in TARGETS.into_iter().chain([calibrate::CHECK]) {
+        press(&mut touch, target, 311);
+    }
+    assert!(!open());
+    assert_eq!(capture("touch-home")?["frame_fingerprint"], home);
+    let lands = |touch: &mut touch::Touch| -> Result<(), String> {
+        for (at, tile) in [((0.17, 0.25), HomeTile::Carplay), ((0.83, 0.25), HomeTile::Media), (settings_tile, HomeTile::Settings)] {
+            press(touch, at, 320);
+            assert_eq!(ui.get_page(), tile_page(tile));
+            tap(ui, "Home")?;
+        }
+        Ok(())
+    };
+    lands(&mut touch)?;
+    // The next start.
+    let mut again = touch::Touch::new(None, size);
+    again.set_matrix(touch_panel::load().matrix());
+    lands(&mut again)?;
+
+    // Settings > System > Touch, where this system has the page.
+    let at_page = c.borrow().settings().find(&["system", touch_panel::ROUTE]).ok_or("no Touch page")?;
+    let mut page = |name: &str| -> Result<(), Box<dyn std::error::Error>> {
+        c.borrow_mut().open_page(ui, Page::Settings);
+        c.borrow_mut().route.clone_from(&at_page);
+        c.borrow_mut().settings_screen(ui);
+        capture(name).map(|_| ())
+    };
+    page("settings-touch")?;
+    c.borrow_mut().press(ui, 1);
+    assert!(open(), "Calibrate");
+    tap(ui, "Escape")?;
+    assert!(!open() && ui.get_page() == Page::Settings, "back on the page");
+    c.borrow_mut().press(ui, 2);
+    assert_eq!(touch_panel::load(), touch_panel::Saved::Default);
+    assert!(!touch_panel::due_at_start(), "a Reset does not ask at every start");
+    assert_eq!(c.borrow().touch_matrix, Some(None));
+    c.borrow_mut().touch_matrix = None;
+    page("settings-touch-reset")?;
     tap(ui, "Home")?;
     Ok(())
 }
@@ -4491,6 +4764,7 @@ fn check(
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
     if compact {
         compact_checks(ui, c, &mut capture)?;
+        calibration_checks(ui, c, &mut capture)?;
     }
     artwork_checks(ui, c, &mut capture)?;
     pairing_checks(ui, c, &mut capture)?;
@@ -4916,11 +5190,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 reverse_cfg.radar.step_cm = cm.max(1);
             }
             // Touch: raw fractions to screen fractions (`openp2000/touch.rs`;
-            // default: as they are).
+            // default: as they are) as long as no calibration is saved.
             "--touch-matrix" => {
                 let text = args.next().ok_or("--touch-matrix needs a,b,c,d,e,f")?;
                 touch_matrix = Some(
-                    touch::parse_matrix(&text)
+                    touch_panel::parse_matrix(&text)
                         .ok_or("--touch-matrix needs six numbers, e.g. 1,0,0,0,1,0")?,
                 );
             }
@@ -5035,6 +5309,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size = ui.global::<Ui>();
     size.set_width(width as f32);
     size.set_height(height as f32);
+    // The small panel's touch comes from the MCU and wants a calibration.
+    touch_panel::set_available(size.get_compact());
     if size.get_compact() {
         set_logos(&ui);
         theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
@@ -5072,6 +5348,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ssh_access_test_files(&output)?;
         info_test_files(&output)?;
         setup_test_files(&output)?;
+        calibration_test_files(&output)?;
+    }
+    if touch_panel::available() {
+        touch.set_matrix(touch_panel::load().matrix());
     }
     let controller = Rc::new(RefCell::new(Controller::new()));
     trace::mark("Controller::new (settings schema)");
@@ -5200,6 +5480,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !checking {
         controller.borrow_mut().setup_at_start(&ui);
     }
+    // Over the setup: that one wants to be touched too.
+    if with_core && touch_panel::due_at_start() {
+        controller.borrow_mut().start_calibration(&ui, std::time::Instant::now());
+    }
     trace::mark("controller.home");
     ui.show()?;
     trace::mark("show");
@@ -5318,8 +5602,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
                 }
                 if let Some(signal) = touch::signal(&command) {
-                    dispatch_touch(&ui, touch.heard(signal, reversing.on()));
+                    hear_touch(&ui, &controller, &mut touch, signal, reversing.on(), std::time::Instant::now());
                 }
+                follow_calibration(&ui, &controller, &mut touch, reversing.on(), std::time::Instant::now());
                 // The listener's reversing lines, as `--core` takes them;
                 // the automatic switch as the settings pages now have it.
                 if let Some(signal) = reverse::signal(&command) {
@@ -5568,14 +5853,17 @@ fn run_with_core(
                 }
             }
             // Reversing with a camera driver: its flag every POLL_MS; a
-            // frame only when it changed (or for the clock's next minute).
+            // frame only when it changed (or for the clock's next minute, or
+            // what the touch calibration waits for).
             None if reversing.on() && camera.enabled() => {
-                let minute = clock::until_next_minute(clock::now_ms());
+                let tick = calibration_wait(&controller.borrow(), &touch, waited_from)
+                    .into_iter()
+                    .fold(clock::until_next_minute(clock::now_ms()), Duration::min);
                 let poll = Duration::from_millis(reverse::Camera::POLL_MS);
-                match rx.recv_timeout(minute.min(poll)) {
+                match rx.recv_timeout(tick.min(poll)) {
                     Ok(msg) => msg,
                     Err(RecvTimeoutError::Timeout) => {
-                        if minute > poll && !camera.update(true) {
+                        if tick > poll && !camera.update(true) {
                             continue;
                         }
                         frame_log::reason("camera");
@@ -5584,11 +5872,14 @@ fn run_with_core(
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            // Otherwise until the clock's next minute at the latest, or until
-            // the controls over a film go.
+            // Otherwise until the clock's next minute at the latest, until the
+            // controls over a film go, or what the touch calibration waits for.
             None => match rx.recv_timeout({
-                let minute = clock::until_next_minute(clock::now_ms());
-                controller.borrow().media_wait().map_or(minute, |t| t.min(minute))
+                let controller = controller.borrow();
+                calibration_wait(&controller, &touch, waited_from)
+                    .into_iter()
+                    .chain(controller.media_wait())
+                    .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
             }) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
@@ -5703,7 +5994,7 @@ fn run_with_core(
                     continue;
                 }
                 if let Some(signal) = touch::signal(&event) {
-                    if !dispatch_touch(ui, touch.heard(signal, reversing.on())) {
+                    if !hear_touch(ui, controller, &mut touch, signal, reversing.on(), std::time::Instant::now()) {
                         continue;
                     }
                 } else if let Some(signal) = reverse::signal(&event) {
@@ -5736,8 +6027,9 @@ fn run_with_core(
                     if pressed && name == "Back" {
                         connecting.dismiss();
                     }
-                    let projection =
-                        ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming;
+                    let projection = ui.get_page() == Page::Projection
+                        && ui.get_phone() == PhoneState::Streaming
+                        && controller.borrow().calibration.is_none();
                     let route = match &client {
                         Some(c) => {
                             let mirror = c.mirror();
@@ -5797,6 +6089,7 @@ fn run_with_core(
             controller.borrow_mut().media_covered(ui);
         }
         controller.borrow_mut().media_tick(ui);
+        follow_calibration(ui, controller, &mut touch, reversing.on(), std::time::Instant::now());
         // The phone's time, once it has set the clock (a new minute, or an
         // offset from core's state).
         controller.borrow_mut().tick_clock(ui);

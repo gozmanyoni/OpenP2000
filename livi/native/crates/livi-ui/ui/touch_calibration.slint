@@ -9,6 +9,10 @@ export global TouchCalibrationState {
     in property <float> target-x;
     in property <float> target-y;
     in property <image> close-icon;
+    // OpenP2000: words in the middle instead of the close button, which a
+    // panel that is still wrong could not hit (Back closes it there).
+    in property <string> title;
+    in property <string> hint;
     callback tap(float, float);
     callback cancel();
 }
@@ -16,7 +20,9 @@ export global TouchCalibrationState {
 export component TouchCalibration inherits Rectangle {
     property <length> cx: root.width * TouchCalibrationState.target-x;
     property <length> cy: root.height * TouchCalibrationState.target-y;
-    property <length> arm: 28px;
+    property <bool> worded: TouchCalibrationState.title != "";
+    property <length> arm: root.worded ? 20px : 28px;
+    property <length> ring: root.worded ? 20px : 28px;
 
     background: Theme.background;
 
@@ -45,16 +51,38 @@ export component TouchCalibration inherits Rectangle {
     }
 
     Rectangle {
-        x: root.cx - 14px;
-        y: root.cy - 14px;
-        width: 28px;
-        height: 28px;
-        border-radius: 14px;
+        x: root.cx - root.ring / 2;
+        y: root.cy - root.ring / 2;
+        width: root.ring;
+        height: root.ring;
+        border-radius: root.ring / 2;
         border-width: 2px;
         border-color: Theme.primary;
     }
 
-    Rectangle {
+    if root.worded: VerticalLayout {
+        x: root.width * 0.05;
+        y: (root.height - self.height) / 2;
+        width: root.width * 0.9;
+        height: self.preferred-height;
+        spacing: 6px;
+        Text {
+            text: TouchCalibrationState.title;
+            color: Theme.text;
+            font-size: 20px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: TouchCalibrationState.hint;
+            color: Theme.text.with-alpha(0.7);
+            font-size: 15px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    if !root.worded: Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         width: 56px;

@@ -60,6 +60,28 @@ the default leaves them as they are. The line format comes from static analysis
 of the PCM 3.x MCU firmware and has not been seen on a unit. Touches are not
 passed to a phone session yet.
 
+### Calibration (small panel only)
+
+Four crosses, then a fifth to prove the result (`openp2000/calibrate.rs`,
+`ui/touch_calibration.slint`). They read the raw values, so it does not matter
+how wrong the matrix in use is; that one stays until the fifth cross is hit
+with the new one. Refused, from the first cross again: touches that do not lie
+as the crosses do. Closed without a change: 15 s without a hit on the fifth
+cross, 30 s without a touch, Back or Home.
+
+It opens
+
+- at the start (`--core`) while none is saved, over the first-start setup,
+- with a finger resting anywhere for 10 s (not under the reverse view),
+- with Settings > System > Touch > Calibrate,
+- at the start with `OPENP2000_TOUCH_CALIBRATE=1`, which the unit's autostart
+  sets for a file `touch-calibrate` on the stick; `0` never opens it at the
+  start.
+
+The matrix is kept in `/var/lib/openp2000/touch.conf` (`OPENP2000_TOUCH_FILE`,
+`livi-ui-model/src/settings/touch_panel.rs`) and goes before `--touch-matrix`.
+Reset on the same page saves `matrix=default`.
+
 ## In a window
 
 `openp2000_window` runs this program as the unit does, shows its framebuffer
@@ -73,7 +95,10 @@ cargo run --manifest-path native/Cargo.toml -p livi-ui \
 ```
 
 It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
-`--scale` change that, `--setup` shows the first-start setup. Keys: arrows,
+`--scale` change that, `--setup` shows the first-start setup.
+`--panel shifted,mirrored,swapped` (one or more) makes the touch panel wrong,
+`--state DIR` keeps the settings and the calibration for the next start; with
+one of these the calibration opens at the start as on the unit. Keys: arrows,
 Enter, Escape (Back), H (Home), R (reverse gear on and off).
 
 ## Home screen

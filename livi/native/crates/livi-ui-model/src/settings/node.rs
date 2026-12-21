@@ -155,6 +155,9 @@ pub enum CustomPage {
     /// OpenP2000 (fork only): Settings > System > Setup on the P2000, the
     /// Wi-Fi country and "Run again" (`settings::first_setup`).
     FirstSetup,
+    /// OpenP2000 (fork only): Settings > System > Touch, the calibration of the
+    /// panel behind the MCU (`settings::touch_panel`).
+    TouchPanel,
 }
 
 #[derive(Debug, Clone, PartialEq)]

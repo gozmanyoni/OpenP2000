@@ -86,5 +86,11 @@ pub fn schema() -> Node {
     {
         children.push(setup);
     }
+    // OpenP2000 (fork only): the touch panel's calibration, where there is one.
+    if let (Some(touch), Kind::Route { children, .. }) =
+        (crate::settings::touch_panel::node(), &mut page.kind)
+    {
+        children.push(touch);
+    }
     page
 }

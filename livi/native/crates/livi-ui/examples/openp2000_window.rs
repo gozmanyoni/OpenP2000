@@ -18,7 +18,10 @@
 //! ```
 //!
 //! Options: `--width N --height N` (default 400x240, the PCM 3.0's panel),
-//! `--scale N` (default 2), `--setup` (show the first-start setup).
+//! `--scale N` (default 2), `--setup` (show the first-start setup),
+//! `--panel shifted,mirrored,swapped` (one or more: a touch panel that is off,
+//! for the calibration), `--state DIR` (keep the settings and the calibration
+//! there for the next start; without it they are gone with the window).
 //! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off).
 
 use std::cell::RefCell;
@@ -101,6 +104,34 @@ fn raw(fraction: f32) -> u32 {
     (fraction.clamp(0.0, 1.0) * 255.0).round() as u32 * 255
 }
 
+/// What is wrong with the simulated panel, in the order given.
+#[derive(Clone, Copy)]
+enum Fault {
+    Shifted,
+    Mirrored,
+    Swapped,
+}
+
+fn faults(text: &str) -> Option<Vec<Fault>> {
+    text.split(',')
+        .map(|name| match name {
+            "shifted" => Some(Fault::Shifted),
+            "mirrored" => Some(Fault::Mirrored),
+            "swapped" => Some(Fault::Swapped),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where such a panel feels a finger (fractions of the glass).
+fn felt(faults: &[Fault], at: (f32, f32)) -> (f32, f32) {
+    faults.iter().fold(at, |(x, y), fault| match fault {
+        Fault::Shifted => (x * 0.85 + 0.1, y * 0.8 + 0.05),
+        Fault::Mirrored => (1.0 - x, y),
+        Fault::Swapped => (y, x),
+    })
+}
+
 fn key_name(text: &str) -> Option<&'static str> {
     let is = |key: Key| text == SharedString::from(key).as_str();
     Some(match text {
@@ -125,13 +156,17 @@ fn picture(bgra: &[u8], width: u32, height: u32) -> Image {
     Image::from_rgba8(buffer)
 }
 
-fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Error>> {
+/// `kept`: where the settings stay (`--state`). `calibrate`: the calibration
+/// opens as on the unit, when none is saved; otherwise only when asked for.
+fn start(size: (u32, u32), setup: bool, calibrate: bool, kept: Option<&Path>) -> Result<Unit, Box<dyn std::error::Error>> {
     let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
     if !simulator.is_file() {
         return Err(format!("{} is not built", simulator.display()).into());
     }
     let dir = std::env::temp_dir().join(format!("openp2000-window-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
+    let state = kept.unwrap_or(&dir);
+    std::fs::create_dir_all(state)?;
     let mut child = Command::new(simulator)
         .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
         .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
@@ -143,8 +178,10 @@ fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Erro
         .env("LIVI_CORE_SOCKET", dir.join("no-core.sock"))
         .env("OPENP2000_PROFILE", "p2000")
         .env("OPENP2000_SETUP", if setup { "1" } else { "0" })
-        .env("OPENP2000_SETUP_FILE", dir.join("setup.conf"))
-        .env("OPENP2000_UI_SETTINGS_FILE", dir.join("ui-settings.conf"))
+        .env("OPENP2000_SETUP_FILE", state.join("setup.conf"))
+        .env("OPENP2000_UI_SETTINGS_FILE", state.join("ui-settings.conf"))
+        .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
+        .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()?;
@@ -159,6 +196,7 @@ fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Erro
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
+    let (mut panel_faults, mut kept) = (Vec::new(), None::<PathBuf>);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
@@ -169,10 +207,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--height" => height = number()?,
             "--scale" => scale = number()?.clamp(1, 4),
             "--setup" => setup = true,
+            "--panel" => {
+                panel_faults = args
+                    .next()
+                    .as_deref()
+                    .and_then(faults)
+                    .ok_or("--panel needs shifted, mirrored or swapped, or several with commas")?;
+            }
+            "--state" => kept = Some(std::path::absolute(args.next().ok_or("--state needs a directory")?)?),
             _ => return Err(format!("unknown argument {arg}").into()),
         }
     }
-    let unit = Rc::new(RefCell::new(start((width, height), setup)?));
+    let unit = Rc::new(RefCell::new(start(
+        (width, height),
+        setup,
+        setup || !panel_faults.is_empty() || kept.is_some(),
+        kept.as_deref(),
+    )?));
     let framebuffer = unit.borrow().dir.join("fb");
     let panel = Panel::new()?;
     panel.set_panel_width((width * scale) as f32);
@@ -181,7 +232,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let u = unit.clone();
     let finger = RefCell::new(None);
     panel.on_touch(move |down, x, y| {
-        let now = down.then(|| (raw(x), raw(y)));
+        let now = down.then(|| {
+            let (x, y) = felt(&panel_faults, (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+            (raw(x), raw(y))
+        });
         // As the listener: a line for a change only.
         if finger.replace(now) == now {
             return;
