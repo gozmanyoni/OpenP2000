@@ -453,7 +453,8 @@ export component AppWindow inherits Window {
         x: root.width - self.width - 16px;
         y: 16px;
     }
-    if TouchCalibrationState.active: TouchCalibration {
+    // Not while reversing: the camera's picture shows through the view above.
+    if TouchCalibrationState.active && !root.reversing: TouchCalibration {
         width: root.width;
         height: root.height;
     }
