@@ -26,8 +26,13 @@
 //! Unproven inputs are configuration ([`Config`]), each with one place that
 //! states the assumption: the steering side ([`Config::left_side`]) and the
 //! radar bytes ([`RadarMap`]).
+//!
+//! With a camera driver on the board ([`Camera`]) the camera area is
+//! see-through only while the driver says a live picture is on the video
+//! layer under the UI; else it stays opaque black.
 
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -228,6 +233,51 @@ impl Default for Config {
             see_through: false,
         }
     }
+}
+
+/// `--reverse-camera FILE`: the camera driver's flag (OpenP2000's ark-revcam,
+/// `/sys/devices/platform/p2000-revcam/showing`), "1" while a live camera
+/// picture is on the video layer under the UI. While reversing the camera
+/// area is see-through only then, so it is never a hole onto a layer without
+/// a picture; a file that cannot be read counts as no picture.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Camera {
+    path: Option<PathBuf>,
+    live: bool,
+}
+
+impl Camera {
+    /// How often the core loop reads the file while reversing.
+    pub const POLL_MS: u64 = 100;
+
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self { path, live: false }
+    }
+
+    /// A driver's file was given.
+    pub fn enabled(&self) -> bool {
+        self.path.is_some()
+    }
+
+    /// The last reading: a live picture is under the camera area.
+    pub fn live(&self) -> bool {
+        self.live
+    }
+
+    /// Reads the file while reversing (outside reverse: no picture, no
+    /// read). True if the reading changed.
+    pub fn update(&mut self, reversing: bool) -> bool {
+        let live = reversing && self.path.as_deref().is_some_and(showing);
+        std::mem::replace(&mut self.live, live) != live
+    }
+}
+
+/// The driver's flag: its first byte is '1'.
+fn showing(path: &Path) -> bool {
+    let mut b = [0u8; 1];
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut b))
+        .is_ok_and(|n| n == 1 && b[0] == b'1')
 }
 
 /// A path in a tight box of a view: the box in view units and the commands
@@ -641,6 +691,41 @@ mod tests {
         n.chunks(2)
             .map(|xy| (xy[0] + f64::from(b.x), xy[1] + f64::from(b.y)))
             .collect()
+    }
+
+    #[test]
+    fn the_camera_area_opens_only_while_the_driver_shows_a_picture() {
+        let dir = std::env::temp_dir().join(format!("openp2000-revcam-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("showing");
+        let mut cam = Camera::new(Some(file.clone()));
+        assert!(cam.enabled());
+        // No file (no driver): no picture.
+        assert!(!cam.update(true));
+        assert!(!cam.live());
+        std::fs::write(&file, "0\n").unwrap();
+        assert!(!cam.update(true));
+        std::fs::write(&file, "1\n").unwrap();
+        assert!(cam.update(true), "a picture opens the area");
+        assert!(cam.live());
+        assert!(!cam.update(true), "unchanged");
+        // Leaving reverse closes it, whatever the file says.
+        assert!(cam.update(false));
+        assert!(!cam.live());
+        assert!(!cam.update(false));
+        // Lost mid-reverse.
+        assert!(cam.update(true));
+        std::fs::write(&file, "0\n").unwrap();
+        assert!(cam.update(true));
+        assert!(!cam.live());
+        std::fs::write(&file, "").unwrap();
+        assert!(!cam.update(true), "an empty file is no picture");
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Without the switch: never.
+        let mut none = Camera::new(None);
+        assert!(!none.enabled());
+        assert!(!none.update(true));
+        assert!(!none.live());
     }
 
     #[test]

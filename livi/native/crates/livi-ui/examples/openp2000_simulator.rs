@@ -4535,6 +4535,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut headlight_night = true;
     let mut telemetry = night_wire::TELEMETRY.to_string();
     let mut reverse_cfg = reverse::Config::default();
+    let mut reverse_camera: Option<PathBuf> = None;
     trace::init(
         std::env::var_os("OPENP2000_STARTUP_TRACE").is_some()
             || std::env::args().any(|a| a == "--startup-trace"),
@@ -4610,6 +4611,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Leave the camera area transparent (a camera on the video layer
             // under the UI); default opaque black.
             "--reverse-see-through" => reverse_cfg.see_through = true,
+            // `--core`: the camera driver's "showing" file; while reversing
+            // the camera area is see-through only while it reads 1.
+            "--reverse-camera" => {
+                reverse_camera = Some(PathBuf::from(
+                    args.next().ok_or("--reverse-camera needs a file")?,
+                ))
+            }
             // `--core`: write near-black pixels as they are; by default they
             // are kept off the UI layer's black colour key (`KEY_FLOOR`).
             "--keep-black" => keep_black = true,
@@ -4632,7 +4640,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--startup-trace" => {}
             "--help" => {
                 println!(
-                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
+                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--reverse-camera FILE] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
                 );
                 return Ok(());
             }
@@ -4912,6 +4920,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             hold,
             night,
             reverse: reversing,
+            camera: reverse::Camera::new(reverse_camera),
         };
         return run_with_core(&ui, &window, &controller, &output, size, with);
     }
@@ -5084,6 +5093,8 @@ struct CoreRun {
     hold: core_link::Hold,
     night: night::Night,
     reverse: reverse::Reverse,
+    /// `--reverse-camera`: the camera driver's flag.
+    camera: reverse::Camera,
 }
 
 /// The `--core` loop: key lines from stdin and core's state changes, one at
@@ -5102,6 +5113,7 @@ fn run_with_core(
         mut hold,
         mut night,
         reverse: mut reversing,
+        mut camera,
     } = with;
     use core_link::{Msg, Route};
     use livi_core_proto::input::Input;
@@ -5203,6 +5215,23 @@ fn run_with_core(
                         frame_log::reason("animation");
                         snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
                         continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            // Reversing with a camera driver: its flag every POLL_MS; a
+            // frame only when it changed (or for the clock's next minute).
+            None if reversing.on() && camera.enabled() => {
+                let minute = clock::until_next_minute(clock::now_ms());
+                let poll = Duration::from_millis(reverse::Camera::POLL_MS);
+                match rx.recv_timeout(minute.min(poll)) {
+                    Ok(msg) => msg,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if minute > poll && !camera.update(true) {
+                            continue;
+                        }
+                        frame_log::reason("camera");
+                        core_link::Msg::Tick
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -5413,10 +5442,19 @@ fn run_with_core(
             shown = Some(front);
         }
         controller.borrow_mut().detail.tail_us = tail.elapsed().as_micros() as u64;
+        // The camera area is see-through with --reverse-see-through, or
+        // while the camera driver shows a live picture (read again here: the
+        // reverse view may just have come up or gone down).
+        camera.update(reversing.on());
+        let see_through = reversing.cfg.see_through || camera.live();
+        let rs = ui.global::<ReverseState>();
+        if rs.get_see_through() != see_through {
+            rs.set_see_through(see_through);
+        }
         // Holes only on the page that shows the phone (never for a request),
         // or, while reversing, only where a see-through camera area is.
         show_video_through(if reversing.on() {
-            reversing.cfg.see_through
+            see_through
         } else {
             on_projection
         });
