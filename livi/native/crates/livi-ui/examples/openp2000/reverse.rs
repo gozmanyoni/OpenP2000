@@ -217,6 +217,10 @@ pub struct Config {
     /// The MCU's steering `side` that means the wheel is turned left
     /// (default 0, seen on the unit).
     pub left_side: u8,
+    /// The car's parking sensors are drawn. Off by default: the PCM 3.0's MCU
+    /// reads none and reports zeros or leftovers, which would look like a
+    /// free path. Off, radar lines are ignored.
+    pub sensors: bool,
     /// The radar bytes' meaning.
     pub radar: RadarMap,
     /// The camera area is left transparent, for an analogue camera shown on
@@ -229,6 +233,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             left_side: 0,
+            sensors: false,
             radar: RadarMap::default(),
             see_through: false,
         }
@@ -397,7 +402,8 @@ impl Reverse {
                 let step = i32::from(step.min(STEER_STEPS));
                 self.steer = if side == self.cfg.left_side { step } else { -step };
             }
-            Signal::Radar(raw) => self.raw = raw,
+            Signal::Radar(raw) if self.cfg.sensors => self.raw = raw,
+            Signal::Radar(_) => {}
         }
     }
 
@@ -435,6 +441,9 @@ impl Reverse {
         if self.told_steer != Some(self.steer) {
             out.guides = Some(guides(self.steer));
             self.told_steer = Some(self.steer);
+        }
+        if !self.cfg.sensors {
+            return out;
         }
         let zones = self.cfg.radar.zones(&self.raw);
         if self.told_levels != Some(zones.levels()) {
@@ -968,8 +977,22 @@ mod tests {
     }
 
     #[test]
-    fn only_changes_are_passed_on_and_nothing_while_off() {
+    fn without_sensors_radar_lines_change_nothing() {
         let mut r = Reverse::default();
+        r.heard(Signal::Radar([0, 0, 0, 0, 0, 1, 0, 0]));
+        r.heard(Signal::Reverse(true));
+        let on = r.changes();
+        assert_eq!((on.shown, on.guides), (Some(true), Some(guides(0))));
+        assert!(on.zones.is_none() && on.obstacles.is_none());
+        r.heard(Signal::Radar([2, 2, 2, 2, 2, 2, 2, 2]));
+        assert!(r.changes().is_empty());
+        r.heard(Signal::Steering { side: 0, step: 3 });
+        assert_eq!(r.changes(), Changes { guides: Some(guides(3)), ..Changes::default() });
+    }
+
+    #[test]
+    fn only_changes_are_passed_on_and_nothing_while_off() {
+        let mut r = Reverse::new(Config { sensors: true, ..Config::default() });
         assert!(r.changes().is_empty());
         // Off: steering and sensors are kept, the UI is not touched.
         r.heard(Signal::Steering { side: 0, step: 4 });

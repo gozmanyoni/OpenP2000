@@ -5,7 +5,8 @@
 // The reverse view, in the manner of a parking display of the 2000s: the
 // camera area with parking guidelines and the rear obstacles drawn on the
 // ground on the left; on the right the car from above, with the parking
-// sensor zones as curved bands round the front and rear bumpers. Shown over
+// sensor zones as curved bands round the front and rear bumpers (only with
+// `ReverseState.sensors`; without, the camera area is all there is). Shown over
 // everything while reverse is engaged. No animations and no timers: it is
 // redrawn only when one of these properties changes, and it does not exist
 // while hidden. All the geometry except the car's drawing is computed by the
@@ -37,6 +38,9 @@ export global ReverseState {
     // The camera area is left transparent for a camera picture on a video
     // layer under the UI; otherwise it is opaque black.
     in property <bool> see-through;
+    // The car has parking sensors the MCU reads: the sensor panel is shown.
+    // Without, the camera area has the whole width.
+    in property <bool> sensors;
     // Guideline pieces in the camera view box.
     in property <ReversePath> red;
     in property <ReversePath> yellow;
@@ -88,7 +92,7 @@ export component ReverseView inherits Rectangle {
     property <length> panel-shift: (root.panel-full - root.panel-width) / 2;
     // Scale from the P2000's 480-pixel height.
     property <length> u: root.height / 480;
-    property <length> panel-width: Ui.compact ? 140px : root.panel-full;
+    property <length> panel-width: !ReverseState.sensors ? 0px : Ui.compact ? 140px : root.panel-full;
 
     // The view takes every touch: nothing under it reacts while reversing.
     TouchArea { }
@@ -144,7 +148,7 @@ export component ReverseView inherits Rectangle {
         }
     }
 
-    panel := Rectangle {
+    if ReverseState.sensors: Rectangle {
         x: root.width - root.panel-width;
         y: 0px;
         width: root.panel-width;

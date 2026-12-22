@@ -2525,6 +2525,7 @@ fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
 fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
     let state = ui.global::<ReverseState>();
     state.set_see_through(cfg.see_through);
+    state.set_sensors(cfg.sensors);
     state.set_view_width(reverse::VIEW_W as f32);
     state.set_view_height(reverse::VIEW_H as f32);
     state.set_panel_view_width(reverse::PANEL_W as f32);
@@ -3555,6 +3556,36 @@ fn reverse_auto_checks(
     Ok(())
 }
 
+/// Without parking sensors (the default, PCM 3.0): in reverse, radar lines
+/// draw nothing, whatever they carry; the guidelines still follow the wheel.
+fn no_sensor_checks(
+    ui: &AppWindow,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+    home: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rev = reverse::Reverse::new(reverse::Config::default());
+    let mut hear = |line: Value| -> bool {
+        rev.heard(reverse::signal(&line).expect("a reversing signal"));
+        apply_reverse(ui, &mut rev)
+    };
+    let state = || ui.global::<ReverseState>();
+    assert!(!state().get_sensors(), "no sensor drawing by default");
+    assert!(hear(json!({"signal":"reverse","on":true})));
+    let on = capture("reverse-no-sensors")?;
+    assert_ne!(on["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
+    for d in [[0; 8], [0, 0, 0, 0, 6, 6, 0, 255], [2; 8]] {
+        assert!(!hear(json!({"signal":"radar","d":d})), "a radar line draws nothing");
+    }
+    assert!(state().get_zones().iter().chain(state().get_obstacles().iter()).all(|s| s.path.commands.is_empty()));
+    assert_eq!(capture("reverse-no-sensors-radar")?["frame_fingerprint"], on["frame_fingerprint"]);
+    assert!(hear(json!({"signal":"steering","side":0,"step":10})));
+    assert_ne!(capture("reverse-no-sensors-left")?["frame_fingerprint"], on["frame_fingerprint"]);
+    assert!(hear(json!({"signal":"steering","side":0,"step":0})));
+    assert!(hear(json!({"signal":"reverse","on":false})));
+    assert_eq!(capture("reverse-no-sensors-off")?["frame_fingerprint"], home["frame_fingerprint"]);
+    Ok(())
+}
+
 /// From the home page: listener lines for reverse, steering and radar. While
 /// reverse is off they change nothing; on, the view covers the page, the
 /// guidelines follow the steering step, the sensor levels light the zone
@@ -3563,10 +3594,11 @@ fn reverse_auto_checks(
 /// exactly as before.
 fn reverse_checks(
     ui: &AppWindow,
+    cfg: reverse::Config,
     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
     home: &Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut rev = reverse::Reverse::new(reverse::Config::default());
+    let mut rev = reverse::Reverse::new(cfg);
     let mut hear = |line: Value| -> bool {
         let signal = reverse::signal(&line).expect("a reversing signal");
         rev.heard(signal);
@@ -4871,7 +4903,11 @@ fn check(
     phones_checks(ui, c, &mut capture)?;
     media_checks::run(ui, c, &mut capture)?;
     tap(ui, "Home")?;
-    reverse_checks(ui, &mut capture, &last)?;
+    no_sensor_checks(ui, &mut capture, &last)?;
+    let with_sensors = reverse::Config { sensors: true, ..reverse::Config::default() };
+    setup_reverse(ui, &with_sensors);
+    reverse_checks(ui, with_sensors, &mut capture, &last)?;
+    setup_reverse(ui, &reverse::Config::default());
     reverse_auto_checks(ui, c, &mut capture, &last)?;
     tap(ui, "Home")?;
     setup_checks(ui, c, &mut capture, &last)?;
@@ -5265,6 +5301,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => return Err("--steering-left-side needs 0 or 1".into()),
                 }
             }
+            // Draw the car's parking sensors (default: not, the PCM 3.0's MCU
+            // reads none and its radar lines are ignored).
+            "--parking-sensors" => reverse_cfg.sensors = true,
             // The first four radar bytes are the front zones (the default,
             // seen on the unit); --radar-rear-first for the other way.
             "--radar-front-first" => reverse_cfg.radar.front_first = true,

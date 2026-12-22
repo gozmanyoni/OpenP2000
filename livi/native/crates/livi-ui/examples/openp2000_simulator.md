@@ -382,6 +382,10 @@ right with the parking-sensor zones as curved bands round both bumpers.
   arc), so the obstacle shows against the lines; nothing is drawn over the
   camera area while the rear zones are all 0.
 
+The sensors are drawn only with `--parking-sensors`. By default (PCM 3.0,
+whose MCU reads no parking sensors) `radar` lines are ignored, the car and
+its zones are not shown and the camera area has the whole width.
+
 The same lines work in `--interactive` mode (simulator injection) and in
 `--core` mode (from the listener's FIFO).
 
@@ -403,6 +407,8 @@ Flags (defaults in brackets); the unproven ones are marked:
 
 - `--steering-left-side 0|1`: the MCU side that means the wheel is turned
   left [0, seen].
+- `--parking-sensors`: draw the car with the sensor zones and the rear
+  obstacles [off]; the `--radar-` flags matter only with it.
 - `--radar-rear-first`: the first four radar bytes are the rear zones
   [front first, seen]; `--radar-front-first` states the default.
 - `--radar-order A,B,C,D`: the zone of each byte of a group, 0 outer-left,
@@ -418,7 +424,8 @@ Flags (defaults in brackets); the unproven ones are marked:
 - `--reverse-see-through`: the camera area is transparent (a hole to the
   video layer, for an analogue camera shown there later) [opaque black].
 
-`--check` covers it: off, the lines draw nothing; on, the view covers the
+`--check` covers it. Without sensors: radar lines draw nothing, steering
+still does (`reverse-no-sensors*.png`). With them: off, the lines draw nothing; on, the view covers the
 page with no obstacle drawn; a close rear obstacle lights the inner rear
 zones red and draws two bars; steering changes the path and the frame, a
 repeat draws nothing; front values light only front zones and draw no
