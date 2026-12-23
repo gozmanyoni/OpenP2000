@@ -585,6 +585,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
                 protocol: e.protocol(),
                 last_transport: e.stored.last_transport.clone(),
                 status,
+                bluetooth: e.present.bt,
                 battery_level: e.status.battery_level,
                 battery_charging: e.status.battery_charging,
                 signal_strength: e.status.signal_strength,
@@ -1297,6 +1298,7 @@ mod tests {
         let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
         assert_eq!(one.name.as_deref(), Some("Pixel 9 Pro"));
         assert_eq!((one.status, one.session), (DeviceStatus::Available, None));
+        assert!(one.bluetooth);
         assert!(list.iter().any(|d| d.name.as_deref() == Some("Phone")));
         assert_eq!(views(&Registry::load(&path), &none).len(), 2, "kept");
 
@@ -1314,7 +1316,7 @@ mod tests {
         reg.note_bluetooth("AA:00:00:00:00:01", None, false);
         let list = views(&reg, &none);
         let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
-        assert_eq!(one.status, DeviceStatus::Offline);
+        assert_eq!((one.status, one.bluetooth), (DeviceStatus::Offline, false));
         assert!(reg.forget("AA:00:00:00:00:01").is_some());
     }
 

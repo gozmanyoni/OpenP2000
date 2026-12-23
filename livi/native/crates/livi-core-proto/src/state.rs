@@ -418,6 +418,9 @@ pub struct DeviceView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_transport: Option<String>,
     pub status: DeviceStatus,
+    /// OpenP2000: its hands-free link over Bluetooth is up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bluetooth: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery_level: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
