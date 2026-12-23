@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme } from "../theme.slint";
+import { Theme, Ui } from "../theme.slint";
+import { TileFace } from "../tile.slint";
 import { Metrics } from "metrics.slint";
 import { Focus } from "../focus.slint";
 
@@ -11,10 +12,23 @@ export component Switch inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled();
 
-    width: Metrics.touch-size;
+    // The small panel: a tile as wide as the icon buttons, lit while it is on.
+    width: Ui.compact ? 52px : Metrics.touch-size;
     height: Metrics.touch-size;
 
-    Rectangle {
+    if Ui.compact: TileFace {
+        y: (parent.height - self.height) / 2;
+        height: 30px;
+        lit: root.checked;
+        pressed: touch.pressed;
+        Text {
+            text: root.checked ? "ON" : "OFF";
+            color: root.checked ? Theme.text : Theme.text-secondary;
+            font-size: 14px;
+            font-weight: 600;
+        }
+    }
+    if !Ui.compact: Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: clamp(Metrics.touch-size * 0.45, 24px, 34px);
@@ -34,7 +48,7 @@ export component Switch inherits Rectangle {
             stroke-width: max(2px, parent.height / 12);
         }
     }
-    TouchArea {
+    touch := TouchArea {
         enabled: root.enabled;
         clicked => { root.toggled(); }
     }
@@ -73,10 +87,11 @@ export component Slider inherits Rectangle {
         height: 6px;
         border-radius: 0px;
         background: Theme.track;
-        border-width: root.lit ? 1px : 0px;
+        // Compact: only while it is being set; the row shows the focus.
+        border-width: (Ui.compact ? root.active || root.dragging : root.lit) ? 1px : 0px;
         border-color: Theme.text;
     }
-    Rectangle {
+    if !Ui.compact: Rectangle {
         width: root.pill + 16px;
         height: self.width;
         x: clamp(root.fill, root.pill, parent.width) - root.pill / 2 - self.width / 2;
@@ -94,7 +109,15 @@ export component Slider inherits Rectangle {
         border-radius: 0px;
         background: root.tint;
     }
-    if root.standalone: Rectangle {
+    // The small panel: a square handle, grey until the knob is on it.
+    if root.standalone && Ui.compact: Rectangle {
+        x: root.shown * (parent.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 24px;
+        background: root.focused || root.dragging ? #ffffff : #a8a8aa;
+    }
+    if root.standalone && !Ui.compact: Rectangle {
         x: root.shown * (parent.width - self.width);
         width: 22px;
         height: self.width;

@@ -721,31 +721,67 @@ fn prerender_art(ui: &AppWindow) {
     }
 }
 
-/// The phone logos this machine had at build time (`build.rs`).
+/// The phone logos, Home's picture and the font this machine had at build time (`build.rs`).
 mod logos {
     include!(concat!(env!("OUT_DIR"), "/logos.rs"));
 }
 
-/// The phones' tiles with their logos where the build has them; otherwise the
-/// plain icons of the `Art` global stay.
+/// The phones with their logos, and Home's picture, where the build has them;
+/// otherwise the plain icons of the `Art` global and the emblem stay.
 fn set_logos(ui: &AppWindow) {
-    let load = |bytes: Option<&[u8]>| -> Option<slint::Image> {
-        let image = image::load_from_memory(bytes?)
-            .inspect_err(|e| eprintln!("openp2000-ui: a phone logo does not decode: {e}"))
-            .ok()?
-            .into_rgba8();
-        let (width, height) = image.dimensions();
-        Some(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height)))
+    let load = |bytes: Option<&[u8]>| {
+        image::load_from_memory(bytes?)
+            .inspect_err(|e| eprintln!("openp2000-ui: a local picture does not decode: {e}"))
+            .ok()
+            .map(|image| image.into_rgba8())
     };
     let art = ui.global::<Art>();
+    let bar = (art.get_bar_icon() * ui.window().scale_factor()).round() as u32;
     let none = slint::Color::default();
     if let Some(image) = load(logos::CARPLAY) {
-        art.set_carplay(image);
+        art.set_carplay_bar(picture(&image, Some(bar)));
+        art.set_carplay(picture(&image, None));
         art.set_carplay_tint(none);
     }
     if let Some(image) = load(logos::ANDROID_AUTO) {
-        art.set_android_auto(image);
+        art.set_android_auto_bar(picture(&image, Some(bar)));
+        art.set_android_auto(picture(&image, None));
         art.set_android_auto_tint(none);
+    }
+    if let Some(image) = load(logos::HOME) {
+        art.set_home(picture(&image, None));
+    }
+}
+
+/// A decoded picture for Slint; `side`: made smaller to that square first, with
+/// the colours weighted by their alpha, so transparent edges get no dark rim.
+fn picture(image: &image::RgbaImage, side: Option<u32>) -> slint::Image {
+    let mut image = image.clone();
+    for p in image.pixels_mut() {
+        let a = u16::from(p.0[3]);
+        for c in &mut p.0[..3] {
+            *c = ((u16::from(*c) * a + 127) / 255) as u8;
+        }
+    }
+    if let Some(side) = side {
+        image = image::imageops::resize(&image, side, side, image::imageops::FilterType::Triangle);
+    }
+    let (width, height) = image.dimensions();
+    slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height))
+}
+
+/// The local font (Porsche Next) in place of Roboto, where the build has it.
+/// Characters it lacks come from the other fonts, as Roboto's do.
+fn set_font(ui: &AppWindow) {
+    use slint::fontique_012::fontique::Blob;
+    let mut collection = slint::fontique_012::shared_collection();
+    let mut family = None;
+    for &bytes in logos::FONTS {
+        let fonts = collection.register_fonts(Blob::new(std::sync::Arc::new(bytes)), None);
+        family = fonts.first().map(|(id, _)| *id).or(family);
+    }
+    if let Some(name) = family.and_then(|id| collection.family_name(id).map(slint::SharedString::from)) {
+        ui.global::<Theme>().set_font(name);
     }
 }
 
@@ -787,6 +823,20 @@ fn prefetch_baked_art() {
 /// after that frame is on screen (or before the checks run).
 fn set_late_icons(ui: &AppWindow) {
     ui.set_projection_icon(icon("CropPortraitOutlined"));
+    if ui.global::<Ui>().get_compact() {
+        let icons = ui.global::<Icons>();
+        icons.set_back(icon("ArrowBackIosOutlined"));
+        icons.set_forward(icon("ArrowForwardIosOutlined"));
+        icons.set_up(icon("ExpandLess"));
+        icons.set_down(icon("ExpandMore"));
+        icons.set_home(icon("HomeOutlined"));
+        icons.set_check(icon("Check"));
+        icons.set_phone(icon("SmartphoneOutlined"));
+        icons.set_previous(icon("SkipPrevious"));
+        icons.set_play(icon("PlayArrow"));
+        icons.set_pause(icon("Pause"));
+        icons.set_next(icon("SkipNext"));
+    }
     trace::mark("projection icon (svg parse)");
 }
 
@@ -796,21 +846,9 @@ fn tile_page(tile: HomeTile) -> Page {
     match tile {
         HomeTile::Carplay | HomeTile::AndroidAuto => Page::Projection,
         HomeTile::Media => Page::Media,
-        HomeTile::Settings | HomeTile::Phones => Page::Settings,
+        HomeTile::Settings => Page::Settings,
     }
 }
-
-/// The settings page a tile of the small panel's Home opens, as the rows that
-/// lead to it from the main settings page.
-fn tile_settings(tile: HomeTile) -> &'static [&'static str] {
-    match tile {
-        HomeTile::Phones => &["Phones"],
-        _ => &[],
-    }
-}
-
-/// The tiles in a row of the small panel's Home (`home_compact.slint`).
-const COMPACT_COLUMNS: i32 = 3;
 
 /// The home tile at a knob focus position, if there is one.
 fn home_tile(ui: &AppWindow, index: i32) -> Option<HomeTile> {
@@ -902,7 +940,7 @@ struct Controller {
     /// a check) takes it.
     phone_touch: Option<Input>,
     /// The touch panel's calibration while it is open, what a button on
-    /// Settings > System > Touch asked for, and a matrix the loop is to give
+    /// Settings > System > Touchscreen asked for, and a matrix the loop is to give
     /// its `Touch` (`Some(None)`: the default).
     calibration: Option<calibrate::Calibration>,
     touch_ask: Option<touch_panel::Ask>,
@@ -912,8 +950,27 @@ struct Controller {
 impl Controller {
     /// The state the settings pages show without a core (with core's
     /// defaults for what this UI itself acts on: `autoSwitchOnReverse`).
+    /// `OPENP2000_DEMO=1` (`openp2000_window --demo`): without a core, a phone
+    /// with a track and a USB stick, to see the pages with something on them.
+    fn demo_state() -> Option<Value> {
+        if std::env::var("OPENP2000_DEMO").as_deref() != Ok("1") {
+            return None;
+        }
+        let mut state = Self::stand_alone_state();
+        merge(&mut state, json!({
+            "devices": [
+                {"id":"aa:00:00:00:00:01","name":"Demo phone","protocol":"androidauto","status":"active","session":1,"bluetooth":true},
+                {"id":"aa:00:00:00:00:02","name":"Second phone","protocol":"carplay","status":"offline"},
+            ],
+            "nowPlaying": {"title":"A Rather Long Title of a Song","artist":"The Artist","album":"The Album","playing":true},
+            "library": {"volumes":[{"kind":"removable","path":"/media/demo"}]},
+            "system": {"utcOffsetMinutes":60},
+        }));
+        Some(state)
+    }
+
     fn stand_alone_state() -> Value {
-        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenP2000","androidAutoName":"OpenP2000"},"system":{},"devices":[]})
+        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenP2000","androidAutoName":"OpenP2000","wirelessAaEnabled":true,"wirelessCpEnabled":true},"system":{},"devices":[]})
     }
 
     fn new() -> Self {
@@ -989,7 +1046,7 @@ impl Controller {
         // Settings > System > Setup's "Run again": this UI's, never core's.
         let (changes, again) = first_setup::take(changes);
         self.setup_again |= again;
-        // Settings > System > Touch: likewise.
+        // Settings > System > Touchscreen: likewise.
         let (changes, ask) = touch_panel::take(changes);
         self.touch_ask = ask.or(self.touch_ask);
         // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
@@ -1017,7 +1074,7 @@ impl Controller {
         let t = std::time::Instant::now();
         let changed = match &core {
             Some(core) => self.follow(ui, Some(&core.mirror().json)),
-            None => self.follow(ui, None),
+            None => self.follow(ui, Self::demo_state().as_ref()),
         };
         self.core = core;
         self.detail.state_us += t.elapsed().as_micros() as u64;
@@ -1037,6 +1094,10 @@ impl Controller {
             ui.set_artist(status.artist.as_str().into());
             ui.set_album(status.album.as_str().into());
             ui.set_playing(status.playing);
+            let links = ui.global::<Links>();
+            links.set_phone(!status.phone.is_empty());
+            links.set_bluetooth(status.bluetooth);
+            links.set_usb(status.usb);
             let old = &self.status;
             let album_changed = status.album != old.album || (status.album.is_empty() && status.artist != old.artist);
             // Decoded only when the cover itself changed (`artwork::Tracker`).
@@ -1456,6 +1517,7 @@ impl Controller {
                 s.set_empty_text(text.into());
                 s.set_title(title.into());
                 s.set_kind(ScreenKind::List);
+                s.set_icons(rows.iter().any(|r| r.icon.is_some()));
                 self.rows = rows;
                 // Read the saved curve on entry, never on each knob detent.
                 if self.route.is_empty() && self.rows.iter().any(|row| row.label == "Audio") {
@@ -1735,18 +1797,6 @@ impl Controller {
     fn open_tile(&mut self, ui: &AppWindow, tile: HomeTile) {
         ui.set_projection_android(tile == HomeTile::AndroidAuto);
         self.open_page(ui, tile_page(tile));
-        for label in tile_settings(tile) {
-            let Some(node) = self.rows.iter().find(|r| r.label == *label && r.enabled).map(|r| r.node) else {
-                break;
-            };
-            if !self.settings().opens(&self.route, node) {
-                break;
-            }
-            self.route.push(node);
-            self.settings_screen(ui);
-        }
-        self.entry = self.route.len();
-        self.enter_main(ui);
     }
 
     fn home(&mut self, ui: &AppWindow) {
@@ -2347,17 +2397,6 @@ impl Controller {
             repeat,
             keyboard: false,
         };
-        if ui.get_page() == Page::Home && ui.global::<Ui>().get_compact() && matches!(code, "ArrowUp" | "ArrowDown") {
-            // Two rows of tiles: up and down keep the column.
-            // (the lower row's free place stands for its last tile).
-            let (at, last) = (f.get_main_index(), self.target_count(ui) - 1);
-            if code == "ArrowDown" && at < COMPACT_COLUMNS {
-                f.set_main_index((at + COMPACT_COLUMNS).min(last));
-            } else if code == "ArrowUp" && at >= COMPACT_COLUMNS {
-                f.set_main_index(at - COMPACT_COLUMNS);
-            }
-            return true;
-        }
         let outcome = decide(code, ctx, &self.state["config"]);
         match outcome {
             Outcome::EnterMain => self.enter_main(ui),
@@ -2941,7 +2980,7 @@ fn toggle_checks(
     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
-    let (page, label) = if Profile::detect().p2000 { ("CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
+    let (page, label) = if Profile::detect().p2000 { ("Android Auto & Apple CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
     let appearance = index_of(page).ok_or("no page with a checkbox")?;
     // Back is focus stop 0 on every page: row i is focus stop i + 1.
     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
@@ -3090,7 +3129,7 @@ fn kept_checks(
     };
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side", "Wireless Android Auto"]);
+    assert_eq!(labels, ["Wireless Android Auto", "Wireless CarPlay", "Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
     assert!(kept::wait_idle(Duration::from_secs(5)));
     let on = c.borrow().rows[auto].checked;
     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
@@ -3115,7 +3154,7 @@ fn kept_checks(
     assert_eq!(kept::writes(), written + 1, "ten steps, one write");
     assert!(!file.with_extension("conf.tmp").exists());
     tap(ui, "Escape")?;
-    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "CarPlay");
+    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Android Auto & Apple CarPlay");
     Ok(())
 }
 
@@ -3138,9 +3177,9 @@ fn touch_at(ui: &AppWindow, x: f32, y: f32) {
     settle(ui);
 }
 
-/// The small panel's Home and side column (`Ui.compact`): every tile opens
+/// The small panel's Home and top row (`Ui.compact`): every tile opens
 /// its own page, pushed and touched where it is drawn; Back leads Home from
-/// there and up one page from a page below it; the side column's Home and
+/// there and up one page from a page below it; the top row's Home and
 /// scroll buttons work. From and back to Home.
 fn compact_checks(
     ui: &AppWindow,
@@ -3149,20 +3188,19 @@ fn compact_checks(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let f = ui.global::<Focus>();
     let s = ui.global::<SettingsState>();
-    let titles = ["", "", "", "Phones", "Settings"];
+    let tiles = ui.get_home_tiles().row_count();
     let opened = |i: usize| {
         let tile = home_tile(ui, i as i32);
         assert_eq!(Some(ui.get_page()), tile.map(tile_page), "tile {i}");
         assert_eq!(ui.get_projection_android(), tile == Some(HomeTile::AndroidAuto), "tile {i}");
         if ui.get_page() == Page::Settings {
-            assert_eq!(s.get_title(), titles[i], "tile {i}");
+            assert_eq!(s.get_title(), "Settings", "tile {i}");
         }
         assert_eq!(f.get_main_index(), 0, "tile {i}: on Back, as every page starts");
     };
-    let side = ui.global::<Ui>().get_side_bar();
     let (width, height) = (ui.global::<Ui>().get_width(), ui.global::<Ui>().get_height());
-    let home_button = (width - side / 2.0, height - 20.0);
-    for i in 0..titles.len() {
+    let home_button = (width - 20.0, 18.0);
+    for i in 0..tiles {
         tap(ui, "Home")?;
         for _ in 0..i {
             tap(ui, "Right")?;
@@ -3172,31 +3210,25 @@ fn compact_checks(
         capture(&format!("compact-tile-{i}"))?;
         tap(ui, "Escape")?;
         assert_eq!((ui.get_page(), f.get_main_index()), (Page::Home, 0), "Back from tile {i}");
-        // The tile's outer corner and its middle, then the column's Home button.
-        let (column, row) = ((i % 3) as f32, (i / 3) as f32);
+        // The tile's outer corner and its middle, then the top row's Home button.
         for (dx, dy) in [(0.5, 0.5), (0.06, 0.04)] {
-            touch_at(ui, 4.0 + (column + dx) * (width - 8.0) / 3.0, (row + dy) * height / 2.0);
+            touch_at(ui, (i as f32 + dx) * width / tiles as f32, height - 54.0 * (1.0 - dy));
             opened(i);
             touch_at(ui, home_button.0, home_button.1);
             assert_eq!(ui.get_page(), Page::Home, "the Home button from tile {i}");
             assert_eq!((f.get_zone(), f.get_main_index()), (FocusZone::Main, 0), "the knob goes on from there");
         }
     }
-    // The lower row's free place: down from the third tile reaches the last one.
+    // The picture over the bar opens nothing.
     tap(ui, "Home")?;
-    f.set_main_index(2);
-    tap(ui, "Down")?;
-    assert_eq!(f.get_main_index(), 4);
-    tap(ui, "Down")?;
-    assert_eq!(f.get_main_index(), 4);
-    tap(ui, "Up")?;
-    assert_eq!(f.get_main_index(), 1);
-    // From Settings itself Back on Phones leads to Settings.
+    touch_at(ui, width / 2.0, height / 3.0);
+    assert_eq!(ui.get_page(), Page::Home);
+    // From Settings itself Back on Connections leads to Settings.
     tap(ui, "Home")?;
     turn_to(ui, HomeTile::Settings)?;
     tap(ui, "Enter")?;
     down_enter(ui, 1)?;
-    assert_eq!(s.get_title(), "Phones");
+    assert_eq!(s.get_title(), "Connections");
     tap(ui, "Escape")?;
     assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
     // A list longer than the page: down to its end and up again by touch, the
@@ -3208,7 +3240,7 @@ fn compact_checks(
     down_enter(ui, 1 + car)?;
     let print = |v: Value| v["frame_fingerprint"].clone();
     let top = print(capture("compact-scroll-top")?);
-    let (up, down) = ((width - side / 2.0, 108.0), (width - side / 2.0, 158.0));
+    let (up, down) = ((width - 40.0 - 54.0, 18.0), (width - 40.0 - 18.0, 18.0));
     touch_at(ui, up.0, up.1);
     assert_eq!(print(capture("compact-scroll-top")?), top, "nothing above the first row");
     touch_at(ui, down.0, down.1);
@@ -3327,14 +3359,14 @@ fn calibration_checks(
         settle(ui);
     };
     let open = || ui.global::<TouchCalibrationState>().get_active();
-    let settings_tile = (0.5, 0.75);
-    assert_eq!(home_tile(ui, 4), Some(HomeTile::Settings));
+    let settings_tile = (0.875, 0.875);
+    assert_eq!(home_tile(ui, 3), Some(HomeTile::Settings));
 
     tap(ui, "Home")?;
     let home = capture("touch-home")?["frame_fingerprint"].clone();
     assert_eq!(touch_panel::load(), touch_panel::Saved::Nothing);
-    press(&mut touch, (0.17, 0.25), 0);
-    assert_eq!(ui.get_page(), Page::Media, "CarPlay touched, the tile on the other side opens");
+    press(&mut touch, (0.125, 0.875), 0);
+    assert_eq!(ui.get_page(), Page::Settings, "Android Auto touched, the tile on the other side opens");
     tap(ui, "Home")?;
 
     // A finger rests on a tile: the calibration, and no click on the tile.
@@ -3391,7 +3423,7 @@ fn calibration_checks(
     assert!(!open());
     assert_eq!(capture("touch-home")?["frame_fingerprint"], home);
     let lands = |touch: &mut touch::Touch| -> Result<(), String> {
-        for (at, tile) in [((0.17, 0.25), HomeTile::Carplay), ((0.83, 0.25), HomeTile::Media), (settings_tile, HomeTile::Settings)] {
+        for (at, tile) in [((0.125, 0.875), HomeTile::AndroidAuto), ((0.625, 0.875), HomeTile::Media), (settings_tile, HomeTile::Settings)] {
             press(touch, at, 320);
             assert_eq!(ui.get_page(), tile_page(tile));
             tap(ui, "Home")?;
@@ -3404,7 +3436,7 @@ fn calibration_checks(
     again.set_matrix(touch_panel::load().matrix());
     lands(&mut again)?;
 
-    // Settings > System > Touch, where this system has the page.
+    // Settings > System > Touchscreen, where this system has the page.
     let at_page = c.borrow().settings().find(&["system", touch_panel::ROUTE]).ok_or("no Touch page")?;
     let mut page = |name: &str| -> Result<(), Box<dyn std::error::Error>> {
         c.borrow_mut().open_page(ui, Page::Settings);
@@ -3455,7 +3487,7 @@ fn profile_checks(
     let full = tree(Profile::FULL);
     let p2000 = tree(Profile { p2000: true, developer: false });
     let developer = tree(Profile { p2000: true, developer: true });
-    let sections = ["Phones", "CarPlay", "Car", "Media", "Audio", "System"];
+    let sections = ["Connections", "Android Auto & Apple CarPlay", "Car", "Media", "Audio", "System"];
     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
     assert!(full.find(&["general", "screenSettings"]).is_some());
     assert!(full.find(&["video", "clusterVideo"]).is_some());
@@ -3492,8 +3524,8 @@ fn profile_checks(
     }
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     for (label, name) in [
-        ("Phones", "settings-devices"),
-        ("CarPlay", "settings-carplay"),
+        ("Connections", "settings-devices"),
+        ("Android Auto & Apple CarPlay", "settings-carplay"),
         ("Car", "settings-car"),
         ("Audio", "settings-audio"),
         ("System", "settings-system"),
@@ -3502,7 +3534,7 @@ fn profile_checks(
         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
         capture(name)?;
         // Visit read-only choice and level pages without activating any option.
-        if matches!(label, "Car" | "CarPlay") {
+        if matches!(label, "Car" | "Android Auto & Apple CarPlay") {
             let children: Vec<_> = c.borrow().rows.iter().enumerate()
                 .filter(|(_, row)| row.enabled && matches!(row.label.as_str(),
                     "Phone Appearance" | "Music volume" | "Navigation volume" |
@@ -4046,7 +4078,7 @@ fn car_setting_checks(
     let shown: Vec<_> = labels.iter().map(|l| value_of(l).unwrap_or_default()).collect();
     assert_eq!(
         shown,
-        ["After loading Track", "Gear Position", "0S", "Off", "On", "On"],
+        ["After loading Track", "Gear Position", "0s", "Off", "On", "On"],
         "the image's default file is shown"
     );
     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
@@ -4087,7 +4119,7 @@ fn car_setting_checks(
     tap(ui, "Enter")?;
     assert!(car_setting::wait_idle(Duration::from_secs(10)));
     c.borrow_mut().redraw_settings(ui);
-    assert_eq!(value_of("Front camera time out").as_deref(), Some("15S"));
+    assert_eq!(value_of("Front camera time out").as_deref(), Some("15s"));
     let text = std::fs::read_to_string(&file)?;
     assert!(text.contains("0x84=3\n") && text.contains("0x8A=1\n") && text.ends_with("0x94=1\n"), "{text}");
     assert_eq!(calls().lines().count(), 4, "a second call");
@@ -4165,7 +4197,7 @@ fn car_rows_checks(
         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
     );
     let shown: Vec<_> = labels[1..].iter().map(|l| value_of(l).unwrap_or_default()).collect();
-    assert_eq!(shown, ["After loading Track", "Gear Position", "0S", "Off", "On", "On"], "the image's default file is shown");
+    assert_eq!(shown, ["After loading Track", "Gear Position", "0s", "Off", "On", "On"], "the image's default file is shown");
     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
     capture("car-setting")?;
     // The knob: one stop a row after Back, in order, the last one the end.
@@ -4830,14 +4862,14 @@ fn check(
     if compact {
         assert_eq!(
             tiles,
-            [HomeTile::Carplay, HomeTile::AndroidAuto, HomeTile::Media, HomeTile::Phones, HomeTile::Settings],
-            "two rows of three"
+            [HomeTile::AndroidAuto, HomeTile::Carplay, HomeTile::Media, HomeTile::Settings],
+            "one bar"
         );
     } else {
         assert_eq!(tiles, [HomeTile::Carplay, HomeTile::Media, HomeTile::Settings], "one page of three tiles");
     }
     let last_tile = tiles.len() as i32 - 1;
-    assert_eq!(index(), 0, "CarPlay has the focus");
+    assert_eq!(index(), 0, "the first tile has the focus");
     assert_eq!(zone(), FocusZone::Main);
     dispatch(ui, "Right", true)?;
     assert_eq!(index(), 1, "Slint KeyPressed must move native focus");
@@ -4858,7 +4890,7 @@ fn check(
     }
     assert_eq!(index(), 0);
     tap(ui, "Down")?;
-    assert_eq!(index(), if compact { COMPACT_COLUMNS } else { 1 });
+    assert_eq!(index(), 1);
     tap(ui, "Up")?;
     assert_eq!(index(), 0);
     // Back on Home does nothing (no side menu).
@@ -4891,7 +4923,7 @@ fn check(
     tap(ui, "Home")?;
     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
     tap(ui, "Enter")?;
-    assert_eq!(ui.get_page(), Page::Projection, "the CarPlay tile");
+    assert_eq!(ui.get_page(), Page::Projection, "the first tile");
     assert_eq!(ui.get_phone(), PhoneState::None);
     capture("projection-disconnected")?;
     // No phone: the back chevron is the one knob stop, and a push on it goes Home.
@@ -5074,7 +5106,7 @@ fn phones_checks(
     let one = |n: u8| Action::ForgetDevice { id: format!("aa:00:00:00:00:0{n}") };
     tap(ui, "Home")?;
     ui.invoke_home_open(HomeTile::Settings);
-    let list_title = if Profile::detect().p2000 { "Phones" } else { "Devices" };
+    let list_title = if Profile::detect().p2000 { "Connections" } else { "Devices" };
     let at = c.borrow().rows.iter().position(|r| r.label == list_title).ok_or("no Phones row")?;
     down_enter(ui, 1 + at)?;
     assert_eq!(title(), list_title);
@@ -5088,7 +5120,7 @@ fn phones_checks(
     if ui.global::<Ui>().get_compact() {
         // The small panel: the bin on the second phone, and the last row, a
         // button from edge to edge; touched where they are drawn.
-        for (x, y, message) in [(306.0, 103.0, "Forget Test Phone Two?"), (30.0, 180.0, "Forget all 2 phones?")] {
+        for (x, y, message) in [(362.0, 98.0, "Forget Test Phone Two?"), (30.0, 178.0, "Forget all 2 phones?")] {
             touch_at(ui, x, y);
             assert_eq!(ui.get_page(), Page::Interaction, "{message}");
             assert_eq!(ui.global::<InteractionState>().get_message().as_str(), message);
@@ -5509,6 +5541,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     touch_panel::set_available(size.get_compact());
     if size.get_compact() {
         set_logos(&ui);
+        set_font(&ui);
+        // Those of these icons that Home shows; the others: `set_late_icons`.
+        let icons = ui.global::<Icons>();
+        icons.set_settings(icon("SettingsOutlined"));
+        icons.set_link_phone(icon(if icon_bytes("link-phone").is_some() { "link-phone" } else { "SmartphoneOutlined" }));
+        icons.set_bluetooth(icon("BluetoothOutlined"));
+        icons.set_usb(icon("Usb"));
+        if icon_bytes("bar-music").is_some() {
+            icons.set_music(icon("bar-music"));
+        }
+        if ["bar-carplay", "bar-android-auto"].iter().all(|name| icon_bytes(name).is_some()) {
+            let art = ui.global::<Art>();
+            art.set_carplay_bar(icon("bar-carplay"));
+            art.set_android_auto_bar(icon("bar-android-auto"));
+            art.set_bar_lines(true);
+        }
         theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
         if theme.get_primary_override().alpha() == 0 {
             let red = slint::Color::from_rgb_u8(0xf0, 0x38, 0x32);
@@ -5551,6 +5599,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let controller = Rc::new(RefCell::new(Controller::new()));
     trace::mark("Controller::new (settings schema)");
+    if !checking && Controller::demo_state().is_some() {
+        controller.borrow_mut().follow_core_state(&ui);
+    }
     let weak = ui.as_weak();
     let c = controller.clone();
     ui.on_platform_key(move |text, down| {
@@ -7458,7 +7509,7 @@ mod phones_tests {
     /// state `state` (as the `--core` loop feeds it).
     fn on_phones(ui: &AppWindow, c: &mut Controller, state: &Value) {
         c.open_page(ui, Page::Settings);
-        let at = c.rows.iter().position(|r| r.label == "Phones" || r.label == "Devices").unwrap();
+        let at = c.rows.iter().position(|r| r.label == "Connections" || r.label == "Devices").unwrap();
         for _ in 0..=at {
             key(ui, c, "Down");
         }

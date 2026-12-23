@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme, Ui } from "../theme.slint";
+import { Icons, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { Switch, Slider } from "controls.slint";
 import { RowButton, ToolButton } from "actions.slint";
@@ -92,7 +92,10 @@ export component RowFrame inherits Rectangle {
     in property <bool> alert;
     // A label too long for its row, in two smaller lines (Ui.compact).
     in property <bool> two-lines;
-    in property <color> icon-tint: Theme.icon-dim;
+    // The small panel: no room for icons in a list that has none.
+    in property <bool> icon-slot: true;
+    property <length> inset: root.icon-slot ? Metrics.row-inset : Metrics.row-pad;
+    in property <color> icon-tint: Ui.compact ? Theme.text : Theme.icon-dim;
     in property <bool> has-badge;
     in property <string> badge-initials;
     in property <color> badge-color;
@@ -103,7 +106,7 @@ export component RowFrame inherits Rectangle {
     in property <bool> on-paper;
     out property <bool> highlighted: root.lit;
     // Room left for a value after the whole label: labels are never cut short.
-    out property <length> value-room: max(0px, root.width - Metrics.row-inset - label-text.preferred-width - 2 * Metrics.row-pad - Metrics.row-gap);
+    out property <length> value-room: max(0px, root.width - root.inset - label-text.preferred-width - 2 * Metrics.row-pad - Metrics.row-gap);
     callback clicked();
 
     height: Metrics.row-h;
@@ -116,7 +119,7 @@ export component RowFrame inherits Rectangle {
     opacity: root.enabled ? 1 : 0.45;
 
     Rectangle {
-        background: !root.lit ? transparent : touch.pressed ? Theme.lit-pressed : Theme.lit;
+        background: !root.lit ? transparent : touch.pressed ? Theme.lit-pressed : Ui.compact ? transparent : Theme.lit;
         border-top-left-radius: root.border-top-left-radius;
         border-top-right-radius: root.border-top-right-radius;
         border-bottom-left-radius: root.border-bottom-left-radius;
@@ -132,12 +135,15 @@ export component RowFrame inherits Rectangle {
         padding-left: Metrics.row-pad;
         padding-right: Metrics.row-pad;
         spacing: Metrics.row-gap;
-        Rectangle {
+        if root.icon-slot: Rectangle {
             width: Metrics.row-icon;
             opacity: root.dimmed ? 0.45 : 1;
             if root.has-icon: Image {
-                width: Metrics.row-icon;
-                height: Metrics.row-icon;
+                // Compact: at the icons' own size, 3 of 24 pixels empty at
+                // either side, so what is seen starts at the margin.
+                x: Ui.compact ? -3px : 0px;
+                width: Ui.compact ? 24px : Metrics.row-icon;
+                height: self.width;
                 source: root.icon;
                 colorize: root.highlighted ? Theme.text : root.icon-tint;
             }
@@ -152,7 +158,7 @@ export component RowFrame inherits Rectangle {
         HorizontalLayout {
             horizontal-stretch: 1;
             opacity: root.dimmed ? 0.45 : 1;
-            padding-left: Metrics.row-pad;
+            padding-left: root.icon-slot ? Metrics.row-pad : 0px;
             padding-right: Metrics.row-pad;
             label-text := Text {
                 text: root.label;
@@ -168,9 +174,9 @@ export component RowFrame inherits Rectangle {
     }
 
     if !root.last: Rectangle {
-        x: Metrics.row-inset;
+        x: root.inset;
         y: parent.height - 1px;
-        width: parent.width - Metrics.row-inset - Metrics.row-inset-r;
+        width: parent.width - root.inset - Metrics.row-inset-r;
         height: 1px;
         background: Theme.hairline;
     }
@@ -178,12 +184,13 @@ export component RowFrame inherits Rectangle {
 
 export component Chevron inherits Rectangle {
     in property <bool> active;
-    width: Metrics.icon-px * 0.7 + 3px;
+    // Compact: what is seen of it (to 15.15 of 24) ends at the margin.
+    width: Ui.compact ? 10px : Metrics.icon-px * 0.7 + 3px;
     Image {
-        x: root.active ? 3px : 0;
-        width: Metrics.icon-px * 0.7;
-        height: Metrics.icon-px * 0.7;
-        source: @image-url("../icons/ArrowForwardIosOutlined.svg");
+        x: Ui.compact ? parent.width - 15.15px : root.active ? 3px : 0;
+        width: Ui.compact ? 24px : Metrics.icon-px * 0.7;
+        height: self.width;
+        source: Icons.forward;
         colorize: root.active ? #ffffff : Theme.text;
     }
 }
@@ -201,7 +208,7 @@ export component SettingsRow inherits RowFrame {
 
     icon: root.data.icon;
     has-icon: root.data.has-icon;
-    icon-tint: root.data.icon-active ? Theme.highlight : Theme.icon-dim;
+    icon-tint: root.data.icon-active ? Theme.highlight : Ui.compact ? Theme.text : Theme.icon-dim;
     has-badge: root.data.has-badge;
     badge-initials: root.data.badge-initials;
     badge-color: root.data.badge-color;
@@ -246,7 +253,7 @@ export component SettingsRow inherits RowFrame {
     if root.data.value != "" && root.data.kind != RowKind.slider: Text {
         text: root.data.value;
         color: Theme.text;
-        font-family: root.data.mono ? "monospace" : "Roboto";
+        font-family: root.data.mono ? "monospace" : Theme.font;
         font-size: Metrics.row-font;
         vertical-alignment: center;
         horizontal-alignment: right;

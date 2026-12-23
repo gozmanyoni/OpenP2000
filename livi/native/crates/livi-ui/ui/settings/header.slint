@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme, Ui } from "../theme.slint";
+import { Icons, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 
 export component SettingsHeader inherits Rectangle {
@@ -34,7 +34,7 @@ export component SettingsHeader inherits Rectangle {
         Image {
             width: Metrics.icon-px;
             height: Metrics.icon-px;
-            source: @image-url("../icons/ArrowBackIosOutlined.svg");
+            source: Icons.back;
             colorize: back-touch.has-hover || back-touch.pressed || root.back-focused ? Theme.primary : Theme.text;
         }
         back-touch := TouchArea {

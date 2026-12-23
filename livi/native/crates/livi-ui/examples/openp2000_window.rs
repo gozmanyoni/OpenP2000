@@ -22,6 +22,7 @@
 //! `--panel shifted,mirrored,swapped` (one or more: a touch panel that is off,
 //! for the calibration), `--state DIR` (keep the settings and the calibration
 //! there for the next start; without it they are gone with the window),
+//! `--demo` (a phone, a track and a USB stick, made up),
 //! `--mcu DIR` (a checkout of OpenP2000: mouse and keys go through its
 //! simulated MCU and the real listener instead of straight to the UI).
 //! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off). With
@@ -178,6 +179,7 @@ fn start(
     setup: bool,
     calibrate: bool,
     kept: Option<&Path>,
+    demo: bool,
     openp2000: Option<&Path>,
 ) -> Result<Unit, Box<dyn std::error::Error>> {
     let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
@@ -192,6 +194,10 @@ fn start(
     std::fs::create_dir(&dir)?;
     let state = kept.unwrap_or(&dir);
     std::fs::create_dir_all(state)?;
+    // Settings > Car as on the unit: the image's six values, and a tool that
+    // takes every change and does nothing (there is no MCU to tell).
+    let car = dir.join("car-settings.conf");
+    std::fs::write(&car, "0x83=1\n0x8A=2\n0x84=0\n0x87=0\n0x93=1\n0x94=0\n")?;
     let mut mcu = player
         .map(|player| {
             Command::new("python3")
@@ -213,9 +219,13 @@ fn start(
         // No LIVI core that happens to run on this computer.
         .env("LIVI_CORE_SOCKET", dir.join("no-core.sock"))
         .env("OPENP2000_PROFILE", "p2000")
+        .env("OPENP2000_DEMO", if demo { "1" } else { "0" })
         .env("OPENP2000_SETUP", if setup { "1" } else { "0" })
         .env("OPENP2000_SETUP_FILE", state.join("setup.conf"))
         .env("OPENP2000_UI_SETTINGS_FILE", state.join("ui-settings.conf"))
+        .env("OPENP2000_CAR_SETTINGS_DEFAULT", &car)
+        .env("OPENP2000_CAR_SETTINGS_FILE", state.join("car-settings-changed.conf"))
+        .env("OPENP2000_MCU_READY", "/usr/bin/true")
         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
         .stdin(heard.map_or_else(Stdio::piped, Stdio::from))
@@ -234,7 +244,7 @@ fn start(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
     let (mut panel_faults, mut kept) = (Vec::new(), None::<PathBuf>);
-    let mut openp2000 = None::<PathBuf>;
+    let (mut openp2000, mut demo) = (None::<PathBuf>, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
@@ -245,6 +255,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--height" => height = number()?,
             "--scale" => scale = number()?.clamp(1, 4),
             "--setup" => setup = true,
+            "--demo" => demo = true,
             "--panel" => {
                 panel_faults = args
                     .next()
@@ -262,6 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         setup,
         setup || !panel_faults.is_empty() || kept.is_some(),
         kept.as_deref(),
+        demo,
         openp2000.as_deref(),
     )?));
     let framebuffer = unit.borrow().dir.join("fb");

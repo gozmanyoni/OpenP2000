@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the top row of a small panel's pages (Ui.compact):
+// Back and the title on the left (each page draws its own, `CompactHeader`),
+// the clock in the middle, Home on the right (`TopBar`; on Home itself the
+// connections instead, and nothing on the left). What is seen of Back
+// and Home ends at the content's margin, Ui.margin; what takes the touch
+// reaches the panel's edge.
+
+import { Icons, Theme, Ui } from "theme.slint";
+
+// What is connected. As on the unit's original system the symbols are always
+// there, and lit while it is so: a phone in CarPlay or Android Auto, a phone's
+// hands-free link, a USB stick with music.
+export global Links {
+    in property <bool> phone;
+    in property <bool> bluetooth;
+    in property <bool> usb;
+}
+
+// 24 wide, in the icons' own units; Home's glyph is 4 to 20 of them.
+component Glyph inherits Image {
+    in property <bool> lit;
+    width: 24px;
+    height: self.width;
+    colorize: self.lit ? Theme.primary : Theme.text;
+}
+
+export component CompactBack inherits Rectangle {
+    in property <bool> focused;
+    callback clicked();
+    width: Ui.margin + 34px;
+    height: Ui.top-row;
+    // As high as the capitals of the title beside it (16 pixels), drawn for
+    // this size: 45 degrees, so every row of pixels has the same share of it.
+    Image {
+        x: Ui.margin;
+        width: 8px;
+        height: 12px;
+        source: @image-url("icons/TitleBack.svg");
+        // White with the knob on it too: no item of the page is marked then.
+        colorize: touch.pressed ? Theme.primary : Theme.text;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CompactHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> can-back: true;
+    in property <bool> back-focused;
+    callback back();
+    height: Ui.top-row;
+    if root.can-back: CompactBack {
+        x: 0px;
+        focused: root.back-focused;
+        clicked => { root.back(); }
+    }
+    Text {
+        x: root.can-back ? Ui.margin + 18px : Ui.margin;
+        // Up to the clock.
+        width: root.width / 2 - 26px - self.x;
+        height: parent.height;
+        // A title too long for one line gets two smaller ones.
+        property <bool> long: self.text.character-count * 7.6px > self.width;
+        text: root.title;
+        color: Theme.text;
+        font-size: self.long ? 13px : 16px;
+        wrap: self.long ? word-wrap : no-wrap;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component TopButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 36px;
+    height: Ui.top-row;
+    opacity: root.enabled ? 1 : 0.35;
+    Glyph {
+        source: root.icon;
+        lit: touch.pressed;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Link inherits Image {
+    in property <bool> on;
+    width: 18px;
+    height: 18px;
+    colorize: self.on ? Theme.text : Theme.text.with-alpha(0.28);
+}
+
+export component TopBar inherits Rectangle {
+    in property <string> clock;
+    // On Home the connections, on the other pages the button.
+    in property <bool> on-home;
+    callback home();
+    property <length> links-x: root.width - 68px;
+    height: Ui.top-row;
+    Text {
+        width: 52px;
+        x: (parent.width - self.width) / 2;
+        height: parent.height;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.on-home: Link {
+        x: root.links-x;
+        source: Icons.link-phone;
+        on: Links.phone;
+    }
+    if root.on-home: Link {
+        x: root.links-x + 21px;
+        source: Icons.bluetooth;
+        on: Links.bluetooth;
+    }
+    if root.on-home: Link {
+        x: root.links-x + 42px;
+        source: Icons.usb;
+        on: Links.usb;
+    }
+    if !root.on-home: Rectangle {
+        x: parent.width - self.width;
+        width: Ui.margin + 24px;
+        Glyph {
+            x: parent.width - Ui.margin - self.width * 20 / 24;
+            source: Icons.home;
+            lit: touch.pressed;
+        }
+        touch := TouchArea {
+            clicked => { root.home(); }
+        }
+    }
+}

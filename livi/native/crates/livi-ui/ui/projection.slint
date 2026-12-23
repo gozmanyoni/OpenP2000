@@ -4,6 +4,7 @@
 
 import { Amber } from "amber.slint";
 import { Art, Theme, Ui } from "theme.slint";
+import { CompactHeader } from "top_bar.slint";
 import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
 import { VideoControls, VideoHeld } from "video_controls.slint";
 import { Focus } from "focus.slint";
@@ -98,19 +99,17 @@ export component ProjectionPage inherits Rectangle {
     }
 
     if !root.streaming && root.can-back && Ui.compact: Rectangle {
-        Text {
-            x: Metrics.pad-x + Metrics.slot-left + 8px;
-            y: Metrics.pad-top;
-            height: Metrics.header-h;
-            text: root.android ? "Android Auto" : "CarPlay";
-            font-size: Metrics.title-px;
-            vertical-alignment: center;
-            color: Theme.text;
+        CompactHeader {
+            x: 0px;
+            y: 0px;
+            title: root.android ? "Android Auto" : "CarPlay";
+            back-focused: Focus.main(0);
+            back => { root.back(); }
         }
         NoticeCard {
-            x: 14px;
-            y: 56px;
-            width: parent.width - 24px;
+            x: Ui.margin;
+            y: 50px;
+            width: parent.width - 2 * Ui.margin;
             icon: root.android ? Art.android-auto : Art.carplay;
             tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
             title: root.waiting ? "Connecting…" : "No phone connected";
@@ -185,7 +184,7 @@ export component ProjectionPage inherits Rectangle {
         }
     }
 
-    if root.can-back && !root.streaming: Rectangle {
+    if root.can-back && !root.streaming && !Ui.compact: Rectangle {
         x: Metrics.pad-x + 0.5rem;
         y: Metrics.pad-top;
         width: Metrics.slot-left;

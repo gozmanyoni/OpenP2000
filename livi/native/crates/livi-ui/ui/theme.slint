@@ -3,6 +3,8 @@
 // Additional terms: see NOTICE
 
 export global Theme {
+    // OpenP2000 (fork only): a platform with a font of its own names it here.
+    in property <string> font: "Roboto";
     in property <bool> dark: true;
     in property <color> primary-override: transparent;
     in property <color> highlight-override: transparent;
@@ -18,8 +20,10 @@ export global Theme {
     out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #ff922f : #ae441d);
     out property <color> divider: dark ? #a7abb24a : #0000001f;
     in property <bool> motion: true;
-    out property <color> selection-edge: primary;
-    out property <brush> selection: @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
+    // The small panel: the row under the knob is flat dark grey, as a button
+    // that is off (tile.slint), without an edge.
+    out property <color> selection-edge: Ui.compact ? transparent : primary;
+    out property <brush> selection: Ui.compact ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
     out property <brush> panel: dark ? #151517 : #ffffff;
     out property <brush> backdrop: background;
     out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
@@ -39,8 +43,16 @@ export global Art {
     in property <image> ridge: @image-url("assets/ridge.png");
     in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
     in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
-    // The phones' tiles on the small panel. A platform that has the logos sets
-    // them and clears the tint; these are plain icons.
+    // The picture on the small panel's Home, 400x186; none: the emblem.
+    in property <image> home;
+    // The phones on the small panel. A platform that has the logos sets
+    // them and clears the tint; these are plain icons. `-bar`: at bar-icon's
+    // size, as the software renderer scales pictures without smoothing.
+    out property <length> bar-icon: 28px;
+    in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
+    in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
+    // They are line icons, in the text's colour, instead of the logos.
+    in property <bool> bar-lines;
     in property <image> carplay: @image-url("icons/PlayCircleOutlined.svg");
     in property <color> carplay-tint: #4cd964;
     in property <image> android-auto: @image-url("icons/NavigationOutlined.svg");
@@ -49,6 +61,28 @@ export global Art {
     // Settings preview for pages without an illustration (settings/view.slint),
     // drawn at AppWindow.settings-preview-size.
     in property <image> preview-emblem: @image-url("assets/emblem.svg");
+}
+
+// OpenP2000 (fork only): the icons of the pages themselves, for a platform with
+// a set of its own (the settings rows' come from the platform anyway).
+export global Icons {
+    in property <image> back: @image-url("icons/ArrowBackIosOutlined.svg");
+    in property <image> forward: @image-url("icons/ArrowForwardIosOutlined.svg");
+    in property <image> up: @image-url("icons/ExpandLess.svg");
+    in property <image> down: @image-url("icons/ExpandMore.svg");
+    in property <image> home: @image-url("icons/HomeOutlined.svg");
+    in property <image> settings: @image-url("icons/SettingsOutlined.svg");
+    in property <image> check: @image-url("icons/Check.svg");
+    in property <image> phone: @image-url("icons/SmartphoneOutlined.svg");
+    // The top row's: phone, hands-free link, USB stick.
+    in property <image> link-phone: @image-url("icons/SmartphoneOutlined.svg");
+    in property <image> bluetooth: @image-url("icons/BluetoothOutlined.svg");
+    in property <image> usb: @image-url("icons/Usb.svg");
+    in property <image> music: @image-url("icons/MusicNoteOutlined.svg");
+    in property <image> previous: @image-url("icons/SkipPrevious.svg");
+    in property <image> play: @image-url("icons/PlayArrow.svg");
+    in property <image> pause: @image-url("icons/Pause.svg");
+    in property <image> next: @image-url("icons/SkipNext.svg");
 }
 
 export global Ui {
@@ -62,8 +96,12 @@ export global Ui {
     out property <length> nav-width: xs-icons ? 56px : 88px;
     out property <length> nav-pad: 7px;
     // OpenP2000 (fork only): a small panel (the Porsche PCM 3.0's 400x240). It has
-    // layouts of its own: tiles in two rows on Home, and a column on the right
-    // (side_bar.slint) in place of the top bar.
+    // layouts of its own: a picture and a bar on Home, and a top row with
+    // the way back, the title, the clock and Home (top_bar.slint).
     out property <bool> compact: width < 600px && height < 320px;
-    out property <length> side-bar: 56px;
+    // Of these pages: the content's distance from the left and right edge, the
+    // top row's height, and what Home takes of it at the right.
+    out property <length> margin: 12px;
+    out property <length> top-row: 36px;
+    out property <length> top-right: 40px;
 }

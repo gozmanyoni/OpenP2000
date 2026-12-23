@@ -73,7 +73,7 @@ It opens
 
 - at the start (`--core`) while none is saved, over the first-start setup,
 - with a finger resting anywhere for 10 s (not under the reverse view),
-- with Settings > System > Touch > Calibrate,
+- with Settings > System > Touchscreen > Calibrate,
 - at the start with `OPENP2000_TOUCH_CALIBRATE=1`, which the unit's autostart
   sets for a file `touch-calibrate` on the stick; `0` never opens it at the
   start.
@@ -96,9 +96,11 @@ cargo run --manifest-path native/Cargo.toml -p livi-ui \
 
 It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
 `--scale` change that, `--setup` shows the first-start setup.
+`--demo` makes up a phone, a track and a USB stick.
 `--panel shifted,mirrored,swapped` (one or more) makes the touch panel wrong,
 `--state DIR` keeps the settings and the calibration for the next start; with
-one of these the calibration opens at the start as on the unit. Keys: arrows,
+one of these the calibration opens at the start as on the unit. Settings > Car
+shows the unit's six rows; changes go nowhere. Keys: arrows,
 Enter, Escape (Back), H (Home), R (reverse gear on and off).
 
 `--mcu DIR`, with a checkout of OpenP2000, puts its simulated MCU
@@ -157,22 +159,30 @@ up, and from the main Settings page to Home, the same way as the Back key.
 ## Small panels (PCM 3.0, 400x240)
 
 Below 600x320 (`Ui.compact`) the UI has layouts of its own; 1280x480 is not
-touched by them. Home (`ui/home_compact.slint`) shows five tiles in two rows of
-three: CarPlay, Android Auto, Media, Phones and Settings. Turning the knob walks through them, Up and Down change the row. Back
-on a page a tile opened leads Home. Android
+touched by them. Home (`ui/home_compact.slint`) is a picture over a bar:
+Android Auto, CarPlay, Now Playing (the Media page) and Settings. The knob walks
+through them. Back on a page they opened leads Home. Android
 Auto opens the projection page under its own name; no phone support is implied.
 Both have plain icons unless the build finds their logos in `ui/assets/local/`
-(not in the repository, `ui/assets/README.md`).
+(not in the repository, `ui/assets/README.md`); Home's picture and a font in
+place of Roboto come from there too.
 
-On every page but Home a column on the right (`ui/side_bar.slint`) replaces the
-top bar: clock, phone,
-a Home button and, on lists longer than the page, up and down buttons that move
-four rows. Settings > Phones has a bin on each phone, an open icon on the
-CarPlay row and one full-width "Forget all"; without phones it shows the card
-the CarPlay and Android Auto pages have (`ui/notice.slint`). Buttons are
-rounded, page titles have no line under them. The first-start setup is `ui/setup_compact.slint`. The accent is red
-unless `OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every
-tile by knob and touch and uses the column's buttons (`compact-*.png`).
+Home shows the clock and the connections over the picture (a phone in CarPlay or
+Android Auto, a phone's hands-free link, a USB stick with music; dimmed while
+there is none, as on the original system). Every other page has a top row
+(`ui/top_bar.slint`): Back and the title on the left, the clock in the middle and
+a Home button on the right. Back stays white with the knob on it; no item of the
+page is marked then. What is seen ends 12 pixels from the edges, as the content does (`Ui.margin`). A list longer
+than the page has up and down buttons beside the clock, which move four rows; the row
+itself does not scroll. Settings > Connections (LIVI's Devices) has a bin on each
+phone, an open icon on the CarPlay row and one full-width "Forget all"; without
+phones it shows the card the CarPlay and Android Auto pages have
+(`ui/notice.slint`). Buttons and switches are flat square tiles, lighter and
+with a red line at the bottom while on, touched or under the knob
+(`ui/tile.slint`); page titles have no line under them.
+The first-start setup is `ui/setup_compact.slint`. The accent is red unless
+`OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every item by
+knob and touch and uses the top row's buttons (`compact-*.png`).
 
 ## Settings on the P2000
 
@@ -293,7 +303,7 @@ restarts and runs as a stand-alone UI while there is no core.
   leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
   frame.
 - The settings pages show core's state (`openp2000/core_state.rs`): Settings >
-  Phones lists the paired phones (see below), and what is changed on a page
+  Connections lists the paired phones (see below), and what is changed on a page
   goes to core as `setConfig`. The home page's
   track title follows `nowPlaying`. Without a core the stand-alone state is
   shown.
@@ -328,9 +338,9 @@ Settings.
 Before this the UI drew no prompt, so every request went unanswered and was
 declined after 10 s: no phone could pair from the screen.
 
-## Settings > Phones
+## Settings > Connections
 
-LIVI's Devices page, named Phones on the P2000 (`profile::LABELS`), drawn by
+LIVI's Devices page, named Connections on the P2000 (`profile::LABELS`), drawn by
 `openp2000/phones.rs` from the same state publish as before:
 
 - the list: each phone core knows, by name (with "· Connected" while it
@@ -351,7 +361,7 @@ LIVI's Devices page, named Phones on the P2000 (`profile::LABELS`), drawn by
   entry as above, then every phone bond the helper lists, also one core's
   list never had. The adapter stays discoverable and pairable throughout.
 - a pairing request that comes while a "Forget …?" is open replaces it
-  (nothing is forgotten) and returns to the Phones page.
+  (nothing is forgotten) and returns to the Connections page.
 
 A touch on a settings row that opens a page (SettingsRow's `open`) now opens
 it, as the knob's push does; before, only switches and buttons took touch.

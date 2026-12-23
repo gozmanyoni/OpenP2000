@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 import { Amber } from "../amber.slint";
-import { Art, Theme, Ui } from "../theme.slint";
+import { Art, Icons, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { SettingsHeader } from "header.slint";
 import { SettingsRow, RowData, RowKind } from "row.slint";
@@ -14,7 +14,7 @@ import { SliderGrab } from "controls.slint";
 import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 import { WheelBody, WheelData } from "wheels.slint";
 import { EqualizerBody } from "equalizer.slint";
-import { SideButton } from "../side_bar.slint";
+import { CompactHeader, TopButton } from "../top_bar.slint";
 import { NoticeCard } from "../notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
@@ -28,6 +28,8 @@ export global SettingsState {
     in property <bool> show-apply;
     in property <string> apply-text: "Apply";
     in property <[RowData]> rows;
+    // OpenP2000 (fork only): a row of the list has an icon (Ui.compact: else no room for them).
+    in property <bool> icons: true;
     // OpenP2000 (fork only): a card in place of the rows (Phones without a phone).
     in property <string> empty-title;
     in property <string> empty-text;
@@ -187,7 +189,9 @@ export component SettingsView inherits Rectangle {
     }
 
     property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
-    property <length> lead: Metrics.header-h + Metrics.header-mb;
+    // The small panel's header stays where it is; elsewhere it scrolls with the page.
+    property <length> head: Metrics.header-h + Metrics.header-mb;
+    property <length> lead: Ui.compact ? 0px : root.head;
     property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
     property <bool> keyboard-shown: Keyboard.available && root.typing;
     property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
@@ -223,8 +227,8 @@ export component SettingsView inherits Rectangle {
 
     VerticalLayout {
         padding-left: Metrics.pad-x;
-        padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Ui.compact ? Metrics.pad-x + Ui.side-bar : Metrics.pad-x;
-        padding-top: Metrics.pad-top;
+        padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Metrics.pad-x;
+        padding-top: Metrics.pad-top + (Ui.compact ? root.head : 0px);
         padding-bottom: Metrics.pad-bottom;
 
         flick := Flickable {
@@ -233,7 +237,7 @@ export component SettingsView inherits Rectangle {
             content-height: body.preferred-height;
             body := VerticalLayout {
                 width: parent.width;
-                SettingsHeader {
+                if !Ui.compact: SettingsHeader {
                     title: SettingsState.title;
                     can-back: SettingsState.can-back;
                     show-apply: SettingsState.show-apply;
@@ -243,19 +247,21 @@ export component SettingsView inherits Rectangle {
                     back => { SettingsState.back(); }
                     apply => { SettingsState.apply(); }
                 }
-                Rectangle { height: Metrics.header-mb; }
+                if !Ui.compact: Rectangle { height: Metrics.header-mb; }
                 VerticalLayout {
-                    padding-left: Ui.compact ? 0px : 0.5rem;
-                    padding-right: Ui.compact ? 0px : 0.5rem;
-                    padding-bottom: 2px;
+                    // Compact: rows have the rest of the margin in themselves.
+                    property <length> side: !Ui.compact ? 0.5rem : SettingsState.kind == ScreenKind.list || SettingsState.kind == ScreenKind.select ? 0px : Ui.margin - Metrics.pad-x;
+                    padding-left: self.side;
+                    padding-right: self.side;
+                    padding-bottom: Ui.compact ? 0px : 2px;
                     if SettingsState.kind == ScreenKind.list && SettingsState.empty-title != "": Rectangle {
                         // Where the CarPlay and Android Auto pages have theirs.
                         height: 136px;
                         NoticeCard {
-                            x: 8px;
+                            x: Ui.margin - Metrics.pad-x;
                             y: 10px;
-                            width: parent.width - 12px;
-                            icon: @image-url("../icons/SmartphoneOutlined.svg");
+                            width: parent.width - 2 * self.x;
+                            icon: Icons.phone;
                             tint: Theme.text;
                             title: SettingsState.empty-title;
                             text: SettingsState.empty-text;
@@ -347,7 +353,7 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                             if r.kind == RowKind.progress: Rectangle {
-                                background: Theme.primary.with-alpha(0.3);
+                                background: Ui.compact ? Theme.track : Theme.primary.with-alpha(0.3);
                                 Rectangle {
                                     x: 0;
                                     width: parent.width * r.level;
@@ -370,6 +376,7 @@ export component SettingsView inherits Rectangle {
                                 height: parent.height;
                                 data: r;
                                 on-paper: true;
+                                icon-slot: !Ui.compact || SettingsState.icons;
                                 focused: r.tool-offset != 0 && r.focus-at >= 0 && parent.rel == 0;
                                 capture => { SettingsState.capture(i); }
                                 focus-tool: r.tool-offset >= 0 && r.focus-at >= 0 && parent.rel >= r.tool-offset && parent.rel - r.tool-offset < r.tools.length ? parent.rel - r.tool-offset : -1;
@@ -457,7 +464,7 @@ export component SettingsView inherits Rectangle {
                     }
                     if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
                         // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
-                        height: Ui.compact ? Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.lead - 2px : max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
+                        height: Ui.compact ? Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.head - 2px : max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
                         base: SettingsState.focus-base;
                         gains: SettingsState.eq-gains;
                         texts: SettingsState.eq-texts;
@@ -480,21 +487,30 @@ export component SettingsView inherits Rectangle {
         if root.keyboard-shown: KeyboardPanel {}
     }
 
-    // A long list on the small panel: a page up or down at a tap, in the side
-    // column (dragging a list is hard on a resistive panel).
+    // The small panel's header. A long list also has a page up or down at a tap
+    // in it (dragging a list is hard on a resistive panel).
+    property <bool> scrolls: Ui.compact && root.scroll-end < -2px && !root.keyboard-shown;
+    if Ui.compact: CompactHeader {
+        x: 0px;
+        y: 0px;
+        title: SettingsState.title;
+        can-back: SettingsState.can-back;
+        back-focused: SettingsState.can-back && Focus.main(0);
+        back => { SettingsState.back(); }
+    }
     property <length> scroll-end: min(0px, flick.height - flick.content-height);
     property <length> scroll-step: 4 * Metrics.row-h;
-    if Ui.compact && root.scroll-end < -2px && !root.keyboard-shown: SideButton {
-        x: root.width - Ui.side-bar + 4px;
-        y: 86px;
-        icon: @image-url("../icons/ExpandLess.svg");
+    if root.scrolls: TopButton {
+        x: root.width - Ui.top-right - 72px;
+        y: 0px;
+        icon: Icons.up;
         enabled: flick.content-y < -1px;
         clicked => { flick.content-y = min(0px, flick.content-y + root.scroll-step); }
     }
-    if Ui.compact && root.scroll-end < -2px && !root.keyboard-shown: SideButton {
-        x: root.width - Ui.side-bar + 4px;
-        y: 136px;
-        icon: @image-url("../icons/ExpandMore.svg");
+    if root.scrolls: TopButton {
+        x: root.width - Ui.top-right - 36px;
+        y: 0px;
+        icon: Icons.down;
         enabled: flick.content-y > root.scroll-end + 1px;
         clicked => { flick.content-y = max(root.scroll-end, flick.content-y - root.scroll-step); }
     }

@@ -1,0 +1,27 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the face of every button and switch on a small panel
+// (Ui.compact), after Porsche's newer PCM: a flat dark grey tile with square
+// corners; what is on, touched or under the knob is lighter, with a red line
+// along its bottom. It fills the element it is put in, under its content.
+
+import { Theme } from "theme.slint";
+
+export component TileFace inherits Rectangle {
+    in property <bool> lit;
+    in property <bool> pressed;
+    // For a tile that is also on or off: the knob is on it.
+    in property <bool> outlined;
+    background: root.pressed ? Theme.text.with-alpha(0.5)
+        : root.lit ? @linear-gradient(180deg, Theme.text.with-alpha(0.42), Theme.text.with-alpha(0.28))
+        : Theme.text.with-alpha(0.12);
+    border-width: root.outlined ? 1px : 0px;
+    border-color: Theme.text.with-alpha(0.8);
+    if root.lit || root.pressed: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.primary;
+    }
+}

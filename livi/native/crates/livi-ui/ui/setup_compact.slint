@@ -8,17 +8,18 @@
 // the header, the text over the full width, the buttons in a row below it.
 
 import { Theme } from "theme.slint";
+import { TileFace } from "tile.slint";
+import { CompactBack } from "top_bar.slint";
 import { SetupState, SetupStep } from "setup.slint";
 
 component SetupButton inherits Rectangle {
     in property <string> text;
     in property <bool> focused;
     callback clicked();
-    property <bool> lit: root.focused || touch.pressed;
-    border-radius: 6px;
-    background: root.lit ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10);
-    border-width: root.lit ? 2px : 1px;
-    border-color: root.lit ? Theme.primary : Theme.text.with-alpha(0.28);
+    TileFace {
+        lit: root.focused;
+        pressed: touch.pressed;
+    }
     Text {
         text: root.text;
         color: Theme.text;
@@ -114,30 +115,21 @@ export component CompactSetupPage inherits Rectangle {
     // Nothing under the page takes a touch.
     TouchArea {}
 
-    if SetupState.can-back: Rectangle {
+    if SetupState.can-back: CompactBack {
         x: 0px;
         y: 0px;
-        width: 48px;
         height: root.head-h;
-        Image {
-            width: 22px;
-            height: 22px;
-            source: @image-url("icons/ArrowBackIosOutlined.svg");
-            colorize: back-touch.pressed ? Theme.primary : Theme.text;
-        }
-        back-touch := TouchArea {
-            clicked => { SetupState.back(); }
-        }
+        clicked => { SetupState.back(); }
     }
     Text {
-        x: SetupState.can-back ? 48px : root.pad;
+        x: SetupState.can-back ? root.pad + 20px : root.pad;
         y: 0px;
         width: root.width - self.x - 92px;
         height: root.head-h;
         text: SetupState.title;
         color: Theme.text;
-        font-size: 19px;
-        font-weight: 500;
+        font-size: 16px;
+        font-weight: 600;
         vertical-alignment: center;
         overflow: elide;
     }

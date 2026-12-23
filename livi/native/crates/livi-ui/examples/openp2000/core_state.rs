@@ -69,10 +69,14 @@ pub struct Status {
     /// Paired phones, and those of them that are reachable now.
     pub paired: usize,
     pub connected: usize,
+    /// A phone's hands-free link over Bluetooth is up.
+    pub bluetooth: bool,
     pub title: String,
     pub artist: String,
     pub album: String,
     pub playing: bool,
+    /// A USB stick with music or films is there (core lists no other).
+    pub usb: bool,
     /// Which cover core publishes (`artwork::ArtKey`; the picture itself is
     /// not copied here, and so not compared on every patch).
     pub artwork: ArtKey,
@@ -104,10 +108,14 @@ impl Status {
                 .iter()
                 .filter(|d| d.status != DeviceStatus::Offline)
                 .count(),
+            bluetooth: devices.iter().any(|d| d.bluetooth),
             title: text("title"),
             artist: text("artist"),
             album: text("album"),
             playing: now["playing"].as_bool().unwrap_or(false),
+            usb: state["library"]["volumes"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|v| v["kind"] == "removable")),
             artwork: ArtKey::of(state),
         }
     }
@@ -132,7 +140,7 @@ mod tests {
             "nowPlaying": {"title": "Song", "artist": "Band", "playing": true, "elapsedMs": 5.0},
             "devices": [
                 {"id": "aa", "name": "iPhone", "protocol": "carplay", "lastTransport": "wifi",
-                 "status": "active", "session": 1, "batteryLevel": 80.0},
+                 "status": "active", "session": 1, "bluetooth": true, "batteryLevel": 80.0},
                 {"id": "bb", "model": "Pixel 9", "protocol": "androidauto", "status": "offline"},
                 {"id": "cc", "status": "available", "session": 2}
             ]
@@ -242,14 +250,18 @@ mod tests {
                 phone: "iPhone".into(),
                 paired: 3,
                 connected: 2,
+                bluetooth: true,
                 title: "Song".into(),
                 artist: "Band".into(),
                 album: String::new(),
                 playing: true,
+                usb: false,
                 artwork: ArtKey::default(),
             }
         );
         assert_eq!(Status::of(&Value::Null), Status::default());
+        let drives = |kind: &str| json!({"library": {"volumes": [{"kind": "local"}, {"kind": kind}]}});
+        assert!(Status::of(&drives("removable")).usb && !Status::of(&drives("local")).usb);
         // A phone without a name is shown by its model, then its id.
         let s = json!({"devices": [{"id": "bb", "model": "Pixel 9", "status": "active"}]});
         assert_eq!(Status::of(&s).phone, "Pixel 9");

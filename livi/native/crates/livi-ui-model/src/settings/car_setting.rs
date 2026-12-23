@@ -47,6 +47,7 @@ struct Item {
     id: u8,
     key: &'static str,
     path: &'static str,
+    icon: &'static str,
     label: &'static str,
     choices: &'static [&'static str],
     default: u8,
@@ -58,6 +59,7 @@ const ITEMS: [Item; 6] = [
         id: 0x83,
         key: "reverseCamera",
         path: "mcuCar.reverseCamera",
+        icon: "carReverseCamera",
         label: "Reverse camera",
         choices: &[
             "None",
@@ -71,6 +73,7 @@ const ITEMS: [Item; 6] = [
         id: 0x8A,
         key: "reverseCondition",
         path: "mcuCar.reverseCondition",
+        icon: "carReverseCondition",
         label: "Reverse condition",
         choices: &["Parking Key", "Reverse State", "Gear Position"],
         default: 2,
@@ -79,14 +82,16 @@ const ITEMS: [Item; 6] = [
         id: 0x84,
         key: "frontCameraTimeout",
         path: "mcuCar.frontCameraTimeout",
+        icon: "carFrontCameraTimeout",
         label: "Front camera time out",
-        choices: &["0S", "5S", "10S", "15S", "20S", "25S", "30S"],
+        choices: &["0s", "5s", "10s", "15s", "20s", "25s", "30s"],
         default: 0,
     },
     Item {
         id: 0x87,
         key: "rightView",
         path: "mcuCar.rightView",
+        icon: "carRightView",
         label: "Dedicated right view",
         choices: &["Off", "CAN Active", "12V Active"],
         default: 0,
@@ -95,6 +100,7 @@ const ITEMS: [Item; 6] = [
         id: 0x93,
         key: "reverseGuidelines",
         path: "mcuCar.reverseGuidelines",
+        icon: "carReverseGuidelines",
         label: "Reverse Guidelines",
         choices: &["Off", "On"],
         default: 1,
@@ -103,6 +109,7 @@ const ITEMS: [Item; 6] = [
         id: 0x94,
         key: "reverseRadar",
         path: "mcuCar.reverseRadar",
+        icon: "carReverseRadar",
         label: "Reverse radar",
         choices: &["Off", "On"],
         default: 1,
@@ -242,6 +249,7 @@ pub fn page() -> Node {
                         .map(|(i, text)| number_choice(text, i as f64))
                         .collect(),
                 )
+                .icon(item.icon)
                 .display_value()
                 .page(Label::plain(item.label))
             })

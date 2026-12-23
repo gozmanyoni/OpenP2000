@@ -12,6 +12,7 @@
 // changes (no animation), and the line is one Path the model computes.
 
 import { Theme, Ui } from "../theme.slint";
+import { TileFace } from "../tile.slint";
 import { Metrics } from "metrics.slint";
 import { Focus, FocusZone } from "../focus.slint";
 
@@ -22,11 +23,15 @@ component Chip inherits Rectangle {
 
     height: Metrics.pill-h-small;
     width: label.preferred-width + (Ui.compact ? 20px : 36px);
-    border-radius: Ui.compact ? 7px : 0px;
-    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.focused ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
+    border-radius: 0px;
+    background: Ui.compact ? transparent
         : root.focused || touch.pressed ? Theme.selection : Theme.surface;
-    border-width: Ui.compact && root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : Theme.divider;
+    border-width: Ui.compact ? 0px : 1px;
+    border-color: root.focused ? Theme.selection-edge : Theme.divider;
+    if Ui.compact: TileFace {
+        lit: root.focused;
+        pressed: touch.pressed;
+    }
     label := Text {
         width: parent.width;
         height: parent.height;
@@ -105,7 +110,7 @@ export component EqualizerBody inherits Rectangle {
         }
         if root.has-sel: Text {
             text: Ui.compact ? root.names[root.sel] : root.texts[root.sel] + " at " + root.names[root.sel];
-            color: root.adjusting ? Theme.primary : Theme.text;
+            color: root.adjusting && !Ui.compact ? Theme.primary : Theme.text;
             font-size: Metrics.row-font;
             font-weight: 600;
             vertical-alignment: center;
@@ -118,8 +123,8 @@ export component EqualizerBody inherits Rectangle {
         y: root.plot-y;
         width: root.col-w;
         height: root.plot-h + root.label-h;
-        background: root.adjusting ? Theme.primary.with-alpha(0.16) : #ffffff12;
-        border-width: root.adjusting ? 1px : 0px;
+        background: root.adjusting ? (Ui.compact ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.16)) : #ffffff12;
+        border-width: root.adjusting && !Ui.compact ? 1px : 0px;
         border-color: Theme.primary;
     }
 
@@ -160,14 +165,14 @@ export component EqualizerBody inherits Rectangle {
             y: root.gy(36);
             width: parent.on ? parent.width * 0.58 : 1px;
             height: root.gy(0) - root.gy(36);
-            background: parent.on ? Theme.primary.with-alpha(0.23) : Theme.text.with-alpha(0.10);
+            background: parent.on ? (Ui.compact ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.23)) : Theme.text.with-alpha(0.10);
         }
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: min(root.gy(g), root.zero-y);
             width: parent.on ? 4px : 1px;
             height: abs(root.gy(g) - root.zero-y);
-            background: parent.on ? Theme.primary : Theme.primary.with-alpha(0.38);
+            background: parent.on ? Theme.primary : Ui.compact ? Theme.text.with-alpha(0.35) : Theme.primary.with-alpha(0.38);
         }
         Text {
             x: Ui.compact ? -parent.width : 0px;
@@ -178,7 +183,7 @@ export component EqualizerBody inherits Rectangle {
             // selected band's name is above the graph.
             text: root.labels[i];
             visible: !Ui.compact || mod(i, 3) == 0;
-            color: parent.on ? Theme.primary : Theme.text-secondary;
+            color: parent.on ? (Ui.compact ? Theme.text : Theme.primary) : Theme.text-secondary;
             font-size: Ui.compact ? 11px : 17px;
             font-weight: parent.on ? 700 : 500;
             horizontal-alignment: center;

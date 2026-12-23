@@ -4,6 +4,69 @@
 
 use std::fmt::Write;
 
+/// OpenP2000: the owner's icons (`ui/assets/local/icons/`, not in the
+/// repository) for LIVI's names, by what the P2000's pages use each one for.
+const LOCAL_ICONS: &[(&str, &str)] = &[
+    ("ArrowBackIosOutlined", "arrow-head-left"),
+    ("ArrowForwardIosOutlined", "arrow-head-right"),
+    ("ExpandLess", "arrow-head-up"),
+    ("ExpandMore", "arrow-head-down"),
+    ("HomeOutlined", "home"),
+    ("SettingsOutlined", "configurate"),
+    ("SmartphoneOutlined", "mobile"),
+    ("DeleteOutlined", "delete"),
+    ("Check", "check"),
+    ("OpenInFull", "external"),
+    ("SkipPrevious", "skip-backward"),
+    ("PlayArrow", "play"),
+    ("Pause", "pause"),
+    ("SkipNext", "skip-forward"),
+    // Settings
+    ("PhoneIphoneOutlined", "logo-apple-carplay"),
+    ("DirectionsCarOutlined", "coupe"),
+    ("VolumeUpOutlined", "volume-up"),
+    ("MemoryOutlined", "configurate"),
+    // Android Auto & Apple CarPlay
+    ("AutorenewOutlined", "refresh"),
+    ("BrightnessAutoOutlined", "theme"),
+    ("MusicNoteOutlined", "volume-up"),
+    ("NavigationOutlined", "north-arrow"),
+    ("RecordVoiceOverOutlined", "microphone"),
+    ("CallOutlined", "phone"),
+    ("SwapHorizOutlined", "steering-wheel"),
+    // Car
+    ("UTurnLeftOutlined", "return"),
+    ("CameraAltOutlined", "camera"),
+    ("LinearScaleOutlined", "switch"),
+    ("ScheduleOutlined", "stopwatch"),
+    ("VisibilityOutlined", "view"),
+    ("Route", "road"),
+    ("SettingsInputAntennaOutlined", "radar"),
+    // Audio, System
+    ("GraphicEqOutlined", "adjust"),
+    ("InfoOutlined", "information"),
+    ("WifiOutlined", "wifi"),
+    ("KeyOutlined", "lock"),
+    ("PublicOutlined", "globe"),
+    ("TouchAppOutlined", "trigger-finger"),
+    ("RestartAltOutlined", "reset"),
+    // Connections in the top row; drawn for this set, which has none
+    ("BluetoothOutlined", "bluetooth"),
+    ("Usb", "usb"),
+    ("AndroidOutlined", "android"),
+];
+
+/// The bar on the small panel's Home, and the phone in its top row, under names
+/// of their own: LIVI has no icon for the first two, its music note stands for a
+/// volume above, and the top row's phone is drawn for 18 pixels: each line
+/// lies in one row or column of them.
+const BAR_ICONS: &[(&str, &str)] = &[
+    ("bar-android-auto", "logo-android-auto"),
+    ("bar-carplay", "logo-apple-carplay"),
+    ("bar-music", "music-note"),
+    ("link-phone", "mobile-status"),
+];
+
 fn main() {
     livi_cfg::emit();
     println!("cargo::rustc-check-cfg=cfg(winit)");
@@ -27,7 +90,13 @@ fn main() {
     names.sort();
     let mut table = String::from("pub static ICONS: &[(&str, &[u8])] = &[\n");
     for n in &names {
-        let path = dir.join(format!("{n}.svg"));
+        let local = LOCAL_ICONS
+            .iter()
+            .find(|(name, _)| name == n)
+            .map(|(_, file)| dir.join("../assets/local/icons").join(format!("{file}.svg")))
+            .filter(|path| path.is_file());
+        let path = local.unwrap_or_else(|| dir.join(format!("{n}.svg")));
+        println!("cargo:rerun-if-changed={}", path.display());
         writeln!(
             table,
             "    ({n:?}, include_bytes!({:?})),",
@@ -35,24 +104,44 @@ fn main() {
         )
         .unwrap();
     }
+    for (name, file) in BAR_ICONS {
+        let path = dir.join("../assets/local/icons").join(format!("{file}.svg"));
+        if path.is_file() {
+            println!("cargo:rerun-if-changed={}", path.display());
+            writeln!(table, "    ({name:?}, include_bytes!({:?})),", path.display().to_string()).unwrap();
+        }
+    }
     table.push_str("];\n");
     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("icons.rs");
     std::fs::write(out, table).unwrap();
 
-    // OpenP2000: the phone logos, where this machine has them (not in the
-    // repository, ui/assets/README.md); without them the UI has icons of its own.
+    // OpenP2000: the phone logos, the picture on Home and the font, where this
+    // machine has them (not in the repository, ui/assets/README.md); without
+    // them the UI has icons of its own, its emblem and Roboto.
     let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
     println!("cargo:rerun-if-changed={}", assets.display());
     let mut logos = String::new();
-    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png")] {
+    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png"), ("HOME", "home.png")] {
         let path = assets.join("local").join(file);
         let value = if path.is_file() {
+            println!("cargo:rerun-if-changed={}", path.display());
             format!("Some(include_bytes!({:?}))", path.display().to_string())
         } else {
             "None".into()
         };
         writeln!(logos, "pub static {name}: Option<&[u8]> = {value};").unwrap();
     }
+    let fonts: Vec<_> = [400, 600, 700]
+        .iter()
+        .map(|weight| assets.join("local").join(format!("porsche-next-{weight}.ttf")))
+        .filter(|path| path.is_file())
+        .collect();
+    logos.push_str("pub static FONTS: &[&[u8]] = &[\n");
+    for path in fonts {
+        println!("cargo:rerun-if-changed={}", path.display());
+        writeln!(logos, "    include_bytes!({:?}),", path.display().to_string()).unwrap();
+    }
+    logos.push_str("];\n");
     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("logos.rs");
     std::fs::write(out, logos).unwrap();
 }

@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 import { Amber } from "../amber.slint";
-import { Theme, Ui } from "../theme.slint";
+import { Icons, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { RowFrame } from "row.slint";
 import { Slider, SliderGrab } from "controls.slint";
@@ -17,12 +17,22 @@ export struct PickData {
 
 component OptionRow inherits RowFrame {
     in property <bool> selected;
+    icon-slot: !Ui.compact;
     clickable: true;
     Rectangle {
         y: (parent.height - self.height) / 2;
         width: Metrics.row-icon;
         height: self.width;
-        if root.selected: Path {
+        // Compact: the icon at its own size; what is seen of it (to 21 of 24)
+        // ends at the margin.
+        if root.selected && Ui.compact: Image {
+            x: parent.width - 21px;
+            width: 24px;
+            height: 24px;
+            source: Icons.check;
+            colorize: Theme.text;
+        }
+        if root.selected && !Ui.compact: Path {
             width: parent.width;
             height: parent.height;
             viewbox-width: 24;

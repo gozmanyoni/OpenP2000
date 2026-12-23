@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Theme, Ui } from "theme.slint";
+import { Icons, Theme, Ui } from "theme.slint";
 
 export global OverlayState {
     in property <bool> level-shown;
@@ -136,14 +136,20 @@ export component ConnectOverlay inherits Rectangle {
     height: min(Ui.height * 0.72, 388px * Ui.nbt-scale);
     opacity: OverlayState.connect-alpha;
     background: @linear-gradient(160deg, #232224, #0c0b0b);
-    border-width: 2px;
+    // The small panel: a lit tile's red line at the bottom, no frame (tile.slint).
+    border-width: Ui.compact ? 0px : 2px;
     border-color: Theme.primary;
-    border-radius: 22px * Ui.nbt-scale;
+    border-radius: Ui.compact ? 0px : 22px * Ui.nbt-scale;
+    if Ui.compact: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.primary;
+    }
     Image {
         y: parent.height * 0.22;
         width: root.diameter * 0.48;
         height: self.width;
-        source: @image-url("icons/SmartphoneOutlined.svg");
+        source: Icons.phone;
         colorize: #ffffff;
     }
     // Which picture: the step, or the last one (the ring at rest) without motion.

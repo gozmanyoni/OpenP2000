@@ -22,7 +22,7 @@
 // - LAST and LABELS: a row put last on its page; a row named differently.
 //
 // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
-// in the P2000 tree; the driving side since 2026-12-16): Phones (LIVI's Devices); CarPlay (auto
+// in the P2000 tree; the driving side since 2026-12-16): Connections (LIVI's Devices); CarPlay (auto
 // connect, phone appearance, four volumes, driving side); Car (camera on reverse gear, then the six rows of the stock Car
 // Setting page); Media (since 2026-12-23: the AirPlay switch); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
 // Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
@@ -95,10 +95,9 @@ pub const DROP: &[&str] = &[
     "car:carPlayClusterEta",
     "car:carPlayClusterSpeedLimit",
     // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no system sounds,
-    // one (dark) look, no overlay messages; wireless CarPlay is always on.
+    // one (dark) look, no overlay messages.
     "car:speedUnit",
     "car:temperatureUnit",
-    "general/connections:wirelessCpEnabled",
     "general:startPage",
     "general:language",
     "audio:systemSoundsVolume",
@@ -138,13 +137,16 @@ pub const DEVELOPER: &[&str] = &[
 /// The unit's own top-level pages: (route, label, icon, the page it follows).
 /// They hold what MOVE sends them.
 pub const PAGES: &[(&str, &str, &str, &str)] = &[
-    ("carplay", "CarPlay", "wirelessCp", "devices"),
+    ("carplay", "Android Auto & Apple CarPlay", "wirelessCp", "devices"),
     ("media", "Media", "media", "car"),
 ];
 
 /// Shown elsewhere: (row, the top-level page it goes to). The rows come first
 /// on that page, in this order.
 pub const MOVE: &[(&str, &str)] = &[
+    ("general/connections:wirelessAaEnabled", "carplay"),
+    // Off: an iPhone only by cable, and the unit does not look for one.
+    ("general/connections:wirelessCpEnabled", "carplay"),
     ("general/connections:autoConn", "carplay"),
     ("appearance:appearanceMode", "carplay"),
     ("audio:audioVolume", "carplay"),
@@ -154,7 +156,6 @@ pub const MOVE: &[(&str, &str)] = &[
     // Where the phone puts its side dock (the driver's side). A change ends
     // the session (core's restart list); the phone connects again.
     ("car:hand", "carplay"),
-    ("general/connections:wirelessAaEnabled", "carplay"),
     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
     // The stock Car Setting rows, all of them, in the stock order.
     ("car/carSetting:mcuCar.reverseCamera", "car"),
@@ -171,10 +172,10 @@ pub const MOVE: &[(&str, &str)] = &[
 pub const LAST: &[&str] = &["system/restart"];
 
 /// Named differently (the row and its own page): on LIVI's Audio page "Music"
-/// is a volume by its place, on the CarPlay page it has to say so. The unit
-/// knows phones only: Devices is Phones (forget them there, 2026-12-21).
+/// is a volume by its place, on the CarPlay page it has to say so. Devices
+/// is Connections (forget phones there; the owner's name for it, 2026-12-23).
 pub const LABELS: &[(&str, &str)] = &[
-    ("devices", "Phones"),
+    ("devices", "Connections"),
     ("audio:audioVolume", "Music volume"),
     ("audio:navVolume", "Navigation volume"),
     ("audio:voiceAssistantVolume", "Voice assistant volume"),
@@ -424,6 +425,8 @@ mod tests {
     /// Web interface, SSH access) are checked by their own tests.
     const VISIBLE: &[&str] = &[
         "devices:bluetoothPairedDevices",
+        "carplay:wirelessAaEnabled",
+        "carplay:wirelessCpEnabled",
         "carplay:autoConn",
         "carplay:appearanceMode",
         "carplay:audioVolume",
@@ -431,7 +434,6 @@ mod tests {
         "carplay:voiceAssistantVolume",
         "carplay:callVolume",
         "carplay:hand",
-        "carplay:wirelessAaEnabled",
         "car:autoSwitchOnReverse",
         "media:airplayEnabled",
         "system/about:page=About",
@@ -535,7 +537,7 @@ mod tests {
             "General, Video, Appearance and an empty Audio are gone; no Developer page without the flag"
         );
         let phones = tree.children().iter().find(|c| c.route_key() == Some("devices")).unwrap();
-        assert_eq!(phones.label.text, "Phones", "the unit knows phones only");
+        assert_eq!(phones.label.text, "Connections");
     }
 
     #[test]
@@ -564,7 +566,6 @@ mod tests {
             for hidden in [
                 ":speedUnit",
                 ":temperatureUnit",
-                ":wirelessCpEnabled",
                 ":startPage",
                 ":language",
                 "dab",
@@ -578,33 +579,34 @@ mod tests {
         }
     }
 
-    /// The CarPlay page is the unit's own: eight of LIVI's rows, unchanged but
+    /// The CarPlay page is the unit's own: nine of LIVI's rows, unchanged but
     /// for the volumes' and the driving side's names.
     #[test]
     fn the_carplay_page_has_the_session_rows_with_volume_names() {
         let tree = apply_as(raw_schema(), P2000);
         let page = &tree.children()[1];
         assert_eq!(page.route_key(), Some("carplay"));
-        assert_eq!((page.label.text, page.icon), ("CarPlay", Some("wirelessCp")));
+        assert_eq!((page.label.text, page.icon), ("Android Auto & Apple CarPlay", Some("wirelessCp")));
         let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
         assert_eq!(
             labels,
             [
+                "Wireless Android Auto",
+                "Wireless CarPlay",
                 "Auto Connect",
                 "Phone Appearance",
                 "Music volume",
                 "Navigation volume",
                 "Voice assistant volume",
                 "Call volume",
-                "Driving side",
-                "Wireless Android Auto"
+                "Driving side"
             ]
         );
-        for row in &page.children()[2..6] {
+        for row in &page.children()[4..8] {
             assert!(matches!(row.kind, Kind::Slider));
             assert_eq!(row.page_title.map(|l| l.text), Some(row.label.text));
         }
-        let hand = &page.children()[6];
+        let hand = &page.children()[8];
         assert_eq!(hand.path, "hand");
         assert_eq!(hand.page_title.map(|l| l.text), Some("Driving side"));
         let Kind::Select { options, .. } = &hand.kind else {

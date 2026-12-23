@@ -179,10 +179,10 @@ pub fn node() -> Option<Node> {
 pub fn page() -> Node {
     Node::route(
         ROUTE,
-        Label::plain("Touch"),
+        Label::plain("Touchscreen"),
         vec![Node::new(
             Kind::Custom(CustomPage::TouchPanel),
-            Label::plain("Touch"),
+            Label::plain("Touchscreen"),
             "",
         )],
     )

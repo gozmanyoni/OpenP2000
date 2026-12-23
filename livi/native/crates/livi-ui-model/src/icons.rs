@@ -162,6 +162,13 @@ const SETTINGS: &[(&str, &str)] = &[
     ("debugLogging", "BugReportOutlined"),
     ("restart", "RestartAltOutlined"),
     ("poweroff", "PowerSettingsNewOutlined"),
+    // OpenP2000: the stock Car Setting rows.
+    ("carReverseCamera", "CameraAltOutlined"),
+    ("carReverseCondition", "LinearScaleOutlined"),
+    ("carFrontCameraTimeout", "ScheduleOutlined"),
+    ("carRightView", "VisibilityOutlined"),
+    ("carReverseGuidelines", "Route"),
+    ("carReverseRadar", "SettingsInputAntennaOutlined"),
 ];
 
 pub fn settings_icon(key: &str) -> Option<&'static str> {

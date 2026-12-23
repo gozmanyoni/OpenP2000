@@ -359,7 +359,7 @@ pub fn page() -> Node {
             .page(Label::plain("Reset to flat")),
         ],
     )
-    .icon("audio")
+    .icon("equalizer")
 }
 
 /// Whether the node is the page or one of its rows (what needs the values).

@@ -6,7 +6,7 @@ import "fonts/Roboto-300.ttf";
 import "fonts/Roboto-400.ttf";
 import "fonts/Roboto-500.ttf";
 import "fonts/Roboto-700.ttf";
-import { Art, Theme, Ui } from "theme.slint";
+import { Art, Icons, Theme, Ui } from "theme.slint";
 import { Amber } from "amber.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { Page, PhoneState, TabData } from "nav.slint";
@@ -27,9 +27,9 @@ import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
 import { CompactHome } from "home_compact.slint";
 import { CompactSetupPage } from "setup_compact.slint";
-import { SideBar } from "side_bar.slint";
+import { Links, TopBar } from "top_bar.slint";
 
-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -52,8 +52,7 @@ export component AppWindow inherits Window {
     in-out property <Page> page: Page.home;
     // The home tiles in screen order; the knob's focus index is a position here.
     in property <[HomeTile]> home-tiles: Ui.compact ? [
-        HomeTile.carplay, HomeTile.android-auto, HomeTile.media,
-        HomeTile.phones, HomeTile.settings,
+        HomeTile.android-auto, HomeTile.carplay, HomeTile.media, HomeTile.settings,
     ] : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
     // The tile that opened the projection page (Ui.compact names the page after it).
     in property <bool> projection-android: false;
@@ -152,7 +151,7 @@ export component AppWindow inherits Window {
     }
 
     title: root.product-name;
-    default-font-family: "Roboto";
+    default-font-family: Theme.font;
     default-font-weight: 500;
     preferred-width: 1600px;
     preferred-height: 600px;
@@ -197,14 +196,6 @@ export component AppWindow inherits Window {
     }
 
     property <length> chrome-height: root.nav-hidden || Ui.compact ? 0px : 62px * Ui.nbt-scale;
-    // The small panel's column on the right, in place of the top bar; Home has
-    // the whole width for its tiles.
-    property <length> side-width: root.nav-hidden || !Ui.compact || root.page == Page.home ? 0px : Ui.side-bar;
-    if root.side-width > 0px && !root.reversing: Rectangle {
-        x: root.width - self.width;
-        width: root.side-width;
-        background: Theme.background;
-    }
     if !root.nav-hidden && !root.reversing && !Ui.compact: Rectangle {
         y: 0px;
         height: root.chrome-height;
@@ -257,7 +248,7 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         x: 0px;
         y: root.chrome-height;
-        width: root.width - root.side-width;
+        width: root.width;
         height: root.height - root.chrome-height;
         page-area := Rectangle {
             horizontal-stretch: 1;
@@ -392,9 +383,7 @@ export component AppWindow inherits Window {
                 back => { root.media-back(); }
             }
             if root.page == Page.settings: SettingsView {
-                // Under the side column too: it puts its scroll buttons there.
-                x: 0px;
-                width: parent.width + root.side-width;
+                width: parent.width;
                 height: parent.height;
             }
             if root.page == Page.interaction: InteractionPage {
@@ -412,14 +401,13 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.side-width > 0px && !root.reversing: SideBar {
-        x: root.width - self.width;
+    // The small panel: clock and Home (on Home the connections) over every page, but not over a question.
+    if Ui.compact && !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
+        on-home: root.page == Page.home;
+        x: 0px;
         y: 0px;
-        width: root.side-width;
-        height: root.height;
+        width: root.width;
         clock: root.clock;
-        phone: root.phone;
-        home-shown: root.page != Page.interaction;
         home => {
             root.page = Page.home;
             root.page-chosen(Page.home);
@@ -484,7 +472,7 @@ export component SecondaryWindow inherits Window {
     in property <string> window-title;
     title: root.window-title;
     in property <string> empty-label: "No content on this screen";
-    default-font-family: "Roboto";
+    default-font-family: Theme.font;
     default-font-weight: 500;
     background: root.has-dashboard ? transparent : #000000;
 
