@@ -10,7 +10,7 @@
 //! vsyncs, then drop every held picture. Any device error: logged once, the
 //! layer is hidden, and frames are dropped until the stream changes.
 
-use crate::format::{Geometry, Planes, Window, centre};
+use crate::format::{Geometry, Placement, Planes, Window, centre, fit};
 use crate::hold::HoldQueue;
 use crate::vstats::{self, Clocks, Report, VideoStats};
 use std::io;
@@ -22,6 +22,8 @@ pub const HIDE_POLL_VSYNCS: usize = 10;
 pub trait Device {
     /// `ARKFB_INIT_VIDEO_DISPLAY` with NV12, the window's size and position.
     fn init(&mut self, window: &Window) -> io::Result<()>;
+    /// The same for a picture the layer crops or scales.
+    fn init_placed(&mut self, placement: &Placement) -> io::Result<()>;
     /// `ARKFB_SET_FB_DMABUF` -> `(seq, done_seq)`.
     fn set(&mut self, fd: RawFd, planes: Planes) -> io::Result<(u32, u32)>;
     /// `ARKFB_SET_FB_DMABUF` with fd -1 -> `done_seq`.
@@ -45,6 +47,16 @@ enum Phase {
     Failed,
 }
 
+/// How a stream that may be scaled lies in memory (files and AirPlay; the phone's own screen
+/// has the panel's size and is always shown 1:1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// Row length in memory.
+    pub stride: u32,
+    /// Pixel aspect ratio.
+    pub par: (u32, u32),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub shown: u64,
@@ -56,6 +68,8 @@ pub struct Presenter<D: Device, T> {
     device: Option<D>,
     screen: Option<(u32, u32)>,
     geometry: Option<Geometry>,
+    /// Set: the picture is fitted to the screen.
+    source: Option<Source>,
     phase: Phase,
     hold: HoldQueue<T>,
     log: Log,
@@ -93,6 +107,7 @@ impl<D: Device, T> Presenter<D, T> {
             device,
             screen,
             geometry: None,
+            source: None,
             phase: Phase::Idle,
             hold: HoldQueue::new(),
             log,
@@ -206,6 +221,49 @@ impl<D: Device, T> Presenter<D, T> {
         self.phase = Phase::Idle;
     }
 
+    /// Fit the stream to the screen; call before `present`. A change sets the layer up again.
+    pub fn set_source(&mut self, source: Source) {
+        if self.source == Some(source) {
+            return;
+        }
+        if matches!(self.phase, Phase::Ready | Phase::Showing) {
+            self.retire_display();
+            self.phase = Phase::Idle;
+        }
+        self.source = Some(source);
+    }
+
+    /// Hands the layer over to another presenter: hides it and gives every picture back but
+    /// the newest, which the caller may present again when the layer returns.
+    pub fn yield_device(&mut self) -> (Option<D>, Option<T>) {
+        self.flush_video();
+        let newest = if matches!(self.phase, Phase::Ready | Phase::Showing) {
+            let newest = self.hold.take_newest();
+            self.retire_display();
+            if let Some(d) = self.device.as_mut() {
+                let _ = d.wait_vsync();
+            }
+            newest
+        } else {
+            None
+        };
+        if self.phase != Phase::Failed {
+            self.phase = Phase::Idle;
+        }
+        (self.device.take(), newest)
+    }
+
+    /// The layer comes (back) to this presenter; the next picture sets it up.
+    pub fn give_device(&mut self, device: D, screen: Option<(u32, u32)>) {
+        self.device = Some(device);
+        self.screen = screen;
+        self.phase = Phase::Idle;
+    }
+
+    pub fn screen(&self) -> Option<(u32, u32)> {
+        self.screen
+    }
+
     /// Counts a frame the caller refused before it reached the layer.
     pub fn drop_frame(&mut self, item: T) {
         self.begin_frame();
@@ -244,24 +302,11 @@ impl<D: Device, T> Presenter<D, T> {
             return false;
         };
         if self.phase == Phase::Idle {
-            let window = match centre(&g, self.screen) {
-                Ok(w) => w,
-                Err(e) => {
-                    self.fail(&e.to_string());
-                    self.refuse(item);
-                    return false;
-                }
-            };
-            let result = self.device.as_mut().map(|d| d.init(&window));
-            if let Some(Err(e)) = result {
-                self.fail(&format!("ARKFB_INIT_VIDEO_DISPLAY: {e}"));
+            if let Err(e) = self.set_up(&g) {
+                self.fail(&e);
                 self.refuse(item);
                 return false;
             }
-            (self.log)(&format!(
-                "[arkfb] layer {}x{} at ({}, {})",
-                window.width, window.height, window.x, window.y
-            ));
             self.phase = Phase::Ready;
         }
         let Some(dev) = self.device.as_mut() else {
@@ -307,6 +352,32 @@ impl<D: Device, T> Presenter<D, T> {
         let now = (self.clocks.mono)();
         self.tick(now);
         true
+    }
+
+    fn set_up(&mut self, g: &Geometry) -> Result<(), String> {
+        let init = |e: io::Error| format!("ARKFB_INIT_VIDEO_DISPLAY: {e}");
+        if let Some(src) = self.source {
+            let p = fit(g, src.stride, src.par, self.screen);
+            if p.scaled() || p.cropped() {
+                if let Some(d) = self.device.as_mut() {
+                    d.init_placed(&p).map_err(init)?;
+                }
+                (self.log)(&format!(
+                    "[arkfb] layer {}x{} (rows of {}) shown {}x{} at ({}, {})",
+                    p.width, p.height, p.stride, p.out.width, p.out.height, p.out.x, p.out.y
+                ));
+                return Ok(());
+            }
+        }
+        let window = centre(g, self.screen).map_err(|e| e.to_string())?;
+        if let Some(d) = self.device.as_mut() {
+            d.init(&window).map_err(init)?;
+        }
+        (self.log)(&format!(
+            "[arkfb] layer {}x{} at ({}, {})",
+            window.width, window.height, window.x, window.y
+        ));
+        Ok(())
     }
 
     /// Gives back pictures the layer has finished with (between frames, e.g.
@@ -399,6 +470,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Call {
         Init(Window),
+        Placed(Placement),
         Set(RawFd, Planes),
         HideDrop,
         Get,
@@ -439,6 +511,10 @@ mod tests {
             if k.fail_init {
                 return Err(io::Error::from_raw_os_error(22));
             }
+            Ok(())
+        }
+        fn init_placed(&mut self, p: &Placement) -> io::Result<()> {
+            self.0.lock().unwrap().calls.push(Call::Placed(*p));
             Ok(())
         }
         fn set(&mut self, fd: RawFd, p: Planes) -> io::Result<(u32, u32)> {
@@ -678,6 +754,68 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, Call::Init(_) | Call::Set(..)))
         );
+    }
+
+    const HD: Geometry = Geometry {
+        width: 1280,
+        height: 720,
+        dma_drm: true,
+    };
+    const SQUARE: Source = Source {
+        stride: 1280,
+        par: (1, 1),
+    };
+
+    #[test]
+    fn a_stream_with_a_source_is_fitted_instead_of_refused() {
+        let (fake, mut p, dropped, _) = setup();
+        p.set_geometry(HD);
+        p.set_source(SQUARE);
+        assert!(p.present(1, P, Pic(dropped.clone())));
+        let Call::Placed(at) = fake.calls()[0].clone() else {
+            panic!("{:?}", fake.calls());
+        };
+        assert_eq!((at.width, at.height), (1280, 720));
+        assert_eq!((at.out.width, at.out.height), (852, 480));
+        assert_eq!(fake.calls().last(), Some(&Call::Show));
+    }
+
+    #[test]
+    fn a_source_of_the_screens_size_takes_the_plain_init() {
+        let (fake, mut p, dropped, _) = setup();
+        p.set_geometry(G);
+        p.set_source(SQUARE);
+        assert!(p.present(1, P, Pic(dropped)));
+        assert!(matches!(fake.calls()[0], Call::Init(_)));
+    }
+
+    #[test]
+    fn a_layer_handed_over_keeps_the_newest_picture_for_its_return() {
+        let (fake, mut p, dropped, _) = setup();
+        p.set_geometry(G);
+        for fd in 0..3 {
+            p.present(fd, P, Pic(dropped.clone()));
+        }
+        fake.clear();
+        let (device, newest) = p.yield_device();
+        assert_eq!(dropped.load(Ordering::SeqCst), 2, "all but the newest");
+        assert_eq!(fake.calls()[0], Call::HideDrop);
+        assert!(!p.present(3, P, Pic(dropped.clone())), "no layer");
+        fake.clear();
+        p.give_device(device.unwrap(), Some((1280, 480)));
+        assert!(p.present(2, P, newest.unwrap()));
+        assert!(matches!(fake.calls()[0], Call::Init(_)));
+        assert_eq!(fake.calls().last(), Some(&Call::Show));
+    }
+
+    #[test]
+    fn a_layer_that_showed_nothing_is_handed_over_untouched() {
+        let (fake, mut p, _, _) = setup();
+        let (device, newest) = p.yield_device();
+        assert!(device.is_some() && newest.is_none());
+        assert!(fake.calls().is_empty());
+        p.close();
+        assert!(fake.calls().is_empty(), "the layer is another player's");
     }
 
     #[test]

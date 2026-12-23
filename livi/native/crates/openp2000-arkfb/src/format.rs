@@ -221,6 +221,87 @@ pub fn plane_layout(g: &Geometry, p: &PlaneInput) -> Result<Planes, LayoutError>
     })
 }
 
+/// Most bytes of padding a row may have: the decoder rounds up to a macroblock, some
+/// allocators to 64 bytes.
+const MAX_PADDING: i32 = 64;
+
+/// The row length in memory of a stream the layer may crop (files, AirPlay): the layer takes
+/// it as its source width and reads the picture's width out of it. Refused like
+/// [`plane_layout`] when the planes differ or the padding is no padding.
+pub fn padded_layout(g: &Geometry, p: &PlaneInput) -> Result<(Planes, u32), LayoutError> {
+    let stride = p.strides[0];
+    let width = i32::try_from(g.width).unwrap_or(i32::MAX);
+    if stride < width
+        || stride - width >= MAX_PADDING
+        || stride % 2 != 0
+        || stride > MAX_SOURCE_DIMENSION as i32
+    {
+        return Err(LayoutError::Stride {
+            plane: 0,
+            stride,
+            width: g.width,
+        });
+    }
+    let row = Geometry {
+        width: stride as u32,
+        ..*g
+    };
+    plane_layout(&row, p).map(|planes| (planes, stride as u32))
+}
+
+/// A picture the layer crops and scales: what is read and where it lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    /// Row length in memory.
+    pub stride: u32,
+    pub width: u32,
+    pub height: u32,
+    /// On the screen.
+    pub out: Window,
+}
+
+impl Placement {
+    pub fn scaled(&self) -> bool {
+        (self.out.width, self.out.height) != (self.width, self.height)
+    }
+
+    pub fn cropped(&self) -> bool {
+        self.stride != self.width
+    }
+}
+
+/// The largest picture of the stream's shape the screen takes, centred. `par` is the pixel
+/// aspect ratio of the stream. Position and width are kept even.
+pub fn fit(g: &Geometry, stride: u32, par: (u32, u32), screen: Option<(u32, u32)>) -> Placement {
+    let (pn, pd) = if par.0 == 0 || par.1 == 0 {
+        (1, 1)
+    } else {
+        par
+    };
+    let (sw, sh) = screen.unwrap_or((g.width, g.height));
+    let shape_w = u64::from(g.width) * u64::from(pn);
+    let shape_h = u64::from(g.height) * u64::from(pd);
+    let wide = shape_w * u64::from(sh) >= shape_h * u64::from(sw);
+    let round = |n: u64, d: u64| ((n + d / 2) / d.max(1)) as u32;
+    let (w, h) = if wide {
+        (sw, round(u64::from(sw) * shape_h, shape_w))
+    } else {
+        (round(u64::from(sh) * shape_w, shape_h), sh)
+    };
+    let (w, h) = ((w & !1).clamp(2, sw.max(2)), (h & !1).clamp(2, sh.max(2)));
+    Placement {
+        stride,
+        width: g.width,
+        height: g.height,
+        out: Window {
+            x: (sw.saturating_sub(w) / 2) & !1,
+            y: sh.saturating_sub(h) / 2,
+            width: w,
+            height: h,
+        },
+    }
+}
+
 /// Layer placement on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
@@ -480,5 +561,61 @@ mod tests {
             centre(&g(1920, 720), Some((1280, 480))),
             Err(FormatError::TooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn a_picture_fits_the_screen_in_its_own_shape() {
+        let on = |w, h, par| fit(&g(w, h), w, par, Some((1280, 480))).out;
+        let at = |x, y, width, height| Window {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(on(1920, 1080, (1, 1)), at(214, 0, 852, 480));
+        assert_eq!(on(1280, 720, (1, 1)), at(214, 0, 852, 480));
+        assert_eq!(on(640, 480, (1, 1)), at(320, 0, 640, 480));
+        assert_eq!(on(1280, 480, (1, 1)), at(0, 0, 1280, 480));
+        // Wider than the screen: bars above and below.
+        assert_eq!(on(1920, 640, (1, 1)), at(0, 27, 1280, 426));
+        // A PAL DVD's 16:9 in 720x576.
+        assert_eq!(on(720, 576, (64, 45)), at(214, 0, 852, 480));
+        // Upright, and a ratio nobody set.
+        assert_eq!(on(400, 800, (0, 1)), at(520, 0, 240, 480));
+    }
+
+    #[test]
+    fn only_a_changed_size_is_scaled_and_only_padding_is_cropped() {
+        let same = fit(&g(640, 480), 640, (1, 1), Some((1280, 480)));
+        assert!(!same.scaled() && !same.cropped());
+        let padded = fit(&g(854, 480), 864, (1, 1), Some((1280, 480)));
+        assert!(padded.cropped());
+        assert_eq!((padded.stride, padded.width), (864, 854));
+        assert!(fit(&g(1280, 720), 1280, (1, 1), Some((1280, 480))).scaled());
+    }
+
+    #[test]
+    fn a_padded_row_is_taken_as_the_source_width() {
+        let input = |s: i32| PlaneInput {
+            mem_offset: 0,
+            mem_maxsize: s as usize * 480 * 3 / 2,
+            offsets: [0, s as usize * 480],
+            strides: [s, s],
+        };
+        assert_eq!(
+            padded_layout(&g(854, 480), &input(864)).unwrap(),
+            (
+                Planes {
+                    y_offset: 0,
+                    cb_offset: 864 * 480
+                },
+                864
+            )
+        );
+        assert!(padded_layout(&g(854, 480), &input(1280)).is_err());
+        assert!(padded_layout(&g(854, 480), &input(848)).is_err());
+        let mut uneven = input(864);
+        uneven.strides[1] = 854;
+        assert!(padded_layout(&g(854, 480), &uneven).is_err());
     }
 }

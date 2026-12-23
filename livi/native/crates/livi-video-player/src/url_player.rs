@@ -20,6 +20,17 @@ pub struct UrlPlayer {
     heard: Arc<Mutex<Heard>>,
     view: crate::WindowView,
     say: Say,
+    /// OpenP2000: the video layer this player shows on, or waits for.
+    #[cfg(feature = "arkfb-sink")]
+    layer: Option<crate::arkfb::ArkFb>,
+}
+
+/// OpenP2000: whether files are shown on the P2000's video layer.
+fn on_layer() -> bool {
+    #[cfg(feature = "arkfb-sink")]
+    return crate::arkfb::chosen();
+    #[cfg(not(feature = "arkfb-sink"))]
+    false
 }
 
 #[derive(Default)]
@@ -27,6 +38,7 @@ struct Heard {
     buffered_percent: Option<u8>,
     ended: bool,
     failed: bool,
+    refused: Option<livi_output_proto::Refused>,
     hold: Hold,
     start_at: Option<f64>,
     tags: FileTags,
@@ -76,7 +88,16 @@ impl UrlPlayer {
             .build()
             .inspect_err(|e| say(&format!("[gst_video] no playbin3: {e}")))
             .ok()?;
-        playbin.set_property_from_str("flags", &flags(url));
+        playbin.set_property_from_str("flags", &flags(on_layer(), url));
+        #[cfg(feature = "arkfb-sink")]
+        let (video, layer) = if on_layer() {
+            crate::hw_only::no_software_decoders();
+            let (sink, layer) = crate::arkfb::file_sink(plane)?;
+            (sink, Some(layer))
+        } else {
+            (video_sink(&say)?, None)
+        };
+        #[cfg(not(feature = "arkfb-sink"))]
         let video = video_sink(&say)?;
         if cfg!(livi_os) {
             video.set_property("sync", true);
@@ -102,6 +123,8 @@ impl UrlPlayer {
             heard,
             view,
             say,
+            #[cfg(feature = "arkfb-sink")]
+            layer,
         })
     }
 
@@ -122,6 +145,10 @@ impl UrlPlayer {
     pub fn stop(&self) {
         (self.say)("[gst_video] stop, everything it held goes");
         let _ = self.playbin.set_state(gst::State::Null);
+        #[cfg(feature = "arkfb-sink")]
+        if let Some(layer) = &self.layer {
+            layer.stop();
+        }
         self.view.remove();
     }
 
@@ -198,7 +225,8 @@ impl UrlPlayer {
             .playbin
             .property::<Option<String>>("uri")
             .unwrap_or_default();
-        if !uri.starts_with("file://") {
+        // OpenP2000: the still is decoded in software, on the P2000 there is none.
+        if !uri.starts_with("file://") || on_layer() {
             return;
         }
         let at = self
@@ -230,6 +258,7 @@ impl UrlPlayer {
             buffered_percent: heard.buffered_percent,
             ended: heard.ended,
             failed: heard.failed,
+            refused: heard.refused,
         }
     }
 }
@@ -300,13 +329,15 @@ fn still(uri: &str, at: gst::ClockTime) -> Option<Vec<u8>> {
     shot
 }
 
-fn flags(url: &str) -> String {
+/// OpenP2000: on the layer `native-video` keeps playbin3's converters (system memory) out of the
+/// way between decoder and layer.
+fn flags(on_layer: bool, url: &str) -> String {
     let flags = if url.starts_with("file://") || url.starts_with("fd://") {
         "video+audio+soft-volume"
     } else {
         "video+audio+soft-volume+buffering"
     };
-    if cfg!(livi_os) {
+    if on_layer || cfg!(livi_os) {
         format!("native-video+{flags}")
     } else {
         flags.to_owned()
@@ -375,6 +406,8 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say: 
     let Some(bus) = playbin.bus() else { return };
     let player = playbin.downgrade();
     let own_name = playbin.name().to_string();
+    #[cfg(feature = "arkfb-sink")]
+    let on_layer = on_layer();
     bus.set_sync_handler(move |_, msg| {
         crate::name_window(msg, plane);
         let src = msg.src().map(|s| s.name().to_string()).unwrap_or_default();
@@ -433,7 +466,25 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say: 
                     w.debug().unwrap_or_default()
                 ));
             }
+            #[cfg(feature = "arkfb-sink")]
+            gst::MessageView::Element(e) if on_layer => {
+                if let Some(why) = e.structure().and_then(crate::hw_only::no_decoder) {
+                    refuse(&mut heard, why, &player, &say);
+                }
+            }
             gst::MessageView::StreamCollection(c) => {
+                #[cfg(feature = "arkfb-sink")]
+                if on_layer {
+                    let streams = c.stream_collection();
+                    let streams: Vec<_> = streams
+                        .iter()
+                        .map(|s| (s.stream_type(), s.caps()))
+                        .collect();
+                    let each = streams.iter().map(|(t, c)| (*t, c.as_deref()));
+                    if let Some(why) = crate::hw_only::refused_streams(each) {
+                        refuse(&mut heard, why, &player, &say);
+                    }
+                }
                 for stream in c.stream_collection().iter() {
                     let caps = stream.caps();
                     let what = caps
@@ -486,6 +537,31 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say: 
     });
 }
 
+/// OpenP2000: ends the player with its reason, at once and only once.
+#[cfg(feature = "arkfb-sink")]
+fn refuse(
+    heard: &mut Heard,
+    why: livi_output_proto::Refused,
+    player: &gst::glib::WeakRef<gst::Element>,
+    say: &Say,
+) {
+    if heard.refused.is_some() {
+        return;
+    }
+    say(&format!(
+        "[gst_video] refused: the hardware decoder does not take {}",
+        why.detail()
+    ));
+    heard.refused = Some(why);
+    heard.failed = true;
+    heard.hold.wanted = false;
+    if let Some(playbin) = player.upgrade() {
+        playbin.call_async(|p| {
+            let _ = p.set_state(gst::State::Ready);
+        });
+    }
+}
+
 fn seek_to(playbin: &gst::Element, seconds: f64, say: &Say) {
     let to = gst::ClockTime::from_nseconds((seconds.max(0.0) * 1e9) as u64);
     let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT;
@@ -516,6 +592,16 @@ fn seekable(playbin: &gst::Element) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_layer_changes_the_flags() {
+        assert_eq!(
+            flags(false, "file:///a.mp4"),
+            "video+audio+soft-volume"
+        );
+        assert!(flags(true, "file:///a.mp4").starts_with("native-video+"));
+        assert!(flags(true, "http://a/b").contains("buffering"));
+    }
 
     #[test]
     fn playback_waits_for_a_full_queue_and_only_while_the_phone_wants_it() {

@@ -17,6 +17,8 @@ mod arkfb;
 mod camera;
 mod catch_up; // OpenP2000: skipping the backlog of a stream's start
 mod hold_trace; // OpenP2000: which element holds a picture until the next one
+#[cfg(feature = "arkfb-sink")]
+mod hw_only;
 #[cfg(in_process)]
 mod in_process_view;
 #[cfg(test)]
@@ -898,7 +900,7 @@ impl Player {
                 .by_name("src")
                 .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
             #[cfg(feature = "arkfb-sink")]
-            arkfb: arkfb::attach(&pipeline),
+            arkfb: arkfb::attach(&pipeline, self.plane),
             glshader: pipeline.by_name("cal"),
             pipeline,
         };

@@ -95,6 +95,7 @@ impl FileDecoder {
             buffered_percent: None,
             ended: h.ended,
             failed: h.failed,
+            refused: None,
         }
     }
 }

@@ -17,6 +17,7 @@ pub mod abi;
 pub mod format;
 pub mod hold;
 pub mod presenter;
+pub mod turns;
 pub mod vstats;
 
 #[cfg(target_os = "linux")]

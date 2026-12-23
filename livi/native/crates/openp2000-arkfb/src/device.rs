@@ -6,7 +6,7 @@
 //! Keep it open while video plays; its last close hides the layer.
 
 use crate::abi::*;
-use crate::format::{Planes, Window};
+use crate::format::{Placement, Planes, Window};
 use crate::presenter::Device;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -88,6 +88,46 @@ impl Device for FbLayer {
             ..Default::default()
         };
         ioctl(self.fd(), ARKFB_INIT_VIDEO_DISPLAY, &mut init)
+    }
+
+    /// The driver's init is 1:1, so it gets the source as it lies in memory; the scaler, the
+    /// part that is read and the size on the screen are set after it, while the layer is still
+    /// hidden. The next init puts all of them back.
+    fn init_placed(&mut self, p: &Placement) -> io::Result<()> {
+        self.init(&Window {
+            x: p.out.x,
+            y: p.out.y,
+            width: p.stride,
+            height: p.height,
+        })?;
+        let (win_size, layer_size) = size_registers(self.layer);
+        let write = |addr: u32, value: u32| {
+            ioctl(
+                self.fd(),
+                ARKFB_SET_REG_VALUE,
+                &mut ArkDispReg { addr, value },
+            )
+        };
+        if p.scaled() {
+            let mut format = FORMAT_Y_UV420;
+            ioctl(self.fd(), ARKFB_SET_WINDOW_FORMAT, &mut format)?;
+            let mut scaler = ArkDispScaler {
+                src_w: p.width as i32,
+                src_h: p.height as i32,
+                win_w: p.width as i32,
+                win_h: p.height as i32,
+                out_x: p.out.x as i32,
+                out_y: p.out.y as i32,
+                out_w: p.out.width as i32,
+                out_h: p.out.height as i32,
+                ..Default::default()
+            };
+            ioctl(self.fd(), ARKFB_SET_WINDOW_SCALER, &mut scaler)?;
+        }
+        if p.cropped() {
+            write(win_size, size_value(p.width, p.height))?;
+        }
+        write(layer_size, size_value(p.out.width, p.out.height))
     }
 
     fn set(&mut self, fd: RawFd, p: Planes) -> io::Result<(u32, u32)> {

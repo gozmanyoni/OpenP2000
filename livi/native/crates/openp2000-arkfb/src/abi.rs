@@ -60,6 +60,36 @@ pub struct ArkFbInitDisplay {
     pub hal_field_1a0: u32,
 }
 
+/// `struct ark_disp_scaler` (14 ints). The driver uses the source and output sizes only.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArkDispScaler {
+    pub src_w: i32,
+    pub src_h: i32,
+    pub win_x: i32,
+    pub win_y: i32,
+    pub win_w: i32,
+    pub win_h: i32,
+    pub out_x: i32,
+    pub out_y: i32,
+    pub out_w: i32,
+    pub out_h: i32,
+    pub cut_top: i32,
+    pub cut_bottom: i32,
+    pub cut_left: i32,
+    pub cut_right: i32,
+}
+
+/// `struct ark_disp_reg`: `addr` is a physical address inside the LCD controller.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArkDispReg {
+    pub addr: u32,
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<ArkDispScaler>() == 56);
+const _: () = assert!(size_of::<ArkDispReg>() == 8);
 const _: () = assert!(size_of::<ArkFbDmabuf>() == 24);
 const _: () = assert!(size_of::<ArkFbInitDisplay>() == 60);
 
@@ -70,6 +100,30 @@ pub const ARKFB_INIT_VIDEO_DISPLAY: u32 = ioc(IOC_WRITE, O, 55, size_of::<ArkFbI
 pub const ARKFB_GET_LAYER_ID: u32 = ioc(IOC_READ, O, 57, size_of::<i32>());
 pub const ARKFB_SET_FB_DMABUF: u32 = ioc(IOC_READ | IOC_WRITE, O, 64, size_of::<ArkFbDmabuf>());
 pub const ARKFB_GET_FB_DMABUF: u32 = ioc(IOC_READ, O, 65, size_of::<ArkFbDmabuf>());
+
+/// Low byte: the format. Takes the scaler out of its bypass, which
+/// `ARKFB_INIT_VIDEO_DISPLAY` sets.
+pub const ARKFB_SET_WINDOW_FORMAT: u32 = ioc(IOC_WRITE, O, 43, size_of::<u32>());
+pub const ARKFB_SET_WINDOW_SCALER: u32 = ioc(IOC_WRITE, O, 45, size_of::<ArkDispScaler>());
+pub const ARKFB_SET_REG_VALUE: u32 = ioc(IOC_WRITE, O, 47, size_of::<ArkDispReg>());
+
+/// The LCD controller's physical base, the only range `ARKFB_SET_REG_VALUE` takes.
+pub const LCDC_BASE: u32 = 0xe050_0000;
+
+/// `VIDEOx_WIN_SIZE` (the part of the source that is read) and `VIDEOx_SIZE` (the layer on
+/// the screen) of a video layer; no ioctl sets either apart from the source size.
+pub const fn size_registers(layer: i32) -> (u32, u32) {
+    if layer == FIRST_VIDEO_LAYER {
+        (LCDC_BASE + 0x40, LCDC_BASE + 0x44)
+    } else {
+        (LCDC_BASE + 0x32c, LCDC_BASE + 0x330)
+    }
+}
+
+/// A size as those registers hold it: twelve bits each.
+pub const fn size_value(width: u32, height: u32) -> u32 {
+    ((height & 0xfff) << 12) | (width & 0xfff)
+}
 
 /// Generic fbdev: `struct fb_var_screeninfo` starts with xres, yres.
 pub const FBIOGET_VSCREENINFO: u32 = 0x4600;
@@ -102,6 +156,17 @@ mod tests {
         assert_eq!(ARKFB_HIDE_WINDOW_REAL, 0x4f2c);
         assert_eq!(ARKFB_INIT_VIDEO_DISPLAY, 0x403c_4f37);
         assert_eq!(ARKFB_GET_LAYER_ID, 0x8004_4f39);
+    }
+
+    #[test]
+    fn the_scaler_ioctls_and_registers_match_the_driver() {
+        assert_eq!(ARKFB_SET_WINDOW_FORMAT, 0x4004_4f2b);
+        assert_eq!(ARKFB_SET_WINDOW_SCALER, 0x4038_4f2d);
+        assert_eq!(ARKFB_SET_REG_VALUE, 0x4008_4f2f);
+        assert_eq!(offset_of!(ArkDispScaler, out_w), 32);
+        assert_eq!(size_registers(3), (0xe050_0040, 0xe050_0044));
+        assert_eq!(size_registers(4), (0xe050_032c, 0xe050_0330));
+        assert_eq!(size_value(1280, 480), (480 << 12) | 1280);
     }
 
     #[test]

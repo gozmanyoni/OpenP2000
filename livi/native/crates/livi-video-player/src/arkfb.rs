@@ -14,15 +14,23 @@
 //! decoder from copying into system memory on the plain path) and asks for
 //! extra buffers for the ones the layer holds. Like every LIVI video sink it
 //! runs with `sync=false` (`force_sinks_realtime`): pictures go to the layer
-//! when they arrive.
+//! when they arrive. A file's sink ([`file_sink`]) is the exception: its
+//! pictures wait for their time, so that sound and picture stay together.
+//!
+//! The layer has one owner at a time (`openp2000_arkfb::turns`): the newest of
+//! the phone's screen, AirPlay's and a file. The one before it keeps its newest
+//! picture and shows it again when the layer comes back.
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use openp2000_arkfb::device::FbLayer;
-use openp2000_arkfb::format::{CapsFields, Geometry, PlaneInput, Planes, parse_caps, plane_layout};
-use openp2000_arkfb::presenter::Presenter;
+use openp2000_arkfb::format::{
+    CapsFields, Geometry, PlaneInput, Planes, padded_layout, parse_caps, plane_layout,
+};
+use openp2000_arkfb::presenter::{Presenter, Source};
+use openp2000_arkfb::turns::{Holder, Turns};
 use openp2000_arkfb::vstats;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,8 +51,11 @@ const REAP_PERIOD: Duration = Duration::from_millis(100);
 /// OpenP2000: an input stamp older than this is not believed (a stamp from before a pause).
 const MAX_INPUT_AGE_US: u64 = 10_000_000;
 
-/// One player at a time owns the layer; a second one drops its frames.
-static LAYER_TAKEN: AtomicBool = AtomicBool::new(false);
+/// A file's picture later than this is not shown (the decoder skips to catch up).
+const FILE_MAX_LATENESS: Duration = Duration::from_millis(40);
+
+/// Who has the layer. Locked before any player's `Glue`, never after.
+static LAYER: Mutex<Turns<Shared>> = Mutex::new(Turns::new());
 
 pub fn selected(sink: Option<&str>) -> bool {
     sink.map(str::trim) == Some(SELECTOR)
@@ -66,33 +77,91 @@ fn log(line: &str) {
 
 struct Glue {
     presenter: Presenter<FbLayer, gst::Sample>,
+    /// Fitted to the screen (files, AirPlay); the phone's own screen is shown as it is.
+    fitted: bool,
     caps: Option<gst::Caps>,
     geometry: Option<Geometry>,
     info: Option<gst_video::VideoInfo>,
     /// Refusal already logged for the current caps.
     refused: bool,
+    /// Another player has the layer: the newest picture is kept for its return.
+    waits: bool,
+    kept: Option<gst::Sample>,
+}
+
+impl Glue {
+    fn new(fitted: bool) -> Self {
+        let mut presenter = Presenter::new(None, None, Box::new(log));
+        presenter.defer_reports();
+        Self {
+            presenter,
+            fitted,
+            caps: None,
+            geometry: None,
+            info: None,
+            refused: false,
+            waits: false,
+            kept: None,
+        }
+    }
+
+    fn stop(&mut self) {
+        self.kept = None;
+        self.presenter.stop();
+    }
+}
+
+/// A player's glue, as the layer's turns know it.
+struct Shared(Arc<Mutex<Glue>>);
+
+impl Holder<FbLayer> for Shared {
+    fn take(&self) -> Option<FbLayer> {
+        let mut glue = lock(&self.0);
+        let (device, newest) = glue.presenter.yield_device();
+        glue.kept = newest;
+        device
+    }
+
+    fn give(&self, device: FbLayer) {
+        let mut glue = lock(&self.0);
+        let screen = device.screen_size();
+        glue.presenter.give_device(device, screen);
+        glue.waits = false;
+        if let Some(kept) = glue.kept.take() {
+            log("[arkfb] the layer is back, its last picture first");
+            handle(&mut glue, kept);
+        }
+    }
+
+    fn waits(&self) {
+        log("[arkfb] another player has the video layer; this one waits");
+        lock(&self.0).waits = true;
+    }
+
+    fn close(&self) {
+        let mut glue = lock(&self.0);
+        glue.kept = None;
+        glue.presenter.close();
+    }
 }
 
 pub struct ArkFb {
     glue: Arc<Mutex<Glue>>,
-    owner: bool,
+    claim: u64,
     quit: Arc<AtomicBool>,
 }
 
 impl ArkFb {
     /// Pipeline stop: hide the layer and give every held picture back.
     pub fn stop(&self) {
-        lock(&self.glue).presenter.stop();
+        lock(&self.glue).stop();
     }
 }
 
 impl Drop for ArkFb {
     fn drop(&mut self) {
         self.quit.store(true, Ordering::Relaxed);
-        lock(&self.glue).presenter.close();
-        if self.owner {
-            LAYER_TAKEN.store(false, Ordering::Release);
-        }
+        turns().release(self.claim, open_layer);
     }
 }
 
@@ -100,9 +169,38 @@ fn lock(glue: &Mutex<Glue>) -> std::sync::MutexGuard<'_, Glue> {
     glue.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn turns() -> std::sync::MutexGuard<'static, Turns<Shared>> {
+    LAYER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn open_layer() -> Option<FbLayer> {
+    let path = std::env::var(DEVICE_ENV).unwrap_or_else(|_| DEFAULT_DEVICE.to_owned());
+    match FbLayer::open(std::path::Path::new(&path)) {
+        Ok(layer) => {
+            log(&format!(
+                "[arkfb] {path} is layer {}, screen {}",
+                layer.layer(),
+                layer
+                    .screen_size()
+                    .map_or("unknown".to_owned(), |(w, h)| format!("{w}x{h}"))
+            ));
+            Some(layer)
+        }
+        Err(e) => {
+            log(&format!("[arkfb] cannot open {path}: {e}; dropping frames"));
+            None
+        }
+    }
+}
+
+/// Whether `LIVI_GST_SINK` names this sink.
+pub fn chosen() -> bool {
+    selected(std::env::var("LIVI_GST_SINK").ok().as_deref())
+}
+
 /// Hooks the layer to the pipeline's `sink` when `LIVI_GST_SINK=arkfb`.
-pub fn attach(pipeline: &gst::Pipeline) -> Option<ArkFb> {
-    if !selected(std::env::var("LIVI_GST_SINK").ok().as_deref()) {
+pub fn attach(pipeline: &gst::Pipeline, plane: u32) -> Option<ArkFb> {
+    if !chosen() {
         return None;
     }
     let Some(sink) = pipeline
@@ -112,83 +210,93 @@ pub fn attach(pipeline: &gst::Pipeline) -> Option<ArkFb> {
         log("[arkfb] no appsink named sink in the pipeline; not attached");
         return None;
     };
+    Some(hook(&sink, plane, false))
+}
+
+/// The sink of a file's player, hooked to the layer: pictures at their time on the pipeline's
+/// clock, the first one (also after a seek while paused) at once.
+pub fn file_sink(plane: u32) -> Option<(gst::Element, ArkFb)> {
+    let sink = gst_app::AppSink::builder()
+        .name("sink")
+        .max_buffers(1)
+        .drop(false)
+        .sync(true)
+        .qos(true)
+        .enable_last_sample(false)
+        .build();
+    sink.set_max_lateness(FILE_MAX_LATENESS.as_nanos() as i64);
+    let layer = hook(&sink, plane, true);
+    Some((sink.upcast(), layer))
+}
+
+/// Cluster streams never take the layer from the main screen's players.
+fn rank(plane: u32) -> u8 {
+    u8::from(!livi_output_proto::is_cluster_plane(plane))
+}
+
+fn hook(sink: &gst_app::AppSink, plane: u32, file: bool) -> ArkFb {
     if let Ok(caps) = CAPS.parse::<gst::Caps>() {
         sink.set_caps(Some(&caps));
     }
-
-    let path = std::env::var(DEVICE_ENV).unwrap_or_else(|_| DEFAULT_DEVICE.to_owned());
-    let owner = !LAYER_TAKEN.swap(true, Ordering::AcqRel);
-    let (device, screen) = if !owner {
-        log("[arkfb] the video layer belongs to another player; this one drops its frames");
-        (None, None)
-    } else {
-        match FbLayer::open(std::path::Path::new(&path)) {
-            Ok(layer) => {
-                let screen = layer.screen_size();
-                log(&format!(
-                    "[arkfb] {path} is layer {}, screen {}",
-                    layer.layer(),
-                    screen.map_or("unknown".to_owned(), |(w, h)| format!("{w}x{h}"))
-                ));
-                (Some(layer), screen)
-            }
-            Err(e) => {
-                log(&format!("[arkfb] cannot open {path}: {e}; dropping frames"));
-                LAYER_TAKEN.store(false, Ordering::Release);
-                (None, None)
-            }
-        }
-    };
-    let owner = device.is_some();
-    let mut presenter = Presenter::new(device, screen, Box::new(log));
-    presenter.defer_reports();
-    let glue = Arc::new(Mutex::new(Glue {
-        presenter,
-        caps: None,
-        geometry: None,
-        info: None,
-        refused: false,
-    }));
+    let fitted = file || plane == livi_output_proto::PLANE_AIRPLAY;
+    let glue = Arc::new(Mutex::new(Glue::new(fitted)));
 
     let extra = std::env::var(EXTRA_ENV)
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_EXTRA_BUFFERS);
     let on_sample = glue.clone();
+    let on_preroll = glue.clone();
     let on_eos = glue.clone();
-    sink.set_callbacks(
-        gst_app::AppSinkCallbacks::builder()
-            .new_sample(move |sink| {
-                let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
-                // Arrival, before the lock: waiting for the reaper counts.
-                let arrived = vstats::mono_now();
-                let input = input_stamp(sink.upcast_ref(), &sample, arrived);
-                let reports = {
-                    let mut glue = lock(&on_sample);
-                    glue.presenter.frame_arrived(arrived);
-                    if let Some(i) = input {
-                        glue.presenter.frame_input(i);
-                    }
-                    handle(&mut glue, sample);
-                    glue.presenter.take_reports()
-                };
-                // Written with the lock released.
-                for report in reports.into_iter().flatten() {
-                    log(&report.line());
-                }
-                Ok(gst::FlowSuccess::Ok)
-            })
-            .eos(move |_| lock(&on_eos).presenter.stop())
-            .propose_allocation(move |_, query| {
-                propose(query, extra);
-                true
-            })
-            .build(),
-    );
+    let mut callbacks = gst_app::AppSinkCallbacks::builder()
+        .new_sample(move |sink| {
+            let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
+            // Arrival, before the lock: waiting for the reaper counts.
+            let arrived = vstats::mono_now();
+            let input = if file {
+                None
+            } else {
+                input_stamp(sink.upcast_ref(), &sample, arrived)
+            };
+            show(&on_sample, sample, arrived, input);
+            Ok(gst::FlowSuccess::Ok)
+        })
+        .propose_allocation(move |_, query| {
+            propose(query, extra);
+            true
+        });
+    if file {
+        // The end of a file leaves its last picture up until the player goes.
+        callbacks = callbacks.new_preroll(move |sink| {
+            let sample = sink.pull_preroll().map_err(|_| gst::FlowError::Flushing)?;
+            show(&on_preroll, sample, vstats::mono_now(), None);
+            Ok(gst::FlowSuccess::Ok)
+        });
+    } else {
+        callbacks = callbacks.eos(move |_| lock(&on_eos).stop());
+    }
+    sink.set_callbacks(callbacks.build());
 
     let quit = Arc::new(AtomicBool::new(false));
     spawn_reaper(Arc::downgrade(&glue), quit.clone());
-    Some(ArkFb { glue, owner, quit })
+    let claim = turns().claim(rank(plane), Shared(glue.clone()), open_layer);
+    ArkFb { glue, claim, quit }
+}
+
+fn show(glue: &Mutex<Glue>, sample: gst::Sample, arrived: u64, input: Option<u64>) {
+    let reports = {
+        let mut glue = lock(glue);
+        glue.presenter.frame_arrived(arrived);
+        if let Some(i) = input {
+            glue.presenter.frame_input(i);
+        }
+        handle(&mut glue, sample);
+        glue.presenter.take_reports()
+    };
+    // Written with the lock released.
+    for report in reports.into_iter().flatten() {
+        log(&report.line());
+    }
 }
 
 /// OpenP2000: when the picture's data went into appsrc, on the clock of `arrived_us`
@@ -262,7 +370,18 @@ pub(crate) fn video_info(caps: &gst::CapsRef) -> Option<gst_video::VideoInfo> {
     }
 }
 
+fn pixel_aspect(caps: &gst::CapsRef) -> (u32, u32) {
+    caps.structure(0)
+        .and_then(|s| s.get::<gst::Fraction>("pixel-aspect-ratio").ok())
+        .and_then(|f| Some((f.numer().try_into().ok()?, f.denom().try_into().ok()?)))
+        .unwrap_or((1, 1))
+}
+
 fn handle(glue: &mut Glue, sample: gst::Sample) {
+    if glue.waits {
+        glue.kept = Some(sample);
+        return;
+    }
     let Some(caps) = sample.caps() else {
         glue.presenter.drop_frame(sample);
         return;
@@ -289,6 +408,13 @@ fn handle(glue: &mut Glue, sample: gst::Sample) {
         return;
     };
     let planes = match sample.buffer() {
+        Some(buffer) if glue.fitted => {
+            fitted_planes(buffer, &g, glue.info.as_ref()).map(|(fd, planes, stride)| {
+                let par = pixel_aspect(caps);
+                glue.presenter.set_source(Source { stride, par });
+                (fd, planes)
+            })
+        }
         Some(buffer) => frame_planes(buffer, &g, glue.info.as_ref()),
         None => Err("sample without a buffer".to_owned()),
     };
@@ -329,6 +455,26 @@ pub(crate) fn frame_planes(
     g: &Geometry,
     info: Option<&gst_video::VideoInfo>,
 ) -> Result<(RawFd, Planes), String> {
+    let (fd, input) = plane_input(buffer, info)?;
+    let planes = plane_layout(g, &input).map_err(|e| e.to_string())?;
+    Ok((fd, planes))
+}
+
+/// Like [`frame_planes`] for a stream whose rows may be padded; the row length comes last.
+fn fitted_planes(
+    buffer: &gst::BufferRef,
+    g: &Geometry,
+    info: Option<&gst_video::VideoInfo>,
+) -> Result<(RawFd, Planes, u32), String> {
+    let (fd, input) = plane_input(buffer, info)?;
+    let (planes, stride) = padded_layout(g, &input).map_err(|e| e.to_string())?;
+    Ok((fd, planes, stride))
+}
+
+fn plane_input(
+    buffer: &gst::BufferRef,
+    info: Option<&gst_video::VideoInfo>,
+) -> Result<(RawFd, PlaneInput), String> {
     if buffer.n_memory() != 1 {
         return Err(format!(
             "buffer has {} memories; the layer needs both planes in one dmabuf",
@@ -352,17 +498,15 @@ pub(crate) fn frame_planes(
             )
         }
     };
-    let planes = plane_layout(
-        g,
-        &PlaneInput {
+    Ok((
+        fd,
+        PlaneInput {
             mem_offset: mem.offset(),
             mem_maxsize: mem.maxsize(),
             offsets,
             strides,
         },
-    )
-    .map_err(|e| e.to_string())?;
-    Ok((fd, planes))
+    ))
 }
 
 #[cfg(test)]
@@ -578,6 +722,77 @@ mod tests {
         let info = video_info(&caps).unwrap();
         let (_, planes) = frame_planes(&buffer, &G, Some(&info)).unwrap();
         assert_eq!(planes.cb_offset, 614_400);
+    }
+
+    #[test]
+    fn a_fitted_stream_takes_a_padded_row_and_its_pixel_shape() {
+        if !init() {
+            return;
+        }
+        let g = Geometry {
+            width: 854,
+            height: 480,
+            dma_drm: true,
+        };
+        let (mut buffer, fd) = dmabuf_buffer(864 * 480 * 3 / 2);
+        gst_video::VideoMeta::add_full(
+            buffer.get_mut().unwrap(),
+            gst_video::VideoFrameFlags::empty(),
+            gst_video::VideoFormat::Nv12,
+            854,
+            480,
+            &[0, 864 * 480],
+            &[864, 864],
+        )
+        .unwrap();
+        let (got, planes, stride) = fitted_planes(&buffer, &g, None).unwrap();
+        assert_eq!((got, planes.cb_offset, stride), (fd, 864 * 480, 864));
+        assert!(
+            frame_planes(&buffer, &g, None).is_err(),
+            "the phone's is not"
+        );
+        let caps: gst::Caps = "video/x-raw,pixel-aspect-ratio=64/45".parse().unwrap();
+        assert_eq!(pixel_aspect(&caps), (64, 45));
+        let plain: gst::Caps = "video/x-raw".parse().unwrap();
+        assert_eq!(pixel_aspect(&plain), (1, 1));
+    }
+
+    #[test]
+    fn a_waiting_player_keeps_only_its_newest_picture() {
+        if !init() {
+            return;
+        }
+        let mut glue = Glue::new(false);
+        glue.waits = true;
+        let sample = |pts: u64| {
+            let mut buffer = gst::Buffer::new();
+            buffer
+                .get_mut()
+                .unwrap()
+                .set_pts(gst::ClockTime::from_seconds(pts));
+            gst::Sample::builder().buffer(&buffer).build()
+        };
+        handle(&mut glue, sample(1));
+        handle(&mut glue, sample(2));
+        let kept = glue.kept.as_ref().and_then(|s| s.buffer()).unwrap().pts();
+        assert_eq!(kept, Some(gst::ClockTime::from_seconds(2)));
+        glue.stop();
+        assert!(glue.kept.is_none());
+    }
+
+    #[test]
+    fn a_files_sink_keeps_time_and_a_clusters_never_takes_the_layer() {
+        if !init() {
+            return;
+        }
+        let (sink, _layer) = file_sink(livi_output_proto::PLANE_VIDEO).unwrap();
+        assert!(sink.property::<bool>("sync") && sink.property::<bool>("qos"));
+        assert_eq!(sink.property::<i64>("max-lateness"), 40_000_000);
+        assert!(rank(livi_output_proto::CLUSTER_PLANE_MIN) < rank(livi_output_proto::PLANE_MAIN));
+        assert_eq!(
+            rank(livi_output_proto::PLANE_VIDEO),
+            rank(livi_output_proto::PLANE_MAIN)
+        );
     }
 
     #[test]

@@ -35,6 +35,11 @@ impl<T> HoldQueue<T> {
         before - self.items.len()
     }
 
+    /// Takes the newest item out; the caller keeps it alive from here on.
+    pub fn take_newest(&mut self) -> Option<T> {
+        self.items.pop_back().map(|(_, item)| item)
+    }
+
     /// Drops everything; returns how many.
     pub fn drain(&mut self) -> usize {
         let n = self.items.len();
@@ -88,6 +93,21 @@ mod tests {
         assert_eq!(q.drain(), 1);
         assert_eq!(dropped.load(Ordering::SeqCst), 3);
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn the_newest_item_can_be_taken_out_alive() {
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let mut q = HoldQueue::new();
+        q.push(1, Tracked(dropped.clone()));
+        q.push(2, Tracked(dropped.clone()));
+        let newest = q.take_newest();
+        assert_eq!(q.newest_seq(), Some(1));
+        q.drain();
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+        drop(newest);
+        assert_eq!(dropped.load(Ordering::SeqCst), 2);
+        assert!(q.take_newest().is_none());
     }
 
     #[test]

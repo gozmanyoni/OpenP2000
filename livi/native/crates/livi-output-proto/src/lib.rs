@@ -348,6 +348,77 @@ pub struct UrlStatus {
     pub buffered_percent: Option<u8>,
     pub ended: bool,
     pub failed: bool,
+    /// OpenP2000: why a video was not started (`failed` is set with it).
+    pub refused: Option<Refused>,
+}
+
+/// OpenP2000: a video the hardware decoder does not take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Another codec than H.264; its name, as in [`Refused::codec`].
+    Codec([u8; CODEC_NAME]),
+    /// H.264 of a profile, bit depth or chroma format the decoder lacks.
+    Profile([u8; CODEC_NAME]),
+    Size {
+        width: u16,
+        height: u16,
+    },
+}
+
+pub const CODEC_NAME: usize = 16;
+
+fn short_name(name: &str) -> [u8; CODEC_NAME] {
+    let mut out = [0; CODEC_NAME];
+    for (slot, b) in out
+        .iter_mut()
+        .zip(name.bytes().filter(u8::is_ascii_graphic))
+    {
+        *slot = b;
+    }
+    out
+}
+
+impl Refused {
+    pub fn codec(name: &str) -> Self {
+        Self::Codec(short_name(name))
+    }
+
+    pub fn profile(name: &str) -> Self {
+        Self::Profile(short_name(name))
+    }
+
+    /// "HEVC", "high-10" or "3840x2160".
+    pub fn detail(&self) -> String {
+        match self {
+            Self::Codec(name) | Self::Profile(name) => String::from_utf8_lossy(name)
+                .trim_end_matches('\0')
+                .to_owned(),
+            Self::Size { width, height } => format!("{width}x{height}"),
+        }
+    }
+
+    fn body(&self) -> Vec<u8> {
+        match self {
+            Self::Codec(name) => [&[1][..], name].concat(),
+            Self::Profile(name) => [&[2][..], name].concat(),
+            Self::Size { width, height } => {
+                [&[3][..], &width.to_le_bytes(), &height.to_le_bytes()].concat()
+            }
+        }
+    }
+
+    fn parse(rest: &[u8]) -> Option<Self> {
+        let (&kind, rest) = rest.split_first()?;
+        match kind {
+            1 => Some(Self::Codec(*rest.first_chunk()?)),
+            2 => Some(Self::Profile(*rest.first_chunk()?)),
+            3 => Some(Self::Size {
+                width: u16::from_le_bytes(*rest.first_chunk()?),
+                height: u16::from_le_bytes(*rest.get(2..)?.first_chunk()?),
+            }),
+            _ => None,
+        }
+    }
 }
 
 const STATUS_PLAYING: u8 = 1;
@@ -368,6 +439,10 @@ pub fn url_status_body(s: &UrlStatus) -> Vec<u8> {
     for t in [s.position, s.duration, start, end] {
         rest.extend_from_slice(&t.unwrap_or(f64::NAN).to_le_bytes());
     }
+    // OpenP2000: behind the times, where a reader without it does not look
+    if let Some(refused) = &s.refused {
+        rest.extend_from_slice(&refused.body());
+    }
     rest
 }
 
@@ -384,10 +459,8 @@ pub fn parse_keyframe_wanted(rest: &[u8]) -> Option<u64> {
 pub fn parse_url_status(rest: &[u8]) -> Option<UrlStatus> {
     let (&flags, rest) = rest.split_first()?;
     let (&percent, rest) = rest.split_first()?;
-    let (times, _) = rest.as_chunks::<8>();
-    if times.len() < 4 {
-        return None;
-    }
+    let (times, more) = rest.split_at_checked(4 * 8)?;
+    let (times, _) = times.as_chunks::<8>();
     let time = |i: usize| Some(f64::from_le_bytes(times[i])).filter(|t| !t.is_nan());
     Some(UrlStatus {
         position: time(0),
@@ -398,6 +471,7 @@ pub fn parse_url_status(rest: &[u8]) -> Option<UrlStatus> {
         buffered_percent: (flags & STATUS_BUFFERING != 0).then_some(percent),
         ended: flags & STATUS_ENDED != 0,
         failed: flags & STATUS_FAILED != 0,
+        refused: Refused::parse(more),
     })
 }
 
@@ -612,6 +686,29 @@ mod tests {
     }
 
     #[test]
+    fn a_url_status_says_why_a_video_was_refused() {
+        for (refused, detail) in [
+            (Refused::codec("HEVC"), "HEVC"),
+            (Refused::profile("high-10"), "high-10"),
+            (
+                Refused::Size {
+                    width: 3840,
+                    height: 2160,
+                },
+                "3840x2160",
+            ),
+        ] {
+            let status = UrlStatus {
+                failed: true,
+                refused: Some(refused),
+                ..Default::default()
+            };
+            assert_eq!(parse_url_status(&url_status_body(&status)), Some(status));
+            assert_eq!(refused.detail(), detail);
+        }
+    }
+
+    #[test]
     fn a_url_status_comes_back_apart() {
         let full = UrlStatus {
             position: Some(12.5),
@@ -622,6 +719,7 @@ mod tests {
             buffered_percent: Some(40),
             ended: true,
             failed: true,
+            refused: None,
         };
         assert_eq!(parse_url_status(&url_status_body(&full)), Some(full));
         let live = UrlStatus {
