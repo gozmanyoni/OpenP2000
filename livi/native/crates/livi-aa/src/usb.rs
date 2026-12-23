@@ -48,6 +48,8 @@ const RESET_RETRIES: usize = 10;
 const RESET_RETRY: Duration = Duration::from_millis(100);
 const RESETS: bool = !cfg!(target_os = "android");
 const RESTART_SETTLE: Duration = Duration::from_secs(2);
+const LOST_EARLY: Duration = Duration::from_secs(60);
+const LOST_TRIES: u32 = 4;
 
 pub type OnSession = dyn Fn(&str, &str, &str) + Send + Sync;
 
@@ -65,6 +67,21 @@ struct Phones {
     resetting: HashMap<String, Instant>,
     cancel: HashMap<DeviceId, Arc<Notify>>,
     leftover: HashSet<String>,
+    lost: HashMap<String, u32>,
+}
+
+impl Phones {
+    /// Counts sessions in a row whose data stopped soon after the start; true
+    /// when the phone should be left alone until it is plugged in again.
+    fn give_up(&mut self, serial: &str, lost: bool, lasted: Duration) -> bool {
+        if !lost || lasted >= LOST_EARLY {
+            self.lost.remove(serial);
+            return false;
+        }
+        let n = self.lost.entry(serial.to_owned()).or_default();
+        *n += 1;
+        *n >= LOST_TRIES
+    }
 }
 
 type Shared = Arc<Mutex<Phones>>;
@@ -232,6 +249,7 @@ fn gone(phones: &Shared, id: DeviceId) {
     {
         return;
     }
+    p.lost.remove(&serial);
     if p.parked.remove(&serial) {
         println!("[aa-usb] {}: unplugged, no longer parked", label(&serial));
     }
@@ -348,7 +366,7 @@ async fn serve(
 ) {
     let l = label(&serial);
     let mut restarted = RESETS;
-    let (dev, end) = loop {
+    let (dev, end, lasted) = loop {
         let dev = match info.open().await {
             Ok(d) => d,
             Err(e) => {
@@ -372,9 +390,10 @@ async fn serve(
             label: l.clone(),
             ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
         };
+        let started = Instant::now();
         let end = session::run(UsbStream::new(pipe), peer, node, path, cancel.clone()).await;
         if end.running || std::mem::replace(&mut restarted, true) {
-            break (dev, end);
+            break (dev, end, started.elapsed());
         }
         drop(dev);
         match restart(&info).await {
@@ -388,6 +407,9 @@ async fn serve(
     if !serial.is_empty() {
         let mut p = phones.lock().unwrap();
         if end.closed_by_node {
+            p.parked.insert(serial.clone());
+        } else if p.give_up(&serial, end.lost, lasted) {
+            println!("[aa-usb] {l}: its data stopped {LOST_TRIES} times, waiting for a replug");
             p.parked.insert(serial.clone());
         }
         if RESETS {
@@ -416,6 +438,19 @@ async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_that_keeps_losing_its_data_is_left_alone() {
+        let mut p = Phones::default();
+        let short = Duration::from_secs(5);
+        for _ in 1..LOST_TRIES {
+            assert!(!p.give_up("a", true, short));
+        }
+        assert!(!p.give_up("b", true, short));
+        assert!(p.give_up("a", true, short));
+        assert!(!p.give_up("a", true, LOST_EARLY));
+        assert!(!p.give_up("a", true, short));
+    }
 
     #[test]
     fn the_label_names_the_serial_or_falls_back() {

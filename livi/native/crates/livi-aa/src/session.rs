@@ -25,6 +25,7 @@ use livi_session_io::link;
 
 const NODE_ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
+const EOF_GRACE: Duration = Duration::from_secs(2);
 const VIDEO_BACKLOG: usize = 240;
 const AUDIO_BACKLOG: usize = 64;
 const READ_CHUNK: usize = 65536;
@@ -45,6 +46,8 @@ pub struct Peer {
 pub struct SessionEnd {
     pub closed_by_node: bool,
     pub running: bool,
+    /// The phone's data stopped although nobody ended the session.
+    pub lost: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -237,6 +240,7 @@ where
             return SessionEnd {
                 closed_by_node: false,
                 running: false,
+                lost: false,
             };
         }
     };
@@ -308,19 +312,26 @@ where
         return SessionEnd {
             closed_by_node: false,
             running: false,
+            lost: false,
         };
     }
 
     let mut buf = vec![0u8; READ_CHUNK];
     let mut phone_open = true;
+    let mut lost = false;
     let setup_deadline = tokio::time::sleep(SETUP_TIMEOUT);
     tokio::pin!(setup_deadline);
+    let eof_deadline = tokio::time::sleep(EOF_GRACE);
+    tokio::pin!(eof_deadline);
     loop {
         let setting_up = s.phase != Phase::Running;
         tokio::select! {
             r = rd.read(&mut buf), if phone_open => match r {
                 Ok(0) => {
                     phone_open = false;
+                    eof_deadline
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + EOF_GRACE);
                     if !s.control("{\"type\":\"eof\"}").await {
                         break;
                     }
@@ -362,6 +373,13 @@ where
                 s.closed("setup timeout").await;
                 break;
             }
+            // Nothing can arrive any more: without an end here the last
+            // picture would stay on the screen until the phone is unplugged.
+            _ = &mut eof_deadline, if !phone_open => {
+                lost = true;
+                s.closed("the phone's data stopped").await;
+                break;
+            }
             _ = cancel.notified() => {
                 s.closed("phone unplugged").await;
                 break;
@@ -375,6 +393,7 @@ where
     SessionEnd {
         closed_by_node: s.closed_by_node,
         running: s.phase == Phase::Running,
+        lost,
     }
 }
 
@@ -717,6 +736,32 @@ fn now_ns() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_session_whose_phone_goes_silent_ends_by_itself() {
+        let path = std::env::temp_dir()
+            .join(format!("aa-eof-{}.sock", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let _core = UnixStream::connect(&path).await.unwrap();
+        let (unit, phone) = tokio::io::duplex(4096);
+        let peer = Peer {
+            label: "test".into(),
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+        };
+        let cancel = Arc::new(Notify::new());
+        let (_rd, mut wr) = tokio::io::split(phone);
+        let run = tokio::spawn(run(unit, peer, listener, path, cancel));
+        // Only the phone's sending side ends; the unit can still write.
+        wr.shutdown().await.unwrap();
+        let end = tokio::time::timeout(EOF_GRACE * 3, run)
+            .await
+            .expect("the session stays open")
+            .unwrap();
+        assert!(end.lost && !end.closed_by_node && !end.running);
+    }
 
     #[test]
     fn the_phone_ping_wishes_come_out_of_the_version_response() {
