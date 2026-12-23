@@ -23,7 +23,7 @@ use livi_cp::identity::Identity;
 use livi_cp::net::Listener;
 use livi_cp::pairings::Pairings;
 use livi_media::output::{AudioCodec, AudioOpts, Output};
-use livi_media::planes::MainPlane;
+use livi_media::planes::{MainPlane, Room};
 use livi_output_proto::PLANE_AIRPLAY;
 use livi_output_proto::audio::aac_raw_key;
 use serde_json::{Value, json};
@@ -151,6 +151,7 @@ pub fn start(
     let media = Arc::new(GstAirplay {
         gst,
         plane: airplay.plane,
+        below: airplay.below,
         receiver: Mutex::new(None),
         audio: airplay.audio,
         events: airplay.events,
@@ -176,6 +177,8 @@ pub fn start(
 
 pub struct Airplay {
     pub plane: Arc<MainPlane>,
+    /// OpenP2000: the phone's player, which makes room while a screen is mirrored.
+    pub below: Option<Arc<MainPlane>>,
     pub audio: Arc<ApAudio>,
     pub events: mpsc::UnboundedSender<ApEvent>,
     pub hub: Arc<Hub>,
@@ -185,6 +188,7 @@ pub struct Airplay {
 struct GstAirplay {
     gst: Output,
     plane: Arc<MainPlane>,
+    below: Option<Arc<MainPlane>>,
     receiver: Mutex<Option<u32>>,
     audio: Arc<ApAudio>,
     events: mpsc::UnboundedSender<ApEvent>,
@@ -323,6 +327,9 @@ impl AirplayMedia for GstAirplay {
             self.gst.close_video_receiver(receiver);
         }
         self.plane.dispose();
+        if let Some(phone) = &self.below {
+            phone.make_room(Room::Airplay, false);
+        }
     }
 
     fn open_audio(

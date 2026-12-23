@@ -216,6 +216,31 @@ pub struct Files {
     pub removable: bool,
     pub folder: Option<Folder>,
     pub video: bool,
+    /// OpenP2000: why `file` was not played; gone with the next file, stop or close.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<FileError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FileError {
+    pub kind: FileErrorKind,
+    /// "HEVC", "high-10" or "3840x2160"; empty for `Broken`.
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileErrorKind {
+    /// A video codec the hardware does not decode.
+    Codec,
+    /// H.264 of a profile, bit depth or chroma format it does not decode.
+    Profile,
+    /// Larger (or smaller) than it decodes.
+    Size,
+    /// Not readable, or no decoder for its sound.
+    #[default]
+    Broken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

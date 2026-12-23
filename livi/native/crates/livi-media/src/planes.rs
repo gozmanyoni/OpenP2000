@@ -63,10 +63,22 @@ fn single_decoder() -> bool {
 #[derive(Default)]
 struct State {
     started: bool,
-    give_way: bool,
+    /// Who it makes room for, a bit each ([`Room`]).
+    give_way: u8,
     gave_way: bool,
     codec: Option<VideoCodec>,
     codec_data: Vec<u8>,
+}
+
+/// Whose picture a player stops for, so that one decoder and its buffers do for both. Off the
+/// single-decoder platforms and the P2000 (its video memory holds one stream of files' sizes
+/// beside nothing else) nobody asks.
+#[derive(Debug, Clone, Copy)]
+pub enum Room {
+    Cluster = 1,
+    File = 2,
+    Airplay = 4,
+    Phone = 8,
 }
 
 pub struct MainPlane {
@@ -123,7 +135,7 @@ impl MainPlane {
             st.started = true;
             st.codec = Some(codec);
             st.codec_data = atom;
-            if single_decoder() && st.give_way {
+            if st.give_way != 0 {
                 st.gave_way = true;
                 return;
             }
@@ -152,12 +164,21 @@ impl MainPlane {
     }
 
     pub fn give_way(&self, give: bool) {
-        if !single_decoder() {
-            return;
+        if single_decoder() {
+            self.make_room(Room::Cluster, give);
         }
+    }
+
+    /// Stops the player for another picture and creates it again when nobody needs the room.
+    pub fn make_room(&self, whose: Room, give: bool) {
         let create = {
             let mut st = self.state();
-            st.give_way = give;
+            if give {
+                st.give_way |= whose as u8;
+            } else {
+                st.give_way &= !(whose as u8);
+            }
+            let give = st.give_way != 0;
             if !st.started || st.gave_way == give {
                 return;
             }
@@ -231,10 +252,16 @@ pub struct VideoPlane {
     gst: Output,
     comp: CompositorControl,
     state: Mutex<VideoState>,
+    /// OpenP2000: the players that make room while a file is on the plane.
+    below: Vec<Arc<MainPlane>>,
 }
 
 impl VideoPlane {
     pub fn new(gst: Output, comp: CompositorControl) -> Arc<Self> {
+        Self::above(gst, comp, Vec::new())
+    }
+
+    pub fn above(gst: Output, comp: CompositorControl, below: Vec<Arc<MainPlane>>) -> Arc<Self> {
         Arc::new(Self {
             gst,
             comp,
@@ -244,6 +271,7 @@ impl VideoPlane {
                 room: VideoRoom::default(),
                 phone_shows: true,
             }),
+            below,
         })
     }
 
@@ -265,6 +293,9 @@ impl VideoPlane {
         self.comp
             .videocfg(VIDEO_TAG, SCREEN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         self.comp.videoshow(VIDEO_TAG, st.on_screen());
+        for plane in &self.below {
+            plane.make_room(Room::File, true);
+        }
         self.gst.play_url(PLANE_VIDEO, url, audio_device);
         Some(st.turn)
     }
@@ -299,6 +330,9 @@ impl VideoPlane {
         st.from = None;
         self.comp.videoshow(VIDEO_TAG, false);
         self.gst.stop(PLANE_VIDEO);
+        for plane in &self.below {
+            plane.make_room(Room::File, false);
+        }
     }
 }
 
@@ -607,6 +641,59 @@ mod tests {
                 .unwrap();
             framer.push(&buf[..n]);
         }
+    }
+
+    #[tokio::test]
+    async fn the_phones_player_makes_room_for_a_file_and_comes_back() {
+        const CREATE: u8 = 1;
+        let dir = TempDir::new();
+        let _comp = UnixListener::bind(dir.0.join("ctrl")).unwrap();
+        let gst = Output::new(dir.0.join("gst.sock"));
+        let comp = CompositorControl::connect(dir.0.join("ctrl"));
+        let main = MainPlane::new(gst.clone(), comp.clone());
+        let mut created = main.player_created();
+        let video = VideoPlane::above(gst.clone(), comp, vec![main.clone()]);
+        main.prepare(VideoCodec::H264, vec![1]);
+        created.recv().await.unwrap();
+        let mut host = UnixStream::connect(dir.0.join("gst.sock")).await.unwrap();
+        let mut framer = livi_output_proto::Framer::new();
+        let mut next = async || {
+            let m = next_msg(&mut host, &mut framer).await;
+            (m.op, m.id)
+        };
+
+        assert_eq!(next().await, (CREATE, PLANE_MAIN));
+        // Stopped before the file starts: its decoder finds the memory free.
+        video.play(VideoFrom::Local, video.turn(), "file:///a.mp4", "").unwrap();
+        let (stop, id) = next().await;
+        assert_eq!(id, PLANE_MAIN);
+        assert_eq!(next().await.1, PLANE_VIDEO);
+        // The next file, and a phone that starts its stream anew meanwhile, change nothing.
+        video.play(VideoFrom::Local, video.turn(), "file:///b.mp4", "").unwrap();
+        assert_eq!(next().await.1, PLANE_VIDEO);
+        main.prepare(VideoCodec::H264, vec![2]);
+        assert_eq!(next().await, (stop, PLANE_MAIN));
+        assert!(created.try_recv().is_err());
+
+        video.stop();
+        assert_eq!(next().await, (stop, PLANE_VIDEO));
+        assert_eq!(next().await, (CREATE, PLANE_MAIN));
+        created.recv().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn room_is_kept_until_everyone_is_done_with_it() {
+        let dir = TempDir::new();
+        let gst = Output::new(dir.0.join("gst.sock"));
+        let main = MainPlane::new(gst, CompositorControl::connect(dir.0.join("ctrl")));
+        let mut created = main.player_created();
+        main.make_room(Room::Airplay, true);
+        main.make_room(Room::File, true);
+        main.prepare(VideoCodec::H264, vec![1]);
+        main.make_room(Room::File, false);
+        assert!(created.try_recv().is_err());
+        main.make_room(Room::Airplay, false);
+        assert!(created.try_recv().is_ok());
     }
 
     #[tokio::test]

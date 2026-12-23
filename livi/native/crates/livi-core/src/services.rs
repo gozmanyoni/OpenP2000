@@ -37,7 +37,7 @@ use crate::ui::UiSupervisor;
 use livi_aa_stack::helper_sock::AaHelperSock;
 use livi_media::compositor::{self, CompositorControl, Ui, backdrop_hex};
 use livi_media::output::{Launch, Output, OutputBackend, OutputEvent, Process};
-use livi_media::planes::{ClusterPlanes, MainPlane, VideoPlane, VideoRoom, crop_for};
+use livi_media::planes::{ClusterPlanes, MainPlane, Room, VideoPlane, VideoRoom, crop_for};
 
 const SEEK_STEP_MS: f64 = 15_000.0;
 
@@ -324,7 +324,13 @@ impl Services {
         let plane = MainPlane::new(gst.clone(), ctrl.clone());
         let clusters = ClusterPlanes::new(gst.clone(), ctrl.clone());
         let airplay_plane = MainPlane::airplay(gst.clone(), ctrl.clone());
-        let video = VideoPlane::new(gst.clone(), ctrl.clone());
+        // OpenP2000: a file has the decoder and the layer to itself
+        let below = if P2000 {
+            vec![plane.clone(), airplay_plane.clone()]
+        } else {
+            Vec::new()
+        };
+        let video = VideoPlane::above(gst.clone(), ctrl.clone(), below);
         let (airplay_events_tx, airplay_events) = mpsc::unbounded_channel();
         let airplay_audio = crate::projection::airplay::ApAudio::new(gst.clone());
         if let Some(receiver) = receiver {
@@ -336,6 +342,7 @@ impl Services {
                 gst.clone(),
                 crate::projection::airplay::Airplay {
                     plane: airplay_plane.clone(),
+                    below: P2000.then(|| plane.clone()),
                     audio: airplay_audio.clone(),
                     events: airplay_events_tx,
                     hub: hub.clone(),
@@ -902,6 +909,8 @@ struct Seen {
     config: Config,
     front: PerScreen<Front>,
     shown: Shown,
+    /// OpenP2000: an AirPlay sender's screen is the active session's picture.
+    mirror: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -919,6 +928,19 @@ impl Shown {
             airplay: projection && mirrored && !held,
             local_video: front == Front::Livi && ui_path.starts_with("/media") && !held,
         }
+    }
+}
+
+const P2000: bool = cfg!(feature = "p2000");
+
+/// OpenP2000: the player of the active session's picture has the decoder, the other one stops.
+fn make_room(phone: &MainPlane, airplay: &MainPlane, mirror: bool) {
+    if mirror {
+        phone.make_room(Room::Airplay, true);
+        airplay.make_room(Room::Phone, false);
+    } else {
+        airplay.make_room(Room::Phone, true);
+        phone.make_room(Room::Airplay, false);
     }
 }
 
@@ -943,6 +965,7 @@ async fn follow_state(
                 config: s.config.clone(),
                 front: s.front,
                 shown: shown(&s, &ui_path.borrow_and_update()),
+                mirror: s.sessions.active == Some(Protocol::Airplay) && s.sessions.video,
             }
         };
         let display_changed = last.as_ref().is_none_or(|l| {
@@ -993,6 +1016,10 @@ async fn follow_state(
             if !cluster_on_main {
                 plane.give_way(false);
             }
+        }
+        // OpenP2000: one stream on the main screen at a time
+        if P2000 && last.as_ref().is_some_and(|l| l.mirror != now.mirror) {
+            make_room(&plane, &airplay, now.mirror);
         }
         if last.as_ref().is_none_or(|l| l.shown != now.shown) {
             plane.set_visible(now.shown.main);
@@ -1205,6 +1232,9 @@ async fn follow_host(
                 codec,
                 atom,
             }) => {
+                if P2000 {
+                    make_room(&plane, &airplay, true);
+                }
                 airplay.prepare(codec, atom);
                 airplay.set_crop(None);
             }

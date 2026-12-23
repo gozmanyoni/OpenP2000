@@ -9,12 +9,13 @@ use base64::Engine;
 use livi_core_proto::message::MediaControl;
 use livi_core_proto::picture::Picture;
 use livi_core_proto::state::{
-    self, Entry, Files, Folder, MediaCaps, NowPlaying, State, VolumeKind,
+    self, Entry, FileError, FileErrorKind, Files, Folder, Front, MediaCaps, NowPlaying, State,
+    VolumeKind,
 };
 use livi_media::output::{AudioCodec, Output, OutputEvent};
 use livi_media::planes::{VideoFrom, VideoPlane};
 use livi_output_proto::audio::FileTags;
-use livi_output_proto::{PLANE_VIDEO, UrlStatus};
+use livi_output_proto::{PLANE_VIDEO, Refused, UrlStatus};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::hub::Hub;
@@ -31,6 +32,23 @@ const FORMAT: Format = Format {
 
 const RESTART_MS: u32 = 3000;
 const STILL_WAITS: u8 = 4;
+/// OpenP2000: one hardware decoder and one video layer, and no still of a paused video.
+const P2000: bool = cfg!(feature = "p2000");
+
+/// OpenP2000: why a video did not play, for the UI.
+fn why(refused: Option<Refused>) -> FileError {
+    let Some(refused) = refused else {
+        return FileError::default();
+    };
+    FileError {
+        kind: match refused {
+            Refused::Codec(_) => FileErrorKind::Codec,
+            Refused::Profile(_) => FileErrorKind::Profile,
+            Refused::Size { .. } => FileErrorKind::Size,
+        },
+        detail: refused.detail(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FilesAsk {
@@ -216,6 +234,9 @@ struct Player {
     folder: Option<Folder>,
     resume: Option<NowPlaying>,
     wants: bool,
+    error: Option<FileError>,
+    /// OpenP2000: the phone's picture was in front when the state was last seen.
+    phone_front: bool,
 }
 
 impl Player {
@@ -267,6 +288,7 @@ impl Player {
             removable: self.removable,
             folder: self.folder.clone(),
             video: self.video.is_some(),
+            error: self.error.clone(),
         };
         self.hub.update(|s| s.files = files);
         self.router.report(Kind::Files, self.now());
@@ -290,7 +312,12 @@ impl Player {
     }
 
     fn load(&mut self, file: &Path, kind: VolumeKind) -> bool {
-        let files = file.parent().map(tracks).unwrap_or_default();
+        let mut files = file.parent().map(tracks).unwrap_or_default();
+        if P2000 {
+            // Songs do not run into a video that takes the screen, nor the other way round.
+            let video = crate::library::watchable(file);
+            files.retain(|f| crate::library::watchable(f) == video);
+        }
         let Some(at) = files.iter().position(|f| f == file) else {
             return false;
         };
@@ -336,7 +363,9 @@ impl Player {
             file.display(),
             self.pos_ms / 1000
         );
-        if r.playing == Some(true) || std::mem::take(&mut self.wants) {
+        // OpenP2000: a video does not come up by itself over the phone's picture
+        let by_itself = r.playing == Some(true) && !(P2000 && crate::library::watchable(&file));
+        if std::mem::take(&mut self.wants) || by_itself {
             self.start(s).await;
         } else {
             self.show();
@@ -354,6 +383,7 @@ impl Player {
         let Some(file) = self.file().cloned() else {
             return;
         };
+        self.error = None;
         self.router.started(Kind::Files);
         if crate::library::watchable(&file) {
             return self.watch(&file, s);
@@ -434,7 +464,9 @@ impl Player {
     }
 
     fn close(&mut self) {
-        if self.held.as_ref().is_some_and(|o| o.lent()) {
+        self.error = None;
+        if P2000 || self.held.as_ref().is_some_and(|o| o.lent()) {
+            // On the P2000 only a still would be worth waiting for.
             self.leave_plane();
         } else if self.owns_plane() && self.closing.is_none() {
             self.plane.set_rate(0.0);
@@ -459,11 +491,31 @@ impl Player {
 
     fn stop(&mut self) {
         self.wants = false;
+        self.error = None;
         self.leave_plane();
         self.audio.close(&self.gst);
         self.playing = false;
         self.active = false;
         self.show();
+    }
+
+    /// OpenP2000: the video ends here with its reason, the folder is not tried through.
+    fn cannot_show(&mut self, refused: Option<Refused>) {
+        self.stop();
+        self.error = Some(why(refused));
+        self.show();
+    }
+
+    /// OpenP2000: the phone's picture came to the front: the video pauses and hands over the
+    /// decoder and the layer. Playing on opens it again where it was.
+    fn follow_front(&mut self, front: Front) {
+        let phone = front == Front::Projection;
+        if phone && !self.phone_front && P2000 && self.owns_plane() {
+            self.leave_plane();
+            self.playing = false;
+            self.show();
+        }
+        self.phone_front = phone;
     }
 
     async fn resume(&mut self, s: &State) {
@@ -528,9 +580,12 @@ impl Player {
         self.opened = false;
         if st.failed {
             eprintln!("[files] cannot play {:?}", self.file());
+            if self.video.is_some() && (P2000 || st.refused.is_some()) {
+                return self.cannot_show(st.refused);
+            }
             self.failed += 1;
             if self.failed >= self.files.len() {
-                return self.stop();
+                return self.cannot_show(None);
             }
             self.queue.step(1);
             return self.go(s).await;
@@ -609,6 +664,8 @@ pub async fn run(
         resume: resume.filter(|r| r.player == Some(state::Player::Files)),
         wants: false,
         held: None,
+        error: None,
+        phone_front: false,
     };
     let mut volumes = Vec::new();
     if p.resume.is_some() {
@@ -683,6 +740,7 @@ pub async fn run(
                     volumes.clone_from(&s.library.volumes);
                     p.pick_up(&s).await;
                 }
+                p.follow_front(s.front.main);
                 p.follow_volumes(&s);
                 p.audio.follow(&p.gst, &s);
             }
@@ -703,6 +761,158 @@ mod tests {
         }
         std::fs::create_dir_all(dir.join("Artist/.Trashes")).unwrap();
         dir
+    }
+
+    fn player(dir: &Path) -> (Player, State) {
+        let mut s = State::default();
+        s.library.volumes.push(livi_core_proto::state::Volume {
+            kind: VolumeKind::Removable,
+            name: "USB".into(),
+            path: dir.to_string_lossy().into_owned(),
+            tracks: 0,
+            waking: false,
+        });
+        let gst = Output::new(dir.join("gst.sock"));
+        let comp = livi_media::compositor::CompositorControl::connect(dir.join("ctrl"));
+        let p = Player {
+            hub: Arc::new(Hub::new(s.clone())),
+            router: Arc::default(),
+            plane: VideoPlane::new(gst.clone(), comp),
+            gst,
+            audio: Audio::default(),
+            video: None,
+            closing: None,
+            files: Vec::new(),
+            queue: Queue::default(),
+            removable: false,
+            pos_ms: 0,
+            duration_ms: 0,
+            playing: false,
+            active: false,
+            opened: false,
+            failed: 0,
+            heard: Heard::default(),
+            folder: None,
+            resume: None,
+            wants: false,
+            held: None,
+            error: None,
+            phone_front: false,
+        };
+        (p, s)
+    }
+
+    fn videos(tag: &str) -> PathBuf {
+        let dir = std::fs::canonicalize(tree(tag)).unwrap();
+        for f in ["a.mp4", "b.mkv", "c.mp3"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        dir
+    }
+
+    fn shown(p: &Player) -> Files {
+        p.hub.watch().borrow().files.clone()
+    }
+
+    #[cfg(feature = "video-files")]
+    #[tokio::test]
+    async fn a_refused_video_ends_with_its_reason_and_no_other_is_tried() {
+        let dir = videos("refused");
+        let (mut p, s) = player(&dir);
+        p.play(&dir.join("a.mp4").to_string_lossy(), &s).await;
+        assert!(shown(&p).playing && shown(&p).video);
+        let st = UrlStatus {
+            failed: true,
+            refused: Some(Refused::codec("HEVC")),
+            ..Default::default()
+        };
+        p.status(st, &s).await;
+        let f = shown(&p);
+        assert!(!f.playing && !f.active && !f.video);
+        assert!(f.file.unwrap().ends_with("a.mp4"));
+        let error = f.error.unwrap();
+        assert_eq!(
+            (error.kind, error.detail.as_str()),
+            (FileErrorKind::Codec, "HEVC")
+        );
+        // The driver's own next step clears it.
+        p.step(1, &s).await;
+        assert_eq!(shown(&p).error, None);
+        assert!(shown(&p).playing);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn songs_that_cannot_be_read_end_with_a_reason_too() {
+        let dir = videos("broken");
+        let (mut p, s) = player(&dir);
+        assert!(p.load(&dir.join("Artist/Album/A.mp3"), VolumeKind::Removable));
+        p.failed = p.files.len() - 1;
+        let st = UrlStatus {
+            failed: true,
+            ..Default::default()
+        };
+        p.status(st, &s).await;
+        assert_eq!(shown(&p).error, Some(FileError::default()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(all(feature = "p2000", feature = "video-files"))]
+    #[tokio::test]
+    async fn the_phones_picture_pauses_the_video_and_takes_the_layer() {
+        let dir = videos("front");
+        let (mut p, s) = player(&dir);
+        p.follow_front(Front::Projection);
+        p.play(&dir.join("a.mp4").to_string_lossy(), &s).await;
+        p.follow_front(Front::Projection);
+        assert!(shown(&p).video, "only its coming to the front counts");
+        p.follow_front(Front::Livi);
+        p.pos_ms = 61_000;
+        p.follow_front(Front::Projection);
+        let f = shown(&p);
+        assert!(f.active && !f.playing && !f.video);
+        assert_eq!(f.elapsed_ms, 61_000);
+        p.follow_front(Front::Livi);
+        p.resume(&s).await;
+        let f = shown(&p);
+        assert!(f.playing && f.video);
+        assert_eq!(f.elapsed_ms, 61_000);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(all(feature = "p2000", feature = "video-files"))]
+    #[tokio::test]
+    async fn songs_and_videos_of_a_folder_are_two_queues() {
+        let dir = videos("kinds");
+        let (mut p, _) = player(&dir);
+        assert!(p.load(&dir.join("b.mkv"), VolumeKind::Removable));
+        assert_eq!(p.files, [dir.join("a.mp4"), dir.join("b.mkv")]);
+        assert!(p.load(&dir.join("c.mp3"), VolumeKind::Removable));
+        assert_eq!(p.files, [dir.join("c.mp3")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(all(feature = "p2000", feature = "video-files"))]
+    #[tokio::test]
+    async fn after_a_start_a_song_plays_on_and_a_video_waits() {
+        for (name, plays) in [("c.mp3", true), ("a.mp4", false)] {
+            let dir = videos(&format!("again-{name}"));
+            let (mut p, s) = player(&dir);
+            let last = NowPlaying {
+                item: Some(dir.join(name).to_string_lossy().into_owned()),
+                player: Some(state::Player::Files),
+                playing: Some(true),
+                elapsed_ms: Some(9000.0),
+                ..Default::default()
+            };
+            p.router.wait_for(Some(last.clone()));
+            p.resume = Some(last);
+            p.pick_up(&s).await;
+            let f = shown(&p);
+            assert!(f.active && !f.video, "{name}");
+            assert_eq!((f.playing, f.elapsed_ms), (plays, 9000), "{name}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]
