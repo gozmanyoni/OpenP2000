@@ -189,12 +189,18 @@ fn raise_threads(pipeline: &gst::Pipeline, label: &str, prio: Option<i32>) {
         let gst::MessageView::StreamStatus(status) = msg.view() else {
             return gst::BusSyncReply::Pass;
         };
-        // Posted synchronously from the new streaming thread.
-        if status.get().0 == gst::StreamStatusType::Enter
-            && !super::raise_current_thread(prio)
-            && !refused.swap(true, Ordering::Relaxed)
-        {
-            eprintln!("[cp_mic:{label}] SCHED_FIFO {prio} refused, normal priority");
+        // Posted synchronously from the streaming thread, which goes back to a
+        // pool shared with the music and video pipelines when it leaves.
+        match status.get().0 {
+            gst::StreamStatusType::Enter => {
+                if !crate::realtime::enter(|| super::raise_current_thread(prio))
+                    && !refused.swap(true, Ordering::Relaxed)
+                {
+                    eprintln!("[cp_mic:{label}] SCHED_FIFO {prio} refused, normal priority");
+                }
+            }
+            gst::StreamStatusType::Leave => crate::realtime::leave(),
+            _ => {}
         }
         gst::BusSyncReply::Drop
     });
@@ -631,7 +637,10 @@ mod tests {
     #[test]
     fn the_left_channel_alone_and_a_gain() {
         let front = mic_front(1, Some("left"), Some("2.0"));
-        assert!(front.starts_with("audio/x-raw,channels=2 ! audioconvert mix-matrix="), "{front}");
+        assert!(
+            front.starts_with("audio/x-raw,channels=2 ! audioconvert mix-matrix="),
+            "{front}"
+        );
         assert!(front.contains("<<(float)1.0, (float)0.0>>"), "{front}");
         assert!(front.ends_with("volume volume=2 ! "), "{front}");
         assert!(mic_front(1, Some("right"), None).contains("<<(float)0.0, (float)1.0>>"));

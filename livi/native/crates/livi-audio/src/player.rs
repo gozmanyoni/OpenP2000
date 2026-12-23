@@ -11,7 +11,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_audio as gst_audio;
-use livi_output_proto::audio::{PIPEWIRE_SINK, audio_sink, sink_for};
+use livi_output_proto::audio::{PIPEWIRE_SINK, sink_for};
 
 use crate::stream::{
     Codec, OPUS_RTP_CLOCK_RATE, RTP_HEADER_LEN, aac_raw_caps, alac_caps, opus_timestamp_scale,
@@ -1074,21 +1074,30 @@ impl Player {
                         e.error(),
                         e.debug().unwrap_or_default()
                     ),
-                    // Posted synchronously from the new streaming thread.
-                    gst::MessageView::StreamStatus(status)
-                        if status.get().0 == gst::StreamStatusType::Enter =>
-                    {
-                        if let Some(prio) = prio {
-                            if !raise_current_thread(prio) && !refused.swap(true, Ordering::Relaxed)
-                            {
-                                eprintln!(
-                                    "[cp_audio:{label}] SCHED_FIFO {prio} refused, normal priority"
-                                );
+                    // Posted synchronously from the streaming thread.
+                    gst::MessageView::StreamStatus(status) => match status.get().0 {
+                        gst::StreamStatusType::Enter => {
+                            if let Some(prio) = prio {
+                                if !crate::realtime::enter(|| raise_current_thread(prio))
+                                    && !refused.swap(true, Ordering::Relaxed)
+                                {
+                                    eprintln!(
+                                        "[cp_audio:{label}] SCHED_FIFO {prio} refused, normal priority"
+                                    );
+                                }
+                            } else if promote {
+                                crate::realtime::enter(|| {
+                                    crate::realtime::promote(&label);
+                                    true
+                                });
                             }
-                        } else if promote {
-                            crate::realtime::promote(&label);
                         }
-                    }
+                        // The thread goes back to the pool: as it came.
+                        gst::StreamStatusType::Leave if prio.is_some() || promote => {
+                            crate::realtime::leave();
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
                 gst::BusSyncReply::Drop
@@ -1402,6 +1411,7 @@ pub fn ensure_init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use livi_output_proto::audio::audio_sink;
 
     fn cfg(codec: Codec, realtime: bool) -> Config {
         Config {
@@ -1713,6 +1723,44 @@ mod tests {
             realtime_thread_prio(&cfg(Codec::AacLc, false), Some("5")),
             None
         );
+    }
+
+    /// `realtime::leave` relies on it: the message comes from the thread that
+    /// ran the task, before the state change that ends the task returns.
+    #[test]
+    fn every_streaming_thread_says_that_it_leaves() {
+        ensure_init();
+        let pipeline =
+            gst::parse::launch("fakesrc is-live=true do-timestamp=true ! queue ! fakesink")
+                .unwrap()
+                .downcast::<gst::Pipeline>()
+                .unwrap();
+        let running: Arc<Mutex<Vec<std::thread::ThreadId>>> = Default::default();
+        let seen = Arc::new(AtomicU64::new(0));
+        let (threads, entered) = (running.clone(), seen.clone());
+        pipeline.bus().unwrap().set_sync_handler(move |_, msg| {
+            if let gst::MessageView::StreamStatus(status) = msg.view() {
+                let mut threads = threads.lock().unwrap();
+                let me = std::thread::current().id();
+                match status.get().0 {
+                    gst::StreamStatusType::Enter => {
+                        entered.fetch_add(1, Ordering::Relaxed);
+                        threads.push(me);
+                    }
+                    gst::StreamStatusType::Leave => threads.retain(|t| *t != me),
+                    _ => {}
+                }
+            }
+            gst::BusSyncReply::Drop
+        });
+        let _ = pipeline.set_state(gst::State::Playing);
+        let until = Instant::now() + Duration::from_secs(5);
+        while seen.load(Ordering::Relaxed) < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(running.lock().unwrap().len(), 2, "source and queue");
+        let _ = pipeline.set_state(gst::State::Null);
+        assert!(running.lock().unwrap().is_empty());
     }
 
     #[test]
