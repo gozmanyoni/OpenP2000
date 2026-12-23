@@ -488,6 +488,8 @@ pub struct Player {
     /// Opus only: keeps the RTP sequence numbers and timestamps of successive
     /// streams on one warm output in one continuous series.
     series: Arc<Mutex<RtpSeries>>,
+    /// Which parking this is of a parked output (`PARKINGS`); 0 in use.
+    parking: u64,
 }
 
 /// A CarPlay phone starts every stream at the same sequence number and RTP
@@ -729,6 +731,9 @@ fn flush_on_reuse(wanted: Option<&str>) -> bool {
 /// period). The stream itself stays open, so taking the output is still
 /// only an uncork. Where nothing else plays, the server may suspend the
 /// device in between, and the next stream then waits for it to resume.
+/// It is paused `PARK_DRAIN` after it was parked: the end of a prompt is still
+/// in the jitter buffer and the server when its stream is closed, and paused
+/// at once it would be cut off.
 fn park_paused(wanted: Option<&str>) -> bool {
     wanted.is_some_and(|v| v.trim().eq_ignore_ascii_case("paused"))
 }
@@ -752,6 +757,31 @@ fn pad_is_s16_stereo(pad: &gst::Pad) -> bool {
                 && info.layout() == gst_audio::AudioLayout::Interleaved
         })
 }
+
+/// How long a parked output keeps playing before it is paused: longer than the
+/// chain and the server hold (the jitter buffer's 100 ms, the output queue's
+/// bound, the server's buffer).
+const PARK_DRAIN: Duration = Duration::from_millis(1000);
+
+/// Pauses the output parked as `parking` after `PARK_DRAIN`, unless a stream
+/// has taken it (or it was pushed out) meanwhile.
+fn pause_after_drain(parking: u64) {
+    let _ = std::thread::Builder::new()
+        .name("audio-park".into())
+        .spawn(move || {
+            std::thread::sleep(PARK_DRAIN);
+            // Under the lock, so that a stream takes the output either still
+            // playing or wholly told to pause, and sets it playing after.
+            if let Ok(warm) = WARM.lock()
+                && let Some(parked) = warm.iter().find(|p| p.parking == parking)
+            {
+                let _ = parked.pipeline.set_state(gst::State::Paused);
+            }
+        });
+}
+
+/// Numbers each parking of an output.
+static PARKINGS: AtomicU64 = AtomicU64::new(1);
 
 fn take_warm(key: &str) -> Option<Player> {
     let mut warm = WARM.lock().ok()?;
@@ -819,6 +849,7 @@ impl Player {
                 if flush { ", flushed" } else { "" }
             );
             player.label = cfg.label.clone();
+            player.parking = 0;
             if flush {
                 player.flush();
             }
@@ -1134,6 +1165,7 @@ impl Player {
             label: cfg.label.clone(),
             warm_key,
             series: Default::default(),
+            parking: 0,
         })
     }
 
@@ -1373,10 +1405,9 @@ impl Drop for Player {
                 label: std::mem::take(&mut self.label),
                 warm_key: Some(key),
                 series: self.series.clone(),
+                parking: PARKINGS.fetch_add(1, Ordering::Relaxed),
             };
-            if park_paused(std::env::var("LIVI_AUDIO_WARM_PARK").ok().as_deref()) {
-                let _ = parked.pipeline.set_state(gst::State::Paused);
-            }
+            let parking = parked.parking;
             let mut evicted = match WARM.lock() {
                 Ok(mut warm) => {
                     warm.push(parked);
@@ -1387,6 +1418,9 @@ impl Drop for Player {
             // Outside the lock, and no longer warm, so its drop stops it.
             if let Some(old) = evicted.as_mut() {
                 old.warm_key = None;
+            }
+            if park_paused(std::env::var("LIVI_AUDIO_WARM_PARK").ok().as_deref()) {
+                pause_after_drain(parking);
             }
             return;
         }
