@@ -830,6 +830,19 @@ impl HfpProfile {
     fn release(&self) {}
 }
 
+/// No "Role": with "client" BlueZ publishes no service record and does not listen, so a
+/// phone that has just paired finds no hands-free here and hangs up. Without it BlueZ does
+/// both, and `ConnectProfile` towards a known phone still works.
+fn hfp_options() -> HashMap<&'static str, Variant<'static>> {
+    HashMap::from([
+        ("Name", Variant::from("HFP Hands-Free")),
+        ("RequireAuthentication", Variant::from(true)),
+        ("RequireAuthorization", Variant::from(false)),
+        ("Features", Variant::from(0x009cu16)),
+        ("Version", Variant::from(0x0108u16)),
+    ])
+}
+
 pub async fn start_hfp(
     conn: &Connection,
     adapter: &str,
@@ -844,14 +857,7 @@ pub async fn start_hfp(
             },
         )
         .await?;
-    let mut opts: HashMap<&str, Variant> = HashMap::new();
-    opts.insert("Name", Variant::from("HFP Hands-Free"));
-    opts.insert("Role", Variant::from("client"));
-    opts.insert("RequireAuthentication", Variant::from(true));
-    opts.insert("RequireAuthorization", Variant::from(false));
-    opts.insert("Features", Variant::from(0x009cu16));
-    opts.insert("Version", Variant::from(0x0108u16));
-    match register_profile(conn, HFP_PATH, HFP_HF_UUID, opts).await {
+    match register_profile(conn, HFP_PATH, HFP_HF_UUID, hfp_options()).await {
         Ok(()) => println!("[hfp] HF profile registered"),
         Err(e) => println!("[hfp] HF profile held by the audio daemon ({e})"),
     }
@@ -1297,6 +1303,14 @@ mod tests {
                 ..found("", true)
             }
         );
+    }
+
+    #[test]
+    fn hands_free_is_offered_to_phones_too() {
+        // "Role" = "client" would keep BlueZ from publishing the record.
+        let opts = hfp_options();
+        assert!(!opts.contains_key("Role"));
+        assert!(opts.contains_key("Version") && opts.contains_key("Features"));
     }
 
     #[test]
