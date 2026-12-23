@@ -2335,13 +2335,31 @@ fn the_statistics_name_the_plane_and_start_over_when_read() {
     f.feeder(42, MAIN_PLANE, false);
     f.config(0, CpCodec::H264, &[1, 2]);
     f.frame_in(0, &nal(DELTA, 1));
+    let bytes = nal(DELTA, 1).len();
 
     let first = f.host.take_stats();
 
     assert_eq!(first.len(), 1);
     assert!(first[0].contains("recv 0x7a000001: in=1 dropped=1 pushed=0"));
-    assert!(first[0].ends_with("awaiting_kf=1 active=1"));
+    // OpenP2000: size, pictures nothing refers to (the test's have nal_ref_idc 0), delay
+    assert!(
+        first[0].ends_with(&format!(
+            "awaiting_kf=1 active=1 kB={} unref=1 lag_max=?",
+            bytes / 1000
+        )),
+        "{}",
+        first[0]
+    );
     assert!(f.host.take_stats().is_empty());
+
+    f.sink(0)
+        .borrow_mut()
+        .on_lag(std::time::Duration::from_millis(40));
+    f.sink(0)
+        .borrow_mut()
+        .on_lag(std::time::Duration::from_millis(7));
+    f.frame_in(0, &nal(DELTA, 1));
+    assert!(f.host.take_stats()[0].ends_with("lag_max=40ms"));
 }
 fn tap_body(rate: u32, channels: u8, device: &str, path: &str) -> Vec<u8> {
     let mut b = rate.to_le_bytes().to_vec();

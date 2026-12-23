@@ -5,7 +5,11 @@
 use livi_crypto::{ChaCha, TAG_LEN, nonce64};
 use livi_video::nal::{CpCodec, detect_codec};
 
+mod lag; // OpenP2000: how far the pictures run behind the phone
+
 pub const HEADER_LEN: usize = 128;
+/// OpenP2000: where a picture's header has its time on the phone (`lag`).
+const STAMP_AT: usize = 8;
 const OP_VIDEO_FRAME: u8 = 0;
 const OP_VIDEO_CONFIG: u8 = 1;
 const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -16,6 +20,9 @@ pub struct Implausible(pub usize);
 pub trait ScreenSink {
     fn on_config(&mut self, codec: CpCodec, atom: &[u8]);
     fn on_frame(&mut self, nal: &[u8]);
+    /// OpenP2000: before `on_frame`, how much longer the picture took to get here than the
+    /// quickest one (`lag`); not called while the stream's timestamps are unproven.
+    fn on_lag(&mut self, _lag: std::time::Duration) {}
 }
 
 pub struct ScreenStream {
@@ -23,6 +30,7 @@ pub struct ScreenStream {
     counter: u64,
     acc: Vec<u8>,
     sink: Box<dyn ScreenSink>,
+    lag: lag::Lag,
 }
 
 impl ScreenStream {
@@ -32,12 +40,14 @@ impl ScreenStream {
             counter: 0,
             acc: Vec::new(),
             sink,
+            lag: lag::Lag::default(),
         }
     }
 
     pub fn reset(&mut self) {
         self.acc.clear();
         self.counter = 0;
+        self.lag = lag::Lag::default();
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Result<(), Implausible> {
@@ -88,6 +98,14 @@ impl ScreenStream {
             body
         };
 
+        // OpenP2000: the header is authenticated with the picture
+        let stamp = header[STAMP_AT..STAMP_AT + 8].try_into();
+        if let Some(lag) = stamp.ok().and_then(|s| {
+            self.lag
+                .picture(std::time::Instant::now(), u64::from_le_bytes(s))
+        }) {
+            self.sink.on_lag(lag);
+        }
         self.sink.on_frame(frame);
     }
 }

@@ -144,6 +144,7 @@ impl<O: Outside> Host<O> {
             config: Vec::new(),
             fan: Fanout::new(),
             start_wait: None,
+            seen: Seen::default(),
         }));
         let feed = Feed::<O> {
             state: state.clone(),

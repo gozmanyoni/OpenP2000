@@ -194,6 +194,33 @@ struct ReceiverState {
     /// OpenP2000: the main screen is said started (REPLY_STARTED) once its first picture is out
     /// of the decoder, not at the first keyframe (`started_on_picture`): since when it waits.
     start_wait: Option<std::time::Instant>,
+    /// OpenP2000: what came in since the last statistics line.
+    seen: Seen,
+}
+
+/// OpenP2000: a screen receiver's input between two statistics lines.
+#[derive(Default)]
+struct Seen {
+    bytes: usize,
+    /// Pictures no other one refers to (they could be left out before the decoder).
+    unreferenced: u32,
+    /// The furthest a picture ran behind the phone when it was read; None: not known.
+    lag: Option<std::time::Duration>,
+}
+
+impl std::fmt::Display for Seen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "kB={} unref={} lag_max=",
+            self.bytes / 1000,
+            self.unreferenced
+        )?;
+        match self.lag {
+            Some(l) => write!(f, "{}ms", l.as_millis()),
+            None => f.write_str("?"),
+        }
+    }
 }
 
 impl ReceiverState {
@@ -237,9 +264,18 @@ impl<O: Outside> ScreenSink for Feed<O> {
         }
     }
 
+    fn on_lag(&mut self, lag: std::time::Duration) {
+        let mut st = self.state.borrow_mut();
+        st.seen.lag = st.seen.lag.max(Some(lag));
+    }
+
     fn on_frame(&mut self, nal: &[u8]) {
         let planes = self.planes.borrow();
         let mut st = self.state.borrow_mut();
+        st.seen.bytes += nal.len();
+        if st.config.first() == Some(&(CpCodec::H264 as u8)) {
+            st.seen.unreferenced += u32::from(livi_video::nal::unreferenced(nal, CpCodec::H264));
+        }
         let has_target = st.has_target(&planes);
         if st.fan.take(nal, has_target) {
             let mut keyframe_wanted = false;
@@ -737,11 +773,12 @@ impl<O: Outside> Host<O> {
             let awaiting = u8::from(st.fan.awaiting_keyframe());
             let active = u8::from(st.fan.is_active());
             let s = st.fan.take_stats();
+            let seen = std::mem::take(&mut st.seen);
             if s.incoming == 0 && s.dropped == 0 && s.pushed == 0 {
                 continue;
             }
             lines.push(format!(
-                "[cp_screen] recv 0x{:x}: in={} dropped={} pushed={} awaiting_kf={awaiting} active={active}",
+                "[cp_screen] recv 0x{:x}: in={} dropped={} pushed={} awaiting_kf={awaiting} active={active} {seen}",
                 st.plane_id, s.incoming, s.dropped, s.pushed
             ));
         }

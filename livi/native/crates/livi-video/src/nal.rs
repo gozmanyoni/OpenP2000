@@ -78,6 +78,26 @@ pub fn classify_nal(frame: &[u8], codec: CpCodec) -> CpNalKind {
     }
 }
 
+/// OpenP2000: whether no other picture refers to this H.264 one (`nal_ref_idc` 0), so that it
+/// could be left out before the decoder. Length-prefixed frames only (what CarPlay sends).
+pub fn unreferenced(frame: &[u8], codec: CpCodec) -> bool {
+    if codec != CpCodec::H264 || frame.starts_with(&[0, 0, 0, 1]) {
+        return false;
+    }
+    let mut off = 0usize;
+    while let Some(len) = frame.get(off..off + 4) {
+        let len = u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize;
+        let Some(&header) = frame.get(off + 4) else {
+            break;
+        };
+        if picture(header, codec) {
+            return header & 0x60 == 0;
+        }
+        off = off.saturating_add(4).saturating_add(len);
+    }
+    false
+}
+
 fn classify_annex_b(frame: &[u8], codec: CpCodec) -> CpNalKind {
     let mut best = CpNalKind::Delta;
     let mut i = 0usize;
@@ -131,6 +151,26 @@ mod tests {
         v.push(kind << 1);
         v.extend_from_slice(body);
         v
+    }
+
+    #[test]
+    fn a_picture_nothing_refers_to_is_told_by_its_first_slice() {
+        let refers = |au: &[u8]| unreferenced(au, CpCodec::H264);
+        assert!(refers(&h264_nal(0x01, &[1, 2])));
+        assert!(!refers(&h264_nal(0x41, &[1, 2])));
+        assert!(!refers(&h264_nal(0x65, &[1, 2])));
+        // an SEI in front (always nal_ref_idc 0) does not count
+        let mut au = h264_nal(0x06, &[5, 1]);
+        assert!(!refers(&au));
+        au.extend(h264_nal(0x61, &[1, 2]));
+        assert!(!refers(&au));
+        let mut au = h264_nal(0x06, &[5, 1]);
+        au.extend(h264_nal(0x01, &[1, 2]));
+        assert!(refers(&au));
+        // cut short, empty, annex B, H.265
+        assert!(!refers(&[0, 0, 0]) && !refers(&[]) && !refers(&[0, 0, 0, 9]));
+        assert!(!refers(&annex_b(&[&[0x01, 0]])));
+        assert!(!unreferenced(&h265_nal(1, &[1]), CpCodec::H265));
     }
 
     #[test]
