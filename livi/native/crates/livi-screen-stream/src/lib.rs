@@ -365,6 +365,9 @@ pub mod receiver {
         stream: Rc<RefCell<ScreenStream>>,
     ) -> glib::SourceId {
         let cond = IOCondition::IN | IOCondition::HUP | IOCondition::ERR;
+        // OpenP2000: kept between reads. Made anew it is zeroed for every read, and a read is a
+        // packet or two: 64 KiB cleared, through the small caches, to take in 1 to 3 KiB.
+        let mut chunk = vec![0u8; 65536];
         glib_unix::unix_fd_add_local(fd, cond, move |_, cond| {
             let drop_client = |stream: &Rc<RefCell<ScreenStream>>| {
                 client_watch.borrow_mut().take();
@@ -376,7 +379,6 @@ pub mod receiver {
                 return drop_client(&stream);
             }
 
-            let mut chunk = [0u8; 65536];
             let read = {
                 let mut guard = client.borrow_mut();
                 let Some(sock) = guard.as_mut() else {
