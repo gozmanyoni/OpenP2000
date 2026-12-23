@@ -42,6 +42,7 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
     ("VisibilityOutlined", "view"),
     ("Route", "road"),
     ("SettingsInputAntennaOutlined", "radar"),
+    ("Tyre", "tire"),
     // Audio, System
     ("GraphicEqOutlined", "adjust"),
     ("InfoOutlined", "information"),
@@ -121,7 +122,12 @@ fn main() {
     let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
     println!("cargo:rerun-if-changed={}", assets.display());
     let mut logos = String::new();
-    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png"), ("HOME", "home.png")] {
+    for (name, file) in [
+        ("CARPLAY", "carplay.png"),
+        ("ANDROID_AUTO", "android-auto.png"),
+        ("HOME_SUMMER", "home-summer.png"),
+        ("HOME_WINTER", "home-winter.png"),
+    ] {
         let path = assets.join("local").join(file);
         let value = if path.is_file() {
             println!("cargo:rerun-if-changed={}", path.display());

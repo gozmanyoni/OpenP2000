@@ -227,6 +227,7 @@ fn start(
         .env("OPENP2000_CAR_SETTINGS_FILE", state.join("car-settings-changed.conf"))
         .env("OPENP2000_MCU_READY", "/usr/bin/true")
         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
+        .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
         .stdin(heard.map_or_else(Stdio::piped, Stdio::from))
         .stdout(Stdio::null())

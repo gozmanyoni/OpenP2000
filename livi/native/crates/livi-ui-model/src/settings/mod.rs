@@ -17,6 +17,7 @@ pub mod sources;
 pub mod ssh_access;
 pub mod sysinfo;
 pub mod touch_panel;
+pub mod tyres;
 pub mod value;
 pub mod view;
 pub mod web_setting;

@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::car_setting;
 use crate::settings::dsp_eq;
-use crate::settings::web_setting;
+use crate::settings::{tyres, web_setting};
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -566,7 +566,7 @@ impl Settings {
         let equalizer = dsp_eq::is_page(node);
         let web_setting = web_setting::is_page(node);
         let shown;
-        let state = if car_setting {
+        let state = if car_setting || tyres::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if equalizer {
@@ -772,7 +772,7 @@ impl Settings {
             return Vec::new();
         };
         let shown;
-        let state = if car_setting::is_page(node) {
+        let state = if car_setting::is_page(node) || tyres::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if dsp_eq::is_page(node) {

@@ -27,7 +27,8 @@ The small panel's items for CarPlay and Android Auto have plain icons here. The
 logos themselves are trademarks of Apple Inc. and Google LLC and are not part of
 this repository. A build takes them from `local/carplay.png` and
 `local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
-the small panel's Home, `local/home.png` (400 x 180, else the emblem), and a
+the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
+(400 x 186, chosen in Settings > Car > Tyres; else the emblem), and a
 font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
 and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
 that directory is ignored by git. Images built with them are not for publishing.

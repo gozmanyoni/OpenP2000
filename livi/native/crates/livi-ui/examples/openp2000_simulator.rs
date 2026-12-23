@@ -19,7 +19,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, web_setting, wifi_country,
+    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -728,13 +728,26 @@ mod logos {
 
 /// The phones with their logos, and Home's picture, where the build has them;
 /// otherwise the plain icons of the `Art` global and the emblem stay.
-fn set_logos(ui: &AppWindow) {
-    let load = |bytes: Option<&[u8]>| {
-        image::load_from_memory(bytes?)
-            .inspect_err(|e| eprintln!("openp2000-ui: a local picture does not decode: {e}"))
-            .ok()
-            .map(|image| image.into_rgba8())
+/// One of the local pictures, decoded.
+fn load(bytes: Option<&[u8]>) -> Option<image::RgbaImage> {
+    image::load_from_memory(bytes?)
+        .inspect_err(|e| eprintln!("openp2000-ui: a local picture does not decode: {e}"))
+        .ok()
+        .map(|image| image.into_rgba8())
+}
+
+/// Home's picture: the car on the tyres chosen in Settings > Car.
+fn set_home_picture(ui: &AppWindow, on: tyres::Tyres) {
+    let bytes = match on {
+        tyres::Tyres::Summer => logos::HOME_SUMMER,
+        tyres::Tyres::Winter => logos::HOME_WINTER,
     };
+    if let Some(image) = load(bytes) {
+        ui.global::<Art>().set_home(picture(&image, None));
+    }
+}
+
+fn set_logos(ui: &AppWindow) {
     let art = ui.global::<Art>();
     let bar = (art.get_bar_icon() * ui.window().scale_factor()).round() as u32;
     let none = slint::Color::default();
@@ -748,9 +761,7 @@ fn set_logos(ui: &AppWindow) {
         art.set_android_auto(picture(&image, None));
         art.set_android_auto_tint(none);
     }
-    if let Some(image) = load(logos::HOME) {
-        art.set_home(picture(&image, None));
-    }
+    set_home_picture(ui, tyres::current());
 }
 
 /// A decoded picture for Slint; `side`: made smaller to that square first, with
@@ -944,6 +955,8 @@ struct Controller {
     /// its `Touch` (`Some(None)`: the default).
     calibration: Option<calibrate::Calibration>,
     touch_ask: Option<touch_panel::Ask>,
+    /// Other tyres were chosen; Home's picture is not changed yet.
+    tyres_new: bool,
     touch_matrix: Option<Option<[f64; 6]>>,
 }
 
@@ -1005,6 +1018,7 @@ impl Controller {
             phone_touch: None,
             calibration: None,
             touch_ask: None,
+            tyres_new: false,
             touch_matrix: None,
             held: HashSet::new(),
             pressed: 0,
@@ -1046,6 +1060,12 @@ impl Controller {
         // Settings > System > Setup's "Run again": this UI's, never core's.
         let (changes, again) = first_setup::take(changes);
         self.setup_again |= again;
+        // Settings > Car > Tyres: Home's picture, likewise; `settings_screen` shows it.
+        let before = tyres::current();
+        let changes = tyres::take(changes);
+        if tyres::current() != before {
+            self.tyres_new = true;
+        }
         // Settings > System > Touchscreen: likewise.
         let (changes, ask) = touch_panel::take(changes);
         self.touch_ask = ask.or(self.touch_ask);
@@ -1470,6 +1490,9 @@ impl Controller {
     }
 
     fn settings_screen(&mut self, ui: &AppWindow) {
+        if std::mem::take(&mut self.tyres_new) {
+            set_home_picture(ui, tyres::current());
+        }
         // SSH access: its status is read in the background while its page
         // is open (first, so that the first draw says "Checking…"); a
         // password made there is forgotten as soon as the page is left.
@@ -4025,6 +4048,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_MCU_READY", &tool);
         std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
+        std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
     }
     Ok(())
 }
@@ -4191,7 +4215,12 @@ fn car_rows_checks(
         c.borrow_mut().redraw_settings(ui);
         Ok(())
     };
-    let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    let mut labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    let stops = labels.len() as i32;
+    if tyres::available() {
+        assert_eq!(labels.pop().as_deref(), Some("Tyres"));
+        assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
+    }
     assert_eq!(
         labels,
         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
@@ -4201,7 +4230,7 @@ fn car_rows_checks(
     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
     capture("car-setting")?;
     // The knob: one stop a row after Back, in order, the last one the end.
-    for stop in 1..=labels.len() as i32 {
+    for stop in 1..=stops {
         tap(ui, "Down")?;
         assert_eq!(ui.global::<Focus>().get_main_index(), stop);
         if stop == 1 {
@@ -4209,8 +4238,20 @@ fn car_rows_checks(
         }
     }
     tap(ui, "Down")?;
-    assert_eq!(ui.global::<Focus>().get_main_index(), labels.len() as i32);
+    assert_eq!(ui.global::<Focus>().get_main_index(), stops);
     capture("car-setting-last-row")?;
+    if tyres::available() {
+        let home = || ui.global::<Art>().get_home().to_rgba8().map(|p| p.as_bytes().to_vec());
+        let winter = home();
+        assert!(winter.is_some());
+        choose("Tyres", 0)?;
+        assert_eq!(value_of("Tyres").as_deref(), Some("Summer"));
+        assert_ne!(home(), winter, "Home has the other picture");
+        assert_eq!(tyres::parse(&std::fs::read_to_string(tyres::file_path())?), tyres::Tyres::Summer);
+        choose("Tyres", 1)?;
+        assert_eq!(home(), winter);
+        assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
+    }
     choose("Reverse condition", 1)?;
     assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
     assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
@@ -5539,6 +5580,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     size.set_height(height as f32);
     // The small panel's touch comes from the MCU and wants a calibration.
     touch_panel::set_available(size.get_compact());
+    tyres::set_available(size.get_compact() && logos::HOME_SUMMER.is_some() && logos::HOME_WINTER.is_some());
     if size.get_compact() {
         set_logos(&ui);
         set_font(&ui);
