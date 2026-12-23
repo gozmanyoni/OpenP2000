@@ -1069,16 +1069,36 @@ impl Player {
         let mut catch_up = locked(&self.catch_up);
         match kind {
             Some(CpNalKind::Keyframe) => {}
-            Some(CpNalKind::Params) if catch_up.asked() => {
-                // fed now as well; kept for after a flush
+            Some(CpNalKind::Params) if catch_up.keeps_params() => {
+                // fed now as well; kept for after a flush (the latest ones stay valid)
                 *locked(&self.params) = Some(data.to_vec());
                 return;
             }
             _ => return,
         }
         let now = std::time::Instant::now();
-        let (queued, _, _) = d.backlog.now(now);
-        match catch_up.keyframe(now, queued) {
+        let (queued, late, _) = d.backlog.now(now);
+        let at = catch_up.keyframe(now, queued);
+        // OpenP2000: a keyframe that is not awaited (any more) is as good while the video is behind
+        if matches!(
+            at,
+            catch_up::AtKeyframe::Feed | catch_up::AtKeyframe::TooLate { .. }
+        ) && catch_up.skips_unasked(now, queued, late)
+        {
+            drop(catch_up);
+            self.skip_queue(d);
+            eprintln!(
+                "{}",
+                stamped(&format!(
+                    "[gst_video] catch-up: player {} skipped {queued} pictures ({} ms behind) at a keyframe that was not awaited{}",
+                    self.id,
+                    late.as_millis(),
+                    at_uptime()
+                ))
+            );
+            return;
+        }
+        match at {
             catch_up::AtKeyframe::Feed => {}
             // OpenP2000: after the wait the ask is over: this keyframe is fed as usual
             catch_up::AtKeyframe::TooLate { queued, after } => {
@@ -1112,11 +1132,7 @@ impl Player {
                 after,
             } => {
                 drop(catch_up);
-                d.flush();
-                d.backlog.flushed();
-                if let Some(params) = locked(&self.params).take() {
-                    self.feed(d, &params);
-                }
+                self.skip_queue(d);
                 eprintln!(
                     "{}",
                     stamped(&format!(
@@ -1127,6 +1143,18 @@ impl Player {
                     ))
                 );
             }
+        }
+    }
+
+    /// OpenP2000: drops what is queued; the parameter sets kept meanwhile are fed again. The next
+    /// thing fed must be a keyframe.
+    fn skip_queue(&self, d: &Decoding) {
+        d.flush();
+        d.backlog.flushed();
+        // kept: a later skip needs them too when the phone sends them only once
+        let params = locked(&self.params).clone();
+        if let Some(params) = params {
+            self.feed(d, &params);
         }
     }
 

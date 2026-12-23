@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-//! OpenP2000: skipping the backlog a stream builds up while its pipeline starts.
+//! OpenP2000: skipping the backlog a stream builds up while its pipeline starts, or later when the
+//! decoder falls behind the phone.
 //!
 //! On the car (2026-12-19, run17) 74 pictures queued in front of the decoder while the host
 //! built and started the screen's pipeline (33 in run16), and the decoder only just outran
@@ -18,8 +19,7 @@
 //! 2026-12-19, run18: an ask at `1 queued, 892 ms behind` from an 871 ms gap in the phone's
 //! input). Meanwhile everything goes on as before. When a keyframe comes, the player flushes
 //! what is queued and goes on from it: it only ever resumes at a keyframe, and the screen keeps
-//! the last picture until the new one is decoded. Once per stream start, [`GAP`] apart at least,
-//! and given up when no keyframe comes within [`KEYFRAME_WAIT`]: on a timer, on the next
+//! the last picture until the new one is decoded. Asks are [`GAP`] apart at least, and given up when no keyframe comes within [`KEYFRAME_WAIT`]: on a timer, on the next
 //! picture, and at a keyframe that comes later than that (fed as usual, nothing flushed).
 //! `LIVI_VIDEO_CATCHUP=0` turns it off.
 //!
@@ -30,6 +30,15 @@
 //! ask went round the phone for 6 s for nothing. A queue counts as draining when it fell by at
 //! least [`DRAIN_MIN`] pictures and a tenth over the persist window (the window then starts
 //! again from the new depth).
+//!
+//! It watches the whole session. It used to ask once per stream start and never again: on the car
+//! (2026-12-23, run35) the one ask went at 40.6 s of uptime, and the two windows after it ran at a
+//! decoder p50 of 512 ms (1646 ms at most) with nothing left to skip them; a call, which leaves the
+//! decoder little of the core, would run further behind for as long as it lasts. An ask that
+//! skipped nothing (no keyframe in time, or the queue gone meanwhile) doubles the gap to the next
+//! one, up to [`GAP_MAX`]; a skip sets it back to [`GAP`]. A keyframe nobody waits for any more (it
+//! came after [`KEYFRAME_WAIT`], or the phone sent it on its own) is used the same way while the
+//! video is behind by both thresholds. `LIVI_VIDEO_CATCHUP_REARM=0` asks once per stream start.
 //!
 //! The defaults, from the car (2026-12-19): run17 had 74 queued at the start and the decoder only
 //! just outran their arrival (first window decoder p50 1774 ms); run18 had at most about 3 queued
@@ -43,6 +52,9 @@ use std::time::{Duration, Instant};
 
 /// Asks at most this often, across stream starts.
 pub const GAP: Duration = Duration::from_secs(10);
+
+/// The gap grows to this at most while asks skip nothing.
+pub const GAP_MAX: Duration = Duration::from_secs(60);
 
 /// No keyframe this long after the ask: given up (nothing skipped).
 pub const KEYFRAME_WAIT: Duration = Duration::from_secs(3);
@@ -65,7 +77,9 @@ pub struct Config {
     pub persist: Duration,
     /// No ask this long after the stream's first picture.
     pub settle: Duration,
-    /// Asks per stream start.
+    /// Watch on after an ask is over; off: [`Config::asks`] per stream start.
+    pub rearm: bool,
+    /// Asks per stream start without `rearm`.
     pub asks: u32,
 }
 
@@ -76,6 +90,7 @@ impl Config {
         late: Duration::from_millis(250),
         persist: Duration::from_millis(500),
         settle: Duration::from_millis(5000),
+        rearm: true,
         asks: 1,
     };
 
@@ -92,6 +107,7 @@ impl Config {
             late: num("LIVI_VIDEO_CATCHUP_LATE_MS").map_or(d.late, Duration::from_millis),
             persist: num("LIVI_VIDEO_CATCHUP_PERSIST_MS").map_or(d.persist, Duration::from_millis),
             settle: num("LIVI_VIDEO_CATCHUP_SETTLE_MS").map_or(d.settle, Duration::from_millis),
+            rearm: var("LIVI_VIDEO_CATCHUP_REARM").map_or(d.rearm, |v| v.trim() != "0"),
             asks: d.asks,
         }
     }
@@ -140,7 +156,7 @@ pub enum AtKeyframe {
     TooLate { queued: usize, after: Duration },
 }
 
-/// One stream start's catch-up.
+/// One stream's catch-up.
 #[derive(Debug)]
 pub struct CatchUp {
     cfg: Config,
@@ -148,6 +164,8 @@ pub struct CatchUp {
     asked: u32,
     /// When the first picture was seen decoded.
     shown_at: Option<Instant>,
+    /// The next ask comes this long after the last one at least.
+    gap: Duration,
 }
 
 impl CatchUp {
@@ -161,7 +179,35 @@ impl CatchUp {
             },
             asked: 0,
             shown_at: None,
+            gap: GAP,
         }
+    }
+
+    /// Whether parameter sets are worth keeping: a keyframe may be skipped to.
+    pub fn keeps_params(&self) -> bool {
+        self.asked() || (self.cfg.on && self.cfg.rearm)
+    }
+
+    /// Whether the stream's start is over ([`Config::settle`] after its first picture).
+    pub fn settled(&self, now: Instant) -> bool {
+        self.shown_at
+            .is_some_and(|t| now.saturating_duration_since(t) >= self.cfg.settle)
+    }
+
+    /// A keyframe came that was not (or no longer) awaited: whether the video is behind by both
+    /// thresholds, so that it is worth going on from it. The caller then flushes the queue.
+    pub fn skips_unasked(&mut self, now: Instant, queued: usize, late: Duration) -> bool {
+        let skips = self.cfg.on
+            && self.cfg.rearm
+            && !self.asked()
+            && self.settled(now)
+            && queued >= self.cfg.queued.max(SKIP_MIN)
+            && late >= self.cfg.late;
+        if skips {
+            self.phase = Phase::Watching(None);
+            self.gap = GAP;
+        }
+        skips
     }
 
     /// Whether a keyframe is awaited.
@@ -187,7 +233,7 @@ impl CatchUp {
                 if waited < KEYFRAME_WAIT {
                     return Verdict::Nothing;
                 }
-                self.phase = self.after_ask();
+                self.for_nothing();
                 Verdict::GaveUp { waited }
             }
             Phase::Watching(_) if !shown => Verdict::Nothing,
@@ -203,12 +249,13 @@ impl CatchUp {
                 }
                 let (since, depth) = since.unwrap_or((now, queued));
                 self.phase = Phase::Watching(Some((since, depth)));
-                let gap_ok = last_ask.is_none_or(|t| now.saturating_duration_since(t) >= GAP);
-                if now.saturating_duration_since(since) < self.cfg.persist || !gap_ok {
+                if now.saturating_duration_since(since) < self.cfg.persist {
                     return Verdict::Nothing;
                 }
-                // draining: a keyframe could not skip what is gone by then; look again
-                if depth.saturating_sub(queued) >= DRAIN_MIN.max(depth / 10) {
+                let gap_ok = last_ask.is_none_or(|t| now.saturating_duration_since(t) >= self.gap);
+                // draining: a keyframe could not skip what is gone by then; look again. Too soon
+                // after the last ask: look again too, so that the ask goes by the queue of then
+                if !gap_ok || depth.saturating_sub(queued) >= DRAIN_MIN.max(depth / 10) {
                     self.phase = Phase::Watching(Some((now, queued)));
                     return Verdict::Nothing;
                 }
@@ -228,7 +275,7 @@ impl CatchUp {
         else {
             return AtKeyframe::Feed;
         };
-        self.phase = self.after_ask();
+        self.for_nothing();
         let after = now.saturating_duration_since(at);
         if after >= KEYFRAME_WAIT {
             return AtKeyframe::TooLate { queued, after };
@@ -236,6 +283,7 @@ impl CatchUp {
         if queued < SKIP_MIN {
             return AtKeyframe::Caught { queued, after };
         }
+        self.gap = GAP;
         AtKeyframe::Skip {
             queued,
             asked_queued,
@@ -253,7 +301,7 @@ impl CatchUp {
         if at != asked || waited < KEYFRAME_WAIT {
             return None;
         }
-        self.phase = self.after_ask();
+        self.for_nothing();
         Some(waited)
     }
 
@@ -266,8 +314,14 @@ impl CatchUp {
         }
     }
 
+    /// The ask is over; it counts as one that skipped nothing until a skip sets the gap back.
+    fn for_nothing(&mut self) {
+        self.phase = self.after_ask();
+        self.gap = (self.gap * 2).min(GAP_MAX);
+    }
+
     fn after_ask(&self) -> Phase {
-        if self.asked < self.cfg.asks {
+        if self.cfg.rearm || self.asked < self.cfg.asks {
             Phase::Watching(None)
         } else {
             Phase::Spent
@@ -286,12 +340,9 @@ pub fn start_queued() -> usize {
 
 fn queued_sub(n: usize) {
     let mut q = QUEUED.load(Ordering::Relaxed);
-    while let Err(now) = QUEUED.compare_exchange_weak(
-        q,
-        q.saturating_sub(n),
-        Ordering::Relaxed,
-        Ordering::Relaxed,
-    ) {
+    while let Err(now) =
+        QUEUED.compare_exchange_weak(q, q.saturating_sub(n), Ordering::Relaxed, Ordering::Relaxed)
+    {
         q = now;
     }
 }
@@ -374,6 +425,15 @@ mod tests {
     fn on() -> CatchUp {
         CatchUp::new(Config {
             settle: Duration::ZERO,
+            ..Config::DEFAULT
+        })
+    }
+
+    /// Like [`on`], one ask per stream start (`LIVI_VIDEO_CATCHUP_REARM=0`).
+    fn once() -> CatchUp {
+        CatchUp::new(Config {
+            settle: Duration::ZERO,
+            rearm: false,
             ..Config::DEFAULT
         })
     }
@@ -492,8 +552,8 @@ mod tests {
     }
 
     #[test]
-    fn a_backlog_that_persists_asks_once() {
-        let mut c = on();
+    fn a_backlog_that_persists_asks_once_without_rearm() {
+        let mut c = once();
         let t = Instant::now();
         assert_eq!(c.observe(t, true, 74, MS(900), None), Verdict::Nothing);
         assert_eq!(
@@ -529,6 +589,130 @@ mod tests {
             Verdict::Nothing
         );
         assert_eq!(c.keyframe(t + MS(6000), 80), AtKeyframe::Feed);
+    }
+
+    /// Behind from `from` ms on, looked at every 100 ms until `to`: when it asked.
+    fn asks_between(
+        c: &mut CatchUp,
+        t: Instant,
+        last: &mut Option<Instant>,
+        from: u64,
+        to: u64,
+    ) -> Option<u64> {
+        (from..to).step_by(100).find(|&ms| {
+            let v = c.observe(t + MS(ms), true, 40, MS(900), *last);
+            let asked = matches!(v, Verdict::Ask { .. });
+            if asked {
+                *last = Some(t + MS(ms));
+            }
+            asked
+        })
+    }
+
+    #[test]
+    fn a_later_backlog_asks_again_a_gap_after_the_last_ask() {
+        // run35's case: the start's ask is used, then the video falls behind again
+        let mut c = on();
+        let (t, mut last) = (Instant::now(), None);
+        assert_eq!(asks_between(&mut c, t, &mut last, 0, 3000), Some(500));
+        assert!(matches!(
+            c.keyframe(t + MS(900), 40),
+            AtKeyframe::Skip { queued: 40, .. }
+        ));
+        // current again, then behind from 3 s on: nothing before the gap is over
+        assert_eq!(
+            c.observe(t + MS(2000), true, 2, MS(30), last),
+            Verdict::Nothing
+        );
+        let again = asks_between(&mut c, t, &mut last, 3000, 20_000).expect("asks again");
+        assert!((10_500..=11_100).contains(&again), "asked at {again} ms");
+        // and as long as the session lasts
+        assert!(matches!(
+            c.keyframe(t + MS(again + 400), 40),
+            AtKeyframe::Skip { .. }
+        ));
+        let third = asks_between(&mut c, t, &mut last, again + 500, again + 20_000).unwrap();
+        assert!((10_000..=10_700).contains(&(third - again)), "{third}");
+    }
+
+    #[test]
+    fn asks_that_skip_nothing_come_further_and_further_apart() {
+        let mut c = on();
+        let (t, mut last) = (Instant::now(), None);
+        let mut at = asks_between(&mut c, t, &mut last, 0, 3000).unwrap();
+        // no keyframe ever comes
+        for gap in [20_000, 40_000, 60_000, 60_000] {
+            let next = asks_between(&mut c, t, &mut last, at + 100, at + 100_000).unwrap();
+            assert!((gap..=gap + 700).contains(&(next - at)), "{gap}: {next}");
+            at = next;
+        }
+        // one that comes and skips the queue brings the short gap back
+        assert!(matches!(
+            c.keyframe(t + MS(at + 400), 40),
+            AtKeyframe::Skip { .. }
+        ));
+        let next = asks_between(&mut c, t, &mut last, at + 500, at + 100_000).unwrap();
+        assert!((10_000..=10_700).contains(&(next - at)), "{next}");
+    }
+
+    #[test]
+    fn the_queue_at_the_end_of_the_gap_decides_not_the_one_at_its_start() {
+        // 17 queued just after an ask, 200 at the worst, draining fast when the gap ends
+        let mut c = on();
+        let t = Instant::now();
+        let last = Some(t);
+        for ms in (0..9500).step_by(100) {
+            let queued = if ms == 0 { 17 } else { 200 };
+            assert_eq!(
+                c.observe(t + MS(ms), true, queued, MS(900), last),
+                Verdict::Nothing
+            );
+        }
+        for (n, ms) in (9500..12_000).step_by(100).enumerate() {
+            assert_eq!(
+                c.observe(t + MS(ms), true, 200 - 7 * n, MS(900), last),
+                Verdict::Nothing,
+                "at {ms} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn a_keyframe_nobody_waits_for_skips_a_real_backlog_only() {
+        let t = Instant::now();
+        let mut c = on();
+        // before the first picture was seen
+        assert!(!c.skips_unasked(t, 80, MS(2000)));
+        c.observe(t, true, 40, MS(900), None);
+        for (queued, late) in [(14, MS(2000)), (80, MS(249)), (1, MS(892))] {
+            assert!(!c.skips_unasked(t + MS(100), queued, late));
+        }
+        assert!(c.skips_unasked(t + MS(100), 40, MS(900)));
+        // one that is awaited goes through `keyframe`
+        c.observe(t + MS(200), true, 40, MS(900), None);
+        c.observe(t + MS(700), true, 40, MS(900), None);
+        assert!(c.asked() && !c.skips_unasked(t + MS(800), 40, MS(900)));
+        // in the stream's first seconds, and with the old rule: never
+        let mut c = CatchUp::new(Config::DEFAULT);
+        c.observe(t, true, 40, MS(900), None);
+        assert!(!c.skips_unasked(t + MS(4999), 40, MS(900)));
+        assert!(c.skips_unasked(t + MS(5000), 40, MS(900)));
+        let mut c = once();
+        c.observe(t, true, 40, MS(900), None);
+        assert!(!c.skips_unasked(t + MS(9000), 40, MS(900)) && !c.keeps_params());
+    }
+
+    #[test]
+    fn a_still_screen_never_asks_however_long_it_lasts() {
+        // run18's still screen for an hour, one picture held and late each time
+        let mut c = on();
+        let t = Instant::now();
+        for n in 0..3600 {
+            assert_eq!(
+                c.observe(t + MS(n * 1000), true, 1 + (n % 3) as usize, MS(892), None),
+                Verdict::Nothing
+            );
+        }
     }
 
     #[test]
@@ -650,7 +834,7 @@ mod tests {
 
     #[test]
     fn no_keyframe_in_time_gives_up_without_skipping() {
-        let mut c = on();
+        let mut c = once();
         let t = Instant::now();
         c.observe(t, true, 74, MS(900), None);
         assert!(matches!(
@@ -777,11 +961,13 @@ mod tests {
             "LIVI_VIDEO_CATCHUP_LATE_MS" => Some("x".into()),
             "LIVI_VIDEO_CATCHUP_PERSIST_MS" => Some("0".into()),
             "LIVI_VIDEO_CATCHUP_SETTLE_MS" => Some("1500".into()),
+            "LIVI_VIDEO_CATCHUP_REARM" => Some(" 0 ".into()),
             _ => None,
         });
         assert_eq!(c.settle, MS(1500));
         assert_eq!(Config::DEFAULT.settle, MS(5000));
         assert!(c.on);
+        assert!(!c.rearm && Config::DEFAULT.rearm);
         assert_eq!(c.queued, 30);
         assert_eq!(c.late, Config::DEFAULT.late);
         assert_eq!(c.persist, Duration::ZERO);
