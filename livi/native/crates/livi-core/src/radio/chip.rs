@@ -19,9 +19,17 @@ pub(super) struct Chip {
 
 impl Chip {
     pub(super) fn find() -> Option<Self> {
-        let list = livi_raon::devices().ok()?;
-        let info = list.first()?;
-        let name = info.product_string().unwrap_or("DAB").to_string();
+        // OpenP2000: a gadget with the same USB id does not keep the stick behind it out
+        livi_raon::devices().ok()?.iter().find_map(Self::open)
+    }
+
+    fn open(info: &livi_raon::DeviceInfo) -> Option<Self> {
+        let name = info
+            .product_string()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("DAB")
+            .to_string();
         match Raon::open(info) {
             Ok(raon) => {
                 println!("[radio] DAB receiver {name} ready");
@@ -32,6 +40,7 @@ impl Chip {
                     reported: Instant::now(),
                 })
             }
+            Err(Error::NotDab) => None,
             Err(e) => {
                 eprintln!("[radio] cannot open {name}: {e}");
                 None

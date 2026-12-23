@@ -6,19 +6,24 @@
 extern crate nusb_android as nusb;
 
 use std::fmt;
+use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::Duration;
 
+pub use nusb::DeviceInfo;
+use nusb::descriptors::TransferType;
 use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
-use nusb::{DeviceInfo, Endpoint, Interface, MaybeFuture};
+use nusb::{DeviceId, Endpoint, Interface, MaybeFuture, Speed};
 
 const VENDOR_ID: u16 = 0x16c0;
 const PRODUCT_ID: u16 = 0x05dc;
-const PRODUCT: &str = "DAB USB Dongle";
 const EP_OUT: u8 = 0x02;
 const EP_IN: u8 = 0x82;
 const PACKET: usize = 64;
 const TIMEOUT: Duration = Duration::from_secs(1);
+const DRAIN_READ: usize = 64 * PACKET;
+const DRAIN_READS: usize = 32;
+const DRAIN_WAIT: Duration = Duration::from_millis(50);
 const PLL_SETTLE: Duration = Duration::from_millis(500);
 
 const PAGE_COMM: u8 = 0x04;
@@ -158,6 +163,8 @@ pub enum Error {
     Timeout,
     ShortReply,
     PowerUp,
+    /// Another gadget with the shared USB id; [`devices`] leaves it out from now on.
+    NotDab,
     AdcClock,
     Channel(usize),
     At(&'static str, Box<Error>),
@@ -177,6 +184,7 @@ impl fmt::Display for Error {
             Self::Timeout => f.write_str("transfer timed out"),
             Self::ShortReply => f.write_str("short register reply"),
             Self::PowerUp => f.write_str("chip did not power up"),
+            Self::NotDab => f.write_str("not a DAB receiver, no bulk endpoints 0x02 and 0x82"),
             Self::AdcClock => f.write_str("ADC clock did not lock"),
             Self::Channel(i) => write!(f, "no channel {i}"),
             Self::At(step, e) => write!(f, "{step}: {e}"),
@@ -198,12 +206,54 @@ impl From<TransferError> for Error {
     }
 }
 
+/// Gadgets that share the USB id and were seen without the chip's endpoints. An id is not used
+/// again while its device is plugged in, so one that is gone is forgotten.
+static REFUSED: Mutex<Vec<DeviceId>> = Mutex::new(Vec::new());
+
+fn refused() -> std::sync::MutexGuard<'static, Vec<DeviceId>> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The sticks are sold under many brands and their strings vary, so they do not decide.
 pub fn devices() -> Result<Vec<DeviceInfo>, Error> {
-    Ok(nusb::list_devices()
+    let same_id: Vec<DeviceInfo> = nusb::list_devices()
         .wait()?
         .filter(|d| (d.vendor_id(), d.product_id()) == (VENDOR_ID, PRODUCT_ID))
-        .filter(|d| d.product_string() == Some(PRODUCT))
+        .collect();
+    let mut refused = refused();
+    refused.retain(|id| same_id.iter().any(|d| d.id() == *id));
+    Ok(same_id
+        .into_iter()
+        .filter(|d| may_be_dab(d.speed()) && !refused.contains(&d.id()))
         .collect())
+}
+
+/// 16c0:05dc is the shared V-USB id. V-USB gadgets run at low speed, which has no bulk
+/// endpoints, so they need not even be opened.
+fn may_be_dab(speed: Option<Speed>) -> bool {
+    speed != Some(Speed::Low)
+}
+
+/// Whether interface 0 has the chip's two endpoints. Known only once the device is open.
+fn is_dab(endpoints: impl IntoIterator<Item = (u8, TransferType)>) -> bool {
+    let (mut out, mut inp) = (false, false);
+    for (address, kind) in endpoints {
+        out |= (address, kind) == (EP_OUT, TransferType::Bulk);
+        inp |= (address, kind) == (EP_IN, TransferType::Bulk);
+    }
+    out && inp
+}
+
+fn endpoints(dev: &nusb::Device) -> Vec<(u8, TransferType)> {
+    dev.configurations()
+        .flat_map(|c| c.interface_alt_settings().collect::<Vec<_>>())
+        .filter(|i| i.interface_number() == 0)
+        .flat_map(|i| {
+            i.endpoints()
+                .map(|e| (e.address(), e.transfer_type()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 pub enum Msc {
@@ -225,6 +275,15 @@ impl Raon {
             .wait()
             .map_err(Error::from)
             .map_err(Error::at("open"))?;
+        if !is_dab(endpoints(&dev)) {
+            eprintln!(
+                "[radio] USB {VENDOR_ID:04x}:{PRODUCT_ID:04x} refused: manufacturer {:?}, product {:?}",
+                info.manufacturer_string().unwrap_or(""),
+                info.product_string().unwrap_or(""),
+            );
+            refused().push(info.id());
+            return Err(Error::NotDab);
+        }
         let iface = dev
             .detach_and_claim_interface(0)
             .wait()
@@ -237,6 +296,7 @@ impl Raon {
             out,
             inp,
         };
+        chip.drain().map_err(Error::at("drain"))?;
         chip.init().map_err(Error::at("init"))?;
         Ok(chip)
     }
@@ -250,6 +310,20 @@ impl Raon {
         let buf = self.inp.allocate(len.div_ceil(PACKET) * PACKET);
         self.inp.submit(buf);
         finish(&mut self.inp).map(|b| b.to_vec())
+    }
+
+    /// Replies left over from a program that ended in the middle of a transfer would be taken
+    /// for the answers to the first commands.
+    fn drain(&mut self) -> Result<(), Error> {
+        drain_with(|| {
+            let buf = self.inp.allocate(DRAIN_READ);
+            self.inp.submit(buf);
+            match finish_within(&mut self.inp, DRAIN_WAIT) {
+                Ok(b) => Ok(b.len()),
+                Err(Error::Timeout) => Ok(0),
+                Err(e) => Err(e),
+            }
+        })
     }
 
     fn ask(&mut self, out: &[u8], len: usize) -> Result<Vec<u8>, Error> {
@@ -430,10 +504,27 @@ impl Raon {
     }
 }
 
+/// Reads until nothing comes, at most [`DRAIN_READS`] times.
+fn drain_with(mut read: impl FnMut() -> Result<usize, Error>) -> Result<(), Error> {
+    for _ in 0..DRAIN_READS {
+        if read()? == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn finish<D: nusb::transfer::EndpointDirection>(
     ep: &mut Endpoint<Bulk, D>,
 ) -> Result<Buffer, Error> {
-    match ep.wait_next_complete(TIMEOUT) {
+    finish_within(ep, TIMEOUT)
+}
+
+fn finish_within<D: nusb::transfer::EndpointDirection>(
+    ep: &mut Endpoint<Bulk, D>,
+    timeout: Duration,
+) -> Result<Buffer, Error> {
+    match ep.wait_next_complete(timeout) {
         Some(done) => Ok(done.into_result()?),
         None => {
             ep.cancel_all();
@@ -446,6 +537,45 @@ fn finish<D: nusb::transfer::EndpointDirection>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_low_speed_gadget_is_not_opened() {
+        assert!(!may_be_dab(Some(Speed::Low)));
+        assert!(may_be_dab(Some(Speed::Full)));
+        assert!(may_be_dab(Some(Speed::High)));
+        assert!(may_be_dab(None), "the endpoints decide");
+    }
+
+    #[test]
+    fn the_endpoints_tell_a_dab_stick() {
+        use TransferType::{Bulk, Interrupt};
+        assert!(is_dab([(0x02, Bulk), (0x82, Bulk)]));
+        assert!(is_dab([(0x81, Interrupt), (0x82, Bulk), (0x02, Bulk)]));
+        for other in [
+            &[][..],
+            &[(0x81, Interrupt)],
+            &[(0x82, Bulk)],
+            &[(0x02, Bulk), (0x81, Bulk)],
+            &[(0x02, Interrupt), (0x82, Interrupt)],
+        ] {
+            assert!(!is_dab(other.iter().copied()), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn old_replies_are_read_away_and_a_flood_is_not_read_for_ever() {
+        let mut left = vec![0, 64, 2052];
+        drain_with(|| Ok(left.pop().unwrap())).unwrap();
+        assert!(left.is_empty());
+        let mut reads = 0;
+        drain_with(|| {
+            reads += 1;
+            Ok(64)
+        })
+        .unwrap();
+        assert_eq!(reads, DRAIN_READS);
+        assert!(drain_with(|| Err(Error::ShortReply)).is_err());
+    }
 
     #[test]
     fn every_channel_has_a_clock_and_a_divider() {
