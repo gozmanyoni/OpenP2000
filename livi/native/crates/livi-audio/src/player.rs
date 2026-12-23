@@ -260,8 +260,15 @@ fn pipewire_chain(cfg: &Config, extra: &str, realtime_args: &str) -> String {
     .join(" ")
 }
 
+/// OpenP2000: the streams that never take `pipewiresink`: the low-latency ones, and Android
+/// Auto's plain PCM. Android Auto opens three outputs at once and leaves them silent between
+/// sounds; as `pipewiresink` streams they stopped the whole PipeWire graph, so nothing played.
+fn pulse_only(cfg: &Config) -> bool {
+    cfg.realtime || cfg.paced || cfg.codec == Codec::PcmLe
+}
+
 fn sink_chain(cfg: &Config) -> String {
-    let (element, _device_property) = sink_for(cfg.realtime || cfg.paced);
+    let (element, _device_property) = sink_for(pulse_only(cfg));
     // OpenP2000: `pipewiresink` (LIVI_AUDIO_SINK) is not an audio base sink: it has no
     // buffer-time or latency-time, the stream's own latency is the graph's. Extra properties
     // for it come from `LIVI_AUDIO_PW_SINK_ARGS`.
@@ -1023,7 +1030,7 @@ impl Player {
         };
 
         if let Some(device) = cfg.device.as_deref().filter(|d| !d.is_empty()) {
-            let (_, device_property) = sink_for(cfg.realtime || cfg.paced);
+            let (_, device_property) = sink_for(pulse_only(cfg));
             let sink = pipeline.by_name(SINK_NAME)?;
             let default = sink.property_value(device_property);
             sink.set_property(device_property, device);
@@ -1815,6 +1822,13 @@ mod tests {
             Some("avdec_aac"),
         );
         assert!(!speech.contains("avdec_aac"), "{speech}");
+    }
+
+    #[test]
+    fn only_carplay_music_may_take_pipewiresink() {
+        assert!(!pulse_only(&cfg(Codec::AacLc, false)), "CarPlay's music");
+        assert!(pulse_only(&cfg(Codec::Opus, true)), "Siri and calls");
+        assert!(pulse_only(&cfg(Codec::PcmLe, false)), "Android Auto, files");
     }
 
     #[test]
