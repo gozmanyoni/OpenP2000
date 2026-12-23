@@ -162,6 +162,17 @@ fn video_dpi(set: u32, tier: (u32, u32), display: (u32, u32), width_mm: Option<f
     }
 }
 
+/// Width to height of one pixel, times 10000, from the size set for the picture; square without.
+fn pixel_aspect_e4(cfg: &Config) -> u32 {
+    let (w, h) = (cfg.projection_width_mm, cfg.projection_height_mm);
+    if [w, h, cfg.projection_width, cfg.projection_height].contains(&0) {
+        return SQUARE_PIXEL_E4;
+    }
+    let pitch = |mm: u32, px: u32| f64::from(mm) / f64::from(px);
+    let shape = pitch(w, cfg.projection_width) / pitch(h, cfg.projection_height);
+    (shape * f64::from(SQUARE_PIXEL_E4)).round() as u32
+}
+
 fn fuel_types(car: Option<CarType>) -> Vec<i32> {
     match car {
         Some(CarType::HybridGasoline) => {
@@ -228,7 +239,7 @@ pub fn from_livi(
         video_height: Some(tier_h),
         video_dpi: Some(dpi),
         video_fps: Some(if cfg.projection_fps == 60 { 60 } else { 30 }),
-        pixel_aspect_ratio_e4: Some(SQUARE_PIXEL_E4),
+        pixel_aspect_ratio_e4: Some(pixel_aspect_e4(cfg)),
         display_width: cfg.projection_width,
         display_height: cfg.projection_height,
         main_view_area: Insets {

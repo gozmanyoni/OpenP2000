@@ -57,6 +57,14 @@ pub struct Config {
     /// desktop tab). Off: the session is shown as it is.
     #[serde(default = "home_on_show_default")]
     pub car_play_home_on_show: bool,
+    /// The size told to the phone for the projected picture, for a panel whose pixels are not
+    /// square: CarPlay gets the millimetres, Android Auto the pixel shape they give. Neither
+    /// Android Auto's density nor the interface's scale follows it (screen_width_mm does both).
+    /// 0: not known, square pixels.
+    #[serde(default)]
+    pub projection_width_mm: u32,
+    #[serde(default)]
+    pub projection_height_mm: u32,
     pub car_play_cluster_content: ClusterContent,
     pub car_play_cluster_compass: bool,
     pub car_play_cluster_eta: bool,
@@ -846,6 +854,8 @@ pub fn defaults() -> Config {
         car_play_vehicle_climate: false,
         car_play_dock_position: DockPosition::Bottom,
         car_play_home_on_show: true,
+        projection_width_mm: 0,
+        projection_height_mm: 0,
         car_play_cluster_content: ClusterContent::Map,
         car_play_cluster_compass: true,
         car_play_cluster_eta: true,
@@ -1012,6 +1022,10 @@ pub fn p2000_defaults() -> Config {
     c.car_play_hls_video = false;
     c.projection_video_codec = VideoCodecPolicy::H264;
     c.car_play_home_on_show = false;
+    // The PCM 3.0's panel is 1.80:1 with 400x240 pixels, so they are 8 % wider than tall. The
+    // area is the one 200 dpi and square pixels gave (102 x 61), so icons and text keep their size.
+    c.projection_width_mm = 106;
+    c.projection_height_mm = 59;
     // The button in CarPlay that leads back to the car; the web interface can change it.
     c.oem_name = "Porsche PCM".into();
     // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
@@ -1261,6 +1275,7 @@ mod tests {
         assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
         assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
         assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
+        assert_eq!((p.projection_width_mm, p.projection_height_mm), (106, 59));
         assert_eq!(p.oem_name, "Porsche PCM");
         let mut same = p.clone();
         same.dashboard = stock.dashboard;
@@ -1271,6 +1286,8 @@ mod tests {
         same.car_play_hls_video = true;
         same.projection_video_codec = VideoCodecPolicy::Auto;
         same.car_play_home_on_show = true;
+        same.projection_width_mm = 0;
+        same.projection_height_mm = 0;
         same.oem_name = stock.oem_name.clone();
         same.bindings.knob_left = String::new();
         same.bindings.knob_right = String::new();

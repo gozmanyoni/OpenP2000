@@ -346,6 +346,12 @@ fn dpi_mm(dpi: u32, w: u32, h: u32) -> Option<(i64, i64)> {
     })
 }
 
+/// The size set for the projected picture (projection_width_mm, projection_height_mm).
+fn projection_mm(cfg: &Config) -> Option<(i64, i64)> {
+    let (w, h) = (cfg.projection_width_mm, cfg.projection_height_mm);
+    (w > 0 && h > 0).then(|| (w.into(), h.into()))
+}
+
 fn insets(top: u32, bottom: u32, left: u32, right: u32) -> Option<Insets> {
     Some(Insets {
         top: top.into(),
@@ -401,6 +407,7 @@ pub fn stack_config(
     let [main_ui, main_map, cluster_ui, cluster_map] = cfg.night_modes();
     let (main_w, main_h) = main_size(cfg);
     let main_mm = dpi_mm(cfg.projection_dpi, main_w, main_h)
+        .or_else(|| projection_mm(cfg))
         .or_else(|| main_mm(cfg, panels, screen.as_ref()));
     let name = if cfg.car_name.trim().is_empty() {
         "LIVI".to_string()
@@ -1301,6 +1308,13 @@ mod tests {
             (sc.info.main.width_pixels, sc.info.main.height_pixels),
             (800, 480)
         );
+        assert_eq!(
+            (
+                sc.info.main.width_physical_mm,
+                sc.info.main.height_physical_mm
+            ),
+            (Some(106), Some(59))
+        );
         assert!(!sc.info.video_playback);
         let mut info = livi_cp::info::build(&sc.info);
         livi_cp::info::add_display_panels(&mut info, sc.info.theme_displays.as_ref());
@@ -1309,6 +1323,19 @@ mod tests {
             .and_then(|v| v.as_array())
             .unwrap();
         assert_eq!(panels.len(), 1);
+    }
+
+    #[test]
+    fn both_phones_get_the_shape_of_the_p2000_profile() {
+        let mut cfg = livi_core_proto::config::p2000_defaults();
+        let aa = |cfg: &Config| {
+            let aa = aa_config(cfg, &HashMap::new(), None, Codecs::default(), &addresses());
+            (aa.pixel_aspect_ratio_e4, aa.video_dpi)
+        };
+        assert_eq!(aa(&cfg), (Some(10780), Some(140)));
+        cfg.projection_height_mm = 0;
+        assert_eq!(aa(&cfg), (Some(10000), Some(140)));
+        assert_eq!(projection_mm(&cfg), None);
     }
 
     #[test]
