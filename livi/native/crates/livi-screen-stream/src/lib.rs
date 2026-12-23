@@ -23,6 +23,11 @@ pub trait ScreenSink {
     /// OpenP2000: before `on_frame`, how much longer the picture took to get here than the
     /// quickest one (`lag`); not called while the stream's timestamps are unproven.
     fn on_lag(&mut self, _lag: std::time::Duration) {}
+    /// OpenP2000: whether the sink is behind: nothing more is read while it says so. Asked
+    /// before each read and every [`receiver::HOLD_POLL`] after a yes.
+    fn holds(&mut self) -> bool {
+        false
+    }
 }
 
 pub struct ScreenStream {
@@ -71,6 +76,10 @@ impl ScreenStream {
         };
         self.acc.drain(..at);
         result
+    }
+
+    fn holds(&mut self) -> bool {
+        self.sink.holds()
     }
 
     fn handle(&mut self, at: usize, body_size: usize) {
@@ -281,10 +290,16 @@ pub mod receiver {
     use super::{ScreenSink, ScreenStream};
     use glib::IOCondition;
     use livi_netstack::{SyncListener, SyncStream};
+    use socket2::SockRef;
     use std::cell::RefCell;
     use std::io::Read;
     use std::os::fd::{AsRawFd, RawFd};
     use std::rc::Rc;
+
+    /// OpenP2000: how often a sink that holds back is asked again.
+    pub const HOLD_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+    type Stream = Rc<RefCell<ScreenStream>>;
 
     const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
     const RETRYING: RawFd = -1;
@@ -296,6 +311,19 @@ pub mod receiver {
         client: Rc<RefCell<Option<SyncStream>>>,
         client_watch: Rc<RefCell<Option<glib::SourceId>>>,
         stream: Rc<RefCell<ScreenStream>>,
+    }
+
+    /// OpenP2000: with `LIVI_VIDEO_PACE=1` (livi-video-player's `pace`) the socket buffer keeps a
+    /// fixed size, `LIVI_VIDEO_PACE_RCVBUF` (default 131072, which Linux doubles: the 256 KiB a
+    /// connection starts with on the P2000; 0: left alone). Left to itself the kernel lets it
+    /// grow to 2 MiB, and it takes each read after a pause for a reason to; pictures waiting
+    /// there are late ones.
+    fn fixed_buffer(var: impl Fn(&str) -> Option<String>) -> Option<usize> {
+        if var("LIVI_VIDEO_PACE")?.trim() != "1" {
+            return None;
+        }
+        let size = var("LIVI_VIDEO_PACE_RCVBUF").and_then(|v| v.trim().parse().ok());
+        Some(size.unwrap_or(131_072)).filter(|size| *size > 0)
     }
 
     pub struct ScreenReceiver {
@@ -358,6 +386,12 @@ pub mod receiver {
                 }
                 let _ = sock.set_nodelay(true);
                 let _ = sock.set_nonblocking(true);
+                // OpenP2000: a sink that holds back leaves this much in the socket at most
+                if let (SyncStream::Tcp(tcp), Some(size)) =
+                    (&sock, fixed_buffer(|n| std::env::var(n).ok()))
+                {
+                    let _ = SockRef::from(tcp).set_recv_buffer_size(size);
+                }
                 parts.stream.borrow_mut().reset();
 
                 let cfd = sock.as_raw_fd();
@@ -380,7 +414,7 @@ pub mod receiver {
         fd: RawFd,
         client: Rc<RefCell<Option<SyncStream>>>,
         client_watch: Rc<RefCell<Option<glib::SourceId>>>,
-        stream: Rc<RefCell<ScreenStream>>,
+        stream: Stream,
     ) -> glib::SourceId {
         let cond = IOCondition::IN | IOCondition::HUP | IOCondition::ERR;
         // OpenP2000: kept between reads. Made anew it is zeroed for every read, and a read is a
@@ -395,6 +429,14 @@ pub mod receiver {
             };
             if cond.contains(IOCondition::HUP) || cond.contains(IOCondition::ERR) {
                 return drop_client(&stream);
+            }
+
+            // OpenP2000: a sink that is behind: the data stays in the socket, TCP tells the sender
+            if stream.borrow_mut().holds() {
+                let id =
+                    watch_again_later(fd, client.clone(), client_watch.clone(), stream.clone());
+                *client_watch.borrow_mut() = Some(id);
+                return glib::ControlFlow::Break;
             }
 
             let read = {
@@ -418,6 +460,23 @@ pub mod receiver {
         })
     }
 
+    /// OpenP2000: watches the connection again once the sink no longer holds back.
+    fn watch_again_later(
+        fd: RawFd,
+        client: Rc<RefCell<Option<SyncStream>>>,
+        client_watch: Rc<RefCell<Option<glib::SourceId>>>,
+        stream: Stream,
+    ) -> glib::SourceId {
+        glib::timeout_add_local(HOLD_POLL, move || {
+            if stream.borrow_mut().holds() {
+                return glib::ControlFlow::Continue;
+            }
+            let id = watch_client(fd, client.clone(), client_watch.clone(), stream.clone());
+            *client_watch.borrow_mut() = Some(id);
+            glib::ControlFlow::Break
+        })
+    }
+
     impl Drop for ScreenReceiver {
         fn drop(&mut self) {
             for (_, id) in self.parts.sources.borrow_mut().drain(..) {
@@ -427,6 +486,116 @@ pub mod receiver {
                 id.remove();
             }
             self.parts.client.borrow_mut().take();
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use livi_video::nal::CpCodec;
+        use std::cell::Cell;
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+
+        #[derive(Clone, Default)]
+        struct Gate {
+            holds: Rc<Cell<bool>>,
+            frames: Rc<Cell<usize>>,
+        }
+
+        impl ScreenSink for Gate {
+            fn on_config(&mut self, _: CpCodec, _: &[u8]) {}
+            fn on_frame(&mut self, _: &[u8]) {
+                self.frames.set(self.frames.get() + 1);
+            }
+            fn holds(&mut self) -> bool {
+                self.holds.get()
+            }
+        }
+
+        fn run(ctx: &glib::MainContext, until: impl Fn() -> bool, at_most: Duration) {
+            let t = Instant::now();
+            while !until() && t.elapsed() < at_most {
+                ctx.iteration(false);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        /// A picture too short for a tag travels in the clear.
+        fn frame() -> Vec<u8> {
+            let mut m = vec![0u8; crate::HEADER_LEN];
+            m[0] = 3;
+            m.extend_from_slice(&[1, 2, 3]);
+            m
+        }
+
+        #[test]
+        fn a_sink_that_holds_back_gets_nothing_until_it_lets_go_and_then_all_of_it() {
+            // the sources go to the default context; no other test here runs it
+            let ctx = glib::MainContext::default();
+            let _owner = ctx.acquire().unwrap();
+            {
+                let gate = Gate::default();
+                let (receiver, port) =
+                    ScreenReceiver::new([7; 32], Box::new(gate.clone())).unwrap();
+                let mut phone = std::net::TcpStream::connect(("::1", port)).unwrap();
+                let long = Duration::from_secs(5);
+                phone.write_all(&frame()).unwrap();
+                run(&ctx, || gate.frames.get() == 1, long);
+                assert_eq!(gate.frames.get(), 1);
+
+                gate.holds.set(true);
+                for _ in 0..50 {
+                    phone.write_all(&frame()).unwrap();
+                }
+                run(&ctx, || gate.frames.get() > 1, Duration::from_millis(100));
+                assert_eq!(gate.frames.get(), 1, "held back");
+
+                gate.holds.set(false);
+                run(&ctx, || gate.frames.get() == 51, long);
+                assert_eq!(gate.frames.get(), 51);
+
+                // the phone hangs up while it is held back: seen once it lets go
+                gate.holds.set(true);
+                phone.write_all(&frame()).unwrap();
+                run(&ctx, || false, Duration::from_millis(30));
+                drop(phone);
+                run(&ctx, || false, Duration::from_millis(30));
+                assert!(receiver.parts.client.borrow().is_some());
+                gate.holds.set(false);
+                run(&ctx, || receiver.parts.client.borrow().is_none(), long);
+                assert!(receiver.parts.client.borrow().is_none());
+
+                // a receiver dropped while it holds back leaves no source behind
+                let mut phone = std::net::TcpStream::connect(("::1", port)).unwrap();
+                gate.holds.set(true);
+                phone.write_all(&frame()).unwrap();
+                run(&ctx, || false, Duration::from_millis(30));
+                let frames = gate.frames.get();
+                drop(receiver);
+                gate.holds.set(false);
+                run(&ctx, || false, Duration::from_millis(50));
+                assert_eq!(gate.frames.get(), frames);
+            }
+        }
+
+        #[test]
+        fn the_buffer_is_fixed_only_with_pacing() {
+            let size = |pace: Option<&str>, buf: Option<&str>| {
+                fixed_buffer(|n| {
+                    match n {
+                        "LIVI_VIDEO_PACE" => pace,
+                        "LIVI_VIDEO_PACE_RCVBUF" => buf,
+                        _ => None,
+                    }
+                    .map(str::to_owned)
+                })
+            };
+            assert_eq!(size(None, Some("65536")), None);
+            assert_eq!(size(Some("0"), None), None);
+            assert_eq!(size(Some("1"), None), Some(131_072));
+            assert_eq!(size(Some("1"), Some(" 65536 ")), Some(65_536));
+            assert_eq!(size(Some("1"), Some("0")), None);
         }
     }
 }

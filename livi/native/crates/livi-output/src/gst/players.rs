@@ -27,6 +27,14 @@ impl Plane for Player {
         Player::take_keyframe_wanted(self)
     }
 
+    fn holds(&self) -> bool {
+        Player::holds(self)
+    }
+
+    fn lag(&self, lag: std::time::Duration) {
+        Player::lag(self, lag)
+    }
+
     fn picture_out(&self) -> bool {
         Player::picture_out(self)
     }

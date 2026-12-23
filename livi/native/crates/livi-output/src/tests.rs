@@ -16,6 +16,9 @@ struct PlaneLog {
     keyframe_wanted: bool,
     /// OpenP2000: the decoder has handed out no picture yet.
     no_picture: bool,
+    /// OpenP2000: it is behind; the lags it was told.
+    behind: bool,
+    lags: Vec<std::time::Duration>,
 }
 
 #[derive(Default, Clone)]
@@ -54,6 +57,14 @@ impl Plane for FakePlane {
 
     fn take_keyframe_wanted(&self) -> bool {
         std::mem::take(&mut self.0.borrow_mut().keyframe_wanted)
+    }
+
+    fn holds(&self) -> bool {
+        self.0.borrow().behind
+    }
+
+    fn lag(&self, lag: std::time::Duration) {
+        self.0.borrow_mut().lags.push(lag);
     }
 
     fn picture_out(&self) -> bool {
@@ -1573,6 +1584,41 @@ fn a_players_keyframe_ask_reaches_core_once() {
     assert!(asked <= now && now - asked < 1000, "{asked} {now}");
     f.frame_in(0, &nal(DELTA, 4));
     assert_eq!(asks(&f), 1);
+}
+
+// OpenP2000: a plane that is behind has the socket left alone, while its receiver is the active one
+#[test]
+fn a_plane_that_is_behind_holds_its_receiver() {
+    let mut f = Fixture::new();
+    f.feeder(42, MAIN_PLANE, false);
+    let holds = |f: &Fixture| f.sink(0).borrow_mut().holds();
+    assert!(!holds(&f), "no plane yet");
+    f.send(
+        OP_CREATE,
+        MAIN_PLANE,
+        &livi_output_proto::plane_body(VideoCodec::H264, &[]),
+    );
+    f.config(0, CpCodec::H264, &[1, 2]);
+    assert!(!holds(&f));
+    f.sink(0)
+        .borrow_mut()
+        .on_lag(std::time::Duration::from_millis(7));
+    assert_eq!(f.plane(0).0.borrow().lags.len(), 1);
+
+    f.plane(0).0.borrow_mut().behind = true;
+    assert!(holds(&f) && holds(&f));
+    f.plane(0).0.borrow_mut().behind = false;
+    assert!(!holds(&f));
+    f.frame_in(0, &nal(KEYFRAME, 1));
+    let line = f.host.take_stats().remove(0);
+    assert!(line.contains(" holds=1 held="), "{line}");
+    f.frame_in(0, &nal(DELTA, 1));
+    let line = f.host.take_stats().remove(0);
+    assert!(!line.contains("holds="), "{line}");
+
+    f.plane(0).0.borrow_mut().behind = true;
+    f.send(OP_SET_ACTIVE, 42, &[0]);
+    assert!(!holds(&f), "nothing reaches the plane");
 }
 
 fn starts(f: &Fixture) -> usize {

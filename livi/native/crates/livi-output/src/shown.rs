@@ -47,6 +47,14 @@ impl Plane for Shown<Player> {
         Player::take_keyframe_wanted(&self.view)
     }
 
+    fn holds(&self) -> bool {
+        Player::holds(&self.view)
+    }
+
+    fn lag(&self, lag: std::time::Duration) {
+        Player::lag(&self.view, lag)
+    }
+
     fn picture_out(&self) -> bool {
         Player::picture_out(&self.view)
     }

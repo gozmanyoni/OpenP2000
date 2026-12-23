@@ -266,6 +266,24 @@ impl CatchUp {
         }
     }
 
+    /// The pictures run `lag` behind the phone before they are fed (`pace`): asks like a backlog
+    /// of our own, with the same gaps between asks.
+    pub fn lagging(
+        &mut self,
+        now: Instant,
+        queued: usize,
+        lag: Duration,
+        last_ask: Option<Instant>,
+    ) -> Verdict {
+        let gap_ok = last_ask.is_none_or(|t| now.saturating_duration_since(t) >= self.gap);
+        if !matches!(self.phase, Phase::Watching(_)) || !self.settled(now) || !gap_ok {
+            return Verdict::Nothing;
+        }
+        self.asked += 1;
+        self.phase = Phase::Asked { at: now, queued };
+        Verdict::Ask { queued, late: lag }
+    }
+
     /// A keyframe came in, `queued` pictures fed before it and not decoded yet.
     pub fn keyframe(&mut self, now: Instant, queued: usize) -> AtKeyframe {
         let Phase::Asked {

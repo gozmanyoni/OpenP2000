@@ -105,6 +105,12 @@ pub trait Plane: 'static {
     fn take_keyframe_wanted(&self) -> bool {
         false
     }
+    /// OpenP2000: whether the plane is behind and wants nothing more read for now.
+    fn holds(&self) -> bool {
+        false
+    }
+    /// OpenP2000: the next picture ran this far behind the phone when it was read.
+    fn lag(&self, _lag: std::time::Duration) {}
     /// OpenP2000: whether the plane's decoder handed out a picture of this stream (a plane that
     /// cannot tell says yes: the screen is said started at the first keyframe, as before).
     fn picture_out(&self) -> bool {
@@ -206,6 +212,35 @@ struct Seen {
     unreferenced: u32,
     /// The furthest a picture ran behind the phone when it was read; None: not known.
     lag: Option<std::time::Duration>,
+    /// How often the socket was left alone (`Plane::holds`), and how long in all.
+    holds: u32,
+    held: std::time::Duration,
+    holding: Option<std::time::Instant>,
+}
+
+impl Seen {
+    fn holds(&mut self, holds: bool) {
+        match (holds, self.holding) {
+            (true, None) => {
+                self.holds += 1;
+                self.holding = Some(std::time::Instant::now());
+            }
+            (false, Some(since)) => {
+                self.held += since.elapsed();
+                self.holding = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// What was seen, starting over; a hold that goes on is counted in the line it ends in.
+    fn take(&mut self) -> Self {
+        let next = Self {
+            holding: self.holding,
+            ..Self::default()
+        };
+        std::mem::replace(self, next)
+    }
 }
 
 impl std::fmt::Display for Seen {
@@ -217,9 +252,13 @@ impl std::fmt::Display for Seen {
             self.unreferenced
         )?;
         match self.lag {
-            Some(l) => write!(f, "{}ms", l.as_millis()),
-            None => f.write_str("?"),
+            Some(l) => write!(f, "{}ms", l.as_millis())?,
+            None => f.write_str("?")?,
         }
+        if self.holds > 0 || !self.held.is_zero() {
+            write!(f, " holds={} held={}ms", self.holds, self.held.as_millis())?;
+        }
+        Ok(())
     }
 }
 
@@ -267,6 +306,19 @@ impl<O: Outside> ScreenSink for Feed<O> {
     fn on_lag(&mut self, lag: std::time::Duration) {
         let mut st = self.state.borrow_mut();
         st.seen.lag = st.seen.lag.max(Some(lag));
+        if st.fan.is_active() {
+            st.for_each_target(&self.planes.borrow(), |p| p.lag(lag));
+        }
+    }
+
+    fn holds(&mut self) -> bool {
+        let mut st = self.state.borrow_mut();
+        let mut holds = false;
+        if st.fan.is_active() {
+            st.for_each_target(&self.planes.borrow(), |p| holds |= p.holds());
+        }
+        st.seen.holds(holds);
+        holds
     }
 
     fn on_frame(&mut self, nal: &[u8]) {
@@ -773,7 +825,7 @@ impl<O: Outside> Host<O> {
             let awaiting = u8::from(st.fan.awaiting_keyframe());
             let active = u8::from(st.fan.is_active());
             let s = st.fan.take_stats();
-            let seen = std::mem::take(&mut st.seen);
+            let seen = st.seen.take();
             if s.incoming == 0 && s.dropped == 0 && s.pushed == 0 {
                 continue;
             }

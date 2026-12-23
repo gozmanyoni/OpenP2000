@@ -10,6 +10,7 @@ livi-crypto.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 livi-netstack.workspace = true
+socket2.workspace = true
 
 [lints]
 workspace = true

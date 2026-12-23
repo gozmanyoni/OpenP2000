@@ -19,6 +19,9 @@ mod catch_up; // OpenP2000: skipping the backlog of a stream's start
 mod hold_trace; // OpenP2000: which element holds a picture until the next one
 #[cfg(in_process)]
 mod in_process_view;
+#[cfg(test)]
+mod overload_tests; // OpenP2000: catch-up and pacing against a decoder that is too slow
+mod pace; // OpenP2000: the phone sends fewer pictures while the decoder is behind
 mod start_pics; // OpenP2000: each picture's times in a stream's first seconds
 mod start_trace; // OpenP2000: start-up timing of the video pipeline
 mod url_player;
@@ -611,6 +614,8 @@ pub struct Player {
     keyframe_wanted: AtomicBool,
     /// The parameter sets that came while a keyframe was awaited, fed again after the flush.
     params: Arc<Mutex<Option<Vec<u8>>>>,
+    /// OpenP2000: whether to leave the screen's socket alone for now (`pace`).
+    pace: Mutex<pace::Pace>,
     /// OpenP2000: the decoder's output count when this player took the pipeline (a parked one
     /// may have decoded another stream before): its own pictures are those past it.
     decoded_base: std::sync::atomic::AtomicU64,
@@ -742,6 +747,7 @@ impl Player {
             ))),
             keyframe_wanted: AtomicBool::new(false),
             params: Arc::new(Mutex::new(None)),
+            pace: Mutex::new(pace::Pace::new(pace::Config::from_env())),
             decoded_base: std::sync::atomic::AtomicU64::new(0),
             start_pics: start_pics::on().then(Arc::default),
         };
@@ -1151,6 +1157,7 @@ impl Player {
     fn skip_queue(&self, d: &Decoding) {
         d.flush();
         d.backlog.flushed();
+        locked(&self.pace).skipped();
         // kept: a later skip needs them too when the phone sends them only once
         let params = locked(&self.params).clone();
         if let Some(params) = params {
@@ -1163,8 +1170,19 @@ impl Player {
         let now = std::time::Instant::now();
         let (queued, late, decoded) = d.backlog.now(now);
         let decoded = decoded.saturating_sub(self.decoded_base.load(Ordering::Relaxed));
+        let far = locked(&self.pace).too_far_behind(now);
         let mut last = locked(catch_up::last_ask());
-        match locked(&self.catch_up).observe(now, decoded > 0, queued, late, *last) {
+        let verdict = {
+            let mut catch_up = locked(&self.catch_up);
+            match (catch_up.observe(now, decoded > 0, queued, late, *last), far) {
+                // behind the phone where the queue does not show it (`pace`)
+                (catch_up::Verdict::Nothing, Some(lag)) => {
+                    catch_up.lagging(now, queued, lag, *last)
+                }
+                (v, _) => v,
+            }
+        };
+        match verdict {
             catch_up::Verdict::Nothing => {}
             catch_up::Verdict::Ask { queued, late } => {
                 *last = Some(now);
@@ -1172,9 +1190,13 @@ impl Player {
                 eprintln!(
                     "{}",
                     stamped(&format!(
-                        "[gst_video] catch-up: player {} asked for keyframe, {queued} queued, the oldest fed {} ms ago{}",
+                        "[gst_video] catch-up: player {} asked for keyframe, {queued} queued, {}{}",
                         self.id,
-                        late.as_millis(),
+                        if far == Some(late) {
+                            format!("{} ms behind the phone", late.as_millis())
+                        } else {
+                            format!("the oldest fed {} ms ago", late.as_millis())
+                        },
                         at_uptime()
                     ))
                 );
@@ -1225,6 +1247,30 @@ impl Player {
     /// core, which asks the phone).
     pub fn take_keyframe_wanted(&self) -> bool {
         self.keyframe_wanted.swap(false, Ordering::AcqRel)
+    }
+
+    /// OpenP2000: whether the decoder is behind and the screen's socket is better not read for
+    /// now (`pace`; asked before each read, so it must stay cheap).
+    pub fn holds(&self) -> bool {
+        if !locked(&self.pace).on() {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let Some((queued, late, decoded)) =
+            locked(&self.decoding).as_ref().map(|d| d.backlog.now(now))
+        else {
+            return false;
+        };
+        let open = {
+            let catch_up = locked(&self.catch_up);
+            catch_up.settled(now) && !catch_up.asked()
+        };
+        locked(&self.pace).holds(now, open, queued, late, decoded)
+    }
+
+    /// OpenP2000: the next picture ran this far behind the phone when it was read.
+    pub fn lag(&self, lag: Duration) {
+        locked(&self.pace).lag(std::time::Instant::now(), lag);
     }
 
     /// OpenP2000: whether this player's decoder handed out a picture (the host says the main

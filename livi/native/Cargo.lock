@@ -4702,6 +4702,7 @@ dependencies = [
  "livi-crypto",
  "livi-netstack",
  "livi-video",
+ "socket2",
 ]
 
 [[package]]
