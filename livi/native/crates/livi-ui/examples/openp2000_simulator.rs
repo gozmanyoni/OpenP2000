@@ -1141,8 +1141,14 @@ impl Controller {
             phones::Outcome::Moved => self.show_forget(ui),
             phones::Outcome::Cancel => self.close_forget(ui, false),
             phones::Outcome::Forget(action) => {
-                let all = action == Action::ForgetAllDevices;
-                println!("[ui] phones: {}", if all { "forget all" } else { "forget one" });
+                println!(
+                    "[ui] {}",
+                    match action {
+                        Action::Restart => "restart asked for",
+                        Action::ForgetAllDevices => "phones: forget all",
+                        _ => "phones: forget one",
+                    }
+                );
                 self.phone_act(action);
                 self.close_forget(ui, true);
             }
@@ -1211,16 +1217,29 @@ impl Controller {
             == Some(phones::ROUTE)
     }
 
+    /// A question over the open settings page; Cancel returns to the row.
+    fn ask(&mut self, ui: &AppWindow, confirm: phones::Confirm) {
+        self.forget_focus = ui.global::<Focus>().get_main_index();
+        self.forget = Some(confirm);
+        ui.set_page(Page::Interaction);
+        self.show_forget(ui);
+    }
+
+    /// Whether child `node` of the open page is LIVI's Restart System. Its page has no rows:
+    /// the desktop UI restarts on opening it. Here the row asks first.
+    fn is_restart(&self, node: usize) -> bool {
+        let at: Vec<usize> = self.route.iter().copied().chain([node]).collect();
+        self.settings()
+            .node(&at)
+            .and_then(livi_ui_model::settings::node::Node::route_key)
+            == Some("restart")
+    }
+
     /// A push or touch on row `index` of Settings > Phones.
     fn phones_step(&mut self, ui: &AppWindow, index: usize) {
         match self.phones.step(index, &self.state) {
             phones::Step::Nothing => {}
-            phones::Step::Ask(confirm) => {
-                self.forget_focus = ui.global::<Focus>().get_main_index();
-                self.forget = Some(confirm);
-                ui.set_page(Page::Interaction);
-                self.show_forget(ui);
-            }
+            phones::Step::Ask(confirm) => self.ask(ui, confirm),
             phones::Step::Show(id) => {
                 self.phone_act(Action::SelectDevice { id });
                 self.open_page(ui, Page::Projection);
@@ -1774,6 +1793,8 @@ impl Controller {
                             } else if row.change.is_some() {
                                 // A button with its own change: in place too.
                                 return self.press(ui, index);
+                            } else if self.is_restart(row.node) {
+                                return self.ask(ui, phones::Confirm::restart());
                             } else if self.settings().opens(&self.route, row.node) {
                                 self.route.push(row.node);
                             }
@@ -7425,6 +7446,36 @@ mod phones_tests {
 
     fn forget(n: u8) -> Action {
         Action::ForgetDevice { id: format!("aa:00:00:00:00:0{n}") }
+    }
+
+    #[test]
+    fn restart_system_asks_first_and_returns_to_its_row() {
+        let ui = ui();
+        let mut c = Controller::new();
+        c.open_page(&ui, Page::Settings);
+        let row = |c: &Controller, label: &str| c.rows.iter().position(|r| r.label == label).unwrap();
+        let system = c.rows[row(&c, "System")].node;
+        c.open_touch(&ui, system);
+        let at = row(&c, "Restart System");
+        let node = c.rows[at].node;
+        for _ in 0..=at {
+            key(&ui, &mut c, "Down");
+        }
+        let (route, on) = (c.route.clone(), focus(&ui));
+        // By knob: Cancel has the focus, so a second push changes nothing.
+        key(&ui, &mut c, "Enter");
+        assert_eq!(ui.get_page(), Page::Interaction);
+        assert_eq!(ui.global::<InteractionState>().get_message().as_str(), "Restart OpenP2000?");
+        key(&ui, &mut c, "Enter");
+        assert_eq!((ui.get_page(), focus(&ui)), (Page::Settings, on));
+        assert!(c.route == route && c.phone_actions.is_empty(), "nothing sent");
+        // By touch, then Restart.
+        c.open_touch(&ui, node);
+        assert_eq!(ui.get_page(), Page::Interaction);
+        c.forget_touch(&ui, 1);
+        assert_eq!(c.phone_actions, [Action::Restart]);
+        assert_eq!(ui.get_page(), Page::Settings);
+        assert_eq!(c.route, route, "no empty page");
     }
 
     #[test]

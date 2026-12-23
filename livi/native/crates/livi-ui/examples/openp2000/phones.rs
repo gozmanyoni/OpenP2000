@@ -206,6 +206,8 @@ pub fn phone_label(d: &DeviceView) -> String {
 pub enum Forget {
     One(String),
     All,
+    /// No phone: Settings > System > Restart System, asked the same way.
+    Restart,
 }
 
 /// "Forget …?" as the screen shows it; Cancel has the focus first.
@@ -224,7 +226,7 @@ pub enum Outcome {
     Moved,
     /// Nothing is forgotten; back to the page.
     Cancel,
-    /// Send this to core.
+    /// Send this to core (a Forget, or the restart).
     Forget(Action),
 }
 
@@ -233,7 +235,9 @@ impl Confirm {
         let action = match &forget {
             Forget::One(id) => Action::ForgetDevice { id: id.clone() },
             Forget::All => Action::ForgetAllDevices,
+            Forget::Restart => Action::Restart,
         };
+        let go = if forget == Forget::Restart { "Restart" } else { "Forget" };
         let choice = |label: &str, outlined, act| Choice {
             label: label.into(),
             outlined,
@@ -254,7 +258,7 @@ impl Confirm {
                 alert: ends_session,
                 choices: vec![
                     choice("Cancel", true, Act::Dismiss),
-                    choice("Forget", false, Act::Send(action)),
+                    choice(go, false, Act::Send(action)),
                 ],
                 ..InteractionView::default()
             },
@@ -279,6 +283,17 @@ impl Confirm {
             format!("Forget all {} phones?", phones.len()).replace("all 1 phones", "the one phone"),
             "Each phone must pair again to use CarPlay.",
             phones.iter().any(|d| d.session.is_some()),
+        )
+    }
+
+    /// Core and its helper start again; this UI stays and connects to it anew.
+    pub fn restart() -> Self {
+        Self::new(
+            Forget::Restart,
+            "Restart System",
+            "Restart OpenP2000?".into(),
+            "The phone connection stops and starts again.",
+            false,
         )
     }
 
