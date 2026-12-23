@@ -114,9 +114,17 @@ impl Projection {
         let given = |v: &str| (!v.is_empty()).then(|| v.to_string());
         match ev {
             AaHelperEvent::Sco { up, .. } => self.call_audio(up),
-            AaHelperEvent::Hfp { up, mac } => self
-                .hands_free
-                .on_link(up, mac.as_deref().filter(|m| !m.is_empty())),
+            AaHelperEvent::Hfp { up, mac } => {
+                let mac = mac.filter(|m| !m.is_empty());
+                self.hands_free.on_link(up, mac.as_deref());
+                if let Some(mac) = mac {
+                    let name = self.hands_free.names.get(&mac.to_lowercase());
+                    self.devices
+                        .registry
+                        .note_bluetooth(&mac, name.map(String::as_str), up);
+                    self.publish();
+                }
+            }
             AaHelperEvent::PhoneBattery { mac, pct } => {
                 println!("[core] HFP battery {mac}: ~{pct}%");
                 if self.hands_free.battery_precise || mac.is_empty() {
@@ -153,9 +161,13 @@ impl Projection {
                         .insert(instance_id, serial);
                 }
             }
+            AaHelperEvent::Pairing { mac, name, .. } => {
+                if let Some(name) = given(&name) {
+                    self.hands_free.names.insert(mac.to_lowercase(), name);
+                }
+            }
             AaHelperEvent::Input { .. }
             | AaHelperEvent::AaSession { .. }
-            | AaHelperEvent::Pairing { .. }
             | AaHelperEvent::PairingDone { .. }
             | AaHelperEvent::PairingPin { .. }
             | AaHelperEvent::PairingCode { .. } => {}

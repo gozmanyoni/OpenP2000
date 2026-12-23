@@ -27,6 +27,8 @@ pub enum Back {
 pub struct HandsFree {
     pub bt_by_instance: HashMap<String, String>,
     pub serial_by_instance: HashMap<String, String>,
+    /// OpenP2000: what a phone called itself when it asked to pair, by its address in lower case.
+    pub names: HashMap<String, String>,
     link_up: bool,
     links: HashMap<String, bool>,
     kept: HashSet<String>,

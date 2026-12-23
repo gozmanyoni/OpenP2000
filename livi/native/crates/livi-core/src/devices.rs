@@ -483,8 +483,42 @@ impl Registry {
     pub fn clear_presence(&mut self, ids: &Ids) {
         let Some(i) = self.find(ids) else { return };
         let e = &mut self.entries[i];
-        e.present = Present::default();
+        // OpenP2000: the hands-free link outlives a session; it reports its own end
+        e.present = Present {
+            bt: e.present.bt,
+            ..Present::default()
+        };
         e.current_ip = None;
+    }
+
+    /// OpenP2000: a phone's hands-free link came up or went. A phone that is only connected over
+    /// Bluetooth (no CarPlay or Android Auto session yet) is listed too, so it can be seen and
+    /// forgotten; `name` is what it gave when it paired. A session's own name replaces it.
+    pub fn note_bluetooth(&mut self, mac: &str, name: Option<&str>, up: bool) {
+        let ids = Ids {
+            bt_mac: Some(norm_mac(mac)),
+            ..Default::default()
+        };
+        let i = match self.find(&ids) {
+            Some(i) => i,
+            None if up => {
+                self.entries.push(Entry::default());
+                self.entries.len() - 1
+            }
+            None => return,
+        };
+        let e = &mut self.entries[i];
+        e.present.bt = up;
+        if !up {
+            return;
+        }
+        let s = &mut e.stored;
+        s.bt_mac.clone_from(&ids.bt_mac);
+        if s.name.is_none() {
+            s.name = Some(real_name(name).unwrap_or_else(|| "Phone".into()));
+        }
+        s.last_seen = Some(unix_ms().floor());
+        self.persist();
     }
 
     pub fn note_status(&mut self, ids: &Ids, status: &Status) {
@@ -541,7 +575,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
             let status = match session {
                 Some((_, true)) => DeviceStatus::Active,
                 Some((_, false)) => DeviceStatus::Available,
-                None if e.present.wifi => DeviceStatus::Available,
+                None if e.present.wifi || e.present.bt => DeviceStatus::Available,
                 None => DeviceStatus::Offline,
             };
             let view = DeviceView {
@@ -1246,6 +1280,42 @@ mod tests {
         assert!(phone_like(0));
         assert!(phone_like(0x5a020c));
         assert!(!phone_like(0x240404));
+    }
+
+    #[test]
+    fn a_phone_on_bluetooth_alone_is_listed_until_a_session_names_it() {
+        let dir = TempDir::new();
+        let path = dir.0.join("devices.json");
+        let mut reg = Registry::load(&path);
+        let none = |_: &Ids| None;
+        reg.note_bluetooth("aa:00:00:00:00:01", None, false);
+        assert!(views(&reg, &none).is_empty(), "a link that ends names nobody");
+
+        reg.note_bluetooth("aa:00:00:00:00:01", Some("Pixel 9 Pro"), true);
+        reg.note_bluetooth("aa:00:00:00:00:02", None, true);
+        let list = views(&reg, &none);
+        let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
+        assert_eq!(one.name.as_deref(), Some("Pixel 9 Pro"));
+        assert_eq!((one.status, one.session), (DeviceStatus::Available, None));
+        assert!(list.iter().any(|d| d.name.as_deref() == Some("Phone")));
+        assert_eq!(views(&Registry::load(&path), &none).len(), 2, "kept");
+
+        // Its session names it: still one phone. The session's end leaves the link.
+        let mut aa = seen("aa:00:00:00:00:01", "", "My Pixel", false);
+        aa.protocol = Some(Protocol::Androidauto);
+        reg.note_device(&aa);
+        reg.clear_presence(&aa.ids);
+        let list = views(&reg, &none);
+        assert_eq!(list.len(), 2);
+        let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
+        assert_eq!(one.name.as_deref(), Some("My Pixel"));
+        assert_eq!(one.status, DeviceStatus::Available);
+
+        reg.note_bluetooth("AA:00:00:00:00:01", None, false);
+        let list = views(&reg, &none);
+        let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
+        assert_eq!(one.status, DeviceStatus::Offline);
+        assert!(reg.forget("AA:00:00:00:00:01").is_some());
     }
 
     #[test]

@@ -2495,6 +2495,27 @@ async fn the_helper_names_the_android_auto_phone_and_its_link_is_kept() {
 }
 
 #[tokio::test]
+async fn a_paired_phone_is_listed_before_it_has_a_session() {
+    let mut rig = Rig::new();
+    let mac = "aa:00:00:00:00:07";
+    rig.p.on_aa(helper(
+        json!({ "event": "pairing", "id": 1, "mac": "AA:00:00:00:00:07", "name": "Pixel 9 Pro" }),
+    ));
+    assert!(listed(&rig).is_empty());
+    rig.p
+        .on_aa(helper(json!({ "event": "hfp", "up": true, "mac": mac })));
+    let phone = listed(&rig)[0].clone();
+    assert_eq!(phone.name.as_deref(), Some("Pixel 9 Pro"));
+    assert_eq!(
+        (phone.status, phone.session),
+        (livi_core_proto::state::DeviceStatus::Available, None)
+    );
+    rig.p
+        .on_aa(helper(json!({ "event": "hfp", "up": false, "mac": mac })));
+    assert_eq!(listed(&rig)[0].status, livi_core_proto::state::DeviceStatus::Offline);
+}
+
+#[tokio::test]
 async fn the_helper_hears_which_android_auto_phones_are_on_the_cable() {
     let mut rig = Rig::new();
     rig.aa_connect(5, true);
