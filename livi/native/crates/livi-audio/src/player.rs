@@ -374,6 +374,121 @@ fn realtime_max_delay_ms(cfg: &Config, wanted: Option<&str>) -> Option<u32> {
         .filter(|ms| *ms > 0)
 }
 
+/// How a buffered music stream (CarPlay's main media) is protected from a busy
+/// CPU. Its packets arrive about `audioLatencyMs` (1 s) before they are due,
+/// but `clocksync` holds the thread that decodes: the next packet is decoded
+/// only when the one before it is let go, so a decoder that gets no CPU for
+/// longer than the audio server holds (a cycle or two) is heard. Each part is
+/// off unless its variable is set, and none of them moves the time a sample
+/// plays at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MediaPace {
+    /// `LIVI_AUDIO_MEDIA_AHEAD_MS` (100 to 800): a queue of up to this much
+    /// decoded audio between the decoder and `clocksync`, so the decoder works
+    /// ahead at normal priority and may stall for as long.
+    ahead_ms: u32,
+    /// `LIVI_AUDIO_MEDIA_THREAD_PRIO` (1 to 99, `SCHED_FIFO`): for the two
+    /// threads after the decoded queue, which wait, scale and copy only. The
+    /// decoder keeps the process's priority. Keep it below the low-latency
+    /// streams' `LIVI_AUDIO_REALTIME_THREAD_PRIO`.
+    prio: Option<i32>,
+}
+
+/// The queue of decoded audio before `clocksync` (`MediaPace::ahead_ms`).
+const AHEAD_NAME: &str = "ahead";
+
+fn media_pace(cfg: &Config, ahead: Option<&str>, prio: Option<&str>) -> Option<MediaPace> {
+    // Only a stream with a jitter buffer has audio waiting to be decoded ahead.
+    let buffered =
+        decoder_chain(cfg.codec, None).is_some_and(|chain| chain.starts_with("rtpjitterbuffer"));
+    if cfg.realtime || cfg.paced || !buffered {
+        return None;
+    }
+    Some(MediaPace {
+        ahead_ms: ahead?
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|ms| (100..=800).contains(ms))?,
+        prio: prio
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|p| (1..=99).contains(p)),
+    })
+}
+
+fn media_pace_from_env(cfg: &Config) -> Option<MediaPace> {
+    let var = |name| std::env::var(name).ok();
+    media_pace(
+        cfg,
+        var("LIVI_AUDIO_MEDIA_AHEAD_MS").as_deref(),
+        var("LIVI_AUDIO_MEDIA_THREAD_PRIO").as_deref(),
+    )
+}
+
+/// `SCHED_FIFO` priority for the client loop of `pipewiresink`, from
+/// `LIVI_AUDIO_PW_LOOP_PRIO` (1 to 99; unset: normal priority, as before).
+/// That element takes part in the audio graph from its own loop thread, which
+/// nothing raises (`pulsesink`'s audio is played by the audio server's
+/// real-time thread instead): when the thread gets no CPU within one graph
+/// cycle, the cycle plays silence, however much audio is queued. It copies one
+/// buffer per cycle. Keep it below the audio server's own priority.
+fn pw_loop_prio(wanted: Option<&str>) -> Option<i32> {
+    wanted
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .filter(|p| (1..=99).contains(p))
+}
+
+/// The name of that thread ("pipewire-main-loop", as the kernel cuts it).
+#[cfg(target_os = "linux")]
+const PW_LOOP_THREAD: &str = "pipewire-main-l";
+
+/// Raises the client loops of `pipewiresink` in this process. The element has
+/// no message for its loop, so the thread is found by its name, once the sink
+/// has connected.
+#[cfg(target_os = "linux")]
+fn raise_pw_loops(label: &str, prio: i32) {
+    let mut found = 0;
+    for task in std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let named = std::fs::read_to_string(task.path().join("comm"))
+            .is_ok_and(|name| name.trim_end() == PW_LOOP_THREAD);
+        let Some(tid) = task
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<libc::pid_t>().ok())
+            .filter(|_| named)
+        else {
+            continue;
+        };
+        found += 1;
+        // SAFETY: an all-zero sched_param is valid.
+        let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+        param.sched_priority = prio;
+        // SAFETY: a plain call with an initialised parameter; a thread that has ended is refused.
+        if unsafe { libc::sched_setscheduler(tid, libc::SCHED_FIFO, &param) } != 0 {
+            eprintln!("[cp_audio:{label}] PipeWire client loop: SCHED_FIFO {prio} refused");
+        }
+    }
+    if found == 0 {
+        eprintln!("[cp_audio:{label}] PipeWire client loop not found, normal priority");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn raise_pw_loops(_label: &str, _prio: i32) {}
+
+/// The real-time priority of the streaming thread owned by the element `owner`.
+fn thread_prio(realtime: Option<i32>, media: Option<MediaPace>, owner: &str) -> Option<i32> {
+    realtime.or_else(|| {
+        media
+            .filter(|_| owner == AHEAD_NAME || owner == "out")
+            .and_then(|m| m.prio)
+    })
+}
+
 fn desc_with(cfg: &Config, caps: &str, resample: &str, aac: Option<&str>) -> String {
     let bound = realtime_max_delay_ms(
         cfg,
@@ -381,15 +496,27 @@ fn desc_with(cfg: &Config, caps: &str, resample: &str, aac: Option<&str>) -> Str
             .ok()
             .as_deref(),
     );
-    desc_bounded(cfg, caps, resample, aac, bound)
+    desc_paced(cfg, caps, resample, aac, bound, media_pace_from_env(cfg))
 }
 
+#[cfg(test)]
 fn desc_bounded(
     cfg: &Config,
     caps: &str,
     resample: &str,
     aac: Option<&str>,
     bound: Option<u32>,
+) -> String {
+    desc_paced(cfg, caps, resample, aac, bound, None)
+}
+
+fn desc_paced(
+    cfg: &Config,
+    caps: &str,
+    resample: &str,
+    aac: Option<&str>,
+    bound: Option<u32>,
+    media: Option<MediaPace>,
 ) -> String {
     let chain = if pcm_through_jitter(cfg) {
         Some("rtpjitterbuffer latency={latency} ! rtpL16depay".to_string())
@@ -422,6 +549,12 @@ fn desc_bounded(
     };
     let pace = if syncs_in_sink(cfg) {
         String::new()
+    } else if let Some(m) = media {
+        format!(
+            "queue name={AHEAD_NAME} max-size-buffers=0 max-size-bytes=0 max-size-time={} ! \
+             clocksync sync=true ! ",
+            u64::from(m.ahead_ms) * 1_000_000,
+        )
     } else {
         format!("clocksync sync={} ! ", !cfg.paced)
     };
@@ -1056,6 +1189,8 @@ impl Player {
             });
         }
 
+        let media = media_pace_from_env(cfg);
+
         let played = Arc::new(AtomicU64::new(UNSET));
         if let Some(pad) = pipeline.by_name("out").and_then(|q| q.static_pad("src")) {
             let played = played.clone();
@@ -1108,7 +1243,7 @@ impl Player {
                     // Posted synchronously from the streaming thread.
                     gst::MessageView::StreamStatus(status) => match status.get().0 {
                         gst::StreamStatusType::Enter => {
-                            if let Some(prio) = prio {
+                            if let Some(prio) = thread_prio(prio, media, &status.get().1.name()) {
                                 if !crate::realtime::enter(|| raise_current_thread(prio))
                                     && !refused.swap(true, Ordering::Relaxed)
                                 {
@@ -1124,7 +1259,10 @@ impl Player {
                             }
                         }
                         // The thread goes back to the pool: as it came.
-                        gst::StreamStatusType::Leave if prio.is_some() || promote => {
+                        gst::StreamStatusType::Leave
+                            if promote
+                                || thread_prio(prio, media, &status.get().1.name()).is_some() =>
+                        {
                             crate::realtime::leave();
                         }
                         _ => {}
@@ -1190,6 +1328,15 @@ impl Player {
 
     pub fn start(&self) {
         let _ = self.pipeline.set_state(gst::State::Playing);
+        if let Some(prio) = pw_loop_prio(std::env::var("LIVI_AUDIO_PW_LOOP_PRIO").ok().as_deref())
+            && self
+                .pipeline
+                .by_name(SINK_NAME)
+                .and_then(|sink| sink.factory())
+                .is_some_and(|f| f.name() == PIPEWIRE_SINK.0)
+        {
+            raise_pw_loops(&self.label, prio);
+        }
     }
 
     pub fn stop(&self) {
@@ -1757,6 +1904,87 @@ mod tests {
             realtime_thread_prio(&cfg(Codec::AacLc, false), Some("5")),
             None
         );
+    }
+
+    #[test]
+    fn only_a_buffered_media_stream_decodes_ahead_and_only_when_asked() {
+        let music = cfg(Codec::AacLc, false);
+        assert_eq!(media_pace(&music, None, Some("4")), None);
+        for bad in ["", "0", "99", "801", "x"] {
+            assert_eq!(media_pace(&music, Some(bad), None), None, "{bad}");
+        }
+        assert_eq!(
+            media_pace(&music, Some(" 400 "), Some("4")),
+            Some(MediaPace {
+                ahead_ms: 400,
+                prio: Some(4)
+            })
+        );
+        for bad in [None, Some("0"), Some("100"), Some("high")] {
+            let pace = media_pace(&music, Some("400"), bad).expect("still ahead");
+            assert_eq!(pace.prio, None);
+        }
+        // Low latency, a paced feed, and streams with no jitter buffer to work ahead of.
+        assert_eq!(
+            media_pace(&cfg(Codec::Opus, true), Some("400"), Some("4")),
+            None
+        );
+        let mut paced = cfg(Codec::AacLc, false);
+        paced.paced = true;
+        assert_eq!(media_pace(&paced, Some("400"), None), None);
+        for codec in [Codec::Pcm, Codec::PcmLe, Codec::AacRaw] {
+            assert_eq!(media_pace(&cfg(codec, false), Some("400"), None), None);
+        }
+    }
+
+    #[test]
+    fn the_decoded_queue_sits_between_the_decoder_and_the_clock() {
+        let music = cfg(Codec::AacLc, false);
+        let desc = |media| desc_paced(&music, "audio/x-raw", "audioresample", None, None, media);
+        let before = desc(None);
+        assert!(!before.contains("name=ahead"), "{before}");
+        assert!(
+            before.contains("audioconvert name=decoded ! clocksync sync=true ! volume"),
+            "{before}"
+        );
+        let ahead = desc(media_pace(&music, Some("400"), None));
+        assert_eq!(
+            ahead.replace(
+                "queue name=ahead max-size-buffers=0 max-size-bytes=0 max-size-time=400000000 ! ",
+                ""
+            ),
+            before,
+            "nothing else changes"
+        );
+        assert!(
+            ahead.contains("max-size-time=400000000 ! clocksync sync=true ! volume"),
+            "{ahead}"
+        );
+        assert_eq!(ahead.matches(" ! ").count(), ahead.matches('!').count());
+    }
+
+    #[test]
+    fn a_media_stream_raises_the_threads_after_its_decoder_only() {
+        let media = Some(MediaPace {
+            ahead_ms: 400,
+            prio: Some(4),
+        });
+        assert_eq!(thread_prio(None, media, "ahead"), Some(4));
+        assert_eq!(thread_prio(None, media, "out"), Some(4));
+        assert_eq!(thread_prio(None, media, "rtpjitterbuffer0"), None);
+        assert_eq!(thread_prio(None, media, "src"), None);
+        assert_eq!(thread_prio(None, None, "out"), None);
+        // A low-latency stream raises them all.
+        assert_eq!(thread_prio(Some(5), None, "rtpjitterbuffer0"), Some(5));
+    }
+
+    #[test]
+    fn the_pipewire_loop_is_raised_only_to_a_valid_priority() {
+        assert_eq!(pw_loop_prio(None), None);
+        assert_eq!(pw_loop_prio(Some("")), None);
+        assert_eq!(pw_loop_prio(Some("0")), None);
+        assert_eq!(pw_loop_prio(Some("100")), None);
+        assert_eq!(pw_loop_prio(Some(" 12 ")), Some(12));
     }
 
     /// `realtime::leave` relies on it: the message comes from the thread that
