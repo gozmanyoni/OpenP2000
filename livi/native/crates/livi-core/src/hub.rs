@@ -24,6 +24,8 @@ pub struct Hub {
     patches: broadcast::Sender<Frame>,
     current: watch::Sender<State>,
     applied: watch::Sender<Config>,
+    /// OpenP2000: what the media sources wait for before they start their work.
+    pub gate: crate::gate::Gate,
 }
 
 struct Inner {
@@ -50,6 +52,7 @@ impl Hub {
             patches,
             current,
             applied,
+            gate: Default::default(),
         }
     }
 

@@ -22,6 +22,7 @@ mod dongle;
 mod files;
 #[cfg(feature = "net")]
 mod fonts;
+mod gate; // OpenP2000: what waits for the first picture
 mod gnss;
 mod helper;
 #[cfg(feature = "net")]
@@ -94,7 +95,10 @@ pub(crate) fn startup_step(what: &str) {
         return;
     }
     let since = UP.get_or_init(std::time::Instant::now).elapsed();
-    println!("[core] startup: {what} (+{} ms since up)", since.as_millis());
+    println!(
+        "[core] startup: {what} (+{} ms since up)",
+        since.as_millis()
+    );
 }
 
 pub(crate) fn startup_begin() {

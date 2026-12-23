@@ -74,8 +74,8 @@ pub async fn run(
         cmds: cmd_tx.clone(),
         user_data: user_data.clone(),
         own: load_sdr(&user_data),
-        logos: dab::load_images(&user_data.join(dab::LOGOS)),
-        slide_logos: dab::load_images(&user_data.join(dab::SLIDE_LOGOS)),
+        logos: HashMap::new(),
+        slide_logos: HashMap::new(),
     };
     hidden_last(&mut out.own.stations);
     hidden_last(&mut out.own.fm_stations);
@@ -87,13 +87,8 @@ pub async fn run(
     out.publish();
     let mut state: watch::Receiver<State> = hub.watch();
     let mut tune = tuning(&state.borrow());
-    let started = std::thread::Builder::new()
-        .name("radio".into())
-        .spawn(move || thread::run(cmd_rx, ev_tx, tune));
-    if let Err(e) = started {
-        eprintln!("[radio] no radio thread: {e}");
-        return;
-    }
+    // OpenP2000: the picture files and the thread wait for the gate, commands for the thread
+    let mut start = Some((cmd_rx, ev_tx));
     let mut audio = Audio::default();
     let mut found = Found::default();
     let mut band = resume.unwrap_or(Band::Dab);
@@ -101,6 +96,19 @@ pub async fn run(
 
     loop {
         tokio::select! {
+            () = hub.gate.passed(), if start.is_some() => {
+                out.logos = dab::load_images(&user_data.join(dab::LOGOS));
+                out.slide_logos = dab::load_images(&user_data.join(dab::SLIDE_LOGOS));
+                out.publish();
+                let Some((cmd_rx, ev_tx)) = start.take() else { continue };
+                let started = std::thread::Builder::new()
+                    .name("radio".into())
+                    .spawn(move || thread::run(cmd_rx, ev_tx, tune));
+                if let Err(e) = started {
+                    eprintln!("[radio] no radio thread: {e}");
+                    return;
+                }
+            }
             ask = media::next(&mut asks, &mut cmds, |c| Some(from_command(c, &hub))) => {
                 let ask = match ask {
                     Some(Ask::Outside(ask)) => ask,

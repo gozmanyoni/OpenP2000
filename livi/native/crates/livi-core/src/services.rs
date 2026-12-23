@@ -387,6 +387,11 @@ impl Services {
             hub.clone(),
             settings.clone(),
         ));
+        // OpenP2000: the media sources start after the phone's first picture
+        tokio::spawn(crate::gate::keep(
+            hub.clone(),
+            crate::gate::longest_wait(std::env::var("LIVI_MEDIA_AFTER_S").ok()),
+        ));
         #[cfg(all(usb_host, feature = "sdr"))]
         if let Some(radio_asks) = asks.radio.take() {
             asks.router

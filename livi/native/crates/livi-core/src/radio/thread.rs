@@ -187,6 +187,39 @@ struct Thread {
     agc: Agc,
     settle: usize,
     looked: Option<Instant>,
+    /// OpenP2000: what was plugged in when the last search found no stick at all.
+    nothing_in: Option<Plugged>,
+}
+
+/// The kernel's USB device and interface names. The inode tells a device from the one that had
+/// its name before.
+type Plugged = Vec<(std::ffi::OsString, u64)>;
+
+/// One directory read, where a search opens some fifteen files a device.
+#[cfg(target_os = "linux")]
+fn plugged(dir: &std::path::Path) -> Option<Plugged> {
+    use std::os::unix::fs::DirEntryExt;
+    let mut all: Plugged = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| (e.file_name(), e.ino()))
+        .collect();
+    all.sort();
+    Some(all)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn plugged(_: &std::path::Path) -> Option<Plugged> {
+    None
+}
+
+const USB_DEVICES: &str = "/sys/bus/usb/devices";
+
+/// Until the next search for a stick, or the next check of the one there is.
+fn until_due(last: Option<Instant>, now: Instant) -> Duration {
+    last.map_or(Duration::ZERO, |at| {
+        LOOK_FOR_STICK.saturating_sub(now.duration_since(at))
+    })
 }
 
 pub fn run(cmds: std_mpsc::Receiver<Cmd>, events: mpsc::UnboundedSender<Radio>, tuning: Tuning) {
@@ -205,11 +238,12 @@ pub fn run(cmds: std_mpsc::Receiver<Cmd>, events: mpsc::UnboundedSender<Radio>, 
         agc: Agc::new(),
         settle: 0,
         looked: None,
+        nothing_in: None,
     };
     let mut stream = None;
     loop {
         let wait = if matches!(t.mode, Mode::Idle) {
-            Duration::from_millis(500)
+            t.next_look() // OpenP2000: was 500 ms
         } else {
             Duration::ZERO
         };
@@ -300,11 +334,29 @@ impl Thread {
         let _ = self.events.send(e);
     }
 
+    fn next_look(&self) -> Duration {
+        let now = Instant::now();
+        until_due(self.looked, now).min(until_due(self.checked, now))
+    }
+
     fn look_for_stick(&mut self) {
         if self.looked.is_some_and(|at| at.elapsed() < LOOK_FOR_STICK) {
             return;
         }
         self.looked = Some(Instant::now());
+        let now = plugged(std::path::Path::new(USB_DEVICES));
+        if now.is_some() && now == self.nothing_in {
+            return;
+        }
+        self.search();
+        let none = self.chip.is_none()
+            && self.sdr.is_none()
+            && livi_raon::devices().is_ok_and(|l| l.is_empty())
+            && livi_rtlsdr::devices().is_ok_and(|l| l.is_empty());
+        self.nothing_in = now.filter(|_| none);
+    }
+
+    fn search(&mut self) {
         if self.chip.is_none()
             && let Some(chip) = Chip::find()
         {
@@ -815,6 +867,28 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_idle_thread_sleeps_until_the_next_search() {
+        let now = Instant::now();
+        assert_eq!(until_due(None, now), Duration::ZERO);
+        assert_eq!(until_due(Some(now), now), LOOK_FOR_STICK);
+        let later = now + LOOK_FOR_STICK * 2;
+        assert_eq!(until_due(Some(now), later), Duration::ZERO);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_changed_port_is_seen() {
+        let dir = std::env::temp_dir().join(format!("livi-usb-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("1-1")).unwrap();
+        let before = plugged(&dir);
+        assert_eq!(plugged(&dir), before);
+        std::fs::create_dir_all(dir.join("1-1:1.0")).unwrap();
+        assert_ne!(plugged(&dir), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plugged(&dir), None);
+    }
 
     #[test]
     fn automatic_gain_follows_level_and_clipping() {

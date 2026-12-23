@@ -50,7 +50,13 @@ pub fn playable(path: &Path) -> bool {
     audible(path) || watchable(path)
 }
 
+/// OpenP2000: a drive too big to look through may well have media; elsewhere it is left out.
 fn has_media(root: &Path) -> bool {
+    search(root, BUDGET).unwrap_or(cfg!(feature = "p2000"))
+}
+
+/// None when the budget ran out first.
+fn search(root: &Path, budget: usize) -> Option<bool> {
     let mut stack = vec![(root.to_path_buf(), 0)];
     let mut seen = 0;
     while let Some((dir, depth)) = stack.pop() {
@@ -59,8 +65,8 @@ fn has_media(root: &Path) -> bool {
         };
         for (name, folder) in read {
             seen += 1;
-            if seen > BUDGET {
-                return false;
+            if seen > budget {
+                return None;
             }
             if name.starts_with('.') {
                 continue;
@@ -69,11 +75,11 @@ fn has_media(root: &Path) -> bool {
             if folder && depth < DEPTH {
                 stack.push((path, depth + 1));
             } else if !folder && playable(&path) {
-                return true;
+                return Some(true);
             }
         }
     }
-    false
+    Some(false)
 }
 
 #[derive(Clone, PartialEq)]
@@ -470,6 +476,7 @@ async fn look(known: &mut HashMap<PathBuf, (Found, bool)>, wanted: Wanted) -> Li
 }
 
 pub async fn run(hub: Arc<Hub>) {
+    hub.gate.passed().await;
     let mut known = HashMap::new();
     let mut state = hub.watch();
     loop {
@@ -498,6 +505,18 @@ mod tests {
         );
         assert_eq!(user_dir(dirs, "XDG_DESKTOP_DIR", home), None);
         assert_eq!(user_dir(dirs, "XDG_PICTURES_DIR", home), None);
+    }
+
+    #[test]
+    fn a_drive_past_the_budget_is_not_called_empty() {
+        let root = std::env::temp_dir().join(format!("livi-big-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for n in 0..6 {
+            std::fs::write(root.join(format!("{n}.txt")), b"").unwrap();
+        }
+        assert_eq!(search(&root, 6), Some(false));
+        assert_eq!(search(&root, 5), None);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

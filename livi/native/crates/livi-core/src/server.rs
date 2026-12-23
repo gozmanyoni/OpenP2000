@@ -235,6 +235,7 @@ impl Core {
     }
 
     fn ask_radio(&self, ask: RadioAsk) -> Result<(), String> {
+        self.hub.gate.open();
         self.asks
             .radio
             .send(ask)
@@ -281,6 +282,7 @@ impl Core {
     }
 
     fn ask_files(&self, ask: FilesAsk) -> Result<(), String> {
+        self.hub.gate.open();
         self.asks
             .files
             .send(ask)
