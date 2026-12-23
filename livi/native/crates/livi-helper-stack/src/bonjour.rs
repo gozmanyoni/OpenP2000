@@ -74,7 +74,7 @@ pub fn txt_records(device_id: &str, source_version: &str, pk: &str, pi: &str) ->
         format!("deviceid={device_id}"),
         format!("features={}", features::txt(CARPLAY_FEATURES)),
         "flags=0x4".to_string(),
-        "model=LIVI".to_string(),
+        format!("model={}", livi_core_proto::vehicle::model("LIVI")),
         format!("srcvers={source_version}"),
         "protovers=1.1".to_string(),
     ];

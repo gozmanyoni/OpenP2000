@@ -79,8 +79,8 @@ pub fn build_identification(
     }
     IdentificationInformation {
         name: id.name.clone(),
-        model_identifier: "LIVI".into(),
-        manufacturer: "LIVI".into(),
+        model_identifier: livi_core_proto::vehicle::model("LIVI"),
+        manufacturer: livi_core_proto::vehicle::make(),
         serial_number: "0123456".into(),
         firmware_version: "1.0.0".into(),
         hardware_version: "1.0".into(),

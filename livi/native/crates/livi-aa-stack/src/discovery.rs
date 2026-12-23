@@ -444,8 +444,9 @@ pub fn build(cfg: &AaConfig) -> Discovery {
         });
     }
 
-    let make = || Some("LIVI".to_string());
-    let model = || Some("Universal".to_string());
+    let hu_make = || Some("LIVI".to_string());
+    let make = || Some(livi_core_proto::vehicle::make());
+    let model = || Some(livi_core_proto::vehicle::model("Universal"));
     let year = || Some("2026".to_string());
     let vehicle = || Some("livi-001".to_string());
     let hu_model = || Some("LIVI Head Unit".to_string());
@@ -459,7 +460,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
         model_year: year(),
         vehicle_id: vehicle(),
         driver_position: Some(i32::from(cfg.driver_position)),
-        head_unit_make: make(),
+        head_unit_make: hu_make(),
         head_unit_model: hu_model(),
         head_unit_software_build: build_no(),
         head_unit_software_version: version(),
@@ -472,7 +473,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
             model: model(),
             model_year: year(),
             vehicle_id: vehicle(),
-            head_unit_make: make(),
+            head_unit_make: hu_make(),
             head_unit_model: hu_model(),
             head_unit_software_build: build_no(),
             head_unit_software_version: version(),

@@ -1012,6 +1012,8 @@ pub fn p2000_defaults() -> Config {
     c.car_play_hls_video = false;
     c.projection_video_codec = VideoCodecPolicy::H264;
     c.car_play_home_on_show = false;
+    // The button in CarPlay that leads back to the car; the web interface can change it.
+    c.oem_name = "Porsche PCM".into();
     // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
     // CarPlay wheel.
     c.car_play_primary_input = PrimaryInput::Touch;
@@ -1259,6 +1261,7 @@ mod tests {
         assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
         assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
         assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
+        assert_eq!(p.oem_name, "Porsche PCM");
         let mut same = p.clone();
         same.dashboard = stock.dashboard;
         same.projection_width = stock.projection_width;
@@ -1268,6 +1271,7 @@ mod tests {
         same.car_play_hls_video = true;
         same.projection_video_codec = VideoCodecPolicy::Auto;
         same.car_play_home_on_show = true;
+        same.oem_name = stock.oem_name.clone();
         same.bindings.knob_left = String::new();
         same.bindings.knob_right = String::new();
         assert_eq!(same, stock);

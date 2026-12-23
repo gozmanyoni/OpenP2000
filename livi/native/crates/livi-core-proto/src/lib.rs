@@ -26,6 +26,7 @@ pub mod state;
 pub mod theme;
 pub mod units;
 pub mod vss;
+pub mod vehicle;
 
 pub const PROTOCOL: u32 = 12;
 

@@ -370,8 +370,14 @@ pub fn build(cfg: &InfoConfig) -> Value {
         ),
         ("features".to_string(), Value::Int(features)),
         ("statusFlags".to_string(), Value::Int(4)),
-        ("model".to_string(), Value::String("LIVI".into())),
-        ("manufacturer".to_string(), Value::String("LIVI".into())),
+        (
+            "model".to_string(),
+            Value::String(livi_core_proto::vehicle::model("LIVI")),
+        ),
+        (
+            "manufacturer".to_string(),
+            Value::String(livi_core_proto::vehicle::make()),
+        ),
         ("deviceID".to_string(), Value::String(cfg.device_id.clone())),
         (
             "bluetoothIDs".to_string(),
