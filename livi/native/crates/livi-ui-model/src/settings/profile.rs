@@ -18,13 +18,13 @@
 // - MOVE: shown elsewhere (the reverse camera's automatic switch and the six
 //   MCU reverse rows, under Car; what the phone's session uses, the driving
 //   side among it, on the unit's own CarPlay page).
-// - PAGES: the unit's own top-level pages (CarPlay), filled by MOVE.
+// - PAGES: the unit's own top-level pages (CarPlay, Media), filled by MOVE.
 // - LAST and LABELS: a row put last on its page; a row named differently.
 //
 // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
 // in the P2000 tree; the driving side since 2026-12-16): Phones (LIVI's Devices); CarPlay (auto
 // connect, phone appearance, four volumes, driving side); Car (camera on reverse gear, then the six rows of the stock Car
-// Setting page); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
+// Setting page); Media (since 2026-12-23: the AirPlay switch); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
 // Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
 //
 // Everything else stays where it is. A hidden row's configuration key is
@@ -71,10 +71,11 @@ pub const DROP: &[&str] = &[
     "general/connections:btAdapter",
     "general/connections/wifi",
     "general/connections:wirelessAaEnabled",
-    "general/connections:airplayEnabled",
     "general/connections:pairingEnabled",
     "general/gps",
-    // No FM or CD drive for this UI, no line input; the clock is the car's (LIVI 6f08c8c8).
+    // No CD drive or line input; the radio's stations and scan are on the Media page, and gain and
+    // correction are an RTL-SDR's, which the unit is too slow for; the clock is the car's (LIVI 6f08c8c8).
+    "general/dab",
     "general/fm",
     "general/cd",
     "audio:lineInDevice",
@@ -94,14 +95,13 @@ pub const DROP: &[&str] = &[
     "car:carPlayClusterCompass",
     "car:carPlayClusterEta",
     "car:carPlayClusterSpeedLimit",
-    // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no DAB+ receiver, no system sounds,
+    // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no system sounds,
     // one (dark) look, no overlay messages; wireless CarPlay is all there is.
     "car:speedUnit",
     "car:temperatureUnit",
     "general/connections:wirelessCpEnabled",
     "general:startPage",
     "general:language",
-    "general/dab",
     "audio:systemSoundsVolume",
     "appearance:darkMode",
     "appearance:overlayMessages",
@@ -138,7 +138,10 @@ pub const DEVELOPER: &[&str] = &[
 
 /// The unit's own top-level pages: (route, label, icon, the page it follows).
 /// They hold what MOVE sends them.
-pub const PAGES: &[(&str, &str, &str, &str)] = &[("carplay", "CarPlay", "wirelessCp", "devices")];
+pub const PAGES: &[(&str, &str, &str, &str)] = &[
+    ("carplay", "CarPlay", "wirelessCp", "devices"),
+    ("media", "Media", "media", "car"),
+];
 
 /// Shown elsewhere: (row, the top-level page it goes to). The rows come first
 /// on that page, in this order.
@@ -160,6 +163,8 @@ pub const MOVE: &[(&str, &str)] = &[
     ("car/carSetting:mcuCar.rightView", "car"),
     ("car/carSetting:mcuCar.reverseGuidelines", "car"),
     ("car/carSetting:mcuCar.reverseRadar", "car"),
+    // What the Media page plays besides the phone.
+    ("general/connections:airplayEnabled", "media"),
 ];
 
 /// Put last on their page.
@@ -427,6 +432,7 @@ mod tests {
         "carplay:callVolume",
         "carplay:hand",
         "car:autoSwitchOnReverse",
+        "media:airplayEnabled",
         "system/about:page=About",
         "system/restart:page=Restart",
     ];
@@ -524,7 +530,7 @@ mod tests {
         }
         assert_eq!(
             top,
-            ["devices", "carplay", "car", "system"],
+            ["devices", "carplay", "car", "media", "system"],
             "General, Video, Appearance and an empty Audio are gone; no Developer page without the flag"
         );
         let phones = tree.children().iter().find(|c| c.route_key() == Some("devices")).unwrap();

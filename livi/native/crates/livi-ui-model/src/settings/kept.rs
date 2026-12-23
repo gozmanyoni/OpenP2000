@@ -8,7 +8,8 @@
 // access point's passphrase and is deliberately not in the NAND state), so a
 // row changed on a settings page was back at its default after the next
 // start. The rows of the P2000 tree that are core's (`settings::profile`:
-// CarPlay with the driving side, and the camera's automatic switch on Car) are therefore also
+// CarPlay with the driving side, the camera's automatic switch on Car, and AirPlay's
+// switch on Media) are therefore also
 // written here, to a small file of their own:
 //
 //   $OPENP2000_UI_SETTINGS_FILE     /newroot/var/lib/openp2000/ui-settings.conf on the unit
@@ -70,7 +71,7 @@ pub enum Form {
 
 /// Core's configuration keys that are kept, and what a value looks like.
 /// The same list, in the same order, is in `carplay-config.sh`.
-pub const KEYS: [(&str, Form); 8] = [
+pub const KEYS: [(&str, Form); 9] = [
     ("autoConn", Form::Switch),
     ("appearanceMode", Form::Appearance),
     ("audioVolume", Form::Level),
@@ -79,6 +80,7 @@ pub const KEYS: [(&str, Form); 8] = [
     ("callVolume", Form::Level),
     ("hand", Form::Hand),
     ("autoSwitchOnReverse", Form::Switch),
+    ("airplayEnabled", Form::Switch),
 ];
 
 /// The file's text for a value of core's configuration; `None` for a value
@@ -118,7 +120,7 @@ pub fn valid(form: Form, text: &str) -> bool {
 }
 
 /// One value per key, `None` where the file has none.
-pub type Values = [Option<String>; 8];
+pub type Values = [Option<String>; 9];
 
 /// The valid lines of a file; anything else in it is left out (as the boot
 /// script ignores it). The last valid line of a key counts.
@@ -177,7 +179,7 @@ struct Pending {
 }
 
 static PENDING: Mutex<Pending> = Mutex::new(Pending {
-    changes: [None, None, None, None, None, None, None, None],
+    changes: [None, None, None, None, None, None, None, None, None],
     due: None,
     waiting: false,
 });
@@ -335,7 +337,8 @@ mod tests {
             let text = text_of(form, value).unwrap_or_else(|| panic!("{key}: {value}"));
             assert!(valid(form, &text), "{key}={text}");
         }
-        // and a row of the P2000 tree: CarPlay's seven and Car's switch, nothing else of core's
+        // and a row of the P2000 tree: CarPlay's seven, Car's switch and Media's AirPlay switch,
+        // nothing else of core's
         let tree = apply_as(
             crate::settings::raw_schema(),
             Profile {
@@ -351,7 +354,7 @@ mod tests {
                 .filter(|p| !p.starts_with("mcuCar."))
                 .collect()
         };
-        let shown: Vec<_> = rows("carplay").into_iter().chain(rows("car")).collect();
+        let shown: Vec<_> = ["carplay", "car", "media"].into_iter().flat_map(rows).collect();
         let kept: Vec<_> = KEYS.iter().map(|(k, _)| *k).collect();
         assert_eq!(shown, kept);
     }
@@ -393,7 +396,7 @@ mod tests {
         let v = parse(text);
         assert_eq!(
             v,
-            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None]
+            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None]
         );
         assert_eq!(
             render(&v).lines().skip(2).collect::<Vec<_>>(),
@@ -483,12 +486,14 @@ mod tests {
         // the driving side; a value core does not take is not written
         observe(&config(json!({"hand": 2})));
         observe(&config(json!({"hand": 1})));
+        // AirPlay's switch joins it, last (the boot script's order)
+        observe(&config(json!({"airplayEnabled": true})));
         assert!(wait_idle(Duration::from_secs(5)));
         assert_eq!(writes(), 4);
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             text.lines().skip(2).collect::<Vec<_>>(),
-            ["autoConn=false", "appearanceMode=night", "audioVolume=0.60", "hand=1", "autoSwitchOnReverse=false"]
+            ["autoConn=false", "appearanceMode=night", "audioVolume=0.60", "hand=1", "autoSwitchOnReverse=false", "airplayEnabled=true"]
         );
         unsafe {
             std::env::remove_var(FILE_ENV);
