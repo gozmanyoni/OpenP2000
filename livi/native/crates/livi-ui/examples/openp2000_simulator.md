@@ -101,7 +101,8 @@ It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
 `--state DIR` keeps the settings and the calibration for the next start; with
 one of these the calibration opens at the start as on the unit. Settings > Car
 shows the unit's six rows; changes go nowhere. Keys: arrows,
-Enter, Escape (Back), H (Home), R (reverse gear on and off).
+Enter, Escape (Back), H (Home), R (reverse gear on and off); with `--demo` also
+P (a phone asks to pair) and C (the "Connecting" card).
 
 `--mcu DIR`, with a checkout of OpenP2000, puts its simulated MCU
 (`kernel-boot/k612/tools/p2000-mcu-sim.py`) and the real MCU listener between

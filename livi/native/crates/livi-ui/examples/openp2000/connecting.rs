@@ -34,10 +34,11 @@ use super::core_link::Look;
 
 /// A session without a picture after this long is given up on.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
-/// Spinner step: 10 frames a second.
-pub const TICK: Duration = Duration::from_millis(100);
+/// Spinner step: 16 frames a second (OpenP2000: a line in place of dots, which
+/// shows larger jumps).
+pub const TICK: Duration = Duration::from_millis(60);
 /// Spinner positions (one turn is `STEPS` x `TICK`).
-pub const STEPS: u32 = 8;
+pub const STEPS: u32 = 16;
 /// Fade-out length in ticks.
 const FADE: u8 = 4;
 
@@ -176,7 +177,7 @@ mod tests {
         assert!(!c.active());
         c.follow(Look::Connected, b);
         assert!((c.alpha() - 1.0).abs() < f32::EPSILON);
-        assert!(c.tick(at(b, 100)) && c.frame() == 1);
+        assert!(c.tick(b + TICK) && c.frame() == 1);
         // The picture is in front: hidden in the same pass, nothing to step.
         c.follow(Look::Streaming, at(b, 4000));
         assert!(!c.active());
@@ -191,12 +192,12 @@ mod tests {
         c.follow(Look::Connected, b);
         assert_eq!(c.frame(), 0);
         // A pass inside the same step changes nothing (no frame owed).
-        assert!(!c.tick(at(b, 60)));
-        // The loop was late by 250 ms: the spinner is where it should be.
-        assert!(c.tick(at(b, 350)));
+        assert!(!c.tick(b + TICK / 2));
+        // The loop was late by two steps and a half: the spinner is where it should be.
+        assert!(c.tick(b + TICK * 7 / 2));
         assert_eq!(c.frame(), 3);
         // It wraps after STEPS.
-        c.tick(at(b, 100 * u64::from(STEPS) + 120));
+        c.tick(b + TICK * (STEPS + 1) + TICK / 5);
         assert_eq!(c.frame(), 1);
     }
 
@@ -207,12 +208,12 @@ mod tests {
         assert_eq!(c.wait(b), TICK);
         c.follow(Look::Connected, b);
         assert_eq!(c.wait(b), TICK);
-        // Messages at 30 and 70 ms do not push the step back.
-        assert_eq!(c.wait(at(b, 30)), Duration::from_millis(70));
-        assert_eq!(c.wait(at(b, 70)), Duration::from_millis(30));
-        assert_eq!(c.wait(at(b, 130)), Duration::from_millis(70));
+        // Messages at 20 and 50 ms do not push the step back.
+        assert_eq!(c.wait(at(b, 20)), Duration::from_millis(40));
+        assert_eq!(c.wait(at(b, 50)), Duration::from_millis(10));
+        assert_eq!(c.wait(at(b, 80)), Duration::from_millis(40));
         // Never 0 (a busy loop) on a step's edge.
-        assert!(c.wait(at(b, 200)) >= Duration::from_millis(1));
+        assert!(c.wait(b + TICK * 2) >= Duration::from_millis(1));
         // Under a steady stream of messages 40 ms apart the spinner still turns.
         let mut steps = 0;
         let mut now = b;
@@ -222,7 +223,7 @@ mod tests {
                 steps += 1;
             }
         }
-        assert!(steps >= 9, "{steps} steps in 1 s");
+        assert!(steps >= 15, "{steps} steps in 1 s");
     }
 
     #[test]
@@ -234,7 +235,7 @@ mod tests {
         assert!(c.active() && c.alpha() < 1.0);
         let end = fade_out(&mut c, at(b, 1000));
         assert!(
-            end <= at(b, 1000 + 100 * u64::from(FADE)),
+            end <= at(b, 1000) + TICK * u32::from(FADE),
             "fades in FADE ticks"
         );
         assert!(!c.active());

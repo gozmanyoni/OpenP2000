@@ -14,12 +14,14 @@ export component TileFace inherits Rectangle {
     in property <bool> pressed;
     // For a tile that is also on or off: the knob is on it.
     in property <bool> outlined;
+    // The red line is always there (the play buttons).
+    in property <bool> edge;
     background: root.pressed ? Theme.text.with-alpha(0.5)
         : root.lit ? @linear-gradient(180deg, Theme.text.with-alpha(0.42), Theme.text.with-alpha(0.28))
         : Theme.text.with-alpha(0.12);
     border-width: root.outlined ? 1px : 0px;
     border-color: Theme.text.with-alpha(0.8);
-    if root.lit || root.pressed: Rectangle {
+    if root.lit || root.pressed || root.edge: Rectangle {
         y: parent.height - 2px;
         height: 2px;
         background: Theme.primary;

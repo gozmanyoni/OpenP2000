@@ -13,33 +13,40 @@ export component NoticeCard inherits Rectangle {
     in property <color> tint;
     in property <string> title;
     in property <string> text;
-    height: 124px;
-    border-radius: 9px;
-    background: Theme.text.with-alpha(0.10);
+    // Icon, title and text below each other, in the middle of the space given;
+    // on whole pixels, or the icon would be drawn soft.
+    property <length> top: round((self.height - 120px) / 2 / 1px) * 1px;
     Image {
-        x: 18px;
+        x: round((parent.width - self.width) / 2 / 1px) * 1px;
+        y: root.top;
         width: 60px;
         height: 60px;
         source: root.icon;
         colorize: root.tint;
     }
     Text {
-        x: 96px;
-        y: 28px;
-        width: parent.width - self.x - 10px;
+        x: 0px;
+        y: root.top + 72px;
+        width: parent.width;
+        height: 24px;
         text: root.title;
         font-size: 19px;
         font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
         overflow: elide;
         color: Theme.text;
     }
     Text {
-        x: 96px;
-        y: 56px;
-        width: parent.width - self.x - 10px;
+        x: 0px;
+        y: root.top + 99px;
+        width: parent.width;
+        height: 21px;
         text: root.text;
         font-size: 15px;
-        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
         color: Theme.text-secondary;
     }
 }

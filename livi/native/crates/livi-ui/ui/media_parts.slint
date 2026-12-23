@@ -50,6 +50,8 @@ export component RoundButton inherits Rectangle {
 
     property <bool> down: touch.pressed || root.flash || root.pressed;
     property <bool> hover: touch.has-hover && root.enabled;
+    // The small panel: with the tile's red line at all times.
+    in property <bool> edge;
 
     width: size;
     height: size;
@@ -64,6 +66,7 @@ export component RoundButton inherits Rectangle {
         if Ui.compact: TileFace {
             lit: root.focused || root.hover;
             pressed: root.down;
+            edge: root.edge;
         }
         if !Ui.compact: Rectangle {
             border-radius: root.size * 0.13;
@@ -225,6 +228,7 @@ export component Transport inherits Rectangle {
             }
         }
         RoundButton {
+            edge: true;
             focused: Focus.main(root.main);
             flash: Press.prev;
             size: root.size;
@@ -233,6 +237,7 @@ export component Transport inherits Rectangle {
             clicked => { root.prev(); }
         }
         RoundButton {
+            edge: true;
             focused: Focus.main(root.main + 1);
             flash: Press.play;
             size: root.size;
@@ -241,6 +246,7 @@ export component Transport inherits Rectangle {
             clicked => { root.play-pause(); }
         }
         RoundButton {
+            edge: true;
             focused: Focus.main(root.main + 2);
             flash: Press.next;
             size: root.size;

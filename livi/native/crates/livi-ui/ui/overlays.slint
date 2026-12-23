@@ -156,7 +156,8 @@ export component ConnectOverlay inherits Rectangle {
     property <int> picture: Theme.motion ? OverlayState.connect-frame : OverlayState.connect-rings.length - 1;
     function publish() {
         OverlayState.ring-diameter = root.diameter / 1px;
-        OverlayState.ring-dot = max(3px, root.diameter * 0.056) / 1px;
+        // (the width of the spinner's line)
+        OverlayState.ring-dot = Ui.compact ? 3 : max(3px, root.diameter * 0.056) / 1px;
     }
     init => { root.publish(); }
     changed diameter => { root.publish(); }

@@ -455,6 +455,9 @@ mod frame_log {
     }
 }
 
+/// The sample data's pairing request (0: none); a new number is a new request.
+static DEMO_PAIRING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Where a helper thread wakes the `--core` loop (`Msg::Redraw`).
 static WAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<core_link::Msg>>> =
     std::sync::Mutex::new(None);
@@ -970,6 +973,10 @@ impl Controller {
             return None;
         }
         let mut state = Self::stand_alone_state();
+        let ask = DEMO_PAIRING.load(std::sync::atomic::Ordering::Relaxed);
+        if ask > 0 {
+            state["interaction"] = json!({"kind":"pairing","id":ask,"name":"Demo phone","mac":"AA:00:00:00:00:01","passkey":123456});
+        }
         merge(&mut state, json!({
             "devices": [
                 {"id":"aa:00:00:00:00:01","name":"Demo phone","protocol":"androidauto","status":"active","session":1,"bluetooth":true},
@@ -6284,6 +6291,26 @@ fn run_with_core(
                     night.heard(on);
                     continue;
                 }
+                // The window's `--demo`: what only a phone brings up.
+                if client.is_none() && Controller::demo_state().is_some()
+                    && let Some(what) = event["demo"].as_str()
+                {
+                    let now = std::time::Instant::now();
+                    match what {
+                        "pairing" => {
+                            DEMO_PAIRING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            controller.borrow_mut().follow_core_state(ui);
+                        }
+                        "connecting" => {
+                            let shown = connecting.active();
+                            connecting.follow(core_link::Look::None, now);
+                            if !shown {
+                                connecting.follow(core_link::Look::Connected, now);
+                            }
+                        }
+                        _ => continue,
+                    }
+                } else
                 if let Some(signal) = touch::signal(&event) {
                     if !hear_touch(ui, controller, &mut touch, signal, reversing.on(), std::time::Instant::now()) {
                         continue;

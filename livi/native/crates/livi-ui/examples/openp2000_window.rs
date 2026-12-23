@@ -25,7 +25,8 @@
 //! `--demo` (a phone, a track and a USB stick, made up),
 //! `--mcu DIR` (a checkout of OpenP2000: mouse and keys go through its
 //! simulated MCU and the real listener instead of straight to the UI).
-//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off). With
+//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off); with
+//! `--demo` also P (a phone asks to pair) and C (the "Connecting" card). With
 //! `--mcu` only what the PCM 3.0 has: Left and Right turn the knob, Enter
 //! pushes it, Escape is Back.
 
@@ -226,6 +227,10 @@ fn start(
         .env("OPENP2000_CAR_SETTINGS_DEFAULT", &car)
         .env("OPENP2000_CAR_SETTINGS_FILE", state.join("car-settings-changed.conf"))
         .env("OPENP2000_MCU_READY", "/usr/bin/true")
+        // Settings > Audio > Equalizer likewise.
+        .env("OPENP2000_DSP_TOOL", "/usr/bin/true")
+        .env("OPENP2000_DSP_ENABLE", &car)
+        .env("OPENP2000_DSP_FILE", state.join("dsp-eq.conf"))
         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
         .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
@@ -303,6 +308,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut unit = u.borrow_mut();
         if let Some(name) = key_name(&text) {
             unit.send(&json!({"key":name,"pressed":down}));
+        } else if text.eq_ignore_ascii_case("p") || text.eq_ignore_ascii_case("c") {
+            if down {
+                let what = if text.eq_ignore_ascii_case("p") { "pairing" } else { "connecting" };
+                unit.send(&json!({"demo":what}));
+            }
         } else if text.eq_ignore_ascii_case("r") {
             if down {
                 unit.reverse = !unit.reverse;

@@ -205,7 +205,9 @@ export component EqualizerBody inherits Rectangle {
         stroke-width: 3px;
     }
 
-    // The dots, the selected one larger (white-edged while adjusting).
+    // The dots, the selected one larger (white-edged while adjusting). The small
+    // panel: red, the selected one a lit tile's grey (solid, the
+    // curve runs behind it).
     for g[i] in root.gains: Rectangle {
         property <bool> on: i == root.sel;
         property <length> size: self.on ? 18px : 12px;
@@ -214,8 +216,8 @@ export component EqualizerBody inherits Rectangle {
         width: self.size;
         height: self.size;
         border-radius: self.size / 2;
-        background: self.on ? Theme.primary : Theme.text;
-        border-width: 2px;
+        background: self.on != Ui.compact ? Theme.primary : Ui.compact ? Theme.background.mix(Theme.text, 0.58) : Theme.text;
+        border-width: Ui.compact ? 0px : 2px;
         border-color: self.on && root.adjusting ? #ffffff : Theme.primary;
     }
 

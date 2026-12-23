@@ -108,8 +108,9 @@ export component ProjectionPage inherits Rectangle {
         }
         NoticeCard {
             x: Ui.margin;
-            y: 50px;
+            y: Ui.top-row;
             width: parent.width - 2 * Ui.margin;
+            height: parent.height - self.y;
             icon: root.android ? Art.android-auto : Art.carplay;
             tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
             title: root.waiting ? "Connecting…" : "No phone connected";

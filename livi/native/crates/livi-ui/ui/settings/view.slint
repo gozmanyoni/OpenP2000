@@ -256,11 +256,13 @@ export component SettingsView inherits Rectangle {
                     padding-bottom: Ui.compact ? 0px : 2px;
                     if SettingsState.kind == ScreenKind.list && SettingsState.empty-title != "": Rectangle {
                         // Where the CarPlay and Android Auto pages have theirs.
-                        height: 136px;
+                        height: root.height - Ui.top-row - Metrics.pad-top;
                         NoticeCard {
                             x: Ui.margin - Metrics.pad-x;
-                            y: 10px;
+                            // (as if it began right below the top row)
+                            y: -Metrics.pad-top;
                             width: parent.width - 2 * self.x;
+                            height: parent.height + Metrics.pad-top;
                             icon: Icons.phone;
                             tint: Theme.text;
                             title: SettingsState.empty-title;
