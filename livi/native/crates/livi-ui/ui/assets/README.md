@@ -31,6 +31,8 @@ the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
 (400 x 186, chosen in Settings > Car > Tyres; else the emblem), and a
 font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
 and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
+and the picture of CarPlay's button back to the car, `local/carplay-icon-120.png`,
+`-180` and `-256` (all three, livi-core-proto's `build.rs`; else the ring in its `res/`);
 that directory is ignored by git. Images built with them are not for publishing.
 
 ## Rendered illustrations

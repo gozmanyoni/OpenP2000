@@ -8,6 +8,10 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
+// OpenP2000: the picture of CarPlay's button back to the car
+#[path = "build_icons.rs"]
+mod icons;
+
 const SPECS: [&str; 2] = ["vss/vss-6.1.json", "vss/livi-overlay.json"];
 
 struct Leaf {
@@ -143,6 +147,7 @@ fn modules(paths: &[&String]) -> String {
 }
 
 fn main() {
+    icons::write();
     let mut all = BTreeMap::new();
     for spec in SPECS {
         println!("cargo:rerun-if-changed={spec}");
