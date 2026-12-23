@@ -867,6 +867,8 @@ struct Controller {
     detail: frame_log::Detail,
     /// The Media page's commands in order (`--check`), whether core got them or not.
     media_sent: Vec<MediaControl>,
+    /// Restarts the whole unit (`/bin/p2000-restart`, `OPENP2000_RESTART`); none: core restarts.
+    restart_tool: Option<PathBuf>,
     /// The first-start setup while it is open (`setup`), and what it shows
     /// about the Wi-Fi once a country has been chosen.
     setup: Option<setup::Flow>,
@@ -927,6 +929,7 @@ impl Controller {
             art_hold: false,
             detail: frame_log::Detail::default(),
             media_sent: Vec::new(),
+            restart_tool: restart_tool(),
             setup: None,
             setup_table: Vec::new(),
             setup_again: false,
@@ -1149,10 +1152,31 @@ impl Controller {
                         _ => "phones: forget one",
                     }
                 );
+                if action == Action::Restart && self.restart_unit() {
+                    self.forget = Some(phones::Confirm::restarting());
+                    return self.show_forget(ui);
+                }
                 self.phone_act(action);
                 self.close_forget(ui, true);
             }
         }
+    }
+
+    /// Starts the restart tool; false without one. It does not come back: the unit goes down.
+    /// If it ends all the same, that is said in the log and the screen can be left with Back.
+    fn restart_unit(&mut self) -> bool {
+        let Some(tool) = self.restart_tool.clone() else {
+            return false;
+        };
+        std::thread::Builder::new()
+            .name("restart".into())
+            .spawn(move || {
+                let out = std::process::Command::new(&tool)
+                    .stdin(std::process::Stdio::null())
+                    .status();
+                eprintln!("[ui] the unit did not restart: {out:?}");
+            })
+            .is_ok()
     }
 
     /// Back to Settings > Phones: after a Forget on the list (core's next
@@ -1245,6 +1269,14 @@ impl Controller {
                 self.open_page(ui, Page::Projection);
             }
         }
+    }
+}
+
+/// The unit's restart tool: `OPENP2000_RESTART`, else the initramfs's own if it is there.
+fn restart_tool() -> Option<PathBuf> {
+    match std::env::var_os("OPENP2000_RESTART") {
+        Some(tool) => Some(PathBuf::from(tool)).filter(|t| !t.as_os_str().is_empty()),
+        None => Some(PathBuf::from("/bin/p2000-restart")).filter(|t| t.exists()),
     }
 }
 
@@ -1628,6 +1660,10 @@ impl Controller {
         else {
             return;
         };
+        if self.restart_tool.is_some() && matches!(change, Change::Act(Action::Restart)) {
+            // Settings > Media, "Restart now": the unit's restart, not core's.
+            return self.ask(ui, phones::Confirm::restart());
+        }
         self.change([change]);
         if std::mem::take(&mut self.setup_again) {
             return self.start_setup(ui, true);
@@ -7476,6 +7512,24 @@ mod phones_tests {
         assert_eq!(c.phone_actions, [Action::Restart]);
         assert_eq!(ui.get_page(), Page::Settings);
         assert_eq!(c.route, route, "no empty page");
+    }
+
+    #[test]
+    fn restart_system_restarts_the_unit_when_it_has_the_tool() {
+        let ui = ui();
+        let mut c = Controller::new();
+        c.restart_tool = Some("/usr/bin/true".into());
+        c.open_page(&ui, Page::Settings);
+        c.ask(&ui, phones::Confirm::restart());
+        c.forget_touch(&ui, 1);
+        assert!(c.phone_actions.is_empty(), "not core's restart");
+        assert_eq!(ui.get_page(), Page::Interaction, "the screen says so until it goes dark");
+        assert_eq!(ui.global::<InteractionState>().get_message().as_str(), "Restarting…");
+        c.forget_touch(&ui, 1);
+        key(&ui, &mut c, "Enter");
+        assert_eq!(ui.get_page(), Page::Interaction);
+        key(&ui, &mut c, "Escape");
+        assert_eq!(ui.get_page(), Page::Settings, "Back still leaves");
     }
 
     #[test]

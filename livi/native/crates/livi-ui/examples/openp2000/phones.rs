@@ -30,7 +30,7 @@
 //! and sends the actions an [`Outcome`] gives.
 
 use livi_core_proto::message::Action;
-use livi_core_proto::state::DeviceView;
+use livi_core_proto::state::{DeviceStatus, DeviceView};
 use livi_ui_model::interaction::{Act, Choice, InteractionView};
 use livi_ui_model::settings::view::{Row, RowKind};
 use serde_json::Value;
@@ -193,9 +193,10 @@ fn phone_row(model: &[Row], d: &DeviceView) -> Row {
     row
 }
 
-/// A phone's row label: its name, with "· Connected" while it has a session.
+/// A phone's row label: its name, with "· Connected" while it has a session or is reachable
+/// (a phone on Bluetooth whose CarPlay or Android Auto has not started yet).
 pub fn phone_label(d: &DeviceView) -> String {
-    if d.session.is_some() {
+    if d.session.is_some() || d.status != DeviceStatus::Offline {
         format!("{} · {CONNECTED}", name(d))
     } else {
         name(d)
@@ -286,15 +287,23 @@ impl Confirm {
         )
     }
 
-    /// Core and its helper start again; this UI stays and connects to it anew.
+    /// The unit starts again (without the restart tool only core and its helper do).
     pub fn restart() -> Self {
         Self::new(
             Forget::Restart,
             "Restart System",
             "Restart OpenP2000?".into(),
-            "The phone connection stops and starts again.",
+            "It takes about half a minute.",
             false,
         )
+    }
+
+    /// After Restart, until the screen goes dark: nothing to choose any more.
+    pub fn restarting() -> Self {
+        let mut c = Self::restart();
+        c.view.message = "Restarting…".into();
+        c.view.choices.clear();
+        c
     }
 
     fn choose(&self, i: usize) -> Outcome {
