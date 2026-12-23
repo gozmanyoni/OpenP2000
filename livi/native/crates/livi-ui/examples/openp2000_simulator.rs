@@ -64,6 +64,14 @@ mod pairing;
 // Settings > Phones: forget a phone, or all of them.
 #[path = "openp2000/phones.rs"]
 mod phones;
+// Media: the sources (phone, USB drives, radio, AirPlay), their lists, now
+// playing and the video page: the model, and what puts it on the screen.
+#[path = "openp2000/media.rs"]
+mod media;
+#[path = "openp2000/media_ui.rs"]
+mod media_ui;
+#[path = "openp2000/media_checks.rs"]
+mod media_checks;
 // `--core`: the top bar's clock, from the phone's time and offset.
 #[path = "openp2000/clock.rs"]
 mod clock;
@@ -835,6 +843,8 @@ struct Controller {
     forget: Option<phones::Confirm>,
     forget_focus: i32,
     phone_actions: Vec<Action>,
+    /// The Media page's sources (`media`, `media_ui`).
+    media: media_ui::Shown,
 }
 
 impl Controller {
@@ -870,6 +880,7 @@ impl Controller {
             forget: None,
             forget_focus: 0,
             phone_actions: Vec::new(),
+            media: media_ui::Shown::default(),
             held: HashSet::new(),
             pressed: 0,
             released: 0,
@@ -966,6 +977,9 @@ impl Controller {
             self.detail.cover_us += t.elapsed().as_micros() as u64;
             self.status = status;
         }
+        if let Some(state) = core_state {
+            self.carplay_before_airplay(state);
+        }
         self.follow_pairing(ui, core_state);
         let changed = state != self.state;
         if changed {
@@ -1026,6 +1040,8 @@ impl Controller {
             return;
         }
         println!("[ui] pairing: a phone asks to pair, shown");
+        self.media_drop_question(ui);
+        self.media_covered(ui);
         // A "Forget …?" open is dropped (nothing forgotten); the request
         // covers the Phones page under it.
         if self.forget.take().is_some() && ui.get_page() == Page::Interaction {
@@ -1197,6 +1213,9 @@ impl Controller {
         if ui.global::<ReverseState>().get_shown() {
             return;
         }
+        if self.pairing.is_none() && self.media.asking {
+            return self.media_question_touch(ui, choice);
+        }
         if self.pairing.is_none() {
             return self.forget_touch(ui, choice);
         }
@@ -1260,6 +1279,8 @@ impl Controller {
             web_setting::forget_wifi();
         }
         let on_phones = self.on_phones();
+        let on_media = self.settings().node(&self.route).and_then(livi_ui_model::settings::node::Node::route_key)
+            == Some(media_ui::SETTINGS_ROUTE);
         let s = ui.global::<SettingsState>();
         // Every settings page has the back chevron as its first focus stop:
         // on a child page it goes one page up, on the main page to Home.
@@ -1277,6 +1298,8 @@ impl Controller {
             Screen::List { title, rows, .. } => {
                 let (title, rows) = if on_phones {
                     self.phones.screen(title, rows, &self.state)
+                } else if on_media {
+                    (title, self.media_settings_rows(rows))
                 } else {
                     (title, rows)
                 };
@@ -1514,6 +1537,7 @@ impl Controller {
 
     fn open_page(&mut self, ui: &AppWindow, page: Page) {
         self.forget = None;
+        self.media_leave(ui);
         // The setup waits behind CarPlay, where it was, and is back with Home.
         if let Some(flow) = &mut self.setup {
             flow.hidden = page == Page::Projection;
@@ -1533,6 +1557,9 @@ impl Controller {
             web_setting::forget_wifi();
         }
         self.enter_main(ui);
+        if page == Page::Media {
+            self.media_enter(ui);
+        }
     }
 
     fn home(&mut self, ui: &AppWindow) {
@@ -1543,6 +1570,7 @@ impl Controller {
         match ui.get_page() {
             Page::Home => ui.get_home_tiles().row_count() as i32,
             // Back, previous, play/pause, next (the cover is not a stop: `media-art-stop`).
+            Page::Media if self.media_own(ui) => self.media.menu.count() as i32,
             Page::Media => MEDIA_STOPS,
             // The back chevron while no phone streams (the phone has the keys then).
             Page::Projection if ui.get_phone() != PhoneState::Streaming => 1,
@@ -1569,6 +1597,9 @@ impl Controller {
             self.settings_screen(ui);
             self.enter_main(ui);
             self.refocus(ui, popped);
+        } else if ui.get_page() == Page::Media {
+            // One step up; Home from the sources, or from the phone when it is the only one.
+            self.media_back(ui);
         } else if ui.get_page() != Page::Home {
             self.home(ui);
         }
@@ -1634,6 +1665,7 @@ impl Controller {
                     _ => {}
                 }
             }
+            Page::Media if self.media_own(ui) => self.media_activate(ui, index),
             Page::Media => match index {
                 0 => self.back(ui),
                 1 => self.media(MediaControl::Prev),
@@ -1654,6 +1686,14 @@ impl Controller {
     /// active CarPlay session. Without a core it is counted as not available.
     fn media(&mut self, control: MediaControl) {
         self.media_sent.push(control);
+        let local = match (&self.core, control) {
+            (Some(core), MediaControl::Next) => media::wheel(&core.mirror().json, true),
+            (Some(core), MediaControl::Prev) => media::wheel(&core.mirror().json, false),
+            _ => None,
+        };
+        if let (Some(core), Some(action)) = (&self.core, local) {
+            return core.act(action);
+        }
         match &self.core {
             Some(core) => core.act(Action::PhoneMedia { control }),
             None => self.unavailable_actions += 1,
@@ -1694,6 +1734,9 @@ impl Controller {
     }
 
     fn adjust(&mut self, ui: &AppWindow, delta: i32) {
+        if ui.get_page() == Page::Media {
+            return self.media_seek(ui, delta);
+        }
         let s = ui.global::<SettingsState>();
         match s.get_kind() {
             ScreenKind::Number => {
@@ -1957,6 +2000,18 @@ impl Controller {
             }
             return true;
         }
+        if self.media.asking && ui.get_page() == Page::Interaction {
+            // "Parked?" before the first video: likewise.
+            if ui.global::<ReverseState>().get_shown() || (repeat && code == "Enter") {
+                return true;
+            }
+            if code == "Home" {
+                self.home(ui);
+            } else if let Some(key) = setup::Key::of(code) {
+                self.media_question_key(ui, key);
+            }
+            return true;
+        }
         if self.setup_shown() {
             // The reverse view covers the setup: its keys wait (the `--core`
             // loop drops them before they come here). Home stays on the setup.
@@ -1992,6 +2047,10 @@ impl Controller {
             self.equalizer_knob(ui, input);
             return true;
         }
+        // Over a film the first turn or push only brings the controls up.
+        if self.media_own(ui) && code != "Escape" && self.media_wake(ui) {
+            return true;
+        }
         let f = ui.global::<Focus>();
         let zone = match f.get_zone() {
             FocusZone::None => Zone::None,
@@ -2008,6 +2067,8 @@ impl Controller {
                 ScreenKind::Text => Focused::Text,
                 _ => Focused::Plain,
             }
+        } else if self.media_own(ui) && self.media.menu.seeks(f.get_main_index().max(0) as usize) {
+            Focused::Slider
         } else {
             Focused::Plain
         };
@@ -2032,7 +2093,13 @@ impl Controller {
             Outcome::MainStep(d) => {
                 let count = self.target_count(ui);
                 if count > 0 {
-                    f.set_main_index((f.get_main_index() + d).clamp(0, count - 1));
+                    let to = (f.get_main_index() + d).clamp(0, count - 1);
+                    f.set_main_index(to);
+                    if self.media_own(ui) {
+                        f.set_editing(false);
+                        self.media_moved(ui, to as usize);
+                        self.media_picture(ui);
+                    }
                 }
             }
             Outcome::Activate => self.activate(ui),
@@ -2750,7 +2817,7 @@ fn profile_checks(
     let full = tree(Profile::FULL);
     let p2000 = tree(Profile { p2000: true, developer: false });
     let developer = tree(Profile { p2000: true, developer: true });
-    let sections = ["Phones", "CarPlay", "Car", "Audio", "System"];
+    let sections = ["Phones", "CarPlay", "Car", "Media", "Audio", "System"];
     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
     assert!(full.find(&["general", "screenSettings"]).is_some());
     assert!(full.find(&["video", "clusterVideo"]).is_some());
@@ -4211,6 +4278,7 @@ fn check(
     artwork_checks(ui, c, &mut capture)?;
     pairing_checks(ui, c, &mut capture)?;
     phones_checks(ui, c, &mut capture)?;
+    media_checks::run(ui, c, &mut capture)?;
     tap(ui, "Home")?;
     reverse_checks(ui, &mut capture, &last)?;
     reverse_auto_checks(ui, c, &mut capture, &last)?;
@@ -4853,6 +4921,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     s.on_letter(setup_touch(controller.clone(), ui.as_weak(), |i| SetupTouch::Letter(i.max(0) as usize)));
     let back = setup_touch(controller.clone(), ui.as_weak(), |_| SetupTouch::Back);
     s.on_back(move || back(0));
+    media_ui::wire(&ui, &controller);
     // A phone's pairing request: its buttons (`Controller::pairing_touch`).
     let (c, weak) = (controller.clone(), ui.as_weak());
     ui.global::<InteractionState>().on_choose(move |i| {
@@ -5033,6 +5102,10 @@ fn follow_core(
     let before = shown.front(*seen);
     shown.follow(*seen, now);
     let after = shown.front(now);
+    // A CarPlay session starts: a film leaves the video layer to it.
+    if shown.pending() && !seen.streaming {
+        controller.borrow_mut().media_give_way(ui);
+    }
     let phone = match shown.look(now) {
         core_link::Look::None => PhoneState::None,
         core_link::Look::Connected => PhoneState::Connected,
@@ -5236,8 +5309,12 @@ fn run_with_core(
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            // Otherwise until the clock's next minute at the latest.
-            None => match rx.recv_timeout(clock::until_next_minute(clock::now_ms())) {
+            // Otherwise until the clock's next minute at the latest, or until
+            // the controls over a film go.
+            None => match rx.recv_timeout({
+                let minute = clock::until_next_minute(clock::now_ms());
+                controller.borrow().media_wait().map_or(minute, |t| t.min(minute))
+            }) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -5251,6 +5328,7 @@ fn run_with_core(
             frame_log::reason(match &msg {
                 Msg::Absent => "no-core",
                 Msg::State => "core-state",
+                Msg::Media | Msg::Picture(_) => "core-media",
                 Msg::Redraw => "redraw",
                 Msg::Cover => "cover",
                 Msg::Tick if connecting.active() => "spinner",
@@ -5294,6 +5372,14 @@ fn run_with_core(
                 picture_mark_flip(ui, controller, mark.as_deref(), &mut mark_wait, &mut phone, seen, &mut connecting);
                 controller.borrow_mut().redraw_for_state(ui, changed);
             }
+            Msg::Media => {
+                if !controller.borrow_mut().media_changed(ui) {
+                    emit_pass(core_time);
+                    continue;
+                }
+            }
+            Msg::Picture(false) => continue,
+            Msg::Picture(true) => controller.borrow_mut().airplay_picture(ui),
             Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
             Msg::Cover => {}
             // The connecting overlay is stepped below, on every pass.
@@ -5306,6 +5392,7 @@ fn run_with_core(
                 eprintln!("openp2000-ui: connected to core");
                 last_loss.clear();
                 controller.borrow_mut().core = Some(c.clone());
+                controller.borrow_mut().media_new_core();
                 client = Some(c);
                 shown = None;
             }
@@ -5353,6 +5440,18 @@ fn run_with_core(
                         continue;
                     };
                     let pressed = event["pressed"].as_bool().unwrap_or(true);
+                    // Next and previous on the steering wheel are for what
+                    // plays in the unit itself, if anything does.
+                    if let (Some(forward), Some(c)) = (core_link::wheel(name), &client) {
+                        let local = media::wheel(&c.mirror().json, forward);
+                        if let Some(action) = local {
+                            if pressed {
+                                c.act(action);
+                            }
+                            emit_pass(core_time);
+                            continue;
+                        }
+                    }
                     // Back dismisses the connecting overlay (and still acts).
                     if pressed && name == "Back" {
                         connecting.dismiss();
@@ -5414,6 +5513,10 @@ fn run_with_core(
         }
         reversing.set_auto(reverse_auto(&controller.borrow()));
         apply_reverse(ui, &mut reversing);
+        if reversing.on() {
+            controller.borrow_mut().media_covered(ui);
+        }
+        controller.borrow_mut().media_tick(ui);
         // The phone's time, once it has set the clock (a new minute, or an
         // offset from core's state).
         controller.borrow_mut().tick_clock(ui);
@@ -5427,7 +5530,7 @@ fn run_with_core(
         // What core is asked for: the page shown, or the projection a new
         // session waits for while the home page stays up.
         let on_projection = ui.get_page() == Page::Projection;
-        let front = if on_projection || phone.pending() {
+        let front = if on_projection || phone.pending() || controller.borrow().media_wants_projection(ui) {
             Front::Projection
         } else {
             Front::Livi
@@ -5451,12 +5554,12 @@ fn run_with_core(
         if rs.get_see_through() != see_through {
             rs.set_see_through(see_through);
         }
-        // Holes only on the page that shows the phone (never for a request),
-        // or, while reversing, only where a see-through camera area is.
+        // Holes only on the page that shows the phone (never for a request)
+        // or a film (`media::Menu::through`), or, while reversing, only where a see-through camera area is.
         show_video_through(if reversing.on() {
             see_through
         } else {
-            on_projection
+            on_projection || controller.borrow().media_through(ui)
         });
         emit_pass(core_time);
         owed = true;

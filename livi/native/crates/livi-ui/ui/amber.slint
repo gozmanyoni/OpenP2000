@@ -28,6 +28,7 @@ export global Amber {
             page == "Call volume" ||
             page == "Settings" ||
             page == "Driving side" ||
+            page == "Media" ||
             page == "Setup";
     }
     public pure function illustration(page: string) -> image {
@@ -53,6 +54,7 @@ export global Amber {
             page == "Call volume" ? @image-url("assets/amber/call.png") :
             page == "Settings" ? @image-url("assets/amber/sliders.png") :
             page == "Driving side" ? @image-url("assets/amber/mirror.png") :
+            page == "Media" ? @image-url("assets/amber/music.png") :
             page == "Setup" ? @image-url("assets/ridge.png") :
             @image-url("assets/emblem.svg");
     }

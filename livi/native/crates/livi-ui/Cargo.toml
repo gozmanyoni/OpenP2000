@@ -31,6 +31,7 @@ livi-core-client.workspace = true
 livi-core-proto.workspace = true
 livi-ui-model.workspace = true
 raw-window-handle = "0.6.2"
+serde.workspace = true
 serde_json.workspace = true
 # OpenP2000: the P2000 UI builds with --no-default-features, software renderer
 # only. Bundled fonts without an ARM fontconfig at link time, and the image

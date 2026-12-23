@@ -47,14 +47,44 @@ and key release does not duplicate navigation.
 
 One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
 (the phone's status under the globe; opens the projection page), **Media**
-(now playing; the Media page, with its DAB+ source tabs where a DAB receiver
-exists) and **Settings**. The knob (Left/Right, also Up/Down) moves across the
+(now playing; the Media page, see below) and **Settings**. The knob (Left/Right, also Up/Down) moves across the
 three tiles and stops at either end; Enter opens the focused tile, which is
 routed by what it is (`tile_page`), not by its position. Back on Home does
 nothing (there is no side menu); Back elsewhere and the Home key return Home
 with the focus on CarPlay. With touch, a tile opens its page and the
 emblem returns Home from any other page (it does nothing on Home). The top
 bar shows the source or product name, the Bluetooth glyph and the clock.
+
+## Media page
+
+With the phone as the only source the page is the phone's now playing. With a
+USB drive, a USB DAB+ receiver or the AirPlay switch on (Settings > Media)
+it is a list of the sources (`openp2000/media.rs`), and it opens on the one
+that plays. A drive opens as folders, a radio as its stations, AirPlay as a
+page that says how to connect. Back leads one step up and Home from the list.
+A list holds only the rows on the screen, so a knob step repaints two rows
+whatever the folder's length.
+
+A film (a drive's, or AirPlay's picture) is a page of holes over the video
+layer. The first turn, push or touch brings the controls up, they go again
+after six seconds, and Back pauses. The first film after each start of the UI
+asks "Video is for when the car is parked", with Cancel focused. A CarPlay
+session and the reverse view always win over it. Core also holds the picture
+back while it knows the gear and that is not P; where the car's gear is not
+known, the question is all there is. The AirPlay switch takes effect
+when core starts: Settings > Media offers "Restart now", but not during a
+phone's session.
+
+Core looks for drives and receivers some time after its start, or when asked:
+opening the page asks once (`FilesOpen` of the open folder, which changes
+nothing that plays). DAB+ needs a stick with its own decoder. An RTL-SDR is
+told by `dab.receiver` and `fm.receiver` having one name; its row says that it
+is too slow, and FM is not offered (`media::FM`).
+
+`--check` drives these pages on made-up core states (`openp2000/media_checks.rs`).
+No drive, receiver, phone or video layer is involved.
+
+## Settings pages
 
 Every settings page has the back chevron in its header, as its first focus
 stop (a page opens with the focus on it): pushed or touched, it leads one page

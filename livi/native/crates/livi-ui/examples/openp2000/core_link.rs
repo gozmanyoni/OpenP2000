@@ -17,6 +17,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ use livi_core_proto::state::Front;
 use serde_json::Value;
 
 use super::core_state::{Status, redraws_settings};
+use super::media;
 use super::pairing;
 
 /// A change of these top-level keys is the controller's to follow
@@ -33,6 +35,28 @@ use super::pairing;
 /// waited, unseen, until a page that reads the whole state (Settings) opened.
 fn follows_change(keys: &BTreeSet<String>) -> bool {
     redraws_settings(keys) || pairing::changed(keys)
+}
+
+/// The Media page is open: only then are the changes it shows passed on
+/// (`Msg::Media`). A song's position alone changes once a second, also while
+/// CarPlay has the screen.
+pub static MEDIA_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether a change of these top-level keys is the Media page's (`media.rs`);
+/// nothing is while it is closed.
+fn media_change(keys: &BTreeSet<String>, open: bool) -> bool {
+    open && ["", "files", "library", "nowPlaying", "dab", "fm", "sessions", "config"]
+        .iter()
+        .any(|k| keys.contains(*k))
+}
+
+/// A steering wheel key for the next (`true`) or previous track.
+pub fn wheel(name: &str) -> Option<bool> {
+    match name.to_ascii_lowercase().as_str() {
+        "next" | "nexttrack" => Some(true),
+        "previous" | "prev" | "prevtrack" => Some(false),
+        _ => None,
+    }
 }
 
 /// Back held this long leaves the projection for the car's own UI.
@@ -52,7 +76,16 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// AirPlay's session is not a phone's here: it neither opens the phone's
+    /// page nor asks for the projection by itself. Its picture is the Media
+    /// page's, after the "parked" question (`Msg::Picture`).
     pub fn of(state: &Value) -> Self {
+        if state["sessions"]["active"] == "airplay" {
+            return Self {
+                front: Some(Front::Livi),
+                streaming: false,
+            };
+        }
         Self {
             front: serde_json::from_value(state["front"]["main"].clone()).ok(),
             streaming: !state["sessions"]["active"].is_null(),
@@ -182,6 +215,10 @@ pub enum Msg {
     Seen(Seen),
     /// Core's state changed in a part the settings pages or the status show.
     State,
+    /// Core's state changed in a part the open Media page shows (`media.rs`).
+    Media,
+    /// AirPlay's picture came or went.
+    Picture(bool),
     /// A helper thread finished something the open settings page shows (the Car Setting page).
     Redraw,
     /// The cover thread finished a picture (`artwork::Loader`).
@@ -398,6 +435,7 @@ pub fn connect(socket: PathBuf, tx: Sender<Msg>) -> std::io::Result<()> {
                 let (ended, end) = mpsc::channel::<()>();
                 let events = tx.clone();
                 let mut status = None;
+                let mut picture = false;
                 let started = Client::start(stream, "openp2000-ui", move |event, state| {
                     // The settings pages and the status first, then the side
                     // in front: a page that opens is drawn from the new state.
@@ -412,6 +450,16 @@ pub fn connect(socket: PathBuf, tx: Sender<Msg>) -> std::io::Result<()> {
                         if pages || status.as_ref() != Some(&now) {
                             status = Some(now);
                             let _ = events.send(Msg::State);
+                        }
+                        let open = MEDIA_OPEN.load(Ordering::Relaxed);
+                        if let Event::Changed(keys) = &event
+                            && media_change(keys, open)
+                        {
+                            let _ = events.send(Msg::Media);
+                        }
+                        let now = media::airplay_picture(state);
+                        if std::mem::replace(&mut picture, now) != now {
+                            let _ = events.send(Msg::Picture(now));
                         }
                     }
                     let msg = match event {
@@ -459,6 +507,38 @@ mod tests {
         Route::Core {
             code: code.into(),
             down,
+        }
+    }
+
+    #[test]
+    fn airplay_neither_opens_the_phones_page_nor_waits_for_its_picture() {
+        let state = |active: &str| {
+            livi_core_proto::state::State::filled(json!({"front": {"main": "projection"},
+                "sessions": {"active": active, "video": true}}))
+        };
+        let air = Seen::of(&state("airplay"));
+        assert_eq!((air.front, air.streaming), (Some(Front::Livi), false));
+        let mut phone = Phone::default();
+        phone.follow(Seen::default(), air);
+        assert!(!phone.pending());
+        assert_eq!(Seen::of(&state("carplay")).front, Some(Front::Projection), "CarPlay as before");
+    }
+
+    #[test]
+    fn a_closed_media_page_costs_nothing_while_a_song_plays() {
+        let keys = |k: &str| BTreeSet::from([k.to_string()]);
+        for key in ["files", "nowPlaying", "sessions", "dab", "telemetry"] {
+            assert!(!media_change(&keys(key), false), "{key}");
+        }
+        assert!(media_change(&keys("files"), true));
+        assert!(!media_change(&keys("telemetry"), true));
+    }
+
+    #[test]
+    fn the_wheels_names_for_next_and_previous() {
+        for (name, want) in [("Next", Some(true)), ("next", Some(true)), ("Prev", Some(false)),
+            ("Previous", Some(false)), ("Back", None), ("PlayPause", None)] {
+            assert_eq!(wheel(name), want, "{name}");
         }
     }
 

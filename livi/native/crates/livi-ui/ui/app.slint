@@ -24,8 +24,9 @@ import { InteractionPage, InteractionState, InteractionChoice } from "interactio
 import { HomePage, HomeTile } from "home.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
 import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
+import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
 
-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
+export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -112,7 +113,7 @@ export component AppWindow inherits Window {
     callback seek(float);
     callback spectrum-changed(bool);
 
-    property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && root.local-video);
+    property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && (root.local-video || MediaMenu.view == MediaMenuView.video));
     property <bool> nav-asleep;
     // While reversing the reverse view covers the window: what lies under it
     // is not drawn (no cost, and no picture under a see-through camera area).
@@ -334,7 +335,14 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.page == Page.media && !root.local-video: MediaPage {
+            // OpenP2000: the sources, folders, stations and film of the P2000's Media page.
+            if root.page == Page.media && MediaMenu.view != MediaMenuView.off: MediaMenuPage {
+                width: parent.width;
+                height: parent.height;
+                artwork: root.artwork;
+                has-artwork: root.has-artwork;
+            }
+            if root.page == Page.media && !root.local-video && MediaMenu.view == MediaMenuView.off: MediaPage {
                 width: parent.width;
                 height: parent.height;
                 track-title: root.track-title;
