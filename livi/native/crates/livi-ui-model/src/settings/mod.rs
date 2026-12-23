@@ -3,6 +3,7 @@
 // Additional terms: see NOTICE
 
 pub mod calibration;
+pub mod camera_format;
 pub mod car_setting;
 pub mod color;
 pub mod custom;
@@ -11,6 +12,7 @@ pub mod dsp_eq;
 pub mod first_setup;
 pub mod kept;
 pub mod node;
+pub mod overall_volume;
 pub mod profile;
 pub mod schemas;
 pub mod sources;

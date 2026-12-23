@@ -24,6 +24,7 @@
 // moved for tests: OPENP2000_DSP_FILE, OPENP2000_DSP_TOOL, OPENP2000_DSP_ENABLE,
 // OPENP2000_DSP_DEBOUNCE_MS.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -665,12 +666,25 @@ fn exit_reason(code: Option<i32>) -> String {
 
 /// Runs the tool once and waits for it (bounded). Called on a helper thread.
 fn run_tool(file: &Path, all: bool) -> Result<(), String> {
-    let mut cmd = Command::new(tool());
-    cmd.arg("--send")
-        .args(["--only", if all { "all" } else { "gains" }])
-        .arg("--file")
-        .arg(file);
-    let mut child = cmd
+    run_with(&[
+        "--send".into(),
+        "--only".into(),
+        if all { "all" } else { "gains" }.into(),
+        "--file".into(),
+        file.into(),
+    ])
+}
+
+/// The same tool for another setting of the sound chip (`overall_volume`), one
+/// at a time with the equalizer; `None` if `wanted` says no once it is its turn.
+pub(super) fn run(args: [OsString; 3], wanted: impl Fn() -> bool) -> Option<Result<(), String>> {
+    let _one_at_a_time = APPLY.lock();
+    wanted().then(|| run_with(&args))
+}
+
+fn run_with(args: &[OsString]) -> Result<(), String> {
+    let mut child = Command::new(tool())
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -705,7 +719,7 @@ fn run_tool(file: &Path, all: bool) -> Result<(), String> {
     Err(exit_reason(status.code()))
 }
 
-fn debounce() -> Duration {
+pub(super) fn debounce() -> Duration {
     let ms = std::env::var("OPENP2000_DSP_DEBOUNCE_MS")
         .ok()
         .and_then(|v| v.parse().ok())

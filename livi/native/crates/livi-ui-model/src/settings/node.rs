@@ -39,6 +39,8 @@ impl Label {
 pub enum Shown {
     Plain,
     Percent,
+    /// OpenP2000: a slider's position in steps, 1 being this many.
+    Of(u8),
     Suffix(&'static str),
     Fixed(&'static str),
     DashIfNegative,

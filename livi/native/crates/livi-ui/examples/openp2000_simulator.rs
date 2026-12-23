@@ -19,7 +19,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, dsp_eq, first_setup, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -1052,6 +1052,14 @@ impl Controller {
                 let _ = tx.send(core_link::Msg::Redraw);
             }
         });
+        // Settings > Audio > Overall volume (the same chip), likewise.
+        let changes = overall_volume::take(changes, || {
+            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                let _ = tx.send(core_link::Msg::Redraw);
+            }
+        });
+        // Settings > Car > Camera format: a file for the next start.
+        let changes = camera_format::take(changes);
         // The Web interface switch (the unit's own file and service), likewise.
         let changes = livi_ui_model::settings::web_setting::take(changes, || {
             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
@@ -1464,7 +1472,7 @@ impl Controller {
             self.show_setup(ui);
         }
         let kind = ui.global::<SettingsState>().get_kind();
-        if ui.get_page() == Page::Settings && (kind == ScreenKind::List || kind == ScreenKind::Equalizer) {
+        if ui.get_page() == Page::Settings && matches!(kind, ScreenKind::List | ScreenKind::Equalizer | ScreenKind::Slider) {
             self.settings_screen(ui);
             let f = ui.global::<Focus>();
             let last = (self.target_count(ui) - 1).max(0);
@@ -1707,6 +1715,14 @@ impl Controller {
             )
         {
             self.change([change]);
+            self.settings_screen(ui);
+        }
+    }
+
+    /// A finger on the slider of the open page.
+    fn slider_touch(&mut self, ui: &AppWindow, level: f32) {
+        if ui.global::<SettingsState>().get_kind() == ScreenKind::Slider {
+            self.change(self.settings().level(&self.route, None, level));
             self.settings_screen(ui);
         }
     }
@@ -2021,7 +2037,8 @@ impl Controller {
                 self.change(self.settings().number(&self.route, value as f64, &self.state));
             }
             ScreenKind::Slider => {
-                let value = (s.get_level() + delta as f32 * 0.01).clamp(0.0, 1.0);
+                let step = self.settings().level_step(&self.route);
+                let value = (s.get_level() + delta as f32 * step).clamp(0.0, 1.0);
                 self.change(self.settings().level(&self.route, None, value));
             }
             _ => {}
@@ -3536,6 +3553,7 @@ fn profile_checks(
     assert_eq!(system.last().map(String::as_str), Some("Restart System"), "Restart is last: {system:?}");
     assert!(p2000.find(&["audio", "callAudio"]).is_none() && p2000.find(&["callAudio"]).is_none(), "no Call quality page");
     assert_eq!(p2000.find(&["audio", dsp_eq::ROUTE]).map(|_| ()), Some(()), "Audio holds the Equalizer");
+    assert!(p2000.find(&["audio", "openp2000Volume.overall"]).is_some(), "and the overall volume");
     assert!(p2000.find(&[profile::DEVELOPER_ROUTE]).is_none());
     assert_eq!(root_labels(&developer), [&sections[..], &["Developer"][..]].concat());
     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "keyBindings"]).is_some());
@@ -4056,6 +4074,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
         std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
+        std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
     }
     Ok(())
 }
@@ -4213,7 +4232,7 @@ fn car_rows_checks(
             tap(ui, "Up")?;
         }
         tap(ui, "Enter")?;
-        assert_eq!(title(), label);
+        assert!(title().starts_with(label), "{}", title());
         for _ in 0..=at {
             tap(ui, "Down")?; // choice 0 is the first stop after Back
         }
@@ -4228,6 +4247,8 @@ fn car_rows_checks(
         assert_eq!(labels.pop().as_deref(), Some("Tyres"));
         assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
     }
+    assert_eq!(labels.pop().as_deref(), Some("Camera format"));
+    assert_eq!(value_of("Camera format").as_deref(), Some("Auto"), "the choice without a file");
     assert_eq!(
         labels,
         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
@@ -4259,6 +4280,20 @@ fn car_rows_checks(
         assert_eq!(home(), winter);
         assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
     }
+    // The camera's format: a stick's own setting stays, nothing goes to the car.
+    let camera = camera_format::file_path();
+    if let Some(dir) = camera.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&camera, "REVCAM_PRIO=0\n")?;
+    for (at, name) in ["Auto", "NTSC", "PAL", "AHD 720p", "Off"].into_iter().enumerate().rev() {
+        choose("Camera format", at)?;
+        assert_eq!(value_of("Camera format").as_deref(), Some(name));
+        let text = std::fs::read_to_string(&camera)?;
+        assert!(text.starts_with("REVCAM_PRIO=0\n") && text.lines().count() == 6, "{text}");
+    }
+    assert!(!file.exists() && calls().is_empty(), "the camera's format is not the car's");
+    capture("camera-format")?;
     choose("Reverse condition", 1)?;
     assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
     assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
@@ -4357,7 +4392,7 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
     let tool = dir.join("openp2000-dsp");
     std::fs::write(
         &tool,
-        "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\ngrep '^EQ ' \"$f\" >> \"$0.calls\"\n",
+        "#!/bin/sh\nf=; echo \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\n[ -z \"$f\" ] || grep '^EQ ' \"$f\" >> \"$0.calls\"\n",
     )?;
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
     // SAFETY: before any other thread exists (called from main, before the UI is built).
@@ -4365,8 +4400,73 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_DSP_TOOL", &tool);
         std::env::set_var("OPENP2000_DSP_FILE", dir.join("state/dsp-eq.conf"));
         std::env::set_var("OPENP2000_DSP_ENABLE", dir.join("dsp-eq.enable"));
+        std::env::set_var(overall_volume::FILE_ENV, dir.join("state/volume.conf"));
         std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "100");
     }
+    Ok(())
+}
+
+/// Settings > Audio > Overall volume, from the Audio page and back to its Back:
+/// 30 without a file; one step a detent and by touch; saved; sent once, and
+/// only with sending enabled.
+fn volume_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    dir: &Path,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let s = ui.global::<SettingsState>();
+    let calls = dir.join("openp2000-dsp.calls");
+    let enable = dir.join("dsp-eq.enable");
+    let text = || ui.global::<SettingsState>().get_level_text().to_string();
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let row = c.borrow().rows.iter().position(|r| r.label == "Overall volume").ok_or("no Overall volume row")?;
+    assert_eq!(c.borrow().rows[row].value, "30", "the MCU's factory value without a file");
+    down_enter(ui, 1 + row)?;
+    assert_eq!((s.get_kind(), title(), text()), (ScreenKind::Slider, "Overall volume".into(), "30".into()));
+    assert!(!overall_volume::file_path().exists() && !calls.exists(), "nothing written or sent before a change");
+    // The knob: one step a detent, over the whole range, clamped at both ends.
+    tap(ui, "Down")?;
+    tap(ui, "Enter")?;
+    assert!(ui.global::<Focus>().get_editing(), "a push on the slider starts adjusting it");
+    for want in [31, 32, 32] {
+        tap(ui, "Right")?;
+        assert_eq!(text(), want.to_string());
+    }
+    for want in (0..32).rev().chain([0]) {
+        tap(ui, "Left")?;
+        assert_eq!(text(), want.to_string());
+    }
+    assert_eq!(title(), "Overall volume - not sent: sending is off");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!calls.exists(), "the tool is not run while sending is off");
+    // Sending enabled, a finger: only the last of the levels it passes is sent.
+    std::fs::write(&enable, "")?;
+    for level in [0.2, 0.4, 0.5] {
+        s.invoke_level_moved(level);
+    }
+    s.invoke_level_done(0.625);
+    assert_eq!(text(), "20");
+    assert_eq!(overall_volume::current(), 20);
+    assert!(overall_volume::wait_idle(Duration::from_secs(10)));
+    c.borrow_mut().redraw_settings(ui);
+    assert_eq!(title(), "Overall volume");
+    assert_eq!(std::fs::read_to_string(&calls)?.lines().next(), Some("--volume 20 --send"));
+    assert_eq!(std::fs::read_to_string(&calls)?.matches("--volume").count(), 1, "exactly one call");
+    capture("overall-volume")?;
+    // As it was, for the Equalizer's checks.
+    std::fs::remove_file(&enable)?;
+    std::fs::remove_file(&calls)?;
+    tap(ui, "Escape")?;
+    if s.get_kind() == ScreenKind::Slider {
+        tap(ui, "Escape")?;
+    }
+    assert_eq!(title(), "Audio");
+    assert_eq!(c.borrow().rows[row].value, "20");
+    for _ in 0..=row + 1 {
+        tap(ui, "Up")?;
+    }
+    assert_eq!(ui.global::<Focus>().get_main_index(), 0);
     Ok(())
 }
 
@@ -4408,6 +4508,7 @@ fn dsp_eq_checks(
     capture("settings-audio-preview")?;
     tap(ui, "Enter")?;
     assert_eq!(title(), "Audio");
+    volume_checks(ui, c, &dir, capture)?;
     down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
     assert_eq!(title(), "Equalizer");
     assert_eq!(s.get_kind(), ScreenKind::Equalizer, "drawn as the graph");
@@ -5699,6 +5800,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.global::<SettingsState>().on_press(move |i| {
         if let Some(ui) = weak.upgrade() {
             c.borrow_mut().press(&ui, i.max(0) as usize);
+        }
+    });
+    // Touch on a slider's page (Overall volume).
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_level_moved(move |level| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().slider_touch(&ui, level);
+        }
+    });
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_level_done(move |level| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().slider_touch(&ui, level);
         }
     });
     // Touch on the Equalizer graph: a band selected, dragged to a value;

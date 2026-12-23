@@ -202,6 +202,9 @@ fn act(
     let changes = ssh_access::take(changes, redraw_later(weak, client));
     // The Equalizer page's values are the MCU's DSP's: saved here, sent only when sending is enabled.
     let changes = livi_ui_model::settings::dsp_eq::take(changes, redraw_later(weak, client));
+    let changes = livi_ui_model::settings::overall_volume::take(changes, redraw_later(weak, client));
+    // The camera's format is a file for the next start.
+    let changes = livi_ui_model::settings::camera_format::take(changes);
     // The Web interface switch is the unit's own file and service, not core's either.
     let changes = livi_ui_model::settings::web_setting::take(changes, redraw_later(weak, client));
     send(client, changes);

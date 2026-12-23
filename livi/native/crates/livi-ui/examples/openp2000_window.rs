@@ -231,6 +231,8 @@ fn start(
         .env("OPENP2000_DSP_TOOL", "/usr/bin/true")
         .env("OPENP2000_DSP_ENABLE", &car)
         .env("OPENP2000_DSP_FILE", state.join("dsp-eq.conf"))
+        .env("OPENP2000_VOLUME_FILE", state.join("volume.conf"))
+        .env("OPENP2000_REVCAM_FILE", state.join("revcam.conf"))
         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
         .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })

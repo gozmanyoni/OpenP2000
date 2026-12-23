@@ -291,6 +291,10 @@ pub fn schema() -> Node {
     {
         children.push(setting);
     }
+    // The reverse camera's format: only on the unit.
+    if let (Some(row), Kind::Route { children, .. }) = (crate::settings::camera_format::node(), &mut page.kind) {
+        children.push(row);
+    }
     // Which picture of the car Home shows: only where the build has both.
     if let (Some(row), Kind::Route { children, .. }) = (crate::settings::tyres::node(), &mut page.kind) {
         children.push(row);

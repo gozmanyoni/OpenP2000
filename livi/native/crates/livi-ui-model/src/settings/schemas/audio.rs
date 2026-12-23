@@ -351,7 +351,12 @@ pub fn schema() -> Node {
         ],
     )
     .icon("audio");
-    // The hardware equalizer (the MCU's DSP): only where openp2000-dsp is installed.
+    // The sound chip's level and the hardware equalizer (the MCU's DSP): only where openp2000-dsp is installed.
+    if let (Some(volume), Kind::Route { children, .. }) =
+        (crate::settings::overall_volume::node(), &mut page.kind)
+    {
+        children.push(volume);
+    }
     if let (Some(eq), Kind::Route { children, .. }) =
         (crate::settings::dsp_eq::node(), &mut page.kind)
     {
