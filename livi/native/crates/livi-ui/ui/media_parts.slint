@@ -211,7 +211,7 @@ export component Transport inherits Rectangle {
     callback shuffle-toggle();
     callback repeat-cycle();
     property <int> main: root.focus-base + (root.extras ? 1 : 0);
-    property <length> small: round(root.size * 0.62 / 1px) * 1px;
+    property <length> small: round(root.size * (Ui.compact ? 0.75 : 0.62) / 1px) * 1px;
     height: size;
     HorizontalLayout {
         alignment: center;
@@ -223,7 +223,9 @@ export component Transport inherits Rectangle {
                 size: root.small;
                 icon-size: round(root.small * 0.5 / 1px) * 1px;
                 icon: @image-url("icons/Shuffle.svg");
-                icon-color: root.shuffle ? Theme.primary : Theme.text.with-alpha(0.55);
+                // The small panel: on is the tile's red line, not a red icon.
+                edge: root.shuffle;
+                icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
                 clicked => { root.shuffle-toggle(); }
             }
         }
@@ -261,7 +263,8 @@ export component Transport inherits Rectangle {
                 size: root.small;
                 icon-size: round(root.small * 0.5 / 1px) * 1px;
                 icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
-                icon-color: root.repeat > 0 ? Theme.primary : Theme.text.with-alpha(0.55);
+                edge: root.repeat > 0;
+                icon-color: root.repeat <= 0 ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
                 clicked => { root.repeat-cycle(); }
             }
         }

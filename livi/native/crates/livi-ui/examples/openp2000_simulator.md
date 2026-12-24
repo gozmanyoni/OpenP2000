@@ -148,6 +148,13 @@ nothing that plays). DAB+ needs a stick with its own decoder. An RTL-SDR is
 told by `dab.receiver` and `fm.receiver` having one name; its row says that it
 is too slow, and FM is not offered (`media::FM`).
 
+On the small panel a list shows five rows, or four under a line that says what
+went wrong, and what plays has the red line of a lit tile. Now playing has the
+layout of the phone's page. The other pages are the same.
+
+`openp2000_window --demo` has a made-up stick and receiver (`openp2000/media_demo.rs`):
+folders open and songs seem to play.
+
 `--check` drives these pages on made-up core states (`openp2000/media_checks.rs`).
 No drive, receiver, phone or video layer is involved.
 

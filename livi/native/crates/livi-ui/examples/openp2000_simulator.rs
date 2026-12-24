@@ -80,6 +80,8 @@ mod media;
 mod media_ui;
 #[path = "openp2000/media_checks.rs"]
 mod media_checks;
+#[path = "openp2000/media_demo.rs"]
+mod media_demo;
 // `--core`: the top bar's clock, from the phone's time and offset.
 #[path = "openp2000/clock.rs"]
 mod clock;
@@ -983,7 +985,7 @@ impl Controller {
                 {"id":"aa:00:00:00:00:02","name":"Second phone","protocol":"carplay","status":"offline"},
             ],
             "nowPlaying": {"title":"A Rather Long Title of a Song","artist":"The Artist","album":"The Album","playing":true},
-            "library": {"volumes":[{"kind":"removable","path":"/media/demo"}]},
+            "library": {"volumes":[{"kind":"removable","path":"/media/usb/MUSIC"}]},
             "system": {"utcOffsetMinutes":60},
         }));
         Some(state)

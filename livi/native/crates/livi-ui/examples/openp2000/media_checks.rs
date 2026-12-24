@@ -32,10 +32,14 @@ pub fn entry(dir: &str, name: &str, folder: bool) -> Value {
 
 /// The drive's root, or a folder of it.
 pub fn folder(path: &str, names: &[(&str, bool)]) -> Value {
+    folder_at(ROOT, path, names)
+}
+
+pub fn folder_at(root: &str, path: &str, names: &[(&str, bool)]) -> Value {
     json!({
         "path": path,
         "name": path.rsplit('/').next(),
-        "parent": (path != ROOT).then(|| path.rsplit_once('/').unwrap().0),
+        "parent": (path != root).then(|| path.rsplit_once('/').unwrap().0),
         "entries": names.iter().map(|(n, d)| entry(path, n, *d)).collect::<Vec<_>>(),
     })
 }
@@ -263,10 +267,12 @@ fn drive(b: &Bench, capture: Capture) -> Check {
     capture("media-usb-reading")?;
     b.feed(on_drive(json!({"folder": folder(ROOT, TOP)})));
     assert_eq!((b.message().as_str(), b.at()), ("", 1), "the first entry has the focus");
-    assert_eq!(b.labels().len(), 6, "only the rows on the screen exist");
+    let fit = MediaMenu::get(b.ui).get_fit() as usize;
+    assert!(fit < TOP.len());
+    assert_eq!(b.labels().len(), fit, "only the rows on the screen exist");
     capture("media-usb-browser")?;
     b.to(9)?;
-    assert_eq!(b.labels()[0], TOP[3].0, "the window went with the knob");
+    assert_eq!(b.labels()[0], TOP[TOP.len() - fit].0, "the window went with the knob");
     capture("media-usb-browser-end")?;
     // Down into a folder and back up, on the folder that was left.
     b.push(2)?;

@@ -25,6 +25,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::artwork::{ArtKey, decode_scaled};
 use super::media::{self, Answer, Item, Kind, Menu, View};
+use super::media_demo;
 use super::{
     AppWindow, Controller, Focus, FocusZone, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView,
     Page, ReverseState, core_link, setup, show_interaction,
@@ -51,6 +52,9 @@ pub struct Shown {
     pub fed: Value,
     /// The actions sent, for the checks.
     pub sent: Vec<Action>,
+    /// `fed` is `media_demo`'s, and has changed since it was shown.
+    demo: bool,
+    demo_changed: bool,
 }
 
 fn info(label: &str, value: String) -> Row {
@@ -140,6 +144,11 @@ impl Controller {
                 None => self.unavailable_actions += 1,
             }
             if self.core.is_none() {
+                if self.media.demo {
+                    media_demo::answer(&mut self.media.fed, &action);
+                    self.media.demo_changed = true;
+                    continue;
+                }
                 self.media.sent.push(action);
             }
         }
@@ -154,6 +163,10 @@ impl Controller {
     pub fn media_enter(&mut self, ui: &AppWindow) {
         self.media.open = true;
         core_link::MEDIA_OPEN.store(true, Ordering::Relaxed);
+        if self.core.is_none() && self.media.fed.is_null() && Self::demo_state().is_some() {
+            self.media.demo = true;
+            self.media.fed = media_demo::start();
+        }
         self.media.menu.fit = ui.global::<MediaMenu>().get_fit().max(1) as usize;
         let actions = self.with_media(Menu::open);
         self.media_send(actions);
@@ -341,6 +354,9 @@ impl Controller {
     }
 
     pub fn media_tick(&mut self, ui: &AppWindow) {
+        if std::mem::take(&mut self.media.demo_changed) {
+            self.media_changed(ui);
+        }
         if self.media.menu.tick(Instant::now()) {
             ui.global::<Focus>().set_editing(false);
             self.media_show(ui);
@@ -417,6 +433,14 @@ impl Controller {
         s.set_title(menu.title().into());
         let looking = menu.notice.is_empty() && menu.view == View::Sources && menu.looking();
         s.set_notice(if looking { "Looking for drives" } else { menu.notice.as_str() }.into());
+        // On the small panel the notice takes a row of the list.
+        let fit = s.get_fit().max(1) as usize;
+        if std::mem::replace(&mut self.media.menu.fit, fit) != fit {
+            let stop = ui.global::<Focus>().get_main_index().max(0) as usize;
+            let stop = self.media.menu.focus.unwrap_or(stop);
+            self.media.menu.reveal(stop);
+        }
+        let menu = &self.media.menu;
         match menu.view {
             View::Phone => {}
             View::Sources | View::Files | View::Stations => self.media_list(ui),
