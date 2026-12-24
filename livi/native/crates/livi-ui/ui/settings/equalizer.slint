@@ -112,7 +112,7 @@ export component EqualizerBody inherits Rectangle {
             text: Ui.compact ? root.names[root.sel] : root.texts[root.sel] + " at " + root.names[root.sel];
             color: root.adjusting && !Ui.compact ? Theme.primary : Theme.text;
             font-size: Metrics.row-font;
-            font-weight: 600;
+            font-weight: Theme.weight-strong;
             vertical-alignment: center;
         }
     }
@@ -185,7 +185,7 @@ export component EqualizerBody inherits Rectangle {
             visible: !Ui.compact || mod(i, 3) == 0;
             color: parent.on ? (Ui.compact ? Theme.text : Theme.primary) : Theme.text-secondary;
             font-size: Ui.compact ? 11px : 17px;
-            font-weight: parent.on ? 700 : 500;
+            font-weight: parent.on ? Theme.weight-bold : Theme.weight-text;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -232,7 +232,7 @@ export component EqualizerBody inherits Rectangle {
         text: root.texts[root.sel];
         color: #ffffff;
         font-size: 17px;
-        font-weight: 600;
+        font-weight: Theme.weight-strong;
         horizontal-alignment: center;
     }
 

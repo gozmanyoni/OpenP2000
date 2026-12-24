@@ -165,7 +165,7 @@ export component RowFrame inherits Rectangle {
                 color: root.highlighted ? Theme.text : root.alert ? #f44336 : Theme.text;
                 font-size: root.two-lines ? 14px : Metrics.row-font;
                 wrap: root.two-lines ? word-wrap : no-wrap;
-                font-weight: root.highlighted ? 700 : 500;
+                font-weight: root.highlighted ? Theme.weight-bold : Theme.weight-text;
                 vertical-alignment: center;
                 overflow: elide;
             }

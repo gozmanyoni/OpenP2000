@@ -758,11 +758,13 @@ fn set_logos(ui: &AppWindow) {
     let none = slint::Color::default();
     if let Some(image) = load(logos::CARPLAY) {
         art.set_carplay_bar(picture(&image, Some(bar)));
+        art.set_bar_lines(false);
         art.set_carplay(picture(&image, None));
         art.set_carplay_tint(none);
     }
     if let Some(image) = load(logos::ANDROID_AUTO) {
         art.set_android_auto_bar(picture(&image, Some(bar)));
+        art.set_bar_lines(false);
         art.set_android_auto(picture(&image, None));
         art.set_android_auto_tint(none);
     }
@@ -786,10 +788,16 @@ fn picture(image: &image::RgbaImage, side: Option<u32>) -> slint::Image {
     slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height))
 }
 
-/// The local font (Porsche Next) in place of Roboto, where the build has it.
+/// The small panel's weights (`ui/assets/theme.conf`), and the local font in place
+/// of Roboto, where the build has one.
 /// Characters it lacks come from the other fonts, as Roboto's do.
 fn set_font(ui: &AppWindow) {
     use slint::fontique_012::fontique::Blob;
+    let theme = ui.global::<Theme>();
+    let [text, strong, bold] = logos::FONT_WEIGHTS;
+    theme.set_weight_text(text);
+    theme.set_weight_strong(strong);
+    theme.set_weight_bold(bold);
     let mut collection = slint::fontique_012::shared_collection();
     let mut family = None;
     for &bytes in logos::FONTS {
@@ -797,7 +805,7 @@ fn set_font(ui: &AppWindow) {
         family = fonts.first().map(|(id, _)| *id).or(family);
     }
     if let Some(name) = family.and_then(|id| collection.family_name(id).map(slint::SharedString::from)) {
-        ui.global::<Theme>().set_font(name);
+        theme.set_font(name);
     }
 }
 

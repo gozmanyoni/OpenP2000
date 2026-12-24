@@ -209,7 +209,7 @@ component PhonePlayer inherits Rectangle {
                 text: root.track-title == "" ? "No media playing" : root.track-title;
                 color: Theme.text;
                 font-size: 56px * Ui.nbt-scale;
-                font-weight: 700;
+                font-weight: Theme.weight-bold;
                 overflow: elide;
                 vertical-alignment: center;
             }
@@ -296,7 +296,7 @@ component PhonePlayer inherits Rectangle {
             text: root.track-title == "" ? "No media playing" : root.track-title;
             color: Theme.text;
             font-size: 21px;
-            font-weight: 700;
+            font-weight: Theme.weight-bold;
             overflow: elide;
             vertical-alignment: center;
         }

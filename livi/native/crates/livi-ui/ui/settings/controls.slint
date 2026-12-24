@@ -25,7 +25,7 @@ export component Switch inherits Rectangle {
             text: root.checked ? "ON" : "OFF";
             color: root.checked ? Theme.text : Theme.text-secondary;
             font-size: 14px;
-            font-weight: 600;
+            font-weight: Theme.weight-strong;
         }
     }
     if !Ui.compact: Rectangle {
@@ -139,7 +139,7 @@ export component Slider inherits Rectangle {
         y: 0px;
         text: root.text;
         font-size: root.small ? Metrics.pill-font-small : Metrics.pill-font;
-        font-weight: 500;
+        font-weight: Theme.weight-text;
         color: Theme.text;
     }
     touch := TouchArea {

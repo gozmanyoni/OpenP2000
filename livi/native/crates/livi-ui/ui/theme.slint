@@ -5,6 +5,11 @@
 export global Theme {
     // OpenP2000 (fork only): a platform with a font of its own names it here.
     in property <string> font: "Roboto";
+    // Its weights: running text and rows; the top row, buttons and the bar; titles
+    // and the row under the knob. The small panel's come from assets/theme.conf.
+    in property <int> weight-text: 500;
+    in property <int> weight-strong: 600;
+    in property <int> weight-bold: 700;
     in property <bool> dark: true;
     in property <color> primary-override: transparent;
     in property <color> highlight-override: transparent;
@@ -51,8 +56,9 @@ export global Art {
     out property <length> bar-icon: 28px;
     in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
     in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
-    // They are line icons, in the text's colour, instead of the logos.
-    in property <bool> bar-lines;
+    // They are line icons, in the text's colour as the bar's others; false: logos
+    // in their own colours.
+    in property <bool> bar-lines: true;
     in property <image> carplay: @image-url("icons/PlayCircleOutlined.svg");
     in property <color> carplay-tint: #4cd964;
     in property <image> android-auto: @image-url("icons/NavigationOutlined.svg");

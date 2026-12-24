@@ -50,7 +50,7 @@ export component InteractionPage inherits Rectangle {
                 text: InteractionState.message;
                 color: Theme.text;
                 font-size: Ui.compact ? 20px : 26px;
-                font-weight: 500;
+                font-weight: Theme.weight-text;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -60,7 +60,7 @@ export component InteractionPage inherits Rectangle {
                 vertical-alignment: center;
                 color: Ui.compact ? Theme.text : Theme.primary;
                 font-size: Ui.compact ? 40px : 48px;
-                font-weight: 700;
+                font-weight: Theme.weight-bold;
                 letter-spacing: 4px;
                 horizontal-alignment: center;
             }

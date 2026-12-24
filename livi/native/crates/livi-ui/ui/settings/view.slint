@@ -155,7 +155,7 @@ export component SettingsView inherits Rectangle {
                 height: parent.height * 0.18;
                 text: "Equalizer";
                 font-size: 48px * Ui.nbt-scale;
-                font-weight: 700;
+                font-weight: Theme.weight-bold;
                 color: Theme.text;
             }
             if root.saved-eq: Text {
@@ -333,7 +333,7 @@ export component SettingsView inherits Rectangle {
                                         text: p.label;
                                         color: p.on ? #ffffff : Theme.text-disabled;
                                         font-size: 11px;
-                                        font-weight: 700;
+                                        font-weight: Theme.weight-bold;
                                     }
                                 }
                             }
@@ -536,7 +536,7 @@ export component SettingsView inherits Rectangle {
                     text: SettingsState.capture-title;
                     color: Theme.text;
                     font-size: 20px;
-                    font-weight: 500;
+                    font-weight: Theme.weight-text;
                     wrap: word-wrap;
                 }
                 Text {

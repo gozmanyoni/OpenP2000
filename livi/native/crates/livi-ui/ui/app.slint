@@ -152,7 +152,7 @@ export component AppWindow inherits Window {
 
     title: root.product-name;
     default-font-family: Theme.font;
-    default-font-weight: 500;
+    default-font-weight: Theme.weight-text;
     preferred-width: 1600px;
     preferred-height: 600px;
     min-width: 320px;
@@ -473,7 +473,7 @@ export component SecondaryWindow inherits Window {
     title: root.window-title;
     in property <string> empty-label: "No content on this screen";
     default-font-family: Theme.font;
-    default-font-weight: 500;
+    default-font-weight: Theme.weight-text;
     background: root.has-dashboard ? transparent : #000000;
 
     property <bool> banded: root.has-dashboard && DashState.enabled && DashState.strip;

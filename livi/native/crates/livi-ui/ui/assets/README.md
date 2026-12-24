@@ -29,7 +29,8 @@ this repository. A build takes them from `local/carplay.png` and
 `local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
 the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
 (400 x 186, chosen in Settings > Car > Tyres; else the emblem), and a
-font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
+font in place of Roboto, every `.ttf` in `local/` (one family, a file for each weight;
+the weights the pages use are in `theme.conf`, `local/theme.conf` overrides them),
 and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
 and the picture of CarPlay's button back to the car, `local/carplay-icon-120.png`,
 `-180` and `-256` (all three, livi-core-proto's `build.rs`; else the ring in its `res/`);

@@ -68,6 +68,28 @@ const BAR_ICONS: &[(&str, &str)] = &[
     ("link-phone", "mobile-status"),
 ];
 
+/// The small panel's font weights (text, strong, bold) from `theme.conf`: ours,
+/// then the owner's in `local/`, which need not have every line.
+fn font_weights(assets: &std::path::Path) -> [i32; 3] {
+    const KEYS: [&str; 3] = ["font-weight-text", "font-weight-strong", "font-weight-bold"];
+    let mut weights = [0; 3];
+    for path in [assets.join("theme.conf"), assets.join("local/theme.conf")] {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let known = line.split_once('=').and_then(|(key, value)| {
+                let weight = value.trim().parse().ok().filter(|w| (100..=900).contains(w))?;
+                Some((KEYS.iter().position(|k| *k == key.trim())?, weight))
+            });
+            let Some((i, weight)) = known else {
+                panic!("{}: {line:?} is not one of {KEYS:?} with 100 to 900", path.display());
+            };
+            weights[i] = weight;
+        }
+    }
+    assert!(!weights.contains(&0), "ui/assets/theme.conf lacks one of {KEYS:?}");
+    weights
+}
+
 fn main() {
     livi_cfg::emit();
     println!("cargo::rustc-check-cfg=cfg(winit)");
@@ -137,11 +159,15 @@ fn main() {
         };
         writeln!(logos, "pub static {name}: Option<&[u8]> = {value};").unwrap();
     }
-    let fonts: Vec<_> = [400, 600, 700]
-        .iter()
-        .map(|weight| assets.join("local").join(format!("porsche-next-{weight}.ttf")))
-        .filter(|path| path.is_file())
+    writeln!(logos, "pub static FONT_WEIGHTS: [i32; 3] = {:?};", font_weights(&assets)).unwrap();
+    // One family, a file for each weight.
+    let mut fonts: Vec<_> = std::fs::read_dir(assets.join("local"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "ttf"))
         .collect();
+    fonts.sort();
     logos.push_str("pub static FONTS: &[&[u8]] = &[\n");
     for path in fonts {
         println!("cargo:rerun-if-changed={}", path.display());

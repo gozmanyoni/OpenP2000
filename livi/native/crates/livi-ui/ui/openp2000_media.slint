@@ -270,7 +270,7 @@ component MenuList inherits Rectangle {
                 text: MediaMenu.message;
                 color: Theme.text;
                 font-size: Metrics.title-px;
-                font-weight: 500;
+                font-weight: Theme.weight-text;
                 horizontal-alignment: center;
             }
             if MediaMenu.message-more != "": Text {
@@ -341,7 +341,7 @@ component CompactPlayer inherits Rectangle {
         text: MediaMenu.heading;
         color: Theme.text;
         font-size: 21px;
-        font-weight: 700;
+        font-weight: Theme.weight-bold;
         overflow: elide;
         vertical-alignment: center;
     }
@@ -450,7 +450,7 @@ component CompactPlayer inherits Rectangle {
             text: MediaMenu.heading;
             color: Theme.text;
             font-size: 19px;
-            font-weight: 700;
+            font-weight: Theme.weight-bold;
         }
         for line[i] in MediaMenu.steps: HorizontalLayout {
             Text {
@@ -458,7 +458,7 @@ component CompactPlayer inherits Rectangle {
                 text: i + 1;
                 color: Theme.text-secondary;
                 font-size: 15px;
-                font-weight: 700;
+                font-weight: Theme.weight-bold;
             }
             Text {
                 horizontal-stretch: 1;
@@ -544,7 +544,7 @@ component MenuPlayer inherits Rectangle {
             text: MediaMenu.heading;
             color: Theme.text;
             font-size: (root.waits ? 44px : 52px) * Ui.nbt-scale;
-            font-weight: 700;
+            font-weight: Theme.weight-bold;
             overflow: elide;
             vertical-alignment: center;
         }
@@ -652,7 +652,7 @@ component MenuPlayer inherits Rectangle {
                     text: i + 1;
                     color: Theme.primary;
                     font-size: Metrics.row-font;
-                    font-weight: 700;
+                    font-weight: Theme.weight-bold;
                 }
                 Text {
                     horizontal-stretch: 1;
@@ -681,7 +681,7 @@ component MenuVideo inherits Rectangle {
             text: MediaMenu.curtain;
             color: Theme.text;
             font-size: Metrics.title-px;
-            font-weight: 500;
+            font-weight: Theme.weight-text;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
@@ -737,7 +737,7 @@ component MenuVideo inherits Rectangle {
                     text: MediaMenu.heading;
                     color: Theme.text;
                     font-size: Ui.compact ? 14px : Metrics.row-font;
-                    font-weight: 500;
+                    font-weight: Theme.weight-text;
                     overflow: elide;
                 }
                 if root.file && MediaMenu.length > 0: Progress {
