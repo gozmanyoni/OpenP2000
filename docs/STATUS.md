@@ -67,8 +67,8 @@ a release's notes say otherwise, that exact image has not been run on a car
 | USB drive playback (songs and videos) (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. Mounting (FAT, exFAT, read-only) tested in QEMU; audio formats decoded under emulation; video playback, seeking and the hand-over of the video layer tested with stand-ins for the hardware decoder, the display and the sound output. Not measured on the unit: decoder, scaler, processor load. NTFS does not work. See the [design](../kernel-boot/k612/research/media-sources-20261223.md) and the [drive notes](../kernel-boot/k612/research/usb-media-20261223.md). |
 | DAB+ radio with a USB stick (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's driver for Raontech sticks (USB 16c0:05dc). Unit tests only; no stick is known to have been tried. RTL-SDR sticks are not offered: DAB+ in software needs an estimated 280 to 380 % of the processor. |
 | AirPlay sound and mirroring (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's receiver, off by default (Settings > Media). Unit tests only; no phone is known to have been tried. |
-| Android Auto | Not working | LIVI supports it, but it is switched off in the P2000 build and no session has been tried. |
-| Touch input | Not working | Untested: my car has no touchscreen. Touch stays a configuration option. |
+| Android Auto | Offline only | By cable on, wireless behind a switch that starts off. Not tried on the BMW. On a PCM 3.0, the author of the fork it comes from reports wireless sessions with sound (one drop, reconnected), and cable sessions before 0.8.0. |
+| Touch input | Offline only | Only with the car profile `pcm30`; the CIC has no touchscreen and its profile ignores touch. The same author reports touch and calibration working on a PCM 3.0. |
 
 ## Known gaps and risks
 
@@ -115,7 +115,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 
 **Not working or not done**
 
-- Android Auto: switched off, no session ever tried.
+- Android Auto: no session tried on the BMW with CIC.
 - Wired CarPlay: calls over the cable and the fallback to wireless after a
   silent cable have not been checked on the car. The kernel without the
   debugging traces (since the wired change) is built, not yet confirmed on
@@ -134,7 +134,7 @@ a release's notes say otherwise, that exact image has not been run on a car
   and pairing again, and "Forget all phones", worked on the car with a test
   build; forgetting one phone and the automatic radio reset are tested offline
   only.
-- Touch input: untested.
+- Touch input: not tried by me; there is no PCM 3.0 image yet (its kernel needs 400x240 screen settings).
 - The live reverse camera picture is not confirmed: the camera driver is in
   the image since 0.7.1, but my car's camera gave no video when it was tested.
 - The U-Boot boot logo and over-the-air updates have never run on a unit.

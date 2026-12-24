@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Tue, 22 Dec 2026 00:02:28 +0100
+Subject: [PATCH 512/531] Touches on the phone's picture go to the phone
+
+The projection page reported them and nothing sent them on. Not under the
+reverse view and not while the calibration is open. A touch that only goes
+to the phone draws no frame here.
+
+Tested: unit tests, a new part of --check at 400x240, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui/examples/openp2000_simulator.rs   | 111 +++++++++++++++++-
+ 1 file changed, 108 insertions(+), 3 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index ac80ae6c..7919431b 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -15,7 +15,9 @@ use std::time::Duration;
+ use livi_ui_model::i18n::Strings;
+ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+ use livi_ui_model::settings::profile::{self, Profile};
++use livi_core_proto::input::{Input, Phase, Point};
+ use livi_core_proto::message::{Action, MediaControl};
++use livi_core_proto::state::Screen as CoreScreen;
+ use livi_ui_model::settings::{
+     dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, web_setting, wifi_country,
+ };
+@@ -894,6 +896,9 @@ struct Controller {
+     phone_actions: Vec<Action>,
+     /// The Media page's sources (`media`, `media_ui`).
+     media: media_ui::Shown,
++    /// The latest touch on the phone's picture, until the `--core` loop (or
++    /// a check) takes it.
++    phone_touch: Option<Input>,
+     /// The touch panel's calibration while it is open, what a button on
+     /// Settings > System > Touch asked for, and a matrix the loop is to give
+     /// its `Touch` (`Some(None)`: the default).
+@@ -937,6 +942,7 @@ impl Controller {
+             forget_focus: 0,
+             phone_actions: Vec::new(),
+             media: media_ui::Shown::default(),
++            phone_touch: None,
+             calibration: None,
+             touch_ask: None,
+             touch_matrix: None,
+@@ -1173,6 +1179,30 @@ impl Controller {
+         }
+     }
+ 
++    /// A touch on the phone's picture (x and y from 0 to 1): to core, which
++    /// gives it to the phone in front.
++    fn touch_phone(&mut self, phase: TouchPhase, x: f32, y: f32) {
++        let place = |v: f32| f64::from(v.clamp(0.0, 1.0));
++        let input = Input::Pointer {
++            screen: CoreScreen::Main,
++            points: vec![Point {
++                id: 0,
++                x: place(x),
++                y: place(y),
++                phase: match phase {
++                    TouchPhase::Down => Phase::Down,
++                    TouchPhase::Move => Phase::Move,
++                    TouchPhase::Up => Phase::Up,
++                    TouchPhase::Cancel => Phase::Cancel,
++                },
++            }],
++        };
++        if let Some(core) = &self.core {
++            core.input(input.clone());
++        }
++        self.phone_touch = Some(input);
++    }
++
+     /// Whether the open settings page is Settings > Phones.
+     fn on_phones(&self) -> bool {
+         self.settings()
+@@ -3135,6 +3165,75 @@ fn compact_checks(
+     Ok(())
+ }
+ 
++/// Touches on the phone's picture reach core at their place on it, and only
++/// while the picture shows: not under the reverse view, not while the
++/// calibration is open, not on the page without a phone. From and back to Home.
++fn phone_touch_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    use touch::Signal::{Down, Up};
++    let now = std::time::Instant::now();
++    let size = (ui.global::<Ui>().get_width() as u32, ui.global::<Ui>().get_height() as u32);
++    let mut touch = touch::Touch::new(None, size);
++    let step = |v: f64| (v * 255.0).round() as u16 * 255;
++    let hear = |touch: &mut touch::Touch, signal, covered| {
++        hear_touch(ui, c, touch, signal, covered, now);
++        match c.borrow_mut().phone_touch.take() {
++            Some(Input::Pointer { points, .. }) => Some((points[0].phase, points[0].x, points[0].y)),
++            _ => None,
++        }
++    };
++    let near = |sent: Option<(Phase, f64, f64)>, phase, (x, y): (f64, f64)| {
++        let ok = sent.is_some_and(|s| s.0 == phase && (s.1 - x).abs() < 0.01 && (s.2 - y).abs() < 0.01);
++        assert!(ok, "{phase:?} at ({x}, {y}): {sent:?}");
++    };
++    let at = |x: f64, y: f64| Down { x: step(x), y: step(y) };
++    let phone = ui.get_phone();
++    c.borrow_mut().open_page(ui, Page::Projection);
++    settle(ui);
++
++    ui.set_phone(PhoneState::Connected);
++    settle(ui);
++    assert_eq!(hear(&mut touch, at(0.5, 0.5), false), None, "no picture yet");
++    assert_eq!(hear(&mut touch, Up, false), None);
++
++    ui.set_phone(PhoneState::Streaming);
++    settle(ui);
++    for (x, y) in [(0.0, 0.0), (0.02, 0.98), (0.98, 0.02), (0.5, 0.5), (0.98, 0.98)] {
++        near(hear(&mut touch, at(x, y), false), Phase::Down, (x, y));
++        near(hear(&mut touch, Up, false), Phase::Up, (x, y));
++    }
++    near(hear(&mut touch, at(0.8, 0.5), false), Phase::Down, (0.8, 0.5));
++    near(hear(&mut touch, at(0.2, 0.4), false), Phase::Move, (0.2, 0.4));
++    near(hear(&mut touch, Up, false), Phase::Up, (0.2, 0.4));
++    assert_eq!(ui.get_page(), Page::Projection);
++
++    assert_eq!(hear(&mut touch, at(0.5, 0.5), true), None, "under the reverse view");
++    assert_eq!(hear(&mut touch, Up, true), None);
++
++    // The calibration takes the finger away from the phone.
++    near(hear(&mut touch, at(0.5, 0.5), false), Phase::Down, (0.5, 0.5));
++    follow_calibration(ui, c, &mut touch, false, now + touch::HOLD);
++    assert!(c.borrow().calibration.is_some());
++    let taken = c.borrow_mut().phone_touch.take();
++    assert!(
++        matches!(&taken, Some(Input::Pointer { points, .. }) if points[0].phase == Phase::Cancel),
++        "{taken:?}"
++    );
++    assert_eq!(hear(&mut touch, Up, false), None);
++    assert_eq!(hear(&mut touch, at(0.5, 0.5), false), None);
++    assert_eq!(hear(&mut touch, Up, false), None);
++    // Left alone, it closes.
++    follow_calibration(ui, c, &mut touch, false, now + touch::HOLD * 8);
++    assert!(c.borrow().calibration.is_none());
++
++    ui.set_phone(phone);
++    tap(ui, "Home")?;
++    assert_eq!(ui.get_page(), Page::Home);
++    Ok(())
++}
++
+ /// The calibration's file in the output directory, none yet.
+ fn calibration_test_files(output: &Path) -> std::io::Result<()> {
+     let dir = output.join("touch-test");
+@@ -4765,6 +4864,7 @@ fn check(
+     if compact {
+         compact_checks(ui, c, &mut capture)?;
+         calibration_checks(ui, c, &mut capture)?;
++        phone_touch_checks(ui, c)?;
+     }
+     artwork_checks(ui, c, &mut capture)?;
+     pairing_checks(ui, c, &mut capture)?;
+@@ -5440,6 +5540,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     };
+     ui.on_media_back(back(controller.clone(), ui.as_weak()));
+     ui.on_projection_back(back(controller.clone(), ui.as_weak()));
++    let c = controller.clone();
++    ui.on_touch(move |phase, x, y| c.borrow_mut().touch_phone(phase, x, y));
+     // Media buttons touched: the same commands as the knob's push on them.
+     let media = |c: Rc<RefCell<Controller>>, control: MediaControl| move || c.borrow_mut().media(control);
+     ui.on_prev(media(controller.clone(), MediaControl::Prev));
+@@ -5749,8 +5851,7 @@ fn run_with_core(
+         exit_with_input,
+     } = with;
+     use core_link::{Msg, Route};
+-    use livi_core_proto::input::Input;
+-    use livi_core_proto::state::{Front, Screen as CoreScreen};
++    use livi_core_proto::state::Front;
+     use std::sync::mpsc::RecvTimeoutError;
+ 
+     LEAN.with(|l| l.set(true));
+@@ -5926,6 +6027,7 @@ fn run_with_core(
+                 );
+             }
+         };
++        let mut to_phone = false;
+         // OpenP2000: the host's picture first, before this message's own
+         // work (a state change can take seconds on the car).
+         picture_mark_flip(ui, controller, mark.as_deref(), &mut mark_wait, &mut phone, seen, &mut connecting);
+@@ -5997,6 +6099,7 @@ fn run_with_core(
+                     if !hear_touch(ui, controller, &mut touch, signal, reversing.on(), std::time::Instant::now()) {
+                         continue;
+                     }
++                    to_phone = controller.borrow_mut().phone_touch.take().is_some();
+                 } else if let Some(signal) = reverse::signal(&event) {
+                     // Reversing: a frame only when the view changes (never
+                     // while reverse is off).
+@@ -6135,7 +6238,9 @@ fn run_with_core(
+             on_projection || controller.borrow().media_through(ui)
+         });
+         emit_pass(core_time);
+-        owed = true;
++        // A touch that went to the phone changed nothing here, unless it
++        // rested long enough to open the calibration.
++        owed |= !to_phone || controller.borrow().calibration.is_some();
+     }
+     Ok(())
+ }

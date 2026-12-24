@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 15:46:01 +0100
+Subject: [PATCH 524/531] Both phones are told the panel's real shape
+
+The PCM 3.0's panel is 1.80:1 with 400x240 pixels, but the phones were told square pixels, so
+CarPlay looked about 8 % too wide. projection_width_mm and projection_height_mm hold the size
+for the phones only: CarPlay gets the millimetres (106 x 59 instead of 102 x 61, same area),
+Android Auto the pixel aspect they give (1.078). Android Auto's density stays 140 dpi and the
+interface's scale does not change.
+
+Tested: livi-core-proto, livi-core, livi-aa-stack, livi-ui-model and the simulator's tests.
+Not-tested: on a unit; whether the phones follow it is unknown.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-aa-stack/src/config.rs     | 13 ++++++++-
+ native/crates/livi-core-proto/src/config.rs   | 17 ++++++++++++
+ .../livi-core/src/projection/carplay.rs       | 27 +++++++++++++++++++
+ 3 files changed, 56 insertions(+), 1 deletion(-)
+
+diff --git a/native/crates/livi-aa-stack/src/config.rs b/native/crates/livi-aa-stack/src/config.rs
+index 27e9572f..41e46d75 100644
+--- a/native/crates/livi-aa-stack/src/config.rs
++++ b/native/crates/livi-aa-stack/src/config.rs
+@@ -162,6 +162,17 @@ fn video_dpi(set: u32, tier: (u32, u32), display: (u32, u32), width_mm: Option<f
+     }
+ }
+ 
++/// Width to height of one pixel, times 10000, from the size set for the picture; square without.
++fn pixel_aspect_e4(cfg: &Config) -> u32 {
++    let (w, h) = (cfg.projection_width_mm, cfg.projection_height_mm);
++    if [w, h, cfg.projection_width, cfg.projection_height].contains(&0) {
++        return SQUARE_PIXEL_E4;
++    }
++    let pitch = |mm: u32, px: u32| f64::from(mm) / f64::from(px);
++    let shape = pitch(w, cfg.projection_width) / pitch(h, cfg.projection_height);
++    (shape * f64::from(SQUARE_PIXEL_E4)).round() as u32
++}
++
+ fn fuel_types(car: Option<CarType>) -> Vec<i32> {
+     match car {
+         Some(CarType::HybridGasoline) => {
+@@ -228,7 +239,7 @@ pub fn from_livi(
+         video_height: Some(tier_h),
+         video_dpi: Some(dpi),
+         video_fps: Some(if cfg.projection_fps == 60 { 60 } else { 30 }),
+-        pixel_aspect_ratio_e4: Some(SQUARE_PIXEL_E4),
++        pixel_aspect_ratio_e4: Some(pixel_aspect_e4(cfg)),
+         display_width: cfg.projection_width,
+         display_height: cfg.projection_height,
+         main_view_area: Insets {
+diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
+index baf00b90..41da896b 100644
+--- a/native/crates/livi-core-proto/src/config.rs
++++ b/native/crates/livi-core-proto/src/config.rs
+@@ -45,6 +45,14 @@ pub struct Config {
+     /// desktop tab). Off: the session is shown as it is.
+     #[serde(default = "home_on_show_default")]
+     pub car_play_home_on_show: bool,
++    /// The size told to the phone for the projected picture, for a panel whose pixels are not
++    /// square: CarPlay gets the millimetres, Android Auto the pixel shape they give. Neither
++    /// Android Auto's density nor the interface's scale follows it (screen_width_mm does both).
++    /// 0: not known, square pixels.
++    #[serde(default)]
++    pub projection_width_mm: u32,
++    #[serde(default)]
++    pub projection_height_mm: u32,
+     pub car_play_cluster_content: ClusterContent,
+     pub car_play_cluster_compass: bool,
+     pub car_play_cluster_eta: bool,
+@@ -762,6 +770,8 @@ pub fn defaults() -> Config {
+         car_play_vehicle_climate: false,
+         car_play_dock_position: DockPosition::Bottom,
+         car_play_home_on_show: true,
++        projection_width_mm: 0,
++        projection_height_mm: 0,
+         car_play_cluster_content: ClusterContent::Map,
+         car_play_cluster_compass: true,
+         car_play_cluster_eta: true,
+@@ -928,6 +938,10 @@ pub fn p2000_defaults() -> Config {
+     c.car_play_hls_video = false;
+     c.projection_video_codec = VideoCodecPolicy::H264;
+     c.car_play_home_on_show = false;
++    // The PCM 3.0's panel is 1.80:1 with 400x240 pixels, so they are 8 % wider than tall. The
++    // area is the one 200 dpi and square pixels gave (102 x 61), so icons and text keep their size.
++    c.projection_width_mm = 106;
++    c.projection_height_mm = 59;
+     // The button in CarPlay that leads back to the car; the web interface can change it.
+     c.oem_name = "Porsche PCM".into();
+     // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
+@@ -1144,6 +1158,7 @@ mod tests {
+         assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
+         assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
+         assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
++        assert_eq!((p.projection_width_mm, p.projection_height_mm), (106, 59));
+         assert_eq!(p.oem_name, "Porsche PCM");
+         let mut same = p.clone();
+         same.dashboard = stock.dashboard;
+@@ -1154,6 +1169,8 @@ mod tests {
+         same.car_play_hls_video = true;
+         same.projection_video_codec = VideoCodecPolicy::Auto;
+         same.car_play_home_on_show = true;
++        same.projection_width_mm = 0;
++        same.projection_height_mm = 0;
+         same.oem_name = stock.oem_name.clone();
+         same.bindings.knob_left = String::new();
+         same.bindings.knob_right = String::new();
+diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
+index 4839f47a..c3e736bc 100644
+--- a/native/crates/livi-core/src/projection/carplay.rs
++++ b/native/crates/livi-core/src/projection/carplay.rs
+@@ -343,6 +343,12 @@ fn dpi_mm(dpi: u32, w: u32, h: u32) -> Option<(i64, i64)> {
+     })
+ }
+ 
++/// The size set for the projected picture (projection_width_mm, projection_height_mm).
++fn projection_mm(cfg: &Config) -> Option<(i64, i64)> {
++    let (w, h) = (cfg.projection_width_mm, cfg.projection_height_mm);
++    (w > 0 && h > 0).then(|| (w.into(), h.into()))
++}
++
+ fn insets(top: u32, bottom: u32, left: u32, right: u32) -> Option<Insets> {
+     Some(Insets {
+         top: top.into(),
+@@ -398,6 +404,7 @@ pub fn stack_config(
+     let [main_ui, main_map, cluster_ui, cluster_map] = cfg.night_modes();
+     let (main_w, main_h) = main_size(cfg);
+     let main_mm = dpi_mm(cfg.projection_dpi, main_w, main_h)
++        .or_else(|| projection_mm(cfg))
+         .or_else(|| main_mm(cfg, panels, screen.as_ref()));
+     let name = if cfg.car_name.trim().is_empty() {
+         "LIVI".to_string()
+@@ -1296,6 +1303,13 @@ mod tests {
+             (sc.info.main.width_pixels, sc.info.main.height_pixels),
+             (800, 480)
+         );
++        assert_eq!(
++            (
++                sc.info.main.width_physical_mm,
++                sc.info.main.height_physical_mm
++            ),
++            (Some(106), Some(59))
++        );
+         assert!(!sc.info.video_playback);
+         let mut info = livi_cp::info::build(&sc.info);
+         livi_cp::info::add_display_panels(&mut info, sc.info.theme_displays.as_ref());
+@@ -1306,6 +1320,19 @@ mod tests {
+         assert_eq!(panels.len(), 1);
+     }
+ 
++    #[test]
++    fn both_phones_get_the_shape_of_the_p2000_profile() {
++        let mut cfg = livi_core_proto::config::p2000_defaults();
++        let aa = |cfg: &Config| {
++            let aa = aa_config(cfg, &HashMap::new(), None, Codecs::default(), &addresses());
++            (aa.pixel_aspect_ratio_e4, aa.video_dpi)
++        };
++        assert_eq!(aa(&cfg), (Some(10780), Some(140)));
++        cfg.projection_height_mm = 0;
++        assert_eq!(aa(&cfg), (Some(10000), Some(140)));
++        assert_eq!(projection_mm(&cfg), None);
++    }
++
+     #[test]
+     fn the_panel_size_goes_out_as_measured() {
+         assert_eq!(

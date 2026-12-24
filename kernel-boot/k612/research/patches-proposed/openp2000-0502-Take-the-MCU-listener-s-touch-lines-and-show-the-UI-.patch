@@ -1,0 +1,694 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Mon, 21 Dec 2026 16:12:20 +0100
+Subject: [PATCH 502/531] Take the MCU listener's touch lines, and show the UI
+ in a window
+
+The P2000 UI reads {"signal":"touch",...} lines from the listener as
+pointer events, with an optional matrix for the panel's axes. A press while
+the reverse view is up never reaches the page under it. The line format is
+from static analysis of the PCM 3.x MCU firmware; not seen on a unit.
+
+openp2000_window runs the UI as the unit does and shows its framebuffer in
+a desktop window, with the mouse as touch (400x240 by default).
+--exit-with-input ends the UI with the program that started it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-ui/Cargo.toml              |   7 +
+ .../livi-ui/examples/openp2000/touch.rs       | 208 +++++++++++++++
+ .../livi-ui/examples/openp2000_simulator.md   |  33 +++
+ .../livi-ui/examples/openp2000_simulator.rs   |  50 +++-
+ .../livi-ui/examples/openp2000_window.rs      | 240 ++++++++++++++++++
+ 5 files changed, 534 insertions(+), 4 deletions(-)
+ create mode 100644 native/crates/livi-ui/examples/openp2000/touch.rs
+ create mode 100644 native/crates/livi-ui/examples/openp2000_window.rs
+
+diff --git a/native/crates/livi-ui/Cargo.toml b/native/crates/livi-ui/Cargo.toml
+index 09b3eea7..84fae798 100644
+--- a/native/crates/livi-ui/Cargo.toml
++++ b/native/crates/livi-ui/Cargo.toml
+@@ -24,6 +24,13 @@ desktop = [
+   "slint/unstable-winit-030",
+ ]
+ 
++# The simulator's window for a desktop (examples/openp2000_window.rs).
++simulator-window = ["slint/backend-winit"]
++
++[[example]]
++name = "openp2000_window"
++required-features = ["simulator-window"]
++
+ [dependencies]
+ base64.workspace = true
+ image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+diff --git a/native/crates/livi-ui/examples/openp2000/touch.rs b/native/crates/livi-ui/examples/openp2000/touch.rs
+new file mode 100644
+index 00000000..62f25bea
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000/touch.rs
+@@ -0,0 +1,208 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The MCU listener's touch lines as pointer events for the UI.
++//!
++//! `{"signal":"touch","pressed":true,"x":N,"y":N}` for a finger down or
++//! moved, `{"signal":"touch","pressed":false}` when it is lifted. The PCM 3.x
++//! MCU sends each axis as an 8-bit panel value times 255, so raw values run
++//! from 0 to 65025.
++//!
++//! NOT PROVEN: found by static analysis of the MCU firmware, not yet seen on
++//! a unit. Which way the axes run and how far a finger reaches on the glass is
++//! left to the matrix (`--touch-matrix`), in the form LIVI's own touch
++//! calibration computes (`settings::custom::touch::solve`).
++
++use livi_core_proto::config::TOUCH_IDENTITY;
++use serde_json::Value;
++use slint::LogicalPosition;
++use slint::platform::{PointerEventButton, WindowEvent};
++
++/// The largest raw value of an axis (255 steps of 255).
++pub const RAW_MAX: f64 = 255.0 * 255.0;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Signal {
++    /// A finger on the glass, in raw values.
++    Down { x: u16, y: u16 },
++    Up,
++}
++
++/// A listener line as a touch, or `None` for any other or malformed line.
++pub fn signal(line: &Value) -> Option<Signal> {
++    if line["signal"] != "touch" {
++        return None;
++    }
++    if !line["pressed"].as_bool()? {
++        return Some(Signal::Up);
++    }
++    let axis = |name: &str| u16::try_from(line[name].as_u64()?).ok();
++    Some(Signal::Down {
++        x: axis("x")?,
++        y: axis("y")?,
++    })
++}
++
++/// `a,b,c,d,e,f`: screen x = a*x + b*y + c and y = d*x + e*y + f, all as
++/// fractions (0 to 1) of the raw range and of the screen.
++pub fn parse_matrix(text: &str) -> Option<[f64; 6]> {
++    let values: Vec<f64> = text
++        .split(',')
++        .map(|v| v.trim().parse().ok().filter(|v: &f64| v.is_finite()))
++        .collect::<Option<_>>()?;
++    values.try_into().ok()
++}
++
++/// Follows one finger and says what the UI's window is to be told.
++#[derive(Debug)]
++pub struct Touch {
++    matrix: [f64; 6],
++    size: (f32, f32),
++    /// Where the finger is, while the UI has its press.
++    at: Option<LogicalPosition>,
++    /// A press the UI was not given: nothing until the finger is lifted.
++    ignored: bool,
++}
++
++impl Touch {
++    pub fn new(matrix: Option<[f64; 6]>, (width, height): (u32, u32)) -> Self {
++        Self {
++            matrix: matrix.unwrap_or(TOUCH_IDENTITY),
++            size: (width as f32, height as f32),
++            at: None,
++            ignored: false,
++        }
++    }
++
++    fn position(&self, x: u16, y: u16) -> LogicalPosition {
++        let (x, y) = (f64::from(x) / RAW_MAX, f64::from(y) / RAW_MAX);
++        let [a, b, c, d, e, f] = self.matrix;
++        // Inside the last pixel: an edge touch still hits what is there.
++        let place = |v: f64, size: f32| (v as f32 * size).clamp(0.0, size - 1.0);
++        LogicalPosition::new(
++            place(a * x + b * y + c, self.size.0),
++            place(d * x + e * y + f, self.size.1),
++        )
++    }
++
++    /// The window events for one touch line. `covered`: the reverse view is
++    /// over the UI, so a new press is not for the page under it. A press the
++    /// UI already has still moves and ends, to stay paired.
++    pub fn heard(&mut self, signal: Signal, covered: bool) -> Vec<WindowEvent> {
++        let button = PointerEventButton::Left;
++        match signal {
++            Signal::Down { x, y } => {
++                let position = self.position(x, y);
++                if self.at.is_some() {
++                    self.at = Some(position);
++                    return vec![WindowEvent::PointerMoved { position }];
++                }
++                self.ignored |= covered;
++                if self.ignored {
++                    return Vec::new();
++                }
++                self.at = Some(position);
++                vec![WindowEvent::PointerPressed { position, button }]
++            }
++            Signal::Up => {
++                self.ignored = false;
++                match self.at.take() {
++                    // A lifted finger points at nothing: no hover stays behind.
++                    Some(position) => vec![
++                        WindowEvent::PointerReleased { position, button },
++                        WindowEvent::PointerExited,
++                    ],
++                    None => Vec::new(),
++                }
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    const MAX: u16 = RAW_MAX as u16;
++
++    fn down(x: u16, y: u16) -> Signal {
++        Signal::Down { x, y }
++    }
++
++    fn pcm30() -> Touch {
++        Touch::new(None, (400, 240))
++    }
++
++    #[test]
++    fn listener_lines_are_read_and_others_are_not() {
++        let line = json!({"signal":"touch","pressed":true,"x":32640,"y":65025});
++        assert_eq!(signal(&line), Some(down(32640, 65025)));
++        assert_eq!(signal(&json!({"signal":"touch","pressed":false})), Some(Signal::Up));
++        for other in [
++            json!({"signal":"reverse","on":true}),
++            json!({"key":"Right","pressed":true}),
++            json!({"signal":"touch"}),
++            json!({"signal":"touch","pressed":true,"x":1}),
++            json!({"signal":"touch","pressed":true,"x":-1,"y":1}),
++            json!({"signal":"touch","pressed":true,"x":65536,"y":1}),
++        ] {
++            assert_eq!(signal(&other), None, "{other}");
++        }
++    }
++
++    #[test]
++    fn a_touch_is_one_press_its_moves_and_one_release() {
++        let mut t = pcm30();
++        let centre = LogicalPosition::new(200.0, 120.0);
++        let button = PointerEventButton::Left;
++        let events = t.heard(Signal::Down { x: MAX / 2 + 1, y: MAX / 2 + 1 }, false);
++        let [WindowEvent::PointerPressed { position, .. }] = events[..] else {
++            panic!("{events:?}")
++        };
++        assert!((position.x - centre.x).abs() < 0.1 && (position.y - centre.y).abs() < 0.1);
++        let corner = LogicalPosition::new(399.0, 239.0);
++        assert_eq!(
++            t.heard(down(MAX, MAX), false),
++            [WindowEvent::PointerMoved { position: corner }]
++        );
++        assert_eq!(
++            t.heard(Signal::Up, false),
++            [
++                WindowEvent::PointerReleased { position: corner, button },
++                WindowEvent::PointerExited
++            ]
++        );
++        assert!(t.heard(Signal::Up, false).is_empty());
++    }
++
++    #[test]
++    fn a_press_on_the_reverse_view_never_reaches_the_page_under_it() {
++        let mut t = pcm30();
++        assert!(t.heard(down(1, 1), true).is_empty());
++        // Reverse ends with the finger still down: not a press either.
++        assert!(t.heard(down(2, 2), false).is_empty());
++        assert!(t.heard(Signal::Up, false).is_empty());
++        assert_eq!(t.heard(down(1, 1), false).len(), 1);
++        // Reverse begins with the finger down: the press still ends.
++        assert_eq!(t.heard(Signal::Up, true).len(), 2);
++    }
++
++    #[test]
++    fn a_matrix_turns_the_axes() {
++        assert_eq!(parse_matrix("1,0,0,0,1,0"), Some(TOUCH_IDENTITY));
++        for bad in ["", "1,0,0,0,1", "1,0,0,0,1,0,0", "1,0,x,0,1,0", "1,0,NaN,0,1,0"] {
++            assert_eq!(parse_matrix(bad), None, "{bad}");
++        }
++        // Both axes the other way round.
++        let mut t = Touch::new(parse_matrix("-1,0,1,0,-1,1"), (400, 240));
++        assert_eq!(
++            t.heard(down(MAX, MAX), false),
++            [WindowEvent::PointerPressed {
++                position: LogicalPosition::new(0.0, 0.0),
++                button: PointerEventButton::Left
++            }]
++        );
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index e43597c1..5a6f9a8f 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -43,6 +43,39 @@ through the platform FocusScope and LIVI's existing `keys::decide` model.
+ Repeated directions move focus, held Enter cannot repeatedly activate a page,
+ and key release does not duplicate navigation.
+ 
++## Touch
++
++The MCU listener's touch lines work in `--interactive` and `--core`
++(`openp2000/touch.rs`):
++
++```json
++{"signal":"touch","pressed":true,"x":32512,"y":32512}
++{"signal":"touch","pressed":false}
++```
++
++Raw values run from 0 to 65025 (an 8-bit panel value times 255). A press line
++while the finger is down moves it. `--touch-matrix A,B,C,D,E,F` maps raw
++fractions to screen fractions, in the form LIVI's touch calibration computes;
++the default leaves them as they are. The line format comes from static analysis
++of the PCM 3.x MCU firmware and has not been seen on a unit. Touches are not
++passed to a phone session yet.
++
++## In a window
++
++`openp2000_window` runs this program as the unit does, shows its framebuffer
++in a desktop window and sends the mouse as touch lines:
++
++```sh
++cargo build --manifest-path native/Cargo.toml -p livi-ui \
++  --example openp2000_simulator --no-default-features
++cargo run --manifest-path native/Cargo.toml -p livi-ui \
++  --example openp2000_window --no-default-features --features simulator-window
++```
++
++It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
++`--scale` change that, `--setup` shows the first-start setup. Keys: arrows,
++Enter, Escape (Back), H (Home), R (reverse gear on and off).
++
+ ## Home screen
+ 
+ One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 00d44ba6..853d759d 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -55,6 +55,9 @@ mod night_wire;
+ // The listener's reverse, steering and radar signals as the reverse view.
+ #[path = "openp2000/reverse.rs"]
+ mod reverse;
++// The listener's touch lines as pointer events.
++#[path = "openp2000/touch.rs"]
++mod touch;
+ // The first-start setup (welcome, Wi-Fi country, clock) over the UI.
+ #[path = "openp2000/setup.rs"]
+ mod setup;
+@@ -2332,6 +2335,16 @@ fn dispatch(ui: &AppWindow, name: &str, down: bool) -> Result<(), String> {
+     advance(16);
+     Ok(())
+ }
++
++/// Hands the window what a touch line came to; whether there was anything.
++fn dispatch_touch(ui: &AppWindow, events: Vec<WindowEvent>) -> bool {
++    let any = !events.is_empty();
++    for event in events {
++        ui.window().dispatch_event(event);
++        advance(16);
++    }
++    any
++}
+ fn tap(ui: &AppWindow, name: &str) -> Result<(), String> {
+     dispatch(ui, name, true)?;
+     dispatch(ui, name, false)?;
+@@ -4604,6 +4617,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let mut telemetry = night_wire::TELEMETRY.to_string();
+     let mut reverse_cfg = reverse::Config::default();
+     let mut reverse_camera: Option<PathBuf> = None;
++    let mut touch_matrix = None;
++    let mut exit_with_input = false;
+     trace::init(
+         std::env::var_os("OPENP2000_STARTUP_TRACE").is_some()
+             || std::env::args().any(|a| a == "--startup-trace"),
+@@ -4676,6 +4691,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                 let cm: u8 = args.next().ok_or("--radar-step-cm needs a value")?.parse()?;
+                 reverse_cfg.radar.step_cm = cm.max(1);
+             }
++            // Touch: raw fractions to screen fractions (`openp2000/touch.rs`;
++            // default: as they are).
++            "--touch-matrix" => {
++                let text = args.next().ok_or("--touch-matrix needs a,b,c,d,e,f")?;
++                touch_matrix = Some(
++                    touch::parse_matrix(&text)
++                        .ok_or("--touch-matrix needs six numbers, e.g. 1,0,0,0,1,0")?,
++                );
++            }
+             // Leave the camera area transparent (a camera on the video layer
+             // under the UI); default opaque black.
+             "--reverse-see-through" => reverse_cfg.see_through = true,
+@@ -4689,6 +4713,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             // `--core`: write near-black pixels as they are; by default they
+             // are kept off the UI layer's black colour key (`KEY_FLOOR`).
+             "--keep-black" => keep_black = true,
++            // `--core`: end when stdin closes, for a program that starts this
++            // one (the desktop window). The unit's UI runs on without keys.
++            "--exit-with-input" => exit_with_input = true,
+             // Tests: draw every frame as a whole, as the reference for what
+             // the partial repaint of the same input must leave on the display.
+             "--full-repaint" => full_repaint = true,
+@@ -4708,7 +4735,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--reverse-camera FILE] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
++                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
+                 );
+                 return Ok(());
+             }
+@@ -4797,6 +4824,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     ui.set_stream_height(height as i32);
+     setup_reverse(&ui, &reverse_cfg);
+     let mut reversing = reverse::Reverse::new(reverse_cfg);
++    let mut touch = touch::Touch::new(touch_matrix, (width, height));
+     trace::mark("window size and plain properties");
+     if checking {
+         car_setting_test_files(&output)?;
+@@ -4990,6 +5018,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             night,
+             reverse: reversing,
+             camera: reverse::Camera::new(reverse_camera),
++            touch,
++            exit_with_input,
+         };
+         return run_with_core(&ui, &window, &controller, &output, size, with);
+     }
+@@ -5049,6 +5079,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                 if let Some(key) = command["key"].as_str() {
+                     dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
+                 }
++                if let Some(signal) = touch::signal(&command) {
++                    dispatch_touch(&ui, touch.heard(signal, reversing.on()));
++                }
+                 // The listener's reversing lines, as `--core` takes them;
+                 // the automatic switch as the settings pages now have it.
+                 if let Some(signal) = reverse::signal(&command) {
+@@ -5168,6 +5201,8 @@ struct CoreRun {
+     reverse: reverse::Reverse,
+     /// `--reverse-camera`: the camera driver's flag.
+     camera: reverse::Camera,
++    touch: touch::Touch,
++    exit_with_input: bool,
+ }
+ 
+ /// The `--core` loop: key lines from stdin and core's state changes, one at
+@@ -5187,6 +5222,8 @@ fn run_with_core(
+         mut night,
+         reverse: mut reversing,
+         mut camera,
++        mut touch,
++        exit_with_input,
+     } = with;
+     use core_link::{Msg, Route};
+     use livi_core_proto::input::Input;
+@@ -5384,6 +5421,7 @@ fn run_with_core(
+             Msg::Cover => {}
+             // The connecting overlay is stepped below, on every pass.
+             Msg::Tick => {}
++            Msg::InputClosed if exit_with_input => break,
+             Msg::InputClosed => {
+                 eprintln!("openp2000-ui: key input closed; running without keys");
+                 continue;
+@@ -5426,9 +5464,13 @@ fn run_with_core(
+                     night.heard(on);
+                     continue;
+                 }
+-                // Reversing: a frame only when the view changes (never while
+-                // reverse is off).
+-                if let Some(signal) = reverse::signal(&event) {
++                if let Some(signal) = touch::signal(&event) {
++                    if !dispatch_touch(ui, touch.heard(signal, reversing.on())) {
++                        continue;
++                    }
++                } else if let Some(signal) = reverse::signal(&event) {
++                    // Reversing: a frame only when the view changes (never
++                    // while reverse is off).
+                     reversing.set_auto(reverse_auto(&controller.borrow()));
+                     reversing.heard(signal);
+                     if !apply_reverse(ui, &mut reversing) {
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+new file mode 100644
+index 00000000..ae532f0c
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -0,0 +1,240 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! A desktop window around the P2000 UI, to try it without a unit.
++//!
++//! It starts `openp2000_simulator` the way the unit does (`--core`, the MCU
++//! listener's lines on stdin) with a file as its framebuffer, shows that file,
++//! and turns the mouse into the listener's touch lines. The UI drawn is the
++//! unit's own; only the panel and the listener are stand-ins. No phone,
++//! vehicle or audio service is started.
++//!
++//! ```sh
++//! M=native/Cargo.toml
++//! cargo build --manifest-path $M -p livi-ui --example openp2000_simulator --no-default-features
++//! cargo run --manifest-path $M -p livi-ui --example openp2000_window \
++//!   --no-default-features --features simulator-window
++//! ```
++//!
++//! Options: `--width N --height N` (default 400x240, the PCM 3.0's panel),
++//! `--scale N` (default 2), `--setup` (show the first-start setup).
++//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off).
++
++use std::cell::RefCell;
++use std::io::Write;
++use std::path::{Path, PathBuf};
++use std::process::{Child, ChildStdin, Command, Stdio};
++use std::rc::Rc;
++use std::time::Duration;
++
++use serde_json::{Value, json};
++use slint::platform::Key;
++use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, SharedString};
++
++slint::slint! {
++    #[edition = "1.19"]
++    export component Panel inherits Window {
++        in property <image> frame;
++        in property <length> panel-width;
++        in property <length> panel-height;
++        callback touch(bool, float, float);
++        callback key(string, bool) -> bool;
++        title: "OpenP2000";
++        width: root.panel-width;
++        height: root.panel-height;
++        background: black;
++        forward-focus: keys;
++        keys := FocusScope {
++            key-pressed(e) => {
++                if (e.repeat) { return accept; }
++                return root.key(e.text, true) ? accept : reject;
++            }
++            key-released(e) => { return root.key(e.text, false) ? accept : reject; }
++            Image {
++                width: 100%;
++                height: 100%;
++                source: root.frame;
++                image-fit: fill;
++                image-rendering: pixelated;
++            }
++            TouchArea {
++                pointer-event(e) => {
++                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
++                        root.touch(true, self.mouse-x / self.width, self.mouse-y / self.height);
++                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
++                        root.touch(false, 0, 0);
++                    }
++                }
++                moved => { root.touch(true, self.mouse-x / self.width, self.mouse-y / self.height); }
++            }
++        }
++    }
++}
++
++/// The running UI; stopped with the window.
++struct Unit {
++    child: Child,
++    lines: ChildStdin,
++    dir: PathBuf,
++    reverse: bool,
++}
++
++impl Unit {
++    fn send(&mut self, line: &Value) {
++        if let Err(e) = writeln!(self.lines, "{line}") {
++            eprintln!("the UI takes no more input: {e}");
++        }
++    }
++}
++
++impl Drop for Unit {
++    fn drop(&mut self) {
++        let _ = self.child.kill();
++        let _ = self.child.wait();
++        let _ = std::fs::remove_dir_all(&self.dir);
++    }
++}
++
++/// One axis as the PCM 3.x MCU sends it: an 8-bit panel value times 255.
++fn raw(fraction: f32) -> u32 {
++    (fraction.clamp(0.0, 1.0) * 255.0).round() as u32 * 255
++}
++
++fn key_name(text: &str) -> Option<&'static str> {
++    let is = |key: Key| text == SharedString::from(key).as_str();
++    Some(match text {
++        _ if is(Key::LeftArrow) => "Left",
++        _ if is(Key::RightArrow) => "Right",
++        _ if is(Key::UpArrow) => "Up",
++        _ if is(Key::DownArrow) => "Down",
++        _ if is(Key::Return) => "Enter",
++        _ if is(Key::Escape) || is(Key::Backspace) => "Back",
++        "h" | "H" => "Home",
++        _ => return None,
++    })
++}
++
++/// The framebuffer file (blue, green, red, alpha) as a picture. Holes for the
++/// video layer are zeros and so stay transparent: black in this window.
++fn picture(bgra: &[u8], width: u32, height: u32) -> Image {
++    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
++    for (out, p) in buffer.make_mut_slice().iter_mut().zip(bgra.as_chunks::<4>().0) {
++        *out = Rgba8Pixel::new(p[2], p[1], p[0], p[3]);
++    }
++    Image::from_rgba8(buffer)
++}
++
++fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Error>> {
++    let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
++    if !simulator.is_file() {
++        return Err(format!("{} is not built", simulator.display()).into());
++    }
++    let dir = std::env::temp_dir().join(format!("openp2000-window-{}", std::process::id()));
++    std::fs::create_dir(&dir)?;
++    let mut child = Command::new(simulator)
++        .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
++        .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
++        .arg("--raw-framebuffer")
++        .arg(dir.join("fb"))
++        .arg("--output")
++        .arg(dir.join("out"))
++        // No LIVI core that happens to run on this computer.
++        .env("LIVI_CORE_SOCKET", dir.join("no-core.sock"))
++        .env("OPENP2000_PROFILE", "p2000")
++        .env("OPENP2000_SETUP", if setup { "1" } else { "0" })
++        .env("OPENP2000_SETUP_FILE", dir.join("setup.conf"))
++        .env("OPENP2000_UI_SETTINGS_FILE", dir.join("ui-settings.conf"))
++        .stdin(Stdio::piped())
++        .stdout(Stdio::null())
++        .spawn()?;
++    let lines = child.stdin.take().ok_or("no stdin")?;
++    Ok(Unit {
++        child,
++        lines,
++        dir,
++        reverse: false,
++    })
++}
++
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
++    let mut args = std::env::args().skip(1);
++    while let Some(arg) = args.next() {
++        let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
++            Ok(args.next().ok_or(format!("{arg} needs a number"))?.parse()?)
++        };
++        match arg.as_str() {
++            "--width" => width = number()?,
++            "--height" => height = number()?,
++            "--scale" => scale = number()?.clamp(1, 4),
++            "--setup" => setup = true,
++            _ => return Err(format!("unknown argument {arg}").into()),
++        }
++    }
++    let unit = Rc::new(RefCell::new(start((width, height), setup)?));
++    let framebuffer = unit.borrow().dir.join("fb");
++    let panel = Panel::new()?;
++    panel.set_panel_width((width * scale) as f32);
++    panel.set_panel_height((height * scale) as f32);
++
++    let u = unit.clone();
++    let finger = RefCell::new(None);
++    panel.on_touch(move |down, x, y| {
++        let now = down.then(|| (raw(x), raw(y)));
++        // As the listener: a line for a change only.
++        if finger.replace(now) == now {
++            return;
++        }
++        u.borrow_mut().send(&match now {
++            Some((x, y)) => json!({"signal":"touch","pressed":true,"x":x,"y":y}),
++            None => json!({"signal":"touch","pressed":false}),
++        });
++    });
++    let u = unit.clone();
++    panel.on_key(move |text, down| {
++        let mut unit = u.borrow_mut();
++        if let Some(name) = key_name(&text) {
++            unit.send(&json!({"key":name,"pressed":down}));
++        } else if text.eq_ignore_ascii_case("r") {
++            if down {
++                unit.reverse = !unit.reverse;
++                let on = unit.reverse;
++                unit.send(&json!({"signal":"reverse","on":on}));
++            }
++        } else {
++            return false;
++        }
++        true
++    });
++
++    let timer = slint::Timer::default();
++    let weak = panel.as_weak();
++    let mut last = Vec::new();
++    let u = unit.clone();
++    timer.start(slint::TimerMode::Repeated, Duration::from_millis(25), move || {
++        if let Ok(Some(status)) = u.borrow_mut().child.try_wait() {
++            eprintln!("the UI ended: {status}");
++            let _ = slint::quit_event_loop();
++            return;
++        }
++        if let Some(frame) = changed(&framebuffer, &mut last, width, height)
++            && let Some(panel) = weak.upgrade()
++        {
++            panel.set_frame(frame);
++        }
++    });
++    panel.run()?;
++    Ok(())
++}
++
++/// The framebuffer's picture if it is not the one last seen.
++fn changed(path: &Path, last: &mut Vec<u8>, width: u32, height: u32) -> Option<Image> {
++    let bytes = std::fs::read(path).ok()?;
++    if bytes.len() != (width * height * 4) as usize || bytes == *last {
++        return None;
++    }
++    let image = picture(&bytes, width, height);
++    *last = bytes;
++    Some(image)
++}

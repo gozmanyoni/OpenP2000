@@ -87,13 +87,17 @@ static bool hard_reset = true;
 module_param(hard_reset, bool, 0444);
 MODULE_PARM_DESC(hard_reset, "reset the decoder with GPIO 0 like stock (else soft reset, reg 0x80)");
 
-static bool ahd;
+static bool ahd = true;
 module_param(ahd, bool, 0444);
-MODULE_PARM_DESC(ahd, "size the buffers for 720p cameras (7.4 MiB of frames instead of 3.3 MiB)");
+MODULE_PARM_DESC(ahd, "size the buffers for 720p cameras (default 1: 7.4 MiB of frames instead of 3.3 MiB)");
 
 static int input = 1;
 module_param(input, int, 0444);
 MODULE_PARM_DESC(input, "decoder video input, register 0xD3: 1 (default, what stock reads while reversing) or 0");
+
+static bool detect = true;
+module_param(detect, bool, 0444);
+MODULE_PARM_DESC(detect, "follow the format the decoder sees (default 1); 0 stays with cam_mode, 720p only between 25 and 30 pictures/s");
 
 static bool pal_progressive = true;
 module_param(pal_progressive, bool, 0444);
@@ -868,6 +872,11 @@ static void capture_stop(struct revcam *rc, bool restore)
 
 /* ---- reverse input, decoder work ----------------------------------------- */
 
+static bool fmt_720p(int fmt)
+{
+	return fmt == FMT_720P25 || fmt == FMT_720P30;
+}
+
 static void detect_work(struct work_struct *w)
 {
 	struct revcam *rc = container_of(w, struct revcam, detect_work);
@@ -882,7 +891,9 @@ static void detect_work(struct work_struct *w)
 		}
 		fmt = dec_detect(rc);
 		if (fmt != FMT_NONE) {
-			if (fmt != rc->dec_fmt && !dec_set_format(rc, fmt)) {
+			if (!detect && fmt != rc->dec_fmt && !(fmt_720p(fmt) && fmt_720p(rc->dec_fmt)))
+				dev_info(rc->dev, "staying with %s\n", fmt_name[rc->dec_fmt]);
+			else if (fmt != rc->dec_fmt && !dec_set_format(rc, fmt)) {
 				/* stock rn6752_test_and_dvr_restart */
 				rc->n_restart++;
 				capture_stop(rc, false);
@@ -1361,6 +1372,13 @@ static int revcam_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	rc->buf = dmam_alloc_coherent(dev, rc->buf_size, &rc->buf_dma, GFP_KERNEL);
+	if (!rc->buf && ahd) {
+		/* rather a camera without 720p than none */
+		dev_warn(dev, "no %zu bytes for 720p, PAL and NTSC only\n", rc->buf_size);
+		fsz = 720 * 576 * 2;
+		rc->buf_size = NFIELDS * FIELD_BYTES + NFRAMES * fsz;
+		rc->buf = dmam_alloc_coherent(dev, rc->buf_size, &rc->buf_dma, GFP_KERNEL);
+	}
 	if (!rc->buf)
 		return dev_err_probe(dev, -ENOMEM, "%zu bytes of contiguous memory\n", rc->buf_size);
 	for (i = 0; i < NFIELDS; i++)

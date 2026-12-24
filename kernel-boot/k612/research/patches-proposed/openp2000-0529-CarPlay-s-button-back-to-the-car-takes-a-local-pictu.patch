@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 20:35:59 +0100
+Subject: [PATCH 529/531] CarPlay's button back to the car takes a local
+ picture
+
+Built from ui/assets/local/carplay-icon-{120,180,256}.png (not in the repository) where all
+three are there, else the ring in livi-core-proto's res/ as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/livi-core-proto/Cargo.toml  |  3 ++
+ native/crates/livi-core-proto/build.rs    | 40 +++++++++++++++++++++++
+ native/crates/livi-core-proto/src/icon.rs | 22 +++++++++++--
+ native/crates/livi-ui/ui/assets/README.md |  2 ++
+ 4 files changed, 64 insertions(+), 3 deletions(-)
+ create mode 100644 native/crates/livi-core-proto/build.rs
+
+diff --git a/native/crates/livi-core-proto/Cargo.toml b/native/crates/livi-core-proto/Cargo.toml
+index eb83579a..3057daea 100644
+--- a/native/crates/livi-core-proto/Cargo.toml
++++ b/native/crates/livi-core-proto/Cargo.toml
+@@ -11,5 +11,8 @@ serde = { workspace = true, features = ["derive"] }
+ serde_json.workspace = true
+ serde_repr = "0.1.21"
+ 
++[build-dependencies]
++base64.workspace = true
++
+ [lints]
+ workspace = true
+diff --git a/native/crates/livi-core-proto/build.rs b/native/crates/livi-core-proto/build.rs
+new file mode 100644
+index 00000000..421dc20f
+--- /dev/null
++++ b/native/crates/livi-core-proto/build.rs
+@@ -0,0 +1,40 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++//
++// OpenP2000 (fork only): the picture of CarPlay's button back to the car. The
++// owner's own (`livi-ui/ui/assets/local/carplay-icon-{120,180,256}.png`, not in
++// the repository, livi-ui/ui/assets/README.md) if all three are there, else
++// the ones in `res/`.
++
++use std::fmt::Write;
++use std::path::Path;
++
++use base64::{Engine, engine::general_purpose::STANDARD};
++
++fn main() {
++    let here = std::env::var("CARGO_MANIFEST_DIR").unwrap();
++    let assets = Path::new(&here).join("../livi-ui/ui/assets");
++    // The folder too: a file that is not there yet cannot be watched.
++    println!("cargo:rerun-if-changed={}", assets.display());
++    println!("cargo:rerun-if-changed=build.rs");
++    let own: Vec<_> = [120, 180, 256]
++        .iter()
++        .map(|size| assets.join(format!("local/carplay-icon-{size}.png")))
++        .filter_map(|path| std::fs::read(path).ok())
++        .map(|png| STANDARD.encode(png))
++        .collect();
++    let mut code = String::new();
++    for (i, size) in [120, 180, 256].iter().enumerate() {
++        let value = if own.len() == 3 {
++            format!("{:?}", own[i])
++        } else {
++            let path = Path::new(&here).join(format!("res/icon-{size}.b64"));
++            println!("cargo:rerun-if-changed={}", path.display());
++            format!("include_str!({:?})", path.display().to_string())
++        };
++        writeln!(code, "pub const DEFAULT_{size}: &str = {value};").unwrap();
++    }
++    let out = std::env::var("OUT_DIR").unwrap();
++    std::fs::write(Path::new(&out).join("icons.rs"), code).unwrap();
++}
+diff --git a/native/crates/livi-core-proto/src/icon.rs b/native/crates/livi-core-proto/src/icon.rs
+index 6afb9525..0b777004 100644
+--- a/native/crates/livi-core-proto/src/icon.rs
++++ b/native/crates/livi-core-proto/src/icon.rs
+@@ -2,12 +2,28 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-pub const DEFAULT_120: &str = include_str!("../res/icon-120.b64");
+-pub const DEFAULT_180: &str = include_str!("../res/icon-180.b64");
+-pub const DEFAULT_256: &str = include_str!("../res/icon-256.b64");
++// `DEFAULT_120`, `DEFAULT_180` and `DEFAULT_256`, base64: the owner's pictures
++// where the build has them, else `res/` (build.rs).
++include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+ 
+ pub const SIZES: [(&str, u32); 3] = [
+     ("carplayIcon120", 120),
+     ("carplayIcon180", 180),
+     ("carplayIcon256", 256),
+ ];
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use base64::{Engine, engine::general_purpose::STANDARD};
++
++    #[test]
++    fn the_default_pictures_have_their_sizes() {
++        for ((key, size), b64) in SIZES.iter().zip([DEFAULT_120, DEFAULT_180, DEFAULT_256]) {
++            let png = STANDARD.decode(b64.trim()).unwrap();
++            let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
++            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{key}");
++            assert_eq!((side(16), side(20)), (*size, *size), "{key}");
++        }
++    }
++}
+diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
+index d8c57299..43c4a0fe 100644
+--- a/native/crates/livi-ui/ui/assets/README.md
++++ b/native/crates/livi-ui/ui/assets/README.md
+@@ -31,6 +31,8 @@ the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
+ (400 x 186, chosen in Settings > Car > Tyres; else the emblem), and a
+ font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
+ and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
++and the picture of CarPlay's button back to the car, `local/carplay-icon-120.png`,
++`-180` and `-256` (all three, livi-core-proto's `build.rs`; else the ring in its `res/`);
+ that directory is ignored by git. Images built with them are not for publishing.
+ 
+ ## Rendered illustrations

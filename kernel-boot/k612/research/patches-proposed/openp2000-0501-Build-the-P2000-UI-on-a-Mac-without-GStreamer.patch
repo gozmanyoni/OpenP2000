@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Mon, 21 Dec 2026 16:12:20 +0100
+Subject: [PATCH 501/531] Build the P2000 UI on a Mac without GStreamer
+
+livi-video-view needs GStreamer and was a plain macOS dependency of
+livi-ui, so the software-rendered P2000 UI could not be built there without
+it. It now belongs to the desktop feature, which is the only user on macOS.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-ui/Cargo.toml | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/native/crates/livi-ui/Cargo.toml b/native/crates/livi-ui/Cargo.toml
+index d54bfc0d..09b3eea7 100644
+--- a/native/crates/livi-ui/Cargo.toml
++++ b/native/crates/livi-ui/Cargo.toml
+@@ -17,6 +17,7 @@ default = ["desktop"]
+ # OpenP2000: upstream's desktop backends, behind a feature so that the P2000
+ # build (--no-default-features) links the software renderer alone.
+ desktop = [
++  "dep:livi-video-view",
+   "slint/backend-winit",
+   "slint/backend-winit-wayland",
+   "slint/renderer-femtovg",
+@@ -64,7 +65,9 @@ slint = { workspace = true, features = ["backend-android-activity-06"] }
+ i-slint-backend-android-activity = { version = "=1.19.1", default-features = false, features = ["aa-06"] }
+ 
+ [target.'cfg(target_os = "macos")'.dependencies]
+-livi-video-view.workspace = true
++# Desktop only: it needs GStreamer, which the software-rendered P2000 UI does
++# not (so the simulator builds on a Mac without it).
++livi-video-view = { workspace = true, optional = true }
+ objc2 = "0.6.5"
+ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+   "std",

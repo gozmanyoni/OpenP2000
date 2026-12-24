@@ -7,14 +7,22 @@
  *   openp2000-dsp --send [--file PATH] [--only gains|all]     send them through the transmit gate
  *       [--tty /dev/ttyAMAn] [--gate-file PATH]             another port or gate (host test)
  *       [--enable-file PATH] [--lock-file PATH]             other switch / lock (host test)
+ *   openp2000-dsp --volume N [--send] [the same options]    the overall volume (fork only)
  *
  * The ADAU1701 DSP is controlled by the MCU: the SoC only sends indexes and
  * the MCU computes the biquads and keeps them in its EEPROM (research/dsp-eq/
- * README.md). Three frames of group 0x11, the only ones this tool can build:
+ * README.md). Four frames of group 0x11, the only ones this tool can build:
  *
  *   11/51  16 gain indexes (0..36, 18 = flat)       exactly 16 payload bytes
  *   11/70  16 frequencies, big-endian u16 Hz        exactly 32 payload bytes
  *   11/71  16 Q indexes, big-endian u16 (1..295)    exactly 32 payload bytes
+ *   11/58  the overall volume, 0..32                exactly 1 payload byte
+ *
+ * The volume: 1 step is 1 dB, 30 is 0 dB (the MCU's factory value), 32 the most
+ * the stock firmware sends. The MCU keeps it in its EEPROM, so it is sent only
+ * when asked for, never at a start, and no file of ours records it. In the MCU
+ * 11/58 also sets the ready flag if a counter runs that 13/59 clears; the ready
+ * frame at the start does the same, so nothing changes (research/dsp-eq/README.md).
  *
  * Frame: FA seq grp cmd len payload... XOR AF, seq 00, XOR over FA..payload.
  * The lengths are constants: an 11/51 longer than 16 bytes would overwrite
@@ -83,6 +91,7 @@
 #define JSON_GAP_MS	250	/* JSON mode: wait this long before each send */
 #define STDIN_MAX	8192
 #define PRESET_MAX	24
+#define VOLUME_MAX	32
 
 struct band { unsigned freq, q, gain; };
 
@@ -127,6 +136,14 @@ static size_t build(const struct band *b, int which, unsigned char *f)
 	return frame(f, 0, 0x11, which, p, 32);
 }
 
+/* The overall volume: 8 bytes. */
+static size_t build_volume(unsigned v, unsigned char *f)
+{
+	unsigned char p = v;
+
+	return frame(f, 0, 0x11, 0x58, &p, 1);
+}
+
 static const unsigned short factory_freq[BANDS] = {
 	31, 63, 80, 160, 375, 600, 800, 1000, 1250, 1600, 2200, 3150, 4400, 6300, 8000, 18000
 };
@@ -137,10 +154,13 @@ static int self_check(void)
 	static const unsigned char flat51[] = {
 		0xfa, 0x00, 0x11, 0x51, 0x10, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12,
 		0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0xaa, 0xaf };
+	static const unsigned char vol30[] = { 0xfa, 0x00, 0x11, 0x58, 0x01, 0x1e, 0xac, 0xaf };
 	struct band b[BANDS];
 	unsigned char f[48];
 	int i;
 
+	if (build_volume(30, f) != sizeof vol30 || memcmp(f, vol30, sizeof vol30))
+		return 0;
 	for (i = 0; i < BANDS; i++) {
 		b[i].freq = factory_freq[i];
 		b[i].q = 81;
@@ -1077,8 +1097,48 @@ static int usage(void)
 	fprintf(stderr, "usage: openp2000-dsp [--file PATH] [--only gains|all]\n"
 			"       openp2000-dsp --send [--file PATH] [--only gains|all] [--tty PATH] [--gate-file PATH]\n"
 			"                   [--enable-file PATH] [--lock-file PATH]\n"
+			"       openp2000-dsp --volume 0..32 [--send] [--tty PATH] [--gate-file PATH]\n"
+			"                   [--enable-file PATH] [--lock-file PATH]\n"
 			"       openp2000-dsp --json get|set|save|reset [--apply] [--dry-run]\n");
 	return 2;
+}
+
+/* 11/58, printed, and sent if asked for. */
+static int volume_main(unsigned v, int send, const char *enable, const char *lock,
+		       const char *tty, const char *gate)
+{
+	unsigned char f[48];
+	size_t i, len = build_volume(v, f);
+	int fd, rc;
+
+	printf("11/58:");
+	for (i = 0; i < len; i++)
+		printf(" %02x", f[i]);
+	printf("\n");
+	if (!send) {
+		printf("dry run: nothing opened or sent (--send to write it)\n");
+		return 0;
+	}
+	if (access(enable, F_OK) != 0) {
+		printf("sending is off: no %s; nothing opened or sent\n", enable);
+		return 8;
+	}
+	rc = find_port(&tty, &gate);
+	if (!rc)
+		rc = lock_tx(lock);
+	if (rc)
+		return rc;
+	fd = open_port(tty);
+	if (fd < 0)
+		return 1;
+	rc = gate ? gate_session(fd, gate, f, len) : ((write_frame(fd, f, len) || drain(fd)) ? 1 : 0);
+	if (rc) {
+		fprintf(stderr, "openp2000-dsp: 11/58 not sent\n");
+		return rc;
+	}
+	printf("sent 11/58 (%zu bytes) to %s\n", len, tty);
+	close(fd);
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -1088,7 +1148,8 @@ int main(int argc, char **argv)
 	size_t fl[3];
 	char preset[PRESET_MAX + 1], rec[PATH_MAX];
 	const char *tty = NULL, *gate = NULL, *file = STATE_VAR, *enable = ENABLE_FILE, *lock = LOCK_FILE;
-	const char *cmd = NULL;
+	const char *cmd = NULL, *vol = NULL;
+	unsigned volume = 0;
 	int send = 0, gains_only = 0, r, fd, rc, n, loaded, i, known, sent;
 	int json = 0, apply = 0, save = 0, dry = 0;
 
@@ -1115,6 +1176,8 @@ int main(int argc, char **argv)
 			;
 		else if (!strcmp(argv[r], "--file") && r + 1 < argc)
 			file = argv[++r];
+		else if (!json && !vol && !strcmp(argv[r], "--volume") && r + 1 < argc)
+			vol = argv[++r];
 		else if (!strcmp(argv[r], "--only") && r + 1 < argc) {
 			r++;
 			if (!strcmp(argv[r], "gains"))
@@ -1135,6 +1198,8 @@ int main(int argc, char **argv)
 	for (r = 1; r < argc; r++)	/* --dry-run wins wherever it appears */
 		if (!strcmp(argv[r], "--dry-run") || !strcmp(argv[r], "-n"))
 			send = 0, dry = 1;
+	if (vol && (gains_only || number(&vol, '\0', VOLUME_MAX, &volume)))
+		return usage();
 	if (!self_check()) {
 		fprintf(stderr, "openp2000-dsp: built frames differ from the documented bytes\n");
 		return 1;
@@ -1144,6 +1209,8 @@ int main(int argc, char **argv)
 			return usage();
 		return json_main(cmd, apply, save, dry, file, enable, lock, tty, gate);
 	}
+	if (vol)
+		return volume_main(volume, send, enable, lock, tty, gate);
 	loaded = load(file, b, preset);
 	if (loaded) {
 		printf("equalizer file %s: %s; nothing to send\n", file, loaded == -2 ? "absent" : "invalid");

@@ -101,6 +101,9 @@ grep -q 'USB_MUSB_POLARFIRE_SOC || USB_MUSB_ARKMICRO$' "$S/drivers/usb/musb/Kcon
 (cd "$S" && git apply /k612/patches/0007-usb-musb-musbhsdma-ark1668-channels.patch) || { echo "0007 does not apply" >&2; exit 1; }
 # Test builds only: log the external port's host endpoint use (wired CarPlay debug).
 (cd "$S" && git apply /k612/patches/0015-usb-musb-host-ark1668-schedule-on-large-fifos.patch) || { echo "0015 does not apply" >&2; exit 1; }
+# MUSB host: a phone that misses a few IN tokens is asked again instead of
+# ending the transfer (Android Auto by cable stopped after 0.3 to 3 s).
+(cd "$S" && git apply /k612/patches/0022-usb-musb-host-ark1668-retry-rx-for-phones.patch) || { echo "0022 does not apply" >&2; exit 1; }
 # rtw88 USB: keep the receive URB when its next buffer cannot be allocated.
 (cd "$S" && git apply /k612/patches/0008-wifi-rtw88-usb-keep-rx-urb-on-alloc-failure.patch) || { echo "0008 does not apply" >&2; exit 1; }
 # rtw88 USB: copy each received frame into an skb of its own size and reuse

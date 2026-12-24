@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 13:46:15 +0100
+Subject: [PATCH 523/531] Restart System restarts the unit; a reachable phone
+ is Connected
+
+Restart System, and "Restart now" in Settings > Media, run /bin/p2000-restart when the unit has
+it, instead of core's own restart, which showed nothing. A phone that is reachable without a
+session is marked Connected.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui/examples/openp2000/phones.rs      | 19 +++++--
+ .../livi-ui/examples/openp2000_simulator.rs   | 54 +++++++++++++++++++
+ 2 files changed, 68 insertions(+), 5 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000/phones.rs b/native/crates/livi-ui/examples/openp2000/phones.rs
+index 3832212f..fcac0c73 100644
+--- a/native/crates/livi-ui/examples/openp2000/phones.rs
++++ b/native/crates/livi-ui/examples/openp2000/phones.rs
+@@ -30,7 +30,7 @@
+ //! and sends the actions an [`Outcome`] gives.
+ 
+ use livi_core_proto::message::Action;
+-use livi_core_proto::state::DeviceView;
++use livi_core_proto::state::{DeviceStatus, DeviceView};
+ use livi_ui_model::interaction::{Act, Choice, InteractionView};
+ use livi_ui_model::settings::view::{Row, RowKind};
+ use serde_json::Value;
+@@ -193,9 +193,10 @@ fn phone_row(model: &[Row], d: &DeviceView) -> Row {
+     row
+ }
+ 
+-/// A phone's row label: its name, with "· Connected" while it has a session.
++/// A phone's row label: its name, with "· Connected" while it has a session or is reachable
++/// (a phone on Bluetooth whose CarPlay or Android Auto has not started yet).
+ pub fn phone_label(d: &DeviceView) -> String {
+-    if d.session.is_some() {
++    if d.session.is_some() || d.status != DeviceStatus::Offline {
+         format!("{} · {CONNECTED}", name(d))
+     } else {
+         name(d)
+@@ -286,17 +287,25 @@ impl Confirm {
+         )
+     }
+ 
+-    /// Core and its helper start again; this UI stays and connects to it anew.
++    /// The unit starts again (without the restart tool only core and its helper do).
+     pub fn restart() -> Self {
+         Self::new(
+             Forget::Restart,
+             "Restart System",
+             "Restart OpenP2000?".into(),
+-            "The phone connection stops and starts again.",
++            "It takes about half a minute.",
+             false,
+         )
+     }
+ 
++    /// After Restart, until the screen goes dark: nothing to choose any more.
++    pub fn restarting() -> Self {
++        let mut c = Self::restart();
++        c.view.message = "Restarting…".into();
++        c.view.choices.clear();
++        c
++    }
++
+     fn choose(&self, i: usize) -> Outcome {
+         match self.view.choices.get(i).map(|c| &c.act) {
+             Some(Act::Send(action)) => Outcome::Forget(action.clone()),
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index cad77597..3b49654b 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -867,6 +867,8 @@ struct Controller {
+     detail: frame_log::Detail,
+     /// The Media page's commands in order (`--check`), whether core got them or not.
+     media_sent: Vec<MediaControl>,
++    /// Restarts the whole unit (`/bin/p2000-restart`, `OPENP2000_RESTART`); none: core restarts.
++    restart_tool: Option<PathBuf>,
+     /// The first-start setup while it is open (`setup`), and what it shows
+     /// about the Wi-Fi once a country has been chosen.
+     setup: Option<setup::Flow>,
+@@ -927,6 +929,7 @@ impl Controller {
+             art_hold: false,
+             detail: frame_log::Detail::default(),
+             media_sent: Vec::new(),
++            restart_tool: restart_tool(),
+             setup: None,
+             setup_table: Vec::new(),
+             setup_again: false,
+@@ -1149,12 +1152,33 @@ impl Controller {
+                         _ => "phones: forget one",
+                     }
+                 );
++                if action == Action::Restart && self.restart_unit() {
++                    self.forget = Some(phones::Confirm::restarting());
++                    return self.show_forget(ui);
++                }
+                 self.phone_act(action);
+                 self.close_forget(ui, true);
+             }
+         }
+     }
+ 
++    /// Starts the restart tool; false without one. It does not come back: the unit goes down.
++    /// If it ends all the same, that is said in the log and the screen can be left with Back.
++    fn restart_unit(&mut self) -> bool {
++        let Some(tool) = self.restart_tool.clone() else {
++            return false;
++        };
++        std::thread::Builder::new()
++            .name("restart".into())
++            .spawn(move || {
++                let out = std::process::Command::new(&tool)
++                    .stdin(std::process::Stdio::null())
++                    .status();
++                eprintln!("[ui] the unit did not restart: {out:?}");
++            })
++            .is_ok()
++    }
++
+     /// Back to Settings > Phones: after a Forget on the list (core's next
+     /// state shows the change), after a Cancel where it was.
+     fn close_forget(&mut self, ui: &AppWindow, forgotten: bool) {
+@@ -1248,6 +1272,14 @@ impl Controller {
+     }
+ }
+ 
++/// The unit's restart tool: `OPENP2000_RESTART`, else the initramfs's own if it is there.
++fn restart_tool() -> Option<PathBuf> {
++    match std::env::var_os("OPENP2000_RESTART") {
++        Some(tool) => Some(PathBuf::from(tool)).filter(|t| !t.as_os_str().is_empty()),
++        None => Some(PathBuf::from("/bin/p2000-restart")).filter(|t| t.exists()),
++    }
++}
++
+ /// A pairing request or a "Forget …?" on LIVI's interaction page.
+ fn show_interaction(ui: &AppWindow, v: &livi_ui_model::interaction::InteractionView, focus: usize) {
+     let s = ui.global::<InteractionState>();
+@@ -1628,6 +1660,10 @@ impl Controller {
+         else {
+             return;
+         };
++        if self.restart_tool.is_some() && matches!(change, Change::Act(Action::Restart)) {
++            // Settings > Media, "Restart now": the unit's restart, not core's.
++            return self.ask(ui, phones::Confirm::restart());
++        }
+         self.change([change]);
+         if std::mem::take(&mut self.setup_again) {
+             return self.start_setup(ui, true);
+@@ -7478,6 +7514,24 @@ mod phones_tests {
+         assert_eq!(c.route, route, "no empty page");
+     }
+ 
++    #[test]
++    fn restart_system_restarts_the_unit_when_it_has_the_tool() {
++        let ui = ui();
++        let mut c = Controller::new();
++        c.restart_tool = Some("/usr/bin/true".into());
++        c.open_page(&ui, Page::Settings);
++        c.ask(&ui, phones::Confirm::restart());
++        c.forget_touch(&ui, 1);
++        assert!(c.phone_actions.is_empty(), "not core's restart");
++        assert_eq!(ui.get_page(), Page::Interaction, "the screen says so until it goes dark");
++        assert_eq!(ui.global::<InteractionState>().get_message().as_str(), "Restarting…");
++        c.forget_touch(&ui, 1);
++        key(&ui, &mut c, "Enter");
++        assert_eq!(ui.get_page(), Page::Interaction);
++        key(&ui, &mut c, "Escape");
++        assert_eq!(ui.get_page(), Page::Settings, "Back still leaves");
++    }
++
+     #[test]
+     fn the_knob_reaches_each_phones_forget_and_back_leaves_without_change() {
+         let ui = ui();

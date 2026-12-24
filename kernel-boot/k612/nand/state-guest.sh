@@ -74,10 +74,13 @@ stop_sync() {
 		kill $p 2>/dev/null; usleep 100000; i=$((i + 1))
 	done
 }
+unmount() {	# a cmp or cp of the flash-sync just stopped may hold it open for some seconds (seen: 3 s): up to 10 s
+	i=0
+	while grep -q " $1 " /proc/mounts && ! umount $1 2>/dev/null && [ $i -lt 100 ]; do usleep 100000; i=$((i + 1)); done
+}
 reboot_state() {	# what a restart does to the flash state: everything unmounted, UBI detached
 	stop_sync
-	for p in $(grep -o " /newroot[^ ]*" /proc/mounts | sort -r); do umount $p 2>/dev/null; done
-	umount /r/state 2>/dev/null; umount /s 2>/dev/null
+	for p in $(grep -o " /newroot[^ ]*" /proc/mounts | sort -r) /r/state /s; do unmount $p; done
 	p2000-statefs detach 2 > /dev/null
 }
 mkdir -p /r /s /mnt

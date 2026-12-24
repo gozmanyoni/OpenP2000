@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 12:25:28 +0100
+Subject: [PATCH 516/531] Hands-free is offered to phones, not only used
+ towards them
+
+Registered as "client", BlueZ publishes no hands-free record and does not
+listen for it. Two Android phones paired with the unit and hung up after a
+few seconds, without opening any service; no Android Auto session started.
+
+Tested: the helper's tests in the unit's root (armhf).
+Not-tested: on a unit. That the missing record is why the phones hang up
+is inferred from the unit's log and BlueZ 5.82's source.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-helper-stack/src/bt.rs | 30 +++++++++++++++++------
+ 1 file changed, 22 insertions(+), 8 deletions(-)
+
+diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
+index 7c221491..1c4386d0 100644
+--- a/native/crates/livi-helper-stack/src/bt.rs
++++ b/native/crates/livi-helper-stack/src/bt.rs
+@@ -783,6 +783,19 @@ impl HfpProfile {
+     fn release(&self) {}
+ }
+ 
++/// No "Role": with "client" BlueZ publishes no service record and does not listen, so a
++/// phone that has just paired finds no hands-free here and hangs up. Without it BlueZ does
++/// both, and `ConnectProfile` towards a known phone still works.
++fn hfp_options() -> HashMap<&'static str, Variant<'static>> {
++    HashMap::from([
++        ("Name", Variant::from("HFP Hands-Free")),
++        ("RequireAuthentication", Variant::from(true)),
++        ("RequireAuthorization", Variant::from(false)),
++        ("Features", Variant::from(0x009cu16)),
++        ("Version", Variant::from(0x0108u16)),
++    ])
++}
++
+ pub async fn start_hfp(
+     conn: &Connection,
+     adapter: &str,
+@@ -797,14 +810,7 @@ pub async fn start_hfp(
+             },
+         )
+         .await?;
+-    let mut opts: HashMap<&str, Variant> = HashMap::new();
+-    opts.insert("Name", Variant::from("HFP Hands-Free"));
+-    opts.insert("Role", Variant::from("client"));
+-    opts.insert("RequireAuthentication", Variant::from(true));
+-    opts.insert("RequireAuthorization", Variant::from(false));
+-    opts.insert("Features", Variant::from(0x009cu16));
+-    opts.insert("Version", Variant::from(0x0108u16));
+-    match register_profile(conn, HFP_PATH, HFP_HF_UUID, opts).await {
++    match register_profile(conn, HFP_PATH, HFP_HF_UUID, hfp_options()).await {
+         Ok(()) => println!("[hfp] HF profile registered"),
+         Err(e) => println!("[hfp] HF profile held by the audio daemon ({e})"),
+     }
+@@ -1223,6 +1229,14 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn hands_free_is_offered_to_phones_too() {
++        // "Role" = "client" would keep BlueZ from publishing the record.
++        let opts = hfp_options();
++        assert!(!opts.contains_key("Role"));
++        assert!(opts.contains_key("Version") && opts.contains_key("Features"));
++    }
++
+     #[test]
+     fn busy_comes_as_its_own_error_or_as_a_failed_mode_change() {
+         assert!(busy_answer("org.bluez.Error.Busy", None));

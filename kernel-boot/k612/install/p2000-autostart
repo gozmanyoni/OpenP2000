@@ -242,6 +242,8 @@ mcu_ready_collect() {
 #   REVCAM_STATUS_MS=200   decoder status poll (0 off, else 20..5000)
 #   REVCAM_OUT=848,480,0,0 picture width,height,x,y on the panel (the UI's camera area)
 #   REVCAM_CAMERA=ntsc  decoder start format: ntsc, pal, 720p25, 720p30
+#   REVCAM_AHD=1        1 room for 720p cameras (9 MB), 0 PAL and NTSC only (5 MB)
+#   REVCAM_DETECT=1     1 the format the decoder sees wins, 0 REVCAM_CAMERA does (720p: 25 or 30)
 #   REVCAM_UI=1         the UI opens its camera area while the driver shows a picture
 #                       (--reverse-camera; only with REVCAM=1 and mode 2)
 # Its status line ("revcam loaded (...)", "off ..." or "failed ...") is written when the
@@ -259,6 +261,7 @@ REVCAM_ARGS=/run/p2000-revcam.args
 REVCAM_STICK_WAIT_S=${REVCAM_STICK_WAIT_S:-600}
 REVCAM=1 REVCAM_MODE=2 REVCAM_LAYER=3 REVCAM_PRIO=1 REVCAM_HIDE_VIDEO2=1 REVCAM_TIMEOUT_MS=250
 REVCAM_STATUS_MS=200 REVCAM_OUT=848,480,0,0 REVCAM_CAMERA=ntsc REVCAM_UI=1
+REVCAM_AHD=1 REVCAM_DETECT=1	# with REVCAM and REVCAM_CAMERA the UI's (Settings > Car > Camera format, in the kept copy)
 revcam_src=defaults revcam_pid=
 revcam_insmod() { insmod "$@"; }
 revcam_rmmod() { rmmod ark_revcam; }
@@ -297,7 +300,7 @@ revcam_conf() {
 		[ "$key" != "$line" ] || { say "revcam.conf line $n: not KEY=value, ignored"; continue; }
 		good=1
 		case $key in
-		REVCAM | REVCAM_PRIO | REVCAM_HIDE_VIDEO2 | REVCAM_UI) case $val in 0 | 1) ;; *) good=0 ;; esac ;;
+		REVCAM | REVCAM_PRIO | REVCAM_HIDE_VIDEO2 | REVCAM_UI | REVCAM_AHD | REVCAM_DETECT) case $val in 0 | 1) ;; *) good=0 ;; esac ;;
 		REVCAM_MODE) case $val in 0 | 1 | 2) ;; *) good=0 ;; esac ;;
 		REVCAM_LAYER) case $val in 3 | 4) ;; *) good=0 ;; esac ;;
 		REVCAM_TIMEOUT_MS) num_in "$val" 60 5000 || good=0 ;;
@@ -328,7 +331,7 @@ revcam_args() {
 	oldifs=$IFS; IFS=,; set -- $REVCAM_OUT; IFS=$oldifs
 	echo "mode=$REVCAM_MODE layer=$REVCAM_LAYER prio=$REVCAM_PRIO hide_video2=$REVCAM_HIDE_VIDEO2" \
 		"frame_timeout_ms=$REVCAM_TIMEOUT_MS status_ms=$REVCAM_STATUS_MS out_w=$1 out_h=$2 out_x=$3 out_y=$4" \
-		"cam_mode=$REVCAM_CAMERA"
+		"cam_mode=$REVCAM_CAMERA ahd=$REVCAM_AHD detect=$REVCAM_DETECT"
 }
 # the UI's camera area follows the driver only when the driver may show a picture
 revcam_ui() { [ "$REVCAM" = 1 ] && [ "$REVCAM_MODE" = 2 ] && [ "$REVCAM_UI" = 1 ]; }
@@ -426,6 +429,8 @@ ui_start() {
 	[ -x "$UI_BIN" ] || return 1
 	mkdir -p /tmp/openp2000-ui
 	[ -p "$FIFO" ] || mkfifo -m 600 "$FIFO" 2>/dev/null || [ -p "$FIFO" ] || return 1
+	touch_calibrate=
+	[ ! -e "$TOUCH_FLAG" ] || touch_calibrate=1
 	if revcam_ui; then set -- --reverse-camera "$REVCAM_SHOWING"; else set --; fi
 	# normal priority (no renice: at nice +5 the splash stayed longer on one core)
 	(cd /tmp/openp2000-ui && LIVI_CORE_SOCKET=$ROOT/run/user/0/livi/core.sock \
@@ -434,6 +439,8 @@ ui_start() {
 		OPENP2000_DSP_FILE=$ROOT/var/lib/openp2000/dsp-eq.conf \
 		OPENP2000_DSP_ENABLE=$ROOT/etc/openp2000/dsp-eq.enable \
 		OPENP2000_UI_SETTINGS_FILE=$ROOT/var/lib/openp2000/ui-settings.conf \
+		OPENP2000_TOUCH_FILE=$ROOT/var/lib/openp2000/touch.conf \
+		OPENP2000_TOUCH_CALIBRATE=$touch_calibrate \
 		exec "$UI_BIN" --width 1280 --height 480 \
 		--output /tmp/openp2000-ui/out --framebuffer /dev/fb0 --core "$@" <> "$FIFO" > /tmp/openp2000-ui/log 2>&1 &)
 }

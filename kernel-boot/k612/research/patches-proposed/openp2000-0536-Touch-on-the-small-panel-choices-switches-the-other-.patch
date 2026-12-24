@@ -1,0 +1,422 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Thu, 24 Dec 2026 13:51:05 +0100
+Subject: [PATCH] Touch on the small panel: choices, switches, the other
+ phone's tile, the title as Back
+
+From the first drive with 0.8.0 on a P2000 in a Porsche with PCM 3.0:
+- A touch on an option of a choice (Tyres, Gear Position, ...) did nothing: SettingsState's
+  pick had no handler, only the knob chose. The same for a number's minus and plus.
+- Shuffle, repeat and the favourite star looked switched on for as long as the last touch
+  was theirs. The knob's place, or the last touch, is a thin frame on them now.
+- CarPlay's tile opened Android Auto's picture while that ran, and the other way round. It
+  opens a page that says which one runs.
+- The page's title is Back too, not only the arrow beside it.
+The layout for 1280x480 is unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../livi-ui/examples/openp2000/core_state.rs  |  5 +
+ .../examples/openp2000/media_checks.rs        | 21 ++++
+ .../livi-ui/examples/openp2000_simulator.rs   | 98 ++++++++++++++++++-
+ native/crates/livi-ui/ui/app.slint            |  8 ++
+ native/crates/livi-ui/ui/media_parts.slint    | 10 +-
+ native/crates/livi-ui/ui/nav.slint            |  4 +-
+ .../crates/livi-ui/ui/openp2000_media.slint   |  1 +
+ native/crates/livi-ui/ui/projection.slint     |  8 +-
+ native/crates/livi-ui/ui/setup_compact.slint  |  3 +-
+ native/crates/livi-ui/ui/top_bar.slint        |  7 +-
+ 10 files changed, 156 insertions(+), 9 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000/core_state.rs b/native/crates/livi-ui/examples/openp2000/core_state.rs
+index 17e4b948..7ecad61c 100644
+--- a/native/crates/livi-ui/examples/openp2000/core_state.rs
++++ b/native/crates/livi-ui/examples/openp2000/core_state.rs
+@@ -66,6 +66,9 @@ pub fn action_for(change: Change) -> Action {
+ pub struct Status {
+     /// Name of the phone whose session is the active one; empty without one.
+     pub phone: String,
++    /// The active session's protocol as core names it (`carplay`,
++    /// `androidauto`, `airplay`); empty without one.
++    pub session: String,
+     /// Paired phones, and those of them that are reachable now.
+     pub paired: usize,
+     pub connected: usize,
+@@ -103,6 +106,7 @@ impl Status {
+                 .find(|d| d.status == DeviceStatus::Active)
+                 .map(name)
+                 .unwrap_or_default(),
++            session: state["sessions"]["active"].as_str().unwrap_or_default().to_string(),
+             paired: devices.len(),
+             connected: devices
+                 .iter()
+@@ -248,6 +252,7 @@ mod tests {
+             Status::of(&core_state()),
+             Status {
+                 phone: "iPhone".into(),
++                session: "carplay".into(),
+                 paired: 3,
+                 connected: 2,
+                 bluetooth: true,
+diff --git a/native/crates/livi-ui/examples/openp2000/media_checks.rs b/native/crates/livi-ui/examples/openp2000/media_checks.rs
+index cee248ee..e56672de 100644
+--- a/native/crates/livi-ui/examples/openp2000/media_checks.rs
++++ b/native/crates/livi-ui/examples/openp2000/media_checks.rs
+@@ -312,6 +312,27 @@ fn drive(b: &Bench, capture: Capture) -> Check {
+         b.push(stop)?;
+         assert_eq!(b.sent(), [want], "stop {stop}");
+     }
++    // Just used, a switch still says whether it is on.
++    if crate::Ui::get(b.ui).get_compact() {
++        for (stop, on, off) in [
++            (1, json!({"shuffle": true}), json!({"shuffle": false})),
++            (5, json!({"repeat": "all"}), json!({"repeat": "off"})),
++        ] {
++            let mut shown = Vec::new();
++            for parts in [on, off] {
++                b.push(stop)?;
++                b.sent();
++                b.feed(on_drive(song(true, parts)));
++                assert_eq!(b.at(), stop as i32);
++                shown.push(capture(&format!("media-switch-{stop}-{}", shown.len()))?["frame_fingerprint"].clone());
++            }
++            assert_ne!(shown[0], shown[1], "on and off look the same at stop {stop}");
++        }
++        let mut state = on_drive(song(true, json!({"shuffle": true})));
++        state["nowPlaying"] = json!({"title": "Harbour", "artist": "The Ferrymen", "album": "Crossings", "playing": true,
++            "player": "files", "artwork": artwork::sample_png(500, 500)});
++        b.feed(state);
++    }
+     // The seek bar: a push takes the knob, turning seeks, a push gives it back.
+     b.push(6)?;
+     assert!(Focus::get(b.ui).get_editing());
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 09d1dae3..6bb6ef41 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -1819,6 +1819,28 @@ impl Controller {
+         self.activate(ui);
+     }
+ 
++    /// A touch on an option of a choice (SelectBody's `pick`): the same as the
++    /// knob's push on it, chosen and back on the page before.
++    fn pick_touch(&mut self, ui: &AppWindow, option: usize) {
++        let s = ui.global::<SettingsState>();
++        if ui.get_page() != Page::Settings || s.get_kind() != ScreenKind::Select || option >= s.get_picks().row_count() {
++            return;
++        }
++        let f = ui.global::<Focus>();
++        f.set_zone(FocusZone::Main);
++        f.set_main_index(option as i32 + i32::from(s.get_can_back()));
++        self.activate(ui);
++    }
++
++    /// A touch on a number's minus or plus: the value it came to.
++    fn number_touch(&mut self, ui: &AppWindow, value: f32) {
++        if ui.get_page() != Page::Settings || ui.global::<SettingsState>().get_kind() != ScreenKind::Number {
++            return;
++        }
++        self.change(self.settings().number(&self.route, value as f64, &self.state));
++        self.settings_screen(ui);
++    }
++
+     fn enter_main(&self, ui: &AppWindow) {
+         let f = ui.global::<Focus>();
+         f.set_zone(FocusZone::Main);
+@@ -1857,7 +1879,17 @@ impl Controller {
+     /// A Home tile, pushed or touched.
+     fn open_tile(&mut self, ui: &AppWindow, tile: HomeTile) {
+         ui.set_projection_android(tile == HomeTile::AndroidAuto);
+-        self.open_page(ui, tile_page(tile));
++        // The small panel has a tile for each: the other one's picture is not this one's page.
++        let running = match self.status.session.as_str() {
++            "carplay" => Some(HomeTile::Carplay),
++            "androidauto" => Some(HomeTile::AndroidAuto),
++            _ => None,
++        };
++        let other = ui.global::<Ui>().get_compact()
++            && ui.get_phone() != PhoneState::None
++            && matches!(tile, HomeTile::Carplay | HomeTile::AndroidAuto)
++            && running.is_some_and(|r| r != tile);
++        self.open_page(ui, if other { Page::OtherPhone } else { tile_page(tile) });
+     }
+ 
+     fn home(&mut self, ui: &AppWindow) {
+@@ -1872,6 +1904,7 @@ impl Controller {
+             Page::Media => MEDIA_STOPS,
+             // The back chevron while no phone streams (the phone has the keys then).
+             Page::Projection if ui.get_phone() != PhoneState::Streaming => 1,
++            Page::OtherPhone => 1,
+             Page::Settings => {
+                 let s = ui.global::<SettingsState>();
+                 let base = i32::from(s.get_can_back());
+@@ -1976,6 +2009,7 @@ impl Controller {
+                 _ => {}
+             },
+             Page::Projection if index == 0 && ui.get_phone() != PhoneState::Streaming => self.back(ui),
++            Page::OtherPhone => self.back(ui),
+             _ => {
+                 self.unavailable_actions += 1;
+             }
+@@ -3281,6 +3315,34 @@ fn compact_checks(
+             assert_eq!((f.get_zone(), f.get_main_index()), (FocusZone::Main, 0), "the knob goes on from there");
+         }
+     }
++    // While one phone's picture runs, the other tile has a page of its own,
++    // which asks core for no picture; the title is Back like the arrow.
++    for (session, running) in [("androidauto", HomeTile::AndroidAuto), ("carplay", HomeTile::Carplay)] {
++        c.borrow_mut().status.session = session.into();
++        ui.set_phone(PhoneState::Streaming);
++        for i in 0..tiles {
++            let tile = home_tile(ui, i as i32).ok_or("tile")?;
++            if !matches!(tile, HomeTile::Carplay | HomeTile::AndroidAuto) {
++                continue;
++            }
++            tap(ui, "Home")?;
++            touch_at(ui, (i as f32 + 0.5) * width / tiles as f32, height - 27.0);
++            if tile == running {
++                assert_eq!(ui.get_page(), Page::Projection, "{session}");
++                continue;
++            }
++            assert_eq!(ui.get_page(), Page::OtherPhone, "{session}");
++            assert_eq!(c.borrow().target_count(ui), 1);
++            capture(&format!("compact-other-than-{session}"))?;
++            touch_at(ui, 60.0, 18.0);
++            assert_eq!(ui.get_page(), Page::Home, "the title is touched");
++            touch_at(ui, (i as f32 + 0.5) * width / tiles as f32, height - 27.0);
++            tap(ui, "Enter")?;
++            assert_eq!(ui.get_page(), Page::Home, "Back is its only stop");
++        }
++    }
++    c.borrow_mut().status.session.clear();
++    ui.set_phone(PhoneState::None);
+     // The picture over the bar opens nothing.
+     tap(ui, "Home")?;
+     touch_at(ui, width / 2.0, height / 3.0);
+@@ -3293,6 +3355,12 @@ fn compact_checks(
+     assert_eq!(s.get_title(), "Connections");
+     tap(ui, "Escape")?;
+     assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
++    // The title's last letters lead back too, the room behind them does not.
++    down_enter(ui, 1)?;
++    touch_at(ui, 170.0, 18.0);
++    assert_eq!(s.get_title(), "Connections", "beside the title");
++    touch_at(ui, 110.0, 18.0);
++    assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
+     // A list longer than the page: down to its end and up again by touch, the
+     // focus left where it was.
+     tap(ui, "Home")?;
+@@ -4293,6 +4361,15 @@ fn car_rows_checks(
+         assert_eq!(tyres::parse(&std::fs::read_to_string(tyres::file_path())?), tyres::Tyres::Summer);
+         choose("Tyres", 1)?;
+         assert_eq!(home(), winter);
++        // The same by touch: the row, then the option where it is drawn.
++        for (at, name) in [(0, "Summer"), (1, "Winter")] {
++            let node = c.borrow().rows.iter().find(|r| r.label == "Tyres").ok_or("Tyres")?.node;
++            c.borrow_mut().open_touch(ui, node);
++            assert_eq!(title(), "Tyres");
++            touch_at(ui, 200.0, 60.0 + 40.0 * at as f32);
++            assert_eq!(value_of("Tyres").as_deref(), Some(name), "touched, and back on the page before");
++            assert_eq!(home() == winter, name == "Winter");
++        }
+         assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
+     }
+     // The camera's format: a stick's own setting stays, nothing goes to the car.
+@@ -5809,6 +5886,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             c.borrow_mut().open_touch(&ui, node.max(0) as usize);
+         }
+     });
++    // Touching an option of a choice (Tyres, Gear, ...) or a number's minus and plus.
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_pick(move |i| {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().pick_touch(&ui, i.max(0) as usize);
++        }
++    });
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_number_set(move |value| {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().number_touch(&ui, value);
++        }
++    });
+     // Touching a button row with its own change (SSH access) presses it.
+     let weak = ui.as_weak();
+     let c = controller.clone();
+@@ -6098,6 +6190,10 @@ fn follow_core(
+     };
+     if ui.get_phone() != phone {
+         ui.set_phone(phone);
++        // The other phone is gone: the page says so.
++        if phone == PhoneState::None && ui.get_page() == Page::OtherPhone {
++            ui.set_page(Page::Projection);
++        }
+     }
+     if after != before {
+         match (after, ui.get_page()) {
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 34d5caaa..0ca61a90 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -307,6 +307,14 @@ export component AppWindow inherits Window {
+                 android: root.projection-android;
+                 back => { root.projection-back(); }
+             }
++            if root.page == Page.other-phone: ProjectionPage {
++                width: parent.width;
++                height: parent.height;
++                can-back: true;
++                other: true;
++                android: root.projection-android;
++                back => { root.projection-back(); }
++            }
+             if root.page == Page.media && root.local-video: Rectangle {
+                 if root.held: VideoHeld {}
+                 VideoControls {
+diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
+index 95b7647e..4ba020f5 100644
+--- a/native/crates/livi-ui/ui/media_parts.slint
++++ b/native/crates/livi-ui/ui/media_parts.slint
+@@ -52,6 +52,9 @@ export component RoundButton inherits Rectangle {
+     property <bool> hover: touch.has-hover && root.enabled;
+     // The small panel: with the tile's red line at all times.
+     in property <bool> edge;
++    // It is on or off (`edge` there). The knob, or the last touch, is a thin
++    // frame then: the tile's own light looked like "on".
++    in property <bool> switches;
+ 
+     width: size;
+     height: size;
+@@ -64,7 +67,8 @@ export component RoundButton inherits Rectangle {
+         background: !Ui.compact && (root.hover || root.down || root.focused) ? Theme.selection : transparent;
+         animate width, height { duration: Theme.motion ? 96ms : 0ms; easing: ease; }
+         if Ui.compact: TileFace {
+-            lit: root.focused || root.hover;
++            lit: (root.focused && !root.switches) || root.hover;
++            outlined: root.focused && root.switches;
+             pressed: root.down;
+             edge: root.edge;
+         }
+@@ -77,7 +81,7 @@ export component RoundButton inherits Rectangle {
+             width: root.icon-size;
+             height: root.icon-size;
+             source: root.icon;
+-            colorize: root.hover || root.down || root.focused ? #ffffff : root.icon-color;
++            colorize: root.hover || root.down || (root.focused && !(Ui.compact && root.switches)) ? #ffffff : root.icon-color;
+         }
+     }
+     touch := TouchArea {
+@@ -210,6 +214,7 @@ export component Transport inherits Rectangle {
+                 icon: @image-url("icons/Shuffle.svg");
+                 // The small panel: on is the tile's red line, not a red icon.
+                 edge: root.shuffle;
++                switches: true;
+                 icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
+                 clicked => { root.shuffle-toggle(); }
+             }
+@@ -249,6 +254,7 @@ export component Transport inherits Rectangle {
+                 icon-size: round(root.small * 0.5 / 1px) * 1px;
+                 icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
+                 edge: root.repeat > 0;
++                switches: true;
+                 icon-color: root.repeat <= 0 ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
+                 clicked => { root.repeat-cycle(); }
+             }
+diff --git a/native/crates/livi-ui/ui/nav.slint b/native/crates/livi-ui/ui/nav.slint
+index 459db8e4..89055691 100644
+--- a/native/crates/livi-ui/ui/nav.slint
++++ b/native/crates/livi-ui/ui/nav.slint
+@@ -2,7 +2,9 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-export enum Page { home, projection, telemetry, media, camera, settings, interaction }
++export enum Page { home, projection, telemetry, media, camera, settings, interaction,
++    // The small panel: CarPlay's or Android Auto's page while the other one runs.
++    other-phone }
+ 
+ export enum PhoneState { none, connected, streaming }
+ 
+diff --git a/native/crates/livi-ui/ui/openp2000_media.slint b/native/crates/livi-ui/ui/openp2000_media.slint
+index 09550afc..f941a404 100644
+--- a/native/crates/livi-ui/ui/openp2000_media.slint
++++ b/native/crates/livi-ui/ui/openp2000_media.slint
+@@ -414,6 +414,7 @@ component CompactPlayer inherits Rectangle {
+         size: 42px;
+         icon-size: 24px;
+         edge: MediaMenu.favourite;
++        switches: true;
+         focused: Focus.main(4);
+         icon: MediaMenu.favourite ? @image-url("icons/StarRounded.svg") : @image-url("icons/StarBorderRounded.svg");
+         clicked => { MediaMenu.pick(4); }
+diff --git a/native/crates/livi-ui/ui/projection.slint b/native/crates/livi-ui/ui/projection.slint
+index 6d23b035..35acdffc 100644
+--- a/native/crates/livi-ui/ui/projection.slint
++++ b/native/crates/livi-ui/ui/projection.slint
+@@ -40,6 +40,8 @@ export component ProjectionPage inherits Rectangle {
+     in property <bool> can-back;
+     // The small panel's page is Android Auto's (its Home has a tile for each).
+     in property <bool> android;
++    // ... and the other one runs.
++    in property <bool> other;
+     callback back();
+ 
+     background: root.streaming ? transparent : Theme.background;
+@@ -113,8 +115,10 @@ export component ProjectionPage inherits Rectangle {
+             height: parent.height - self.y;
+             icon: root.android ? Art.android-auto : Art.carplay;
+             tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
+-            title: root.waiting ? "Connecting…" : "No phone connected";
+-            text: root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
++            title: root.other ? (root.android ? "CarPlay is running" : "Android Auto is running")
++                : root.waiting ? "Connecting…" : "No phone connected";
++            text: root.other ? "Choose another phone in Settings > Connections."
++                : root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
+         }
+     }
+     if !root.streaming && root.can-back && !Ui.compact: Rectangle {
+diff --git a/native/crates/livi-ui/ui/setup_compact.slint b/native/crates/livi-ui/ui/setup_compact.slint
+index 98be6b44..74bebf6b 100644
+--- a/native/crates/livi-ui/ui/setup_compact.slint
++++ b/native/crates/livi-ui/ui/setup_compact.slint
+@@ -119,9 +119,10 @@ export component CompactSetupPage inherits Rectangle {
+         x: 0px;
+         y: 0px;
+         height: root.head-h;
++        reach: label.x + min(label.width, label.preferred-width) + 12px;
+         clicked => { SetupState.back(); }
+     }
+-    Text {
++    label := Text {
+         x: SetupState.can-back ? root.pad + 20px : root.pad;
+         y: 0px;
+         width: root.width - self.x - 92px;
+diff --git a/native/crates/livi-ui/ui/top_bar.slint b/native/crates/livi-ui/ui/top_bar.slint
+index 8ebd2d9c..5bc95336 100644
+--- a/native/crates/livi-ui/ui/top_bar.slint
++++ b/native/crates/livi-ui/ui/top_bar.slint
+@@ -30,8 +30,10 @@ component Glyph inherits Image {
+ 
+ export component CompactBack inherits Rectangle {
+     in property <bool> focused;
++    // Up to the end of the title beside it: that is touched too.
++    in property <length> reach;
+     callback clicked();
+-    width: Ui.margin + 34px;
++    width: max(Ui.margin + 34px, root.reach);
+     height: Ui.top-row;
+     // As high as the capitals of the title beside it (16 pixels), drawn for
+     // this size: 45 degrees, so every row of pixels has the same share of it.
+@@ -57,9 +59,10 @@ export component CompactHeader inherits Rectangle {
+     if root.can-back: CompactBack {
+         x: 0px;
+         focused: root.back-focused;
++        reach: label.x + min(label.width, label.preferred-width) + 12px;
+         clicked => { root.back(); }
+     }
+-    Text {
++    label := Text {
+         x: root.can-back ? Ui.margin + 18px : Ui.margin;
+         // Up to the clock.
+         width: root.width / 2 - 26px - self.x;

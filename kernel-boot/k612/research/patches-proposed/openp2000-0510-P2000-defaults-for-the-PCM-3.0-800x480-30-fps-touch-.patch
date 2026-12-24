@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Tue, 22 Dec 2026 00:02:28 +0100
+Subject: [PATCH 510/531] P2000 defaults for the PCM 3.0: 800x480, 30 fps,
+ touch, Android Auto
+
+800x480 is twice the panel in each direction and suits CarPlay and Android
+Auto alike. Touch is the main input, the knob still turns the CarPlay wheel.
+Wireless Android Auto is on.
+
+Tested: unit tests.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-core-proto/src/config.rs   | 30 +++++++++++++------
+ .../crates/livi-core/src/files/config_file.rs | 14 ++++-----
+ .../livi-core/src/projection/carplay.rs       |  9 +++---
+ 3 files changed, 32 insertions(+), 21 deletions(-)
+
+diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
+index 01b9565c..caf2ce49 100644
+--- a/native/crates/livi-core-proto/src/config.rs
++++ b/native/crates/livi-core-proto/src/config.rs
+@@ -918,13 +918,22 @@ pub fn p2000_defaults() -> Config {
+         cluster: false,
+         aux: false,
+     };
+-    c.projection_width = 1280;
++    // Twice the PCM 3.0's 400x240 panel; the video layer halves it. Android Auto has no
++    // smaller picture.
++    c.projection_width = 800;
+     c.projection_height = 480;
++    // One Cortex-A5 core for the whole unit.
++    c.projection_fps = 30;
++    c.wireless_aa_enabled = true;
+     c.car_play_hls_video = false;
+     c.projection_video_codec = VideoCodecPolicy::H264;
+-    c.car_play_primary_input = PrimaryInput::Knob;
+     c.car_play_home_on_show = false;
+-    c.bind_knob_wheel();
++    // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
++    // CarPlay wheel.
++    c.car_play_primary_input = PrimaryInput::Touch;
++    let [left, right] = KNOB_WHEEL_CODES;
++    c.bindings.knob_left = left.into();
++    c.bindings.knob_right = right.into();
+     c
+ }
+ 
+@@ -1126,18 +1135,21 @@ mod tests {
+     fn the_p2000_profile_changes_only_its_own_keys() {
+         let (stock, p) = (defaults(), p2000_defaults());
+         assert_eq!(p.dashboard, PerScreen::default());
+-        assert_eq!((p.projection_width, p.projection_height), (1280, 480));
+-        assert_eq!(p.projection_fps, stock.projection_fps);
++        assert_eq!((p.projection_width, p.projection_height), (800, 480));
++        assert_eq!(p.projection_fps, 30);
++        assert!(p.wireless_aa_enabled && p.wireless_cp_enabled == stock.wireless_cp_enabled);
+         assert!(!p.car_play_hls_video);
+         assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
+-        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
++        assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
+         assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
+         let mut same = p.clone();
+         same.dashboard = stock.dashboard;
+-        same.projection_height = 720;
++        same.projection_width = stock.projection_width;
++        same.projection_height = stock.projection_height;
++        same.projection_fps = stock.projection_fps;
++        same.wireless_aa_enabled = stock.wireless_aa_enabled;
+         same.car_play_hls_video = true;
+         same.projection_video_codec = VideoCodecPolicy::Auto;
+-        same.car_play_primary_input = PrimaryInput::Touch;
+         same.car_play_home_on_show = true;
+         same.bindings.knob_left = String::new();
+         same.bindings.knob_right = String::new();
+@@ -1145,7 +1157,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_knob_profile_puts_rotation_on_the_carplay_wheel() {
++    fn the_p2000_profile_puts_rotation_on_the_carplay_wheel() {
+         let p = p2000_defaults();
+         assert_eq!(
+             [
+diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
+index 9273e8b7..337bdb63 100644
+--- a/native/crates/livi-core/src/files/config_file.rs
++++ b/native/crates/livi-core/src/files/config_file.rs
+@@ -745,14 +745,14 @@ pub mod tests {
+         assert_eq!(fresh, p2000_defaults(), "the panel does not override it");
+         assert_ne!(fresh, defaults());
+ 
+-        let touch = TempDir::new();
+-        fs::create_dir_all(touch.0.join("LIVI")).unwrap();
+-        let file = json!({ "carPlayPrimaryInput": "touch", "projectionHeight": 720 });
+-        fs::write(touch.0.join("LIVI/config.json"), file.to_string()).unwrap();
+-        let config = file_in(&touch).load_with(&HostFacts::default(), true);
+-        assert_eq!(config.car_play_primary_input, PrimaryInput::Touch);
++        let knob = TempDir::new();
++        fs::create_dir_all(knob.0.join("LIVI")).unwrap();
++        let file = json!({ "carPlayPrimaryInput": "knob", "projectionHeight": 720 });
++        fs::write(knob.0.join("LIVI/config.json"), file.to_string()).unwrap();
++        let config = file_in(&knob).load_with(&HostFacts::default(), true);
++        assert_eq!(config.car_play_primary_input, PrimaryInput::Knob);
+         assert_eq!(config.projection_height, 720);
+-        assert_eq!(config.projection_width, 1280);
++        assert_eq!(config.projection_width, 800);
+         assert_eq!(config.projection_video_codec, VideoCodecPolicy::H264);
+ 
+         let plain = TempDir::new();
+diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
+index 4d36f65b..4839f47a 100644
+--- a/native/crates/livi-core/src/projection/carplay.rs
++++ b/native/crates/livi-core/src/projection/carplay.rs
+@@ -1278,7 +1278,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_p2000_profile_advertises_one_knob_driven_h264_display() {
++    fn the_p2000_profile_advertises_one_touch_h264_display() {
+         let cfg = livi_core_proto::config::p2000_defaults();
+         assert!(!cluster_displayed(&cfg));
+         let sc = stack_config(
+@@ -1290,12 +1290,11 @@ mod tests {
+             &livi_theme(),
+         );
+         assert!(sc.info.cluster.is_none());
+-        assert_eq!(sc.info.main.primary_input_device, Some(3));
+-        assert_eq!(sc.info.main.fps, Some(i64::from(cfg.projection_fps)));
+-        assert_eq!(cfg.projection_fps, 60);
++        assert_eq!(sc.info.main.primary_input_device, Some(1));
++        assert_eq!(sc.info.main.fps, Some(30));
+         assert_eq!(
+             (sc.info.main.width_pixels, sc.info.main.height_pixels),
+-            (1280, 480)
++            (800, 480)
+         );
+         assert!(!sc.info.video_playback);
+         let mut info = livi_cp::info::build(&sc.info);

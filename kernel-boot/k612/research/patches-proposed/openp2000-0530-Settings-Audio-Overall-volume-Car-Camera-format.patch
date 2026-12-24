@@ -1,0 +1,1064 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 20:36:00 +0100
+Subject: [PATCH 530/531] Settings: Audio > Overall volume, Car > Camera format
+
+Overall volume: the level the MCU sets in the sound chip (11/58, 0 to 32, 1 dB a step), by knob
+and by touch, sent by openp2000-dsp only when it is moved. The MCU keeps it and cannot be asked,
+so the row shows what was last chosen here, 30 (its factory value) before that.
+
+Camera format: Auto, NTSC, PAL, AHD 720p or Off, written into the reverse camera's settings
+(/var/lib/openp2000/revcam.conf, the lines a stick brought stay); counts from the next start.
+
+Touches on a slider's page did nothing in this interface; they are connected now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/livi-ui-model/src/icons.rs      |   2 +
+ .../src/settings/camera_format.rs             | 236 +++++++++++++++
+ .../livi-ui-model/src/settings/car_setting.rs |   8 +-
+ .../livi-ui-model/src/settings/dsp_eq.rs      |  28 +-
+ .../crates/livi-ui-model/src/settings/mod.rs  |   2 +
+ .../crates/livi-ui-model/src/settings/node.rs |   2 +
+ .../src/settings/overall_volume.rs            | 284 ++++++++++++++++++
+ .../src/settings/schemas/audio.rs             |   7 +-
+ .../livi-ui-model/src/settings/schemas/car.rs |   4 +
+ .../crates/livi-ui-model/src/settings/view.rs |  23 +-
+ .../livi-ui/examples/openp2000_simulator.rs   | 126 +++++++-
+ .../livi-ui/examples/openp2000_window.rs      |   2 +
+ native/crates/livi-ui/src/settings_ui.rs      |   3 +
+ 13 files changed, 708 insertions(+), 19 deletions(-)
+ create mode 100644 native/crates/livi-ui-model/src/settings/camera_format.rs
+ create mode 100644 native/crates/livi-ui-model/src/settings/overall_volume.rs
+
+diff --git a/native/crates/livi-ui-model/src/icons.rs b/native/crates/livi-ui-model/src/icons.rs
+index 557c21a4..233c5cd3 100644
+--- a/native/crates/livi-ui-model/src/icons.rs
++++ b/native/crates/livi-ui-model/src/icons.rs
+@@ -151,6 +151,8 @@ const SETTINGS: &[(&str, &str)] = &[
+     ("carRightView", "VisibilityOutlined"),
+     ("carReverseGuidelines", "Route"),
+     ("carReverseRadar", "SettingsInputAntennaOutlined"),
++    // OpenP2000: the camera's format (settings::camera_format).
++    ("carCameraFormat", "CameraAltOutlined"),
+     // OpenP2000: the picture on Home (settings::tyres).
+     ("tyres", "Tyre"),
+ ];
+diff --git a/native/crates/livi-ui-model/src/settings/camera_format.rs b/native/crates/livi-ui-model/src/settings/camera_format.rs
+new file mode 100644
+index 00000000..3b45f918
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/camera_format.rs
+@@ -0,0 +1,236 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++//
++// OpenP2000 (fork only): Settings > Car > Camera format, what the reverse
++// camera's driver is loaded with. It reserves its memory when it is loaded, so
++// a choice counts from the next start.
++//
++//   /var/lib/openp2000/revcam.conf   the driver's settings, `KEY=value` lines
++//                                    read by install/p2000-autostart; kept in
++//                                    the NAND state (NAND_STATE_COPY)
++//
++//             REVCAM  _CAMERA  _AHD  _DETECT   reserved
++//   Auto        1     ntsc      1      1       9 MB   (without a file)
++//   NTSC        1     ntsc      0      0       5 MB
++//   PAL         1     pal       0      0       5 MB
++//   AHD 720p    1     720p25    1      1       9 MB   (25 or 30 pictures)
++//   Off         0                              nothing
++//
++// The same file is the copy of the last stick's p2000-revcam.conf, which wins
++// over a choice made here before. A choice changes only these four keys, the
++// others (REVCAM_PRIO, ...) stay.
++//
++// The file's path can be moved: OPENP2000_REVCAM_FILE.
++
++use std::path::PathBuf;
++
++use serde_json::{Value, json};
++
++use crate::settings::car_setting;
++use crate::settings::node::{Label, Node, text_choice};
++use crate::settings::view::Change;
++
++pub const FILE: &str = "/newroot/var/lib/openp2000/revcam.conf";
++pub const FILE_ENV: &str = "OPENP2000_REVCAM_FILE";
++/// The config object of the row (never sent to core).
++pub const CONFIG_KEY: &str = "openp2000Camera";
++const FORMAT: &str = "format";
++const PATH: &str = "openp2000Camera.format";
++const KEYS: [&str; 4] = ["REVCAM", "REVCAM_CAMERA", "REVCAM_AHD", "REVCAM_DETECT"];
++const HEADER: &str = "# REVCAM, _CAMERA, _AHD and _DETECT: Settings > Car > Camera format";
++/// Settings that are none of the choices: a stick's.
++const OTHER: &str = "From a stick";
++/// A file longer than this is not taken over.
++const MAX_BYTES: usize = 4096;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Format {
++    Auto,
++    Ntsc,
++    Pal,
++    Ahd,
++    Off,
++}
++
++const ALL: [(Format, &str, &str); 5] = [
++    (Format::Auto, "auto", "Auto"),
++    (Format::Ntsc, "ntsc", "NTSC"),
++    (Format::Pal, "pal", "PAL"),
++    (Format::Ahd, "ahd", "AHD 720p"),
++    (Format::Off, "off", "Off"),
++];
++
++impl Format {
++    pub fn key(self) -> &'static str {
++        ALL.iter().find(|(f, _, _)| *f == self).map_or("", |(_, key, _)| key)
++    }
++
++    fn from_key(key: &str) -> Option<Self> {
++        ALL.iter().find(|(_, k, _)| *k == key).map(|(f, _, _)| *f)
++    }
++
++    /// The values of `KEYS`.
++    fn values(self) -> [&'static str; 4] {
++        match self {
++            Self::Auto => ["1", "ntsc", "1", "1"],
++            Self::Ntsc => ["1", "ntsc", "0", "0"],
++            Self::Pal => ["1", "pal", "0", "0"],
++            Self::Ahd => ["1", "720p25", "1", "1"],
++            Self::Off => ["0", "ntsc", "1", "1"],
++        }
++    }
++}
++
++pub fn file_path() -> PathBuf {
++    std::env::var_os(FILE_ENV)
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(FILE), PathBuf::from)
++}
++
++/// The key of a line the driver's settings know as one of `KEYS`.
++fn ours(line: &str) -> Option<(usize, &str)> {
++    let (key, value) = line.split_once('=')?;
++    KEYS.iter().position(|k| *k == key).map(|i| (i, value.trim_end_matches('\r')))
++}
++
++/// What the settings amount to, read as p2000-autostart does: the last valid
++/// line of a key counts. `None`: none of the choices.
++pub fn parse(text: &str) -> Option<Format> {
++    let mut now = Format::Auto.values();
++    for (i, value) in text.lines().filter_map(ours) {
++        let known: &[&'static str] = if i == 1 { &["ntsc", "pal", "720p25", "720p30"] } else { &["0", "1"] };
++        if let Some(value) = known.iter().find(|v| **v == value) {
++            now[i] = value;
++        }
++    }
++    if now[0] == "0" {
++        return Some(Format::Off);
++    }
++    if now[1] == "720p30" {
++        now[1] = "720p25";
++    }
++    ALL.iter().map(|(f, _, _)| *f).find(|f| f.values() == now)
++}
++
++/// The file with the choice in it; what else `old` says stays.
++pub fn render(old: &str, format: Format) -> String {
++    let old = if old.len() > MAX_BYTES { "" } else { old };
++    let mut text: String = old
++        .lines()
++        .filter(|line| ours(line).is_none() && *line != HEADER)
++        .map(|line| format!("{line}\n"))
++        .collect();
++    text += HEADER;
++    text.push('\n');
++    for (key, value) in KEYS.iter().zip(format.values()) {
++        text += &format!("{key}={value}\n");
++    }
++    text
++}
++
++/// The row, for the Car section; `None` where there is no MCU to report reverse.
++pub fn node() -> Option<Node> {
++    // (not in this crate's own tests: the tree they compare is LIVI's)
++    (!cfg!(test) && car_setting::available()).then(row)
++}
++
++fn row() -> Node {
++    Node::select(
++        Label::plain("Camera format"),
++        PATH,
++        ALL.iter().map(|(_, key, label)| text_choice(label, key)).collect(),
++    )
++    .icon("carCameraFormat")
++    .display_value()
++    .page(Label::plain("Camera format (next start)"))
++}
++
++/// Whether the node is the row or a page showing it: what needs the value.
++pub fn is_page(node: &Node) -> bool {
++    node.path == PATH || node.children().iter().any(|c| c.path == PATH)
++}
++
++/// What the row reads, under `config.<CONFIG_KEY>`.
++pub fn value() -> Value {
++    let text = std::fs::read_to_string(file_path()).unwrap_or_default();
++    json!({ FORMAT: parse(&text).map_or(OTHER, Format::key) })
++}
++
++/// Takes the row's change out of `changes` (it is neither core's nor the
++/// MCU's) and saves it for the next start.
++pub fn take(changes: Vec<Change>) -> Vec<Change> {
++    let (rest, chosen) = split(changes);
++    if let Some(format) = chosen {
++        let path = file_path();
++        let old = std::fs::read_to_string(&path).unwrap_or_default();
++        match livi_base::fs::write_atomic(&path, render(&old, format), livi_base::fs::SHARED) {
++            Ok(()) => println!("[ui] camera format: wrote {} ({})", path.display(), format.key()),
++            Err(e) => println!("[ui] camera format: cannot write {}: {e}", path.display()),
++        }
++    }
++    rest
++}
++
++fn split(changes: Vec<Change>) -> (Vec<Change>, Option<Format>) {
++    let mut chosen = None;
++    let rest = changes
++        .into_iter()
++        .filter(|change| {
++            let Change::Config(patch) = change else {
++                return true;
++            };
++            let Some(ours) = patch.get(CONFIG_KEY) else {
++                return true;
++            };
++            chosen = ours.get(FORMAT).and_then(Value::as_str).and_then(Format::from_key).or(chosen);
++            false
++        })
++        .collect();
++    (rest, chosen)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_file_says_what_was_saved() {
++        for (format, _, _) in ALL {
++            assert_eq!(parse(&render("", format)), Some(format));
++        }
++        assert_eq!(parse(""), Some(Format::Auto), "the driver's own defaults");
++        assert_eq!(parse("REVCAM=0\r\n"), Some(Format::Off));
++        assert_eq!(parse("REVCAM_CAMERA=720p30\n"), Some(Format::Ahd));
++        assert_eq!(parse("REVCAM_CAMERA=pal\nREVCAM_CAMERA=secam\nREVCAM_AHD=0\nREVCAM_DETECT=0\n"), Some(Format::Pal));
++        assert_eq!(parse("REVCAM_CAMERA=pal\n"), None, "a stick's own mixture");
++    }
++
++    #[test]
++    fn a_choice_leaves_the_other_settings_alone() {
++        let stick = "# mine\r\nREVCAM_PRIO=0\r\nREVCAM_CAMERA=pal\r\nREVCAM=0\r\n";
++        let text = render(stick, Format::Ntsc);
++        assert_eq!(
++            text,
++            format!("# mine\nREVCAM_PRIO=0\n{HEADER}\nREVCAM=1\nREVCAM_CAMERA=ntsc\nREVCAM_AHD=0\nREVCAM_DETECT=0\n")
++        );
++        assert_eq!(render(&render(&text, Format::Off), Format::Ntsc), text, "nothing piles up");
++        assert!(!render(&"#".repeat(MAX_BYTES + 1), Format::Pal).contains("##"));
++    }
++
++    #[test]
++    fn the_change_is_not_passed_on() {
++        let other = Change::Config(json!({"hand": 0}));
++        let ours = |v: &str| Change::Config(json!({ CONFIG_KEY: { FORMAT: v } }));
++        assert_eq!(split(vec![other.clone(), ours("pal")]), (vec![other.clone()], Some(Format::Pal)));
++        assert_eq!(split(vec![ours("secam"), other.clone()]), (vec![other], None));
++    }
++
++    #[test]
++    fn the_row_is_a_page_of_five() {
++        let row = row();
++        assert!(is_page(&row));
++        assert!(is_page(&Node::route("car", Label::plain("Car"), vec![row])));
++        assert!(!is_page(&Node::route("car", Label::plain("Car"), Vec::new())));
++    }
++}
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index ceb037c4..6c94e059 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
+ use serde_json::{Value, json};
+ 
+ use crate::settings::node::{Kind, Label, Node, number_choice};
+-use crate::settings::{tyres, view::Change};
++use crate::settings::{camera_format, tyres, view::Change};
+ 
+ pub const VAR_FILE: &str = "/var/lib/openp2000/car-settings.conf";
+ pub const ETC_FILE: &str = "/etc/openp2000/car-settings.conf";
+@@ -269,8 +269,9 @@ pub fn is_page(node: &Node) -> bool {
+     }
+ }
+ 
+-/// `state` with the current values under `config.mcuCar`, and the tyres in
+-/// Home's picture, a row of the same page (`settings::tyres`).
++/// `state` with the current values under `config.mcuCar`, and those of two rows
++/// of the same page: the tyres in Home's picture (`settings::tyres`) and the
++/// camera's format (`settings::camera_format`).
+ pub fn with_values(state: &Value) -> Value {
+     let mut out = state.clone();
+     let values = load();
+@@ -288,6 +289,7 @@ pub fn with_values(state: &Value) -> Value {
+     if tyres::available() {
+         out["config"][tyres::CONFIG_KEY] = tyres::value();
+     }
++    out["config"][camera_format::CONFIG_KEY] = camera_format::value();
+     out
+ }
+ 
+diff --git a/native/crates/livi-ui-model/src/settings/dsp_eq.rs b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+index 1e62eb4d..9ebf8e84 100644
+--- a/native/crates/livi-ui-model/src/settings/dsp_eq.rs
++++ b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+@@ -24,6 +24,7 @@
+ // moved for tests: OPENP2000_DSP_FILE, OPENP2000_DSP_TOOL, OPENP2000_DSP_ENABLE,
+ // OPENP2000_DSP_DEBOUNCE_MS.
+ 
++use std::ffi::OsString;
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Stdio};
+@@ -665,12 +666,25 @@ fn exit_reason(code: Option<i32>) -> String {
+ 
+ /// Runs the tool once and waits for it (bounded). Called on a helper thread.
+ fn run_tool(file: &Path, all: bool) -> Result<(), String> {
+-    let mut cmd = Command::new(tool());
+-    cmd.arg("--send")
+-        .args(["--only", if all { "all" } else { "gains" }])
+-        .arg("--file")
+-        .arg(file);
+-    let mut child = cmd
++    run_with(&[
++        "--send".into(),
++        "--only".into(),
++        if all { "all" } else { "gains" }.into(),
++        "--file".into(),
++        file.into(),
++    ])
++}
++
++/// The same tool for another setting of the sound chip (`overall_volume`), one
++/// at a time with the equalizer; `None` if `wanted` says no once it is its turn.
++pub(super) fn run(args: [OsString; 3], wanted: impl Fn() -> bool) -> Option<Result<(), String>> {
++    let _one_at_a_time = APPLY.lock();
++    wanted().then(|| run_with(&args))
++}
++
++fn run_with(args: &[OsString]) -> Result<(), String> {
++    let mut child = Command::new(tool())
++        .args(args)
+         .stdin(Stdio::null())
+         .stdout(Stdio::null())
+         .stderr(Stdio::piped())
+@@ -705,7 +719,7 @@ fn run_tool(file: &Path, all: bool) -> Result<(), String> {
+     Err(exit_reason(status.code()))
+ }
+ 
+-fn debounce() -> Duration {
++pub(super) fn debounce() -> Duration {
+     let ms = std::env::var("OPENP2000_DSP_DEBOUNCE_MS")
+         .ok()
+         .and_then(|v| v.parse().ok())
+diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
+index f0bcfcb1..c94aa491 100644
+--- a/native/crates/livi-ui-model/src/settings/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/mod.rs
+@@ -3,6 +3,7 @@
+ // Additional terms: see NOTICE
+ 
+ pub mod calibration;
++pub mod camera_format;
+ pub mod car_setting;
+ pub mod color;
+ pub mod custom;
+@@ -11,6 +12,7 @@ pub mod dsp_eq;
+ pub mod first_setup;
+ pub mod kept;
+ pub mod node;
++pub mod overall_volume;
+ pub mod profile;
+ pub mod schemas;
+ pub mod sources;
+diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
+index a19500ce..37cd2d28 100644
+--- a/native/crates/livi-ui-model/src/settings/node.rs
++++ b/native/crates/livi-ui-model/src/settings/node.rs
+@@ -39,6 +39,8 @@ impl Label {
+ pub enum Shown {
+     Plain,
+     Percent,
++    /// OpenP2000: a slider's position in steps, 1 being this many.
++    Of(u8),
+     Suffix(&'static str),
+     Fixed(&'static str),
+     DashIfNegative,
+diff --git a/native/crates/livi-ui-model/src/settings/overall_volume.rs b/native/crates/livi-ui-model/src/settings/overall_volume.rs
+new file mode 100644
+index 00000000..138755cd
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/overall_volume.rs
+@@ -0,0 +1,284 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++//
++// OpenP2000 (fork only): Settings > Audio > Overall volume, the level the
++// vehicle MCU sets in the sound chip (frame 11/58, 0 to 32; 1 step is 1 dB,
++// 30 is the MCU's factory value). The original firmware's volume is the same
++// one.
++//
++//   /var/lib/openp2000/volume.conf   `volume=N`, what was last chosen here;
++//                                    kept in the NAND state (NAND_STATE_COPY)
++//
++// The MCU keeps the level by itself and cannot be asked for it. So nothing is
++// sent before the slider is moved, and until then the row shows the factory
++// value, which may not be the one in force.
++//
++// Sent like the equalizer (`dsp_eq`): `openp2000-dsp --volume N --send` on a
++// helper thread after a debounce, only where /etc/openp2000/dsp-eq.enable is.
++//
++// The file's path can be moved: OPENP2000_VOLUME_FILE.
++
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::{Duration, Instant};
++
++use serde_json::{Value, json};
++
++use crate::settings::dsp_eq;
++use crate::settings::node::{Label, Node, Shown};
++use crate::settings::view::Change;
++
++pub const FILE: &str = "/newroot/var/lib/openp2000/volume.conf";
++pub const FILE_ENV: &str = "OPENP2000_VOLUME_FILE";
++/// The config object of the row (never sent to core).
++pub const CONFIG_KEY: &str = "openp2000Volume";
++const OVERALL: &str = "overall";
++const PATH: &str = "openp2000Volume.overall";
++pub const MAX: u8 = 32;
++pub const FACTORY: u8 = 30;
++/// A file longer than this is not ours.
++const MAX_BYTES: usize = 1024;
++
++pub fn file_path() -> PathBuf {
++    std::env::var_os(FILE_ENV)
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(FILE), PathBuf::from)
++}
++
++/// The last valid line counts; `None` without one.
++pub fn parse(text: &str) -> Option<u8> {
++    if text.len() > MAX_BYTES {
++        return None;
++    }
++    text.lines()
++        .filter_map(|line| line.strip_prefix("volume=")?.parse().ok())
++        .rfind(|v| *v <= MAX)
++}
++
++pub fn render(volume: u8) -> String {
++    format!(
++        "# The sound chip's level, written by Settings > Audio > Overall volume.\n\
++         # The MCU keeps it: this is only what the page shows.\n\
++         volume={volume}\n"
++    )
++}
++
++pub fn current() -> u8 {
++    std::fs::read_to_string(file_path())
++        .ok()
++        .and_then(|t| parse(&t))
++        .unwrap_or(FACTORY)
++}
++
++/// The row, for the Audio section; `None` where the tool is not installed.
++pub fn node() -> Option<Node> {
++    // (not in this crate's own tests: the tree they compare is LIVI's)
++    (!cfg!(test) && dsp_eq::available()).then(row)
++}
++
++fn row() -> Node {
++    Node::slider(Label::plain("Overall volume"), PATH)
++        .icon("huVolume")
++        .display_value()
++        .shown(Shown::Of(MAX))
++        .page(Label::plain("Overall volume"))
++}
++
++/// The row's own page.
++pub fn is_row(node: &Node) -> bool {
++    node.path == PATH
++}
++
++/// Whether the node is the row or a page showing it: what needs the value.
++pub fn is_page(node: &Node) -> bool {
++    is_row(node) || node.children().iter().any(is_row)
++}
++
++/// The slider's position, 0 to 1.
++pub fn level(volume: u8) -> f64 {
++    f64::from(volume.min(MAX)) / f64::from(MAX)
++}
++
++fn volume_at(level: f64) -> u8 {
++    (level.clamp(0.0, 1.0) * f64::from(MAX)).round() as u8
++}
++
++/// One detent of the knob.
++pub fn step() -> f32 {
++    1.0 / f32::from(MAX)
++}
++
++/// `state` with the volume under `config.<CONFIG_KEY>`.
++pub fn with_values(state: &Value) -> Value {
++    let mut out = state.clone();
++    if !out.is_object() {
++        out = json!({});
++    }
++    if !out["config"].is_object() {
++        out["config"] = json!({});
++    }
++    out["config"][CONFIG_KEY] = json!({ OVERALL: level(current()) });
++    out
++}
++
++#[derive(Debug, Clone, PartialEq, Default)]
++pub enum Status {
++    #[default]
++    Idle,
++    Sending,
++    Failed(String),
++}
++
++static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
++static GENERATION: AtomicU64 = AtomicU64::new(0);
++
++pub fn status() -> Status {
++    STATUS.lock().map(|s| s.clone()).unwrap_or_default()
++}
++
++fn set_status(s: Status) {
++    if let Ok(mut g) = STATUS.lock() {
++        *g = s;
++    }
++}
++
++/// What the title says when a change did not reach the MCU.
++pub fn title_note() -> Option<String> {
++    match status() {
++        Status::Failed(why) => Some(format!("not sent: {why}")),
++        _ => None,
++    }
++}
++
++/// Takes the row's change out of `changes` (it is not core's), saves it and
++/// sends it. `done` is called from the helper thread afterwards.
++pub fn take(changes: Vec<Change>, done: impl Fn() + Send + 'static) -> Vec<Change> {
++    let (rest, chosen) = split(changes);
++    if let Some(volume) = chosen.filter(|v| *v != current()) {
++        let path = file_path();
++        match livi_base::fs::write_atomic(&path, render(volume), livi_base::fs::SHARED) {
++            Ok(()) => {
++                println!("[ui] overall volume: wrote {} ({volume})", path.display());
++                send(volume, done);
++            }
++            Err(e) => {
++                println!("[ui] overall volume: cannot write {}: {e}", path.display());
++                set_status(Status::Failed("cannot save".into()));
++            }
++        }
++    }
++    rest
++}
++
++fn split(changes: Vec<Change>) -> (Vec<Change>, Option<u8>) {
++    let mut chosen = None;
++    let rest = changes
++        .into_iter()
++        .filter(|change| {
++            let Change::Config(patch) = change else {
++                return true;
++            };
++            let Some(ours) = patch.get(CONFIG_KEY) else {
++                return true;
++            };
++            chosen = ours.get(OVERALL).and_then(Value::as_f64).map(volume_at).or(chosen);
++            false
++        })
++        .collect();
++    (rest, chosen)
++}
++
++/// A newer change replaces an older one that has not started.
++fn send(volume: u8, done: impl Fn() + Send + 'static) {
++    if !dsp_eq::enabled() {
++        println!("[ui] overall volume: saved, not sent (sending is off)");
++        return set_status(Status::Failed("sending is off".into()));
++    }
++    set_status(Status::Sending);
++    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
++    let spawned = std::thread::Builder::new().name("overall-volume".into()).spawn(move || {
++        std::thread::sleep(dsp_eq::debounce());
++        let newest = || GENERATION.load(Ordering::SeqCst) == generation;
++        if !newest() {
++            return; // a newer change will send and report
++        }
++        let sent = dsp_eq::run(["--volume".into(), volume.to_string().into(), "--send".into()], newest);
++        match sent {
++            None => return,
++            Some(Ok(())) => {
++                println!("[ui] overall volume: sent {volume} to the MCU");
++                set_status(Status::Idle);
++            }
++            Some(Err(why)) => {
++                println!("[ui] overall volume: not sent: {why}");
++                set_status(Status::Failed(why));
++            }
++        }
++        done();
++    });
++    if let Err(e) = spawned {
++        set_status(Status::Failed(format!("no thread: {e}")));
++    }
++}
++
++/// Waits (tests) until nothing is being sent.
++pub fn wait_idle(limit: Duration) -> bool {
++    let start = Instant::now();
++    while start.elapsed() < limit {
++        if status() != Status::Sending {
++            return true;
++        }
++        std::thread::sleep(Duration::from_millis(10));
++    }
++    false
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_file_says_what_was_saved() {
++        for volume in 0..=MAX {
++            assert_eq!(parse(&render(volume)), Some(volume));
++        }
++        assert_eq!(parse("volume=12\r\nvolume=20\r\n"), Some(20));
++        assert_eq!(parse("volume=12\nvolume=33\nvolume=x\n"), Some(12), "a bad line does not undo a good one");
++        for bad in ["", "volume=", "volume=33", "volume=-1", "30", &format!("volume=3\n{}", "#".repeat(MAX_BYTES))] {
++            assert_eq!(parse(bad), None, "{bad:.20}");
++        }
++    }
++
++    #[test]
++    fn every_volume_can_be_reached() {
++        // `Settings::level` rounds to hundredths.
++        for volume in 0..=MAX {
++            assert_eq!(volume_at((level(volume) * 100.0).round() / 100.0), volume);
++        }
++        for volume in 0..MAX {
++            let up = (level(volume) + f64::from(step())).min(1.0);
++            assert_eq!(volume_at((up * 100.0).round() / 100.0), volume + 1);
++        }
++    }
++
++    #[test]
++    fn the_change_is_not_passed_on() {
++        let other = Change::Config(json!({"hand": 0}));
++        let ours = |v: Value| Change::Config(json!({ CONFIG_KEY: { OVERALL: v } }));
++        assert_eq!(split(vec![other.clone(), ours(json!(0.63))]), (vec![other.clone()], Some(20)));
++        assert_eq!(split(vec![ours(json!(7.0))]), (vec![], Some(MAX)));
++        assert_eq!(split(vec![ours(json!("loud")), other.clone()]), (vec![other.clone()], None));
++        assert_eq!(split(vec![other.clone()]), (vec![other], None));
++    }
++
++    #[test]
++    fn the_row_is_a_slider_with_a_page() {
++        let row = row();
++        assert!(is_row(&row) && is_page(&row));
++        let audio = Node::route("audio", Label::plain("Audio"), vec![row]);
++        assert!(is_page(&audio) && !is_row(&audio));
++        assert!(!is_page(&Node::route("audio", Label::plain("Audio"), Vec::new())));
++    }
++}
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/audio.rs b/native/crates/livi-ui-model/src/settings/schemas/audio.rs
+index a0c05706..d542e2d7 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/audio.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/audio.rs
+@@ -351,7 +351,12 @@ pub fn schema() -> Node {
+         ],
+     )
+     .icon("audio");
+-    // The hardware equalizer (the MCU's DSP): only where openp2000-dsp is installed.
++    // The sound chip's level and the hardware equalizer (the MCU's DSP): only where openp2000-dsp is installed.
++    if let (Some(volume), Kind::Route { children, .. }) =
++        (crate::settings::overall_volume::node(), &mut page.kind)
++    {
++        children.push(volume);
++    }
+     if let (Some(eq), Kind::Route { children, .. }) =
+         (crate::settings::dsp_eq::node(), &mut page.kind)
+     {
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/car.rs b/native/crates/livi-ui-model/src/settings/schemas/car.rs
+index 485ea2d5..20345e59 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/car.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/car.rs
+@@ -206,6 +206,10 @@ pub fn schema() -> Node {
+     {
+         children.push(setting);
+     }
++    // The reverse camera's format: only on the unit.
++    if let (Some(row), Kind::Route { children, .. }) = (crate::settings::camera_format::node(), &mut page.kind) {
++        children.push(row);
++    }
+     // Which picture of the car Home shows: only where the build has both.
+     if let (Some(row), Kind::Route { children, .. }) = (crate::settings::tyres::node(), &mut page.kind) {
+         children.push(row);
+diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
+index b63a740c..099bfe4b 100644
+--- a/native/crates/livi-ui-model/src/settings/view.rs
++++ b/native/crates/livi-ui-model/src/settings/view.rs
+@@ -10,7 +10,7 @@ use crate::icons::settings_icon;
+ use crate::settings::calibration;
+ use crate::settings::car_setting;
+ use crate::settings::dsp_eq;
+-use crate::settings::{tyres, web_setting};
++use crate::settings::{camera_format, overall_volume, tyres, web_setting};
+ use crate::settings::custom::{self, rows as custom_rows};
+ use crate::settings::mask;
+ use crate::settings::node::{
+@@ -375,6 +375,7 @@ fn shown_text(shown: Shown, v: f64) -> String {
+     match shown {
+         Shown::Plain => number_text(v),
+         Shown::Percent => format!("{} %", (v * 100.0).round() as i64),
++        Shown::Of(steps) => format!("{}", (v * f64::from(steps)).round() as i64),
+         Shown::Suffix(s) => format!("{}{s}", number_text(v)),
+         Shown::Fixed(s) => format!("{:.2}{s}", unsigned_zero(v)),
+         Shown::DashIfNegative => {
+@@ -535,12 +536,15 @@ impl Settings {
+         let equalizer = dsp_eq::is_page(node);
+         let web_setting = web_setting::is_page(node);
+         let shown;
+-        let state = if car_setting || tyres::is_page(node) {
++        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) {
+             shown = car_setting::with_values(state);
+             &shown
+         } else if equalizer {
+             shown = dsp_eq::with_values(state);
+             &shown
++        } else if overall_volume::is_page(node) {
++            shown = overall_volume::with_values(state);
++            &shown
+         } else if web_setting {
+             shown = web_setting::with_values(state);
+             &shown
+@@ -662,6 +666,11 @@ impl Settings {
+         {
+             *title = format!("{title} - {note}");
+         }
++        if let (Screen::Slider { title, .. }, true) = (&mut screen, overall_volume::is_row(node))
++            && let Some(note) = overall_volume::title_note()
++        {
++            *title = format!("{title} - {note}");
++        }
+         if let (Screen::List { title, .. }, true) = (&mut screen, web_setting)
+             && let Some(note) = web_setting::title_note()
+         {
+@@ -725,6 +734,14 @@ impl Settings {
+         })
+     }
+ 
++    /// OpenP2000: how far one detent of the knob moves the slider of this page.
++    pub fn level_step(&self, stack: &[usize]) -> f32 {
++        match self.node(stack) {
++            Some(node) if overall_volume::is_row(node) => overall_volume::step(),
++            _ => 0.01,
++        }
++    }
++
+     pub fn level(&self, stack: &[usize], index: Option<usize>, level: f32) -> Option<Change> {
+         let node = match index {
+             Some(i) => self.node(stack)?.children().get(i)?,
+@@ -741,7 +758,7 @@ impl Settings {
+             return Vec::new();
+         };
+         let shown;
+-        let state = if car_setting::is_page(node) || tyres::is_page(node) {
++        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) {
+             shown = car_setting::with_values(state);
+             &shown
+         } else if dsp_eq::is_page(node) {
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 9c82f8e4..715f75e5 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -19,7 +19,7 @@ use livi_core_proto::input::{Input, Phase, Point};
+ use livi_core_proto::message::{Action, MediaControl};
+ use livi_core_proto::state::Screen as CoreScreen;
+ use livi_ui_model::settings::{
+-    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
++    camera_format, dsp_eq, first_setup, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+ };
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+@@ -1052,6 +1052,14 @@ impl Controller {
+                 let _ = tx.send(core_link::Msg::Redraw);
+             }
+         });
++        // Settings > Audio > Overall volume (the same chip), likewise.
++        let changes = overall_volume::take(changes, || {
++            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
++                let _ = tx.send(core_link::Msg::Redraw);
++            }
++        });
++        // Settings > Car > Camera format: a file for the next start.
++        let changes = camera_format::take(changes);
+         // The Web interface switch (the unit's own file and service), likewise.
+         let changes = livi_ui_model::settings::web_setting::take(changes, || {
+             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+@@ -1464,7 +1472,7 @@ impl Controller {
+             self.show_setup(ui);
+         }
+         let kind = ui.global::<SettingsState>().get_kind();
+-        if ui.get_page() == Page::Settings && (kind == ScreenKind::List || kind == ScreenKind::Equalizer) {
++        if ui.get_page() == Page::Settings && matches!(kind, ScreenKind::List | ScreenKind::Equalizer | ScreenKind::Slider) {
+             self.settings_screen(ui);
+             let f = ui.global::<Focus>();
+             let last = (self.target_count(ui) - 1).max(0);
+@@ -1711,6 +1719,14 @@ impl Controller {
+         }
+     }
+ 
++    /// A finger on the slider of the open page.
++    fn slider_touch(&mut self, ui: &AppWindow, level: f32) {
++        if ui.global::<SettingsState>().get_kind() == ScreenKind::Slider {
++            self.change(self.settings().level(&self.route, None, level));
++            self.settings_screen(ui);
++        }
++    }
++
+     /// Opens a child page of the open page (the Equalizer's Preset and Reset).
+     fn open_child(&mut self, ui: &AppWindow, child: usize) {
+         if self.settings().opens(&self.route, child) {
+@@ -2021,7 +2037,8 @@ impl Controller {
+                 self.change(self.settings().number(&self.route, value as f64, &self.state));
+             }
+             ScreenKind::Slider => {
+-                let value = (s.get_level() + delta as f32 * 0.01).clamp(0.0, 1.0);
++                let step = self.settings().level_step(&self.route);
++                let value = (s.get_level() + delta as f32 * step).clamp(0.0, 1.0);
+                 self.change(self.settings().level(&self.route, None, value));
+             }
+             _ => {}
+@@ -3536,6 +3553,7 @@ fn profile_checks(
+     assert_eq!(system.last().map(String::as_str), Some("Restart System"), "Restart is last: {system:?}");
+     assert!(p2000.find(&["audio", "callAudio"]).is_none() && p2000.find(&["callAudio"]).is_none(), "no Call quality page");
+     assert_eq!(p2000.find(&["audio", dsp_eq::ROUTE]).map(|_| ()), Some(()), "Audio holds the Equalizer");
++    assert!(p2000.find(&["audio", "openp2000Volume.overall"]).is_some(), "and the overall volume");
+     assert!(p2000.find(&[profile::DEVELOPER_ROUTE]).is_none());
+     assert_eq!(root_labels(&developer), [&sections[..], &["Developer"][..]].concat());
+     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "keyBindings"]).is_some());
+@@ -4056,6 +4074,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
+         std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
+         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
+         std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
++        std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
+     }
+     Ok(())
+ }
+@@ -4213,7 +4232,7 @@ fn car_rows_checks(
+             tap(ui, "Up")?;
+         }
+         tap(ui, "Enter")?;
+-        assert_eq!(title(), label);
++        assert!(title().starts_with(label), "{}", title());
+         for _ in 0..=at {
+             tap(ui, "Down")?; // choice 0 is the first stop after Back
+         }
+@@ -4228,6 +4247,8 @@ fn car_rows_checks(
+         assert_eq!(labels.pop().as_deref(), Some("Tyres"));
+         assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
+     }
++    assert_eq!(labels.pop().as_deref(), Some("Camera format"));
++    assert_eq!(value_of("Camera format").as_deref(), Some("Auto"), "the choice without a file");
+     assert_eq!(
+         labels,
+         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
+@@ -4259,6 +4280,20 @@ fn car_rows_checks(
+         assert_eq!(home(), winter);
+         assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
+     }
++    // The camera's format: a stick's own setting stays, nothing goes to the car.
++    let camera = camera_format::file_path();
++    if let Some(dir) = camera.parent() {
++        std::fs::create_dir_all(dir)?;
++    }
++    std::fs::write(&camera, "REVCAM_PRIO=0\n")?;
++    for (at, name) in ["Auto", "NTSC", "PAL", "AHD 720p", "Off"].into_iter().enumerate().rev() {
++        choose("Camera format", at)?;
++        assert_eq!(value_of("Camera format").as_deref(), Some(name));
++        let text = std::fs::read_to_string(&camera)?;
++        assert!(text.starts_with("REVCAM_PRIO=0\n") && text.lines().count() == 6, "{text}");
++    }
++    assert!(!file.exists() && calls().is_empty(), "the camera's format is not the car's");
++    capture("camera-format")?;
+     choose("Reverse condition", 1)?;
+     assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
+     assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
+@@ -4357,7 +4392,7 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+     let tool = dir.join("openp2000-dsp");
+     std::fs::write(
+         &tool,
+-        "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\ngrep '^EQ ' \"$f\" >> \"$0.calls\"\n",
++        "#!/bin/sh\nf=; echo \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\n[ -z \"$f\" ] || grep '^EQ ' \"$f\" >> \"$0.calls\"\n",
+     )?;
+     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+     // SAFETY: before any other thread exists (called from main, before the UI is built).
+@@ -4365,11 +4400,76 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+         std::env::set_var("OPENP2000_DSP_TOOL", &tool);
+         std::env::set_var("OPENP2000_DSP_FILE", dir.join("state/dsp-eq.conf"));
+         std::env::set_var("OPENP2000_DSP_ENABLE", dir.join("dsp-eq.enable"));
++        std::env::set_var(overall_volume::FILE_ENV, dir.join("state/volume.conf"));
+         std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "100");
+     }
+     Ok(())
+ }
+ 
++/// Settings > Audio > Overall volume, from the Audio page and back to its Back:
++/// 30 without a file; one step a detent and by touch; saved; sent once, and
++/// only with sending enabled.
++fn volume_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    dir: &Path,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let s = ui.global::<SettingsState>();
++    let calls = dir.join("openp2000-dsp.calls");
++    let enable = dir.join("dsp-eq.enable");
++    let text = || ui.global::<SettingsState>().get_level_text().to_string();
++    let title = || ui.global::<SettingsState>().get_title().to_string();
++    let row = c.borrow().rows.iter().position(|r| r.label == "Overall volume").ok_or("no Overall volume row")?;
++    assert_eq!(c.borrow().rows[row].value, "30", "the MCU's factory value without a file");
++    down_enter(ui, 1 + row)?;
++    assert_eq!((s.get_kind(), title(), text()), (ScreenKind::Slider, "Overall volume".into(), "30".into()));
++    assert!(!overall_volume::file_path().exists() && !calls.exists(), "nothing written or sent before a change");
++    // The knob: one step a detent, over the whole range, clamped at both ends.
++    tap(ui, "Down")?;
++    tap(ui, "Enter")?;
++    assert!(ui.global::<Focus>().get_editing(), "a push on the slider starts adjusting it");
++    for want in [31, 32, 32] {
++        tap(ui, "Right")?;
++        assert_eq!(text(), want.to_string());
++    }
++    for want in (0..32).rev().chain([0]) {
++        tap(ui, "Left")?;
++        assert_eq!(text(), want.to_string());
++    }
++    assert_eq!(title(), "Overall volume - not sent: sending is off");
++    std::thread::sleep(Duration::from_millis(300));
++    assert!(!calls.exists(), "the tool is not run while sending is off");
++    // Sending enabled, a finger: only the last of the levels it passes is sent.
++    std::fs::write(&enable, "")?;
++    for level in [0.2, 0.4, 0.5] {
++        s.invoke_level_moved(level);
++    }
++    s.invoke_level_done(0.625);
++    assert_eq!(text(), "20");
++    assert_eq!(overall_volume::current(), 20);
++    assert!(overall_volume::wait_idle(Duration::from_secs(10)));
++    c.borrow_mut().redraw_settings(ui);
++    assert_eq!(title(), "Overall volume");
++    assert_eq!(std::fs::read_to_string(&calls)?.lines().next(), Some("--volume 20 --send"));
++    assert_eq!(std::fs::read_to_string(&calls)?.matches("--volume").count(), 1, "exactly one call");
++    capture("overall-volume")?;
++    // As it was, for the Equalizer's checks.
++    std::fs::remove_file(&enable)?;
++    std::fs::remove_file(&calls)?;
++    tap(ui, "Escape")?;
++    if s.get_kind() == ScreenKind::Slider {
++        tap(ui, "Escape")?;
++    }
++    assert_eq!(title(), "Audio");
++    assert_eq!(c.borrow().rows[row].value, "20");
++    for _ in 0..=row + 1 {
++        tap(ui, "Up")?;
++    }
++    assert_eq!(ui.global::<Focus>().get_main_index(), 0);
++    Ok(())
++}
++
+ /// Settings > Audio > Equalizer, the graph: flat; a preset (Bass) with sending
+ /// off (saved, nothing sent, the title says so); a band adjusted with the knob
+ /// (push, turn, push) and clamped at +12 dB; a band set by touch; then with
+@@ -4408,6 +4508,7 @@ fn dsp_eq_checks(
+     capture("settings-audio-preview")?;
+     tap(ui, "Enter")?;
+     assert_eq!(title(), "Audio");
++    volume_checks(ui, c, &dir, capture)?;
+     down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
+     assert_eq!(title(), "Equalizer");
+     assert_eq!(s.get_kind(), ScreenKind::Equalizer, "drawn as the graph");
+@@ -5701,6 +5802,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             c.borrow_mut().press(&ui, i.max(0) as usize);
+         }
+     });
++    // Touch on a slider's page (Overall volume).
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_level_moved(move |level| {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().slider_touch(&ui, level);
++        }
++    });
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_level_done(move |level| {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().slider_touch(&ui, level);
++        }
++    });
+     // Touch on the Equalizer graph: a band selected, dragged to a value;
+     // Preset and Reset to flat open their pages.
+     let weak = ui.as_weak();
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+index 86ab27c0..def50188 100644
+--- a/native/crates/livi-ui/examples/openp2000_window.rs
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -231,6 +231,8 @@ fn start(
+         .env("OPENP2000_DSP_TOOL", "/usr/bin/true")
+         .env("OPENP2000_DSP_ENABLE", &car)
+         .env("OPENP2000_DSP_FILE", state.join("dsp-eq.conf"))
++        .env("OPENP2000_VOLUME_FILE", state.join("volume.conf"))
++        .env("OPENP2000_REVCAM_FILE", state.join("revcam.conf"))
+         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
+         .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
+         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
+diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
+index eb502bb0..4a3bf085 100644
+--- a/native/crates/livi-ui/src/settings_ui.rs
++++ b/native/crates/livi-ui/src/settings_ui.rs
+@@ -202,6 +202,9 @@ fn act(
+     let changes = ssh_access::take(changes, redraw_later(weak, client));
+     // The Equalizer page's values are the MCU's DSP's: saved here, sent only when sending is enabled.
+     let changes = livi_ui_model::settings::dsp_eq::take(changes, redraw_later(weak, client));
++    let changes = livi_ui_model::settings::overall_volume::take(changes, redraw_later(weak, client));
++    // The camera's format is a file for the next start.
++    let changes = livi_ui_model::settings::camera_format::take(changes);
+     // The Web interface switch is the unit's own file and service, not core's either.
+     let changes = livi_ui_model::settings::web_setting::take(changes, redraw_later(weak, client));
+     send(client, changes);

@@ -19,6 +19,7 @@ Checks (frames are computed here independently, byte for byte):
     absent file exits 0, sends nothing
   8 gate reports a wrong count: exit 4; gate does not open: exit 1, nothing written
   9 another sender holds the lock: exit 6, nothing written
+ 12 --volume N: 11/58, one 8-byte session; 0..32 only; the same switch, lock and gate checks
  11 --json (the web page): get; the file as the screen writes it; set/reset send
     only changed commands, save the shared file and the record "<file>.sent";
     malformed and out-of-range requests, switch absent, lock, gate failures:
@@ -75,6 +76,7 @@ def eq_text(gains, freqs=FREQS, qs=None, preset=None):
 
 
 FLAT = [18] * 16
+FLAT_FILE = eq_text(FLAT)
 BASS = [25, 25, 23, 21, 19] + [18] * 11
 
 
@@ -493,6 +495,33 @@ def main():
     # 9 lock held by another sender
     rc, out, err, sim = send(eq_text(FLAT), "locked", holder=True)
     check(rc == 6 and sim.cmds == [] and sim.inside == b"", "lock held: exit 6, gate untouched (rc %s)" % rc)
+
+    # 12 the overall volume: one 8-byte frame, only 0..32, the same switch, gate and lock
+    volumes = []
+
+    def volume(value, tag, enabled=True, mode="ok", holder=False):
+        volumes.append(tag)
+        return send(FLAT_FILE, "vol-%s-%d" % (tag, len(volumes)), ["--volume", value], enabled, mode, holder)
+
+    check(frame(0x58, [30]) == bytes.fromhex("fa 00 11 58 01 1e ac af"), "volume 30: the documented bytes")
+    for value in (0, 1, 30, 32):
+        rc, out, err, sim = volume(str(value), "ok")
+        check(rc == 0 and sim.inside == frame(0x58, [value]) and sim.outside == b"" and sim.cmds == ["open 8", "close"],
+              "volume %d: one 8-byte session, nothing of the equalizer (rc %s, %s)" % (value, rc, sim.cmds))
+    for value in ("33", "255", "-1", "030", "", "x", "3.5", "30 "):
+        rc, out, err, sim = volume(value, "bad")
+        check(rc == 2 and sim.cmds == [] and sim.inside == b"", "volume %r: exit 2, nothing sent (rc %s)" % (value, rc))
+    rc, out, err, sim = volume("20", "off", enabled=False)
+    check(rc == 8 and sim.cmds == [] and sim.inside == b"" and sim.outside == b"", "volume, no enable file: exit 8, gate untouched")
+    rc, out, err, sim = volume("20", "locked", holder=True)
+    check(rc == 6 and sim.cmds == [] and sim.inside == b"", "volume, lock held: exit 6, gate untouched (rc %s)" % rc)
+    rc, out, err, sim = volume("20", "dropped", mode="dropped")
+    check(rc == 4, "volume, the gate dropped a byte: exit 4 (rc %s)" % rc)
+    p = subprocess.run([tool, "--volume", "20"], capture_output=True, text=True, timeout=10)
+    check(p.returncode == 0 and frame(0x58, [20]).hex(" ") in p.stdout and "dry run" in p.stdout, "volume without --send: printed only")
+    for args in (["--volume"], ["--volume", "3", "--volume", "4"], ["--volume", "3", "--only", "gains"], ["--json", "--volume", "3"]):
+        p = subprocess.run([tool, *args], capture_output=True, text=True, timeout=10)
+        check(p.returncode == 2, "usage error %s: exit 2" % args)
 
     # 10 usage
     for args in (["--bogus"], ["--only", "bands"], ["--file"]):

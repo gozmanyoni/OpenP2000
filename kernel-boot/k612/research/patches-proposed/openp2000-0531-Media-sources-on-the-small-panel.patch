@@ -1,0 +1,785 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Thu, 24 Dec 2026 10:14:08 +0100
+Subject: [PATCH 531/531] Media sources on the small panel
+
+The Media page's list, player and video controls at 400x240, in the look of the
+other pages there: five rows under the top row (four under a line of text), what
+plays has the red line of a lit tile, Now playing like the phone's page with
+shuffle and repeat, a station's text and AirPlay's how-to. The wide panel is
+unchanged: its 330 checked screens are the same to the pixel.
+
+openp2000_window --demo has a made-up stick and DAB+ receiver, whose folders
+open and whose songs seem to play.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../examples/openp2000/media_checks.rs        |  12 +-
+ .../livi-ui/examples/openp2000/media_demo.rs  | 129 ++++++++
+ .../livi-ui/examples/openp2000/media_ui.rs    |  24 ++
+ .../livi-ui/examples/openp2000_simulator.md   |   7 +
+ .../livi-ui/examples/openp2000_simulator.rs   |   4 +-
+ native/crates/livi-ui/ui/media_parts.slint    |   9 +-
+ .../crates/livi-ui/ui/openp2000_media.slint   | 295 ++++++++++++++++--
+ 7 files changed, 444 insertions(+), 36 deletions(-)
+ create mode 100644 native/crates/livi-ui/examples/openp2000/media_demo.rs
+
+diff --git a/native/crates/livi-ui/examples/openp2000/media_checks.rs b/native/crates/livi-ui/examples/openp2000/media_checks.rs
+index 7e4e2501..cee248ee 100644
+--- a/native/crates/livi-ui/examples/openp2000/media_checks.rs
++++ b/native/crates/livi-ui/examples/openp2000/media_checks.rs
+@@ -32,10 +32,14 @@ pub fn entry(dir: &str, name: &str, folder: bool) -> Value {
+ 
+ /// The drive's root, or a folder of it.
+ pub fn folder(path: &str, names: &[(&str, bool)]) -> Value {
++    folder_at(ROOT, path, names)
++}
++
++pub fn folder_at(root: &str, path: &str, names: &[(&str, bool)]) -> Value {
+     json!({
+         "path": path,
+         "name": path.rsplit('/').next(),
+-        "parent": (path != ROOT).then(|| path.rsplit_once('/').unwrap().0),
++        "parent": (path != root).then(|| path.rsplit_once('/').unwrap().0),
+         "entries": names.iter().map(|(n, d)| entry(path, n, *d)).collect::<Vec<_>>(),
+     })
+ }
+@@ -263,10 +267,12 @@ fn drive(b: &Bench, capture: Capture) -> Check {
+     capture("media-usb-reading")?;
+     b.feed(on_drive(json!({"folder": folder(ROOT, TOP)})));
+     assert_eq!((b.message().as_str(), b.at()), ("", 1), "the first entry has the focus");
+-    assert_eq!(b.labels().len(), 6, "only the rows on the screen exist");
++    let fit = MediaMenu::get(b.ui).get_fit() as usize;
++    assert!(fit < TOP.len());
++    assert_eq!(b.labels().len(), fit, "only the rows on the screen exist");
+     capture("media-usb-browser")?;
+     b.to(9)?;
+-    assert_eq!(b.labels()[0], TOP[3].0, "the window went with the knob");
++    assert_eq!(b.labels()[0], TOP[TOP.len() - fit].0, "the window went with the knob");
+     capture("media-usb-browser-end")?;
+     // Down into a folder and back up, on the folder that was left.
+     b.push(2)?;
+diff --git a/native/crates/livi-ui/examples/openp2000/media_demo.rs b/native/crates/livi-ui/examples/openp2000/media_demo.rs
+new file mode 100644
+index 00000000..1fd364a6
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000/media_demo.rs
+@@ -0,0 +1,129 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! `openp2000_window --demo`: a made-up USB stick, DAB+ receiver and AirPlay switch for the
++//! Media page. The page's actions change this state the way core would, so that folders open
++//! and songs start. Nothing plays, and nothing of this runs beside a core.
++
++use livi_core_proto::message::Action;
++use serde_json::{Value, json};
++
++use super::media_checks::{full, stations};
++
++const ROOT: &str = "/media/usb/MUSIC";
++const FILES: &[&str] = &[
++    "Favourites/01 Northern Road.mp3",
++    "Favourites/02 Harbour.m4a",
++    "Favourites/03 A song whose name is longer than one line.flac",
++    "Road trip/01 Morning.mp3",
++    "Road trip/02 Coast.mp3",
++    "Trailer.mp4",
++    "Late.mp3",
++    "Home.ogg",
++];
++
++pub fn start() -> Value {
++    let stick = json!([{"kind": "removable", "name": "MUSIC", "path": ROOT, "tracks": 0}]);
++    full(json!({
++        "library": {"volumes": stick},
++        "dab": {"receiver": "DAB stick", "stations": stations()},
++        "config": {"airplayEnabled": true, "carName": "OpenP2000"},
++    }))
++}
++
++fn folder(path: &str) -> Value {
++    let below = path.strip_prefix(ROOT).unwrap_or_default().trim_start_matches('/');
++    let mut names: Vec<(&str, bool)> = Vec::new();
++    for f in FILES {
++        let Some(rest) = f.strip_prefix(below).map(|r| r.trim_start_matches('/')) else {
++            continue;
++        };
++        let (name, dir) = rest.split_once('/').map_or((rest, false), |(d, _)| (d, true));
++        if !names.contains(&(name, dir)) {
++            names.push((name, dir));
++        }
++    }
++    super::media_checks::folder_at(ROOT, path, &names)
++}
++
++/// What core would make of `action`.
++pub fn answer(state: &mut Value, action: &Action) {
++    match action {
++        Action::FilesOpen { path } => {
++            let path = if path.is_empty() { ROOT } else { path };
++            state["files"]["folder"] = folder(path);
++        }
++        Action::FilesPlay { path } => {
++            let name = path.rsplit('/').next().unwrap_or_default();
++            let title = name.rsplit_once('.').map_or(name, |(n, _)| n);
++            for (key, value) in [
++                ("active", json!(true)),
++                ("playing", json!(true)),
++                ("file", json!(path)),
++                ("title", json!(title)),
++                ("artist", json!("The Ferrymen")),
++                ("album", json!("Crossings")),
++                ("video", json!(name.ends_with(".mp4"))),
++                ("elapsedMs", json!(73_000)),
++                ("durationMs", json!(244_000)),
++            ] {
++                state["files"][key] = value;
++            }
++            state["dab"]["active"] = json!(false);
++            state["dab"]["playing"] = json!(false);
++        }
++        Action::FilesPause => state["files"]["playing"] = json!(false),
++        Action::FilesResume => state["files"]["playing"] = json!(true),
++        Action::FilesSeek { ms } => state["files"]["elapsedMs"] = json!(ms),
++        Action::FilesShuffle => state["files"]["shuffle"] = json!(state["files"]["shuffle"] != true),
++        Action::FilesRepeat => {
++            let next = match state["files"]["repeat"].as_str() {
++                Some("all") => "one",
++                Some("one") => "off",
++                _ => "all",
++            };
++            state["files"]["repeat"] = json!(next);
++        }
++        Action::DabPlay { service_id } => {
++            for (key, value) in [
++                ("active", json!(true)),
++                ("playing", json!(true)),
++                ("station", json!(service_id)),
++                ("lastStation", json!(service_id)),
++                ("text", json!("Now: The Ferrymen with Harbour, live in the studio.")),
++                ("signal", json!({"locked": true, "quality": 71})),
++            ] {
++                state["dab"][key] = value;
++            }
++            state["files"]["active"] = json!(false);
++            state["files"]["playing"] = json!(false);
++        }
++        Action::DabPause => state["dab"]["playing"] = json!(false),
++        Action::DabResume => state["dab"]["playing"] = json!(true),
++        _ => {}
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_demo_stick_opens_folders_and_plays() {
++        let mut s = start();
++        answer(&mut s, &Action::FilesOpen { path: String::new() });
++        let labels = |s: &Value| -> Vec<String> {
++            let list = s["files"]["folder"]["entries"].as_array().unwrap();
++            list.iter().map(|e| e["name"].as_str().unwrap().to_string()).collect()
++        };
++        assert_eq!(labels(&s), ["Favourites", "Road trip", "Trailer.mp4", "Late.mp3", "Home.ogg"]);
++        answer(&mut s, &Action::FilesOpen { path: format!("{ROOT}/Road trip") });
++        assert_eq!(labels(&s), ["01 Morning.mp3", "02 Coast.mp3"]);
++        assert_eq!(s["files"]["folder"]["parent"], ROOT);
++        answer(&mut s, &Action::FilesPlay { path: format!("{ROOT}/Road trip/02 Coast.mp3") });
++        assert_eq!((&s["files"]["playing"], &s["files"]["title"]), (&json!(true), &json!("02 Coast")));
++        // Core's own type takes all of it.
++        assert_eq!(livi_core_proto::state::State::filled(s.clone())["files"]["title"], "02 Coast");
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000/media_ui.rs b/native/crates/livi-ui/examples/openp2000/media_ui.rs
+index d934673b..ca4433ea 100644
+--- a/native/crates/livi-ui/examples/openp2000/media_ui.rs
++++ b/native/crates/livi-ui/examples/openp2000/media_ui.rs
+@@ -25,6 +25,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
+ 
+ use super::artwork::{ArtKey, decode_scaled};
+ use super::media::{self, Answer, Item, Kind, Menu, View};
++use super::media_demo;
+ use super::{
+     AppWindow, Controller, Focus, FocusZone, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView,
+     Page, ReverseState, core_link, setup, show_interaction,
+@@ -51,6 +52,9 @@ pub struct Shown {
+     pub fed: Value,
+     /// The actions sent, for the checks.
+     pub sent: Vec<Action>,
++    /// `fed` is `media_demo`'s, and has changed since it was shown.
++    demo: bool,
++    demo_changed: bool,
+ }
+ 
+ fn info(label: &str, value: String) -> Row {
+@@ -140,6 +144,11 @@ impl Controller {
+                 None => self.unavailable_actions += 1,
+             }
+             if self.core.is_none() {
++                if self.media.demo {
++                    media_demo::answer(&mut self.media.fed, &action);
++                    self.media.demo_changed = true;
++                    continue;
++                }
+                 self.media.sent.push(action);
+             }
+         }
+@@ -154,6 +163,10 @@ impl Controller {
+     pub fn media_enter(&mut self, ui: &AppWindow) {
+         self.media.open = true;
+         core_link::MEDIA_OPEN.store(true, Ordering::Relaxed);
++        if self.core.is_none() && self.media.fed.is_null() && Self::demo_state().is_some() {
++            self.media.demo = true;
++            self.media.fed = media_demo::start();
++        }
+         self.media.menu.fit = ui.global::<MediaMenu>().get_fit().max(1) as usize;
+         let actions = self.with_media(Menu::open);
+         self.media_send(actions);
+@@ -341,6 +354,9 @@ impl Controller {
+     }
+ 
+     pub fn media_tick(&mut self, ui: &AppWindow) {
++        if std::mem::take(&mut self.media.demo_changed) {
++            self.media_changed(ui);
++        }
+         if self.media.menu.tick(Instant::now()) {
+             ui.global::<Focus>().set_editing(false);
+             self.media_show(ui);
+@@ -417,6 +433,14 @@ impl Controller {
+         s.set_title(menu.title().into());
+         let looking = menu.notice.is_empty() && menu.view == View::Sources && menu.looking();
+         s.set_notice(if looking { "Looking for drives" } else { menu.notice.as_str() }.into());
++        // On the small panel the notice takes a row of the list.
++        let fit = s.get_fit().max(1) as usize;
++        if std::mem::replace(&mut self.media.menu.fit, fit) != fit {
++            let stop = ui.global::<Focus>().get_main_index().max(0) as usize;
++            let stop = self.media.menu.focus.unwrap_or(stop);
++            self.media.menu.reveal(stop);
++        }
++        let menu = &self.media.menu;
+         match menu.view {
+             View::Phone => {}
+             View::Sources | View::Files | View::Stations => self.media_list(ui),
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index 46c8cdd6..f01d1324 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -148,6 +148,13 @@ nothing that plays). DAB+ needs a stick with its own decoder. An RTL-SDR is
+ told by `dab.receiver` and `fm.receiver` having one name; its row says that it
+ is too slow, and FM is not offered (`media::FM`).
+ 
++On the small panel a list shows five rows, or four under a line that says what
++went wrong, and what plays has the red line of a lit tile. Now playing has the
++layout of the phone's page. The other pages are the same.
++
++`openp2000_window --demo` has a made-up stick and receiver (`openp2000/media_demo.rs`):
++folders open and songs seem to play.
++
+ `--check` drives these pages on made-up core states (`openp2000/media_checks.rs`).
+ No drive, receiver, phone or video layer is involved.
+ 
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 715f75e5..767cb119 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -80,6 +80,8 @@ mod media;
+ mod media_ui;
+ #[path = "openp2000/media_checks.rs"]
+ mod media_checks;
++#[path = "openp2000/media_demo.rs"]
++mod media_demo;
+ // `--core`: the top bar's clock, from the phone's time and offset.
+ #[path = "openp2000/clock.rs"]
+ mod clock;
+@@ -983,7 +985,7 @@ impl Controller {
+                 {"id":"aa:00:00:00:00:02","name":"Second phone","protocol":"carplay","status":"offline"},
+             ],
+             "nowPlaying": {"title":"A Rather Long Title of a Song","artist":"The Artist","album":"The Album","playing":true},
+-            "library": {"volumes":[{"kind":"removable","path":"/media/demo"}]},
++            "library": {"volumes":[{"kind":"removable","path":"/media/usb/MUSIC"}]},
+             "system": {"utcOffsetMinutes":60},
+         }));
+         Some(state)
+diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
+index db7b2ae5..95b7647e 100644
+--- a/native/crates/livi-ui/ui/media_parts.slint
++++ b/native/crates/livi-ui/ui/media_parts.slint
+@@ -196,7 +196,7 @@ export component Transport inherits Rectangle {
+     callback shuffle-toggle();
+     callback repeat-cycle();
+     property <int> main: root.focus-base + (root.extras ? 1 : 0);
+-    property <length> small: round(root.size * 0.62 / 1px) * 1px;
++    property <length> small: round(root.size * (Ui.compact ? 0.75 : 0.62) / 1px) * 1px;
+     height: size;
+     HorizontalLayout {
+         alignment: center;
+@@ -208,7 +208,9 @@ export component Transport inherits Rectangle {
+                 size: root.small;
+                 icon-size: round(root.small * 0.5 / 1px) * 1px;
+                 icon: @image-url("icons/Shuffle.svg");
+-                icon-color: root.shuffle ? Theme.primary : Theme.text.with-alpha(0.55);
++                // The small panel: on is the tile's red line, not a red icon.
++                edge: root.shuffle;
++                icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
+                 clicked => { root.shuffle-toggle(); }
+             }
+         }
+@@ -246,7 +248,8 @@ export component Transport inherits Rectangle {
+                 size: root.small;
+                 icon-size: round(root.small * 0.5 / 1px) * 1px;
+                 icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
+-                icon-color: root.repeat > 0 ? Theme.primary : Theme.text.with-alpha(0.55);
++                edge: root.repeat > 0;
++                icon-color: root.repeat <= 0 ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
+                 clicked => { root.repeat-cycle(); }
+             }
+         }
+diff --git a/native/crates/livi-ui/ui/openp2000_media.slint b/native/crates/livi-ui/ui/openp2000_media.slint
+index 200a8686..ade399b4 100644
+--- a/native/crates/livi-ui/ui/openp2000_media.slint
++++ b/native/crates/livi-ui/ui/openp2000_media.slint
+@@ -8,7 +8,7 @@
+ // desktop, none of this exists and the Media page is LIVI's.
+ 
+ import { Amber } from "amber.slint";
+-import { Theme, Ui } from "theme.slint";
++import { Icons, Theme, Ui } from "theme.slint";
+ import { Focus } from "focus.slint";
+ import { Metrics } from "settings/metrics.slint";
+ import { RowFrame, Chevron } from "settings/row.slint";
+@@ -18,6 +18,7 @@ import { SignalBars } from "settings/device.slint";
+ import { RoundButton, Transport } from "media_parts.slint";
+ import { StationBadge } from "dab.slint";
+ import { Progress } from "media.slint";
++import { CompactHeader } from "top_bar.slint";
+ 
+ export enum MediaMenuView { off, list, player, video }
+ export enum MediaMenuIcon { none, phone, usb, radio, airplay, folder, note, film, scan }
+@@ -54,7 +55,8 @@ export global MediaMenu {
+     in property <string> message-more;
+     in property <bool> busy;
+     in property <float> share;
+-    out property <int> fit: max(1, floor((Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.header-h - Metrics.header-mb) / Metrics.row-h));
++    // The small panel: five rows under its top row, one less while a line of text is there.
++    out property <int> fit: Ui.compact ? (notice == "" ? 5 : 4) : max(1, floor((Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.header-h - Metrics.header-mb) / Metrics.row-h));
+ 
+     // Now playing and the video's controls.
+     in property <string> heading;
+@@ -85,6 +87,24 @@ export global MediaMenu {
+     callback woken();
+ }
+ 
++// The small panel (Ui.compact): the text the wide one has beside the title, under the top row.
++component CompactNotice inherits Rectangle {
++    x: Ui.margin;
++    y: Ui.top-row;
++    width: Ui.width - 2 * Ui.margin;
++    height: Metrics.row-h;
++    Text {
++        width: parent.width;
++        height: parent.height;
++        text: MediaMenu.notice;
++        color: Theme.text;
++        font-size: 14px;
++        wrap: word-wrap;
++        overflow: elide;
++        vertical-alignment: center;
++    }
++}
++
+ component MenuList inherits Rectangle {
+     property <bool> pictured: MediaMenu.picture != "" && Theme.dark && root.width > 900px;
+     property <length> list-w: root.pictured ? root.width * Amber.split : root.width;
+@@ -101,7 +121,16 @@ component MenuList inherits Rectangle {
+         image-fit: contain;
+     }
+ 
++    if Ui.compact: CompactHeader {
++        x: 0px;
++        y: 0px;
++        title: MediaMenu.title;
++        back-focused: Focus.main(0);
++        back => { MediaMenu.pick(0); }
++    }
++    if Ui.compact && MediaMenu.notice != "": CompactNotice {}
+     head := SettingsHeader {
++        visible: !Ui.compact;
+         x: Metrics.pad-x;
+         y: Metrics.pad-top;
+         width: root.list-w - (root.pictured ? Metrics.pad-x : 2 * Metrics.pad-x);
+@@ -110,7 +139,7 @@ component MenuList inherits Rectangle {
+         back-focused: Focus.main(0);
+         back => { MediaMenu.pick(0); }
+     }
+-    if MediaMenu.notice != "": Text {
++    if !Ui.compact && MediaMenu.notice != "": Text {
+         x: root.list-w * 0.36;
+         y: Metrics.pad-top;
+         width: root.list-w - self.x - 2 * Metrics.pad-x;
+@@ -123,9 +152,9 @@ component MenuList inherits Rectangle {
+         overflow: elide;
+     }
+     if MediaMenu.busy: Rectangle {
+-        x: head.x;
+-        y: head.y + head.height + 2px;
+-        width: head.width;
++        x: Ui.compact ? Ui.margin : head.x;
++        y: Ui.compact ? Ui.top-row : head.y + head.height + 2px;
++        width: Ui.compact ? root.width - 2 * Ui.margin : head.width;
+         height: 4px;
+         background: Theme.track;
+         Rectangle {
+@@ -136,24 +165,27 @@ component MenuList inherits Rectangle {
+     }
+ 
+     list := Rectangle {
+-        x: Metrics.pad-x + 0.5rem;
+-        y: head.y + head.height + Metrics.header-mb;
+-        width: root.list-w - 2 * Metrics.pad-x - 1rem;
++        // Compact: the rows have the rest of the margin in themselves.
++        x: Metrics.pad-x + (Ui.compact ? 0px : 0.5rem);
++        y: Ui.compact ? Ui.top-row + 4px + (MediaMenu.notice == "" ? 0px : Metrics.row-h) : head.y + head.height + Metrics.header-mb;
++        width: root.list-w - 2 * Metrics.pad-x - (Ui.compact ? 0px : 1rem);
+         height: Metrics.row-h * MediaMenu.rows.length;
+         for r[i] in MediaMenu.rows: row := RowFrame {
+             y: i * Metrics.row-h;
+             width: parent.width;
+             label: r.label;
+             has-icon: !r.has-badge && r.icon != MediaMenuIcon.none;
+-            icon: r.icon == MediaMenuIcon.phone ? @image-url("icons/SmartphoneOutlined.svg") :
+-                r.icon == MediaMenuIcon.usb ? @image-url("icons/Usb.svg") :
++            icon: r.icon == MediaMenuIcon.phone ? Icons.phone :
++                r.icon == MediaMenuIcon.usb ? Icons.usb :
+                 r.icon == MediaMenuIcon.radio ? @image-url("icons/RadioOutlined.svg") :
+                 r.icon == MediaMenuIcon.airplay ? @image-url("icons/TvOutlined.svg") :
+                 r.icon == MediaMenuIcon.folder ? @image-url("icons/FolderOutlined.svg") :
+                 r.icon == MediaMenuIcon.film ? @image-url("icons/MonitorOutlined.svg") :
+                 r.icon == MediaMenuIcon.scan ? @image-url("icons/AutorenewOutlined.svg") :
+-                @image-url("icons/MusicNoteOutlined.svg");
+-            icon-tint: r.on ? Theme.primary : Theme.icon-dim;
++                Icons.music;
++            icon-tint: Ui.compact ? Theme.text : r.on ? Theme.primary : Theme.icon-dim;
++            // Two small lines take about 80 letters; a longer name gets one that ends in dots.
++            two-lines: Ui.compact && r.label.character-count > (r.detail == "" ? 34 : 24) && r.label.character-count < 80;
+             has-badge: r.has-badge;
+             badge-initials: r.initials;
+             badge-color: r.badge;
+@@ -166,17 +198,27 @@ component MenuList inherits Rectangle {
+                 width: Metrics.row-icon;
+                 height: Metrics.row-icon;
+                 source: @image-url("icons/StarRounded.svg");
+-                colorize: Theme.primary;
++                colorize: Ui.compact ? Theme.text : Theme.primary;
+             }
+             if r.detail != "": Text {
+                 text: r.detail;
+-                color: r.on ? Theme.primary : Theme.text-secondary;
++                color: !r.on ? Theme.text-secondary : Ui.compact ? Theme.text : Theme.primary;
+                 font-size: Metrics.row-font * 0.85;
+                 vertical-alignment: center;
+                 horizontal-alignment: right;
+             }
+             if r.opens: Chevron { active: row.lit; }
+         }
++        // The small panel marks what plays with the red line of a lit tile.
++        if Ui.compact: Rectangle {
++            for r[i] in MediaMenu.rows: Rectangle {
++                x: Metrics.row-pad;
++                y: (i + 1) * Metrics.row-h - 2px;
++                width: r.on ? parent.width - 2 * Metrics.row-pad : 0px;
++                height: 2px;
++                background: Theme.primary;
++            }
++        }
+         // Touch: a tap opens the row, a drag moves the list row by row. (The
+         // window has no more rows than the screen, so nothing can flick.)
+         touch := TouchArea {
+@@ -206,9 +248,9 @@ component MenuList inherits Rectangle {
+ 
+     // Where the window is in a long list.
+     if MediaMenu.total > MediaMenu.rows.length && MediaMenu.rows.length > 0: Rectangle {
+-        x: list.x + list.width + 6px;
++        x: list.x + list.width + (Ui.compact ? 1px : 6px);
+         y: list.y;
+-        width: 4px;
++        width: Ui.compact ? 3px : 4px;
+         height: list.height;
+         background: Theme.hairline;
+         Rectangle {
+@@ -241,6 +283,194 @@ component MenuList inherits Rectangle {
+     }
+ }
+ 
++// Now playing on the small panel: the phone's page (media.slint, `compact-phone`) with the
++// buttons and lines of each source.
++component CompactPlayer inherits Rectangle {
++    in property <image> artwork;
++    in property <bool> has-artwork;
++    property <bool> station: MediaMenu.extras == MediaMenuExtras.station;
++    property <bool> file: MediaMenu.extras == MediaMenuExtras.file;
++    property <bool> airplay: MediaMenu.extras == MediaMenuExtras.airplay;
++    property <bool> waits: MediaMenu.extras == MediaMenuExtras.waiting;
++    property <bool> badge: root.station && MediaMenu.initials != "";
++    property <length> text-x: 120px;
++    property <length> text-w: root.width - root.text-x - Ui.margin;
++    background: Theme.background;
++
++    CompactHeader {
++        x: 0px;
++        y: 0px;
++        title: MediaMenu.title;
++        back-focused: Focus.main(0);
++        back => { MediaMenu.pick(0); }
++    }
++
++    if !root.waits: Rectangle {
++        x: Ui.margin;
++        y: 46px;
++        width: 94px;
++        height: 94px;
++        clip: true;
++        border-radius: 7px;
++        background: Theme.text.with-alpha(0.10);
++        if root.has-artwork: Image {
++            width: parent.width;
++            height: parent.height;
++            source: root.artwork;
++            image-fit: contain;
++        }
++        if !root.has-artwork && root.badge: StationBadge {
++            size: parent.width;
++            initials: MediaMenu.initials;
++            badge: MediaMenu.badge;
++        }
++        if !root.has-artwork && !root.badge: Image {
++            width: parent.width * 0.5;
++            height: self.width;
++            source: root.airplay ? @image-url("icons/TvOutlined.svg") :
++                root.station ? @image-url("icons/RadioOutlined.svg") : Icons.music;
++            colorize: Theme.text;
++            image-fit: contain;
++        }
++    }
++    if !root.waits: Text {
++        x: root.text-x;
++        y: root.station ? 42px : 50px;
++        width: root.text-w;
++        height: 30px;
++        text: MediaMenu.heading;
++        color: Theme.text;
++        font-size: 21px;
++        font-weight: 700;
++        overflow: elide;
++        vertical-alignment: center;
++    }
++    // A station's text takes two lines.
++    if !root.waits: Text {
++        x: root.text-x;
++        y: root.station ? 73px : 82px;
++        width: root.text-w;
++        height: root.station ? 42px : 24px;
++        text: MediaMenu.second;
++        color: Theme.text;
++        font-size: root.station ? 15px : 17px;
++        wrap: root.station ? word-wrap : no-wrap;
++        overflow: elide;
++        vertical-alignment: root.station ? top : center;
++    }
++    // What went wrong stands where the album or the station's third line does.
++    if !root.waits: HorizontalLayout {
++        x: root.text-x;
++        y: root.station ? 117px : 106px;
++        width: root.text-w;
++        height: root.station ? 24px : 36px;
++        spacing: 8px;
++        if root.station && MediaMenu.signal > 0 && MediaMenu.notice == "": VerticalLayout {
++            alignment: center;
++            SignalBars { level: MediaMenu.signal; }
++        }
++        Text {
++            horizontal-stretch: 1;
++            text: MediaMenu.notice != "" ? MediaMenu.notice : MediaMenu.third;
++            color: MediaMenu.notice != "" ? Theme.text : Theme.text-secondary;
++            font-size: MediaMenu.notice != "" ? 14px : 15px;
++            wrap: MediaMenu.notice != "" ? word-wrap : no-wrap;
++            overflow: elide;
++            vertical-alignment: center;
++        }
++    }
++    if root.file: Transport {
++        y: 148px;
++        width: parent.width;
++        height: self.size;
++        focus-base: 1;
++        playing: MediaMenu.playing;
++        size: 56px;
++        gap: 26px;
++        extras: true;
++        shuffle: MediaMenu.shuffle;
++        repeat: MediaMenu.repeat;
++        shuffle-toggle => { MediaMenu.pick(1); }
++        prev => { MediaMenu.pick(2); }
++        play-pause => { MediaMenu.pick(3); }
++        next => { MediaMenu.pick(4); }
++        repeat-cycle => { MediaMenu.pick(5); }
++    }
++    if root.station || root.airplay: Transport {
++        y: root.airplay && MediaMenu.has-picture ? 144px : root.station ? 162px : 148px;
++        width: parent.width;
++        height: self.size;
++        focus-base: 1;
++        playing: MediaMenu.playing;
++        size: 56px;
++        gap: 32px;
++        prev => { MediaMenu.pick(1); }
++        play-pause => { MediaMenu.pick(2); }
++        next => { MediaMenu.pick(3); }
++    }
++    if root.station: RoundButton {
++        x: root.width - self.width - Ui.margin;
++        y: 169px;
++        size: 42px;
++        icon-size: 24px;
++        edge: MediaMenu.favourite;
++        focused: Focus.main(4);
++        icon: MediaMenu.favourite ? @image-url("icons/StarRounded.svg") : @image-url("icons/StarBorderRounded.svg");
++        clicked => { MediaMenu.pick(4); }
++    }
++    if root.airplay && MediaMenu.has-picture: RowButton {
++        x: (root.width - self.width) / 2;
++        y: 204px;
++        text: "Show picture";
++        outlined: true;
++        focused: Focus.main(4);
++        clicked => { MediaMenu.pick(4); }
++    }
++    if (root.file || (root.airplay && !MediaMenu.has-picture)) && MediaMenu.length > 0: Progress {
++        x: Ui.margin;
++        y: 210px;
++        width: parent.width - 2 * Ui.margin;
++        height: 26px;
++        focused: root.file && Focus.main(6);
++        progress: MediaMenu.elapsed / MediaMenu.length;
++        can-seek: root.file;
++        total-ms: MediaMenu.length;
++        elapsed-ms: MediaMenu.elapsed;
++        bar-height: 6px;
++        seek(f) => { MediaMenu.seek(f); }
++    }
++    // AirPlay with nobody connected: how to.
++    if root.waits: VerticalLayout {
++        x: Ui.margin;
++        y: 44px;
++        width: root.width - 2 * Ui.margin;
++        spacing: 7px;
++        alignment: start;
++        Text {
++            text: MediaMenu.heading;
++            color: Theme.text;
++            font-size: 19px;
++            font-weight: 700;
++        }
++        for line[i] in MediaMenu.steps: HorizontalLayout {
++            Text {
++                width: 22px;
++                text: i + 1;
++                color: Theme.text-secondary;
++                font-size: 15px;
++                font-weight: 700;
++            }
++            Text {
++                horizontal-stretch: 1;
++                text: line;
++                color: Theme.text;
++                font-size: 15px;
++                wrap: word-wrap;
++            }
++        }
++    }
++}
++
+ component MenuPlayer inherits Rectangle {
+     in property <image> artwork;
+     in property <bool> has-artwork;
+@@ -441,8 +671,9 @@ component MenuPlayer inherits Rectangle {
+ // pixels.
+ component MenuVideo inherits Rectangle {
+     property <bool> file: MediaMenu.extras == MediaMenuExtras.file;
+-    property <length> bar-h: round(root.height * 0.27 / 1px) * 1px;
+-    property <length> size: round(self.bar-h * 0.5 / 1px) * 1px;
++    property <length> bar-h: Ui.compact ? 60px : round(root.height * 0.27 / 1px) * 1px;
++    property <length> size: Ui.compact ? 44px : round(self.bar-h * 0.5 / 1px) * 1px;
++    property <length> gap: Ui.compact ? 8px : 12px;
+     if MediaMenu.curtain != "": Rectangle {
+         background: Theme.background;
+         Text {
+@@ -469,17 +700,17 @@ component MenuVideo inherits Rectangle {
+             background: Theme.primary;
+         }
+         HorizontalLayout {
+-            x: 24px;
++            x: Ui.compact ? Ui.margin : 24px;
+             y: 2px;
+-            width: parent.width - 48px;
++            width: parent.width - 2 * self.x;
+             height: parent.height - 2px;
+-            spacing: 12px;
++            spacing: root.gap;
+             VerticalLayout {
+                 alignment: center;
+                 RoundButton {
+                     size: root.size;
+                     icon-size: round(root.size * 0.42 / 1px) * 1px;
+-                    icon: @image-url("icons/ArrowBackIosOutlined.svg");
++                    icon: Icons.back;
+                     focused: Focus.main(0);
+                     clicked => { MediaMenu.pick(0); }
+                 }
+@@ -487,10 +718,10 @@ component MenuVideo inherits Rectangle {
+             if root.file: VerticalLayout {
+                 alignment: center;
+                 Transport {
+-                    width: 3 * root.size + 2 * 12px;
++                    width: 3 * root.size + 2 * root.gap;
+                     focus-base: 1;
+                     size: root.size;
+-                    gap: 12px;
++                    gap: root.gap;
+                     playing: MediaMenu.playing;
+                     prev => { MediaMenu.pick(1); }
+                     play-pause => { MediaMenu.pick(2); }
+@@ -500,12 +731,12 @@ component MenuVideo inherits Rectangle {
+             VerticalLayout {
+                 horizontal-stretch: 1;
+                 alignment: center;
+-                padding-left: 12px;
+-                spacing: 6px;
++                padding-left: Ui.compact ? 0px : 12px;
++                spacing: Ui.compact ? 0px : 6px;
+                 Text {
+                     text: MediaMenu.heading;
+                     color: Theme.text;
+-                    font-size: Metrics.row-font;
++                    font-size: Ui.compact ? 14px : Metrics.row-font;
+                     font-weight: 500;
+                     overflow: elide;
+                 }
+@@ -530,7 +761,13 @@ export component MediaMenuPage inherits Rectangle {
+         width: parent.width;
+         height: parent.height;
+     }
+-    if MediaMenu.view == MediaMenuView.player: MenuPlayer {
++    if MediaMenu.view == MediaMenuView.player && Ui.compact: CompactPlayer {
++        width: parent.width;
++        height: parent.height;
++        artwork: root.artwork;
++        has-artwork: root.has-artwork;
++    }
++    if MediaMenu.view == MediaMenuView.player && !Ui.compact: MenuPlayer {
+         width: parent.width;
+         height: parent.height;
+         artwork: root.artwork;

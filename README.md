@@ -129,7 +129,7 @@ never run on a unit.
 | UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car |
 | Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
-| Android Auto, touch input | Not working |
+| Android Auto; touch input (PCM 3.0 profile only) | Built, not confirmed on my car |
 
 Start-up is faster than the original firmware: on my unit, wireless CarPlay's
 first picture comes about 22-24 s after power-on (best runs about 22 s; it varies by

@@ -1,0 +1,640 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 20:08:17 +0100
+Subject: [PATCH 528/531] Phone pages centred, a line as spinner, play buttons
+ with the red line
+
+The small panel, after the owner has seen every page:
+- CarPlay, Android Auto and Connections without a phone: icon, title and
+  text below each other, in the middle, no card.
+- "Connecting": the spinner is one line with a fading tail, not dots;
+  16 steps a turn, 60 ms each.
+- Now Playing: previous, play and next always have the red line.
+- Equalizer: red circles, the selected one in a lit tile's grey.
+
+The window on the desktop shows the equalizer, and with --demo the keys P
+and C bring up a pairing request and the "Connecting" card.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../livi-ui/examples/openp2000/connecting.rs  |  31 ++--
+ .../livi-ui/examples/openp2000/spinner.rs     | 171 ++++++++----------
+ .../livi-ui/examples/openp2000_simulator.md   |   3 +-
+ .../livi-ui/examples/openp2000_simulator.rs   |  27 +++
+ .../livi-ui/examples/openp2000_window.rs      |  12 +-
+ native/crates/livi-ui/ui/media_parts.slint    |   6 +
+ native/crates/livi-ui/ui/notice.slint         |  29 +--
+ native/crates/livi-ui/ui/overlays.slint       |   3 +-
+ native/crates/livi-ui/ui/projection.slint     |   3 +-
+ .../livi-ui/ui/settings/equalizer.slint       |   8 +-
+ native/crates/livi-ui/ui/settings/view.slint  |   6 +-
+ native/crates/livi-ui/ui/tile.slint           |   4 +-
+ 12 files changed, 170 insertions(+), 133 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000/connecting.rs b/native/crates/livi-ui/examples/openp2000/connecting.rs
+index 6855741b..5384d67b 100644
+--- a/native/crates/livi-ui/examples/openp2000/connecting.rs
++++ b/native/crates/livi-ui/examples/openp2000/connecting.rs
+@@ -34,10 +34,11 @@ use super::core_link::Look;
+ 
+ /// A session without a picture after this long is given up on.
+ pub const TIMEOUT: Duration = Duration::from_secs(20);
+-/// Spinner step: 10 frames a second.
+-pub const TICK: Duration = Duration::from_millis(100);
++/// Spinner step: 16 frames a second (OpenP2000: a line in place of dots, which
++/// shows larger jumps).
++pub const TICK: Duration = Duration::from_millis(60);
+ /// Spinner positions (one turn is `STEPS` x `TICK`).
+-pub const STEPS: u32 = 8;
++pub const STEPS: u32 = 16;
+ /// Fade-out length in ticks.
+ const FADE: u8 = 4;
+ 
+@@ -176,7 +177,7 @@ mod tests {
+         assert!(!c.active());
+         c.follow(Look::Connected, b);
+         assert!((c.alpha() - 1.0).abs() < f32::EPSILON);
+-        assert!(c.tick(at(b, 100)) && c.frame() == 1);
++        assert!(c.tick(b + TICK) && c.frame() == 1);
+         // The picture is in front: hidden in the same pass, nothing to step.
+         c.follow(Look::Streaming, at(b, 4000));
+         assert!(!c.active());
+@@ -191,12 +192,12 @@ mod tests {
+         c.follow(Look::Connected, b);
+         assert_eq!(c.frame(), 0);
+         // A pass inside the same step changes nothing (no frame owed).
+-        assert!(!c.tick(at(b, 60)));
+-        // The loop was late by 250 ms: the spinner is where it should be.
+-        assert!(c.tick(at(b, 350)));
++        assert!(!c.tick(b + TICK / 2));
++        // The loop was late by two steps and a half: the spinner is where it should be.
++        assert!(c.tick(b + TICK * 7 / 2));
+         assert_eq!(c.frame(), 3);
+         // It wraps after STEPS.
+-        c.tick(at(b, 100 * u64::from(STEPS) + 120));
++        c.tick(b + TICK * (STEPS + 1) + TICK / 5);
+         assert_eq!(c.frame(), 1);
+     }
+ 
+@@ -207,12 +208,12 @@ mod tests {
+         assert_eq!(c.wait(b), TICK);
+         c.follow(Look::Connected, b);
+         assert_eq!(c.wait(b), TICK);
+-        // Messages at 30 and 70 ms do not push the step back.
+-        assert_eq!(c.wait(at(b, 30)), Duration::from_millis(70));
+-        assert_eq!(c.wait(at(b, 70)), Duration::from_millis(30));
+-        assert_eq!(c.wait(at(b, 130)), Duration::from_millis(70));
++        // Messages at 20 and 50 ms do not push the step back.
++        assert_eq!(c.wait(at(b, 20)), Duration::from_millis(40));
++        assert_eq!(c.wait(at(b, 50)), Duration::from_millis(10));
++        assert_eq!(c.wait(at(b, 80)), Duration::from_millis(40));
+         // Never 0 (a busy loop) on a step's edge.
+-        assert!(c.wait(at(b, 200)) >= Duration::from_millis(1));
++        assert!(c.wait(b + TICK * 2) >= Duration::from_millis(1));
+         // Under a steady stream of messages 40 ms apart the spinner still turns.
+         let mut steps = 0;
+         let mut now = b;
+@@ -222,7 +223,7 @@ mod tests {
+                 steps += 1;
+             }
+         }
+-        assert!(steps >= 9, "{steps} steps in 1 s");
++        assert!(steps >= 15, "{steps} steps in 1 s");
+     }
+ 
+     #[test]
+@@ -234,7 +235,7 @@ mod tests {
+         assert!(c.active() && c.alpha() < 1.0);
+         let end = fade_out(&mut c, at(b, 1000));
+         assert!(
+-            end <= at(b, 1000 + 100 * u64::from(FADE)),
++            end <= at(b, 1000) + TICK * u32::from(FADE),
+             "fades in FADE ticks"
+         );
+         assert!(!c.active());
+diff --git a/native/crates/livi-ui/examples/openp2000/spinner.rs b/native/crates/livi-ui/examples/openp2000/spinner.rs
+index 105b1711..80231b88 100644
+--- a/native/crates/livi-ui/examples/openp2000/spinner.rs
++++ b/native/crates/livi-ui/examples/openp2000/spinner.rs
+@@ -4,148 +4,125 @@
+ 
+ //! The connecting spinner's pictures. Nothing here talks to Slint.
+ //!
+-//! The spinner is a ring of `DOTS` dots whose opacity falls off behind a head
+-//! that moves `PER_STEP` dots a step. Drawn as 32 rounded rectangles, each
+-//! with its own opacity, every step repainted all 32 (nine rectangles, 26,872
+-//! px) over the card's gradient and the page below, which cost 12 ms of CPU on
+-//! the unit. Here each step is one picture, made once when the overlay is
+-//! first shown: a single image whose only change from step to step is its
+-//! source. The picture is white with an alpha channel; the page tints it
+-//! (`colorize`), so the accent can change without making them again.
++//! The spinner is one line round a circle that fades out behind its head
++//! (OpenP2000; it was a ring of dots). Drawn by the page, every step would
++//! repaint the card's gradient and the page below it. Here each step is one
++//! picture, made once when the overlay is first shown: a single image whose
++//! only change from step to step is its source. The picture is white with an
++//! alpha channel; the page tints it (`colorize`), so the accent can change
++//! without making them again.
+ 
+-/// Dots in the ring.
+-pub const DOTS: u32 = 32;
+-/// Dots the head moves in one step (`connecting::STEPS` steps go round).
+-pub const PER_STEP: u32 = 4;
+-/// Opacity lost by each dot behind the head.
+-const FALL: f32 = 0.029;
++use super::connecting::STEPS;
++
++/// How much of the circle the tail takes until nothing is left of it.
++const TAIL: f32 = 0.85;
+ /// Pictures: one for each step, and one for the ring without motion.
+-pub const PICTURES: usize = (DOTS / PER_STEP) as usize + 1;
++pub const PICTURES: usize = STEPS as usize + 1;
+ /// The picture of the ring at rest (`Theme.motion` off).
+ pub const STILL: usize = PICTURES - 1;
+ 
+ /// The ring's size: its picture is a square of `side` pixels, `radius` from
+-/// the middle to the centre of a dot, dots `dot` pixels across.
++/// the middle to the centre of the line, the line `line` pixels wide.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct Ring {
+     pub side: u32,
+     pub radius: f32,
+-    pub dot: f32,
++    pub line: f32,
+ }
+ 
+ impl Ring {
+-    /// The ring whose dots' centres lie on a circle of `diameter` px.
+-    pub fn of(diameter: f32, dot: f32) -> Self {
+-        let side = (diameter + dot).ceil() as u32 + 2;
++    /// The ring whose line's centre lies on a circle of `diameter` px.
++    pub fn of(diameter: f32, line: f32) -> Self {
++        let side = (diameter + line).ceil() as u32 + 2;
+         Self {
+             side: side.max(8),
+             radius: diameter / 2.0,
+-            dot,
++            line,
+         }
+     }
+ }
+ 
+-/// Opacity of dot `i` when the head is at step `frame` (the page's formula).
+-pub fn opacity(frame: u32, i: u32) -> f32 {
+-    let behind = (frame * PER_STEP + DOTS - i % DOTS) % DOTS;
+-    1.0 - FALL * behind as f32
++/// Opacity of the line `behind` the head, as a part of the turn (0 to 1).
++pub fn opacity(behind: f32) -> f32 {
++    (1.0 - behind / TAIL).max(0.0)
+ }
+ 
+-/// One picture as premultiplied RGBA bytes, white: `frame` is a step, or
+-/// `STILL` for the ring at rest (every dot opaque).
++/// One picture as premultiplied RGBA bytes, white: `frame` is a step (the head
++/// starts at the top and goes clockwise), or `STILL` for the ring at rest (all
++/// of it opaque).
+ pub fn picture(ring: Ring, frame: usize) -> Vec<u8> {
+-    let side = ring.side as usize;
+-    let mut alpha = vec![0f32; side * side];
++    let turn = std::f32::consts::TAU;
+     let middle = ring.side as f32 / 2.0;
+-    let r = ring.dot / 2.0;
+-    for i in 0..DOTS {
+-        let angle = (i as f32 * 360.0 / DOTS as f32).to_radians();
+-        let cx = middle + ring.radius * angle.sin();
+-        let cy = middle - ring.radius * angle.cos();
+-        let strength = if frame >= STILL {
+-            1.0
+-        } else {
+-            opacity(frame as u32, i)
+-        };
+-        let from_x = ((cx - r - 1.0).floor().max(0.0)) as usize;
+-        let to_x = (((cx + r + 1.0).ceil()) as usize).min(side);
+-        let from_y = ((cy - r - 1.0).floor().max(0.0)) as usize;
+-        let to_y = (((cy + r + 1.0).ceil()) as usize).min(side);
+-        for y in from_y..to_y {
+-            for x in from_x..to_x {
+-                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+-                // Coverage of the pixel by the disc: its edge fades over one
+-                // pixel (a distance, not an exact area: as good at these sizes).
+-                let cover = (r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+-                let a = &mut alpha[y * side + x];
+-                *a = a.max(cover * strength);
+-            }
++    let half = ring.line / 2.0;
++    let head = frame as f32 / STEPS as f32 * turn;
++    let (head_x, head_y) = (ring.radius * head.sin(), -ring.radius * head.cos());
++    // Coverage of a pixel by something `half` wide each way: its edge fades
++    // over one pixel (a distance, not an exact area: as good at these sizes).
++    let cover = |away: f32| (half + 0.5 - away).clamp(0.0, 1.0);
++    let mut out = Vec::with_capacity((ring.side * ring.side * 4) as usize);
++    for y in 0..ring.side {
++        for x in 0..ring.side {
++            let (dx, dy) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - middle);
++            let on_line = cover((dx.hypot(dy) - ring.radius).abs());
++            let alpha = if on_line == 0.0 {
++                0.0
++            } else if frame >= STILL {
++                on_line
++            } else {
++                let behind = (head - dx.atan2(-dy)).rem_euclid(turn) / turn;
++                // The head is round.
++                (on_line * opacity(behind)).max(cover((dx - head_x).hypot(dy - head_y)))
++            };
++            out.extend([(alpha * 255.0 + 0.5) as u8; 4]);
+         }
+     }
+-    alpha
+-        .iter()
+-        .flat_map(|a| {
+-            let v = (a * 255.0 + 0.5) as u8;
+-            [v, v, v, v]
+-        })
+-        .collect()
++    out
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
+-    fn alpha_at(p: &[u8], side: u32, x: u32, y: u32) -> u8 {
+-        p[((y * side + x) * 4 + 3) as usize]
+-    }
+-
+-    #[test]
+-    fn the_head_is_opaque_and_the_tail_fades_as_the_page_did() {
+-        // The head is the dot the formula gives 1.0; each dot behind loses 2.9 %.
+-        assert_eq!(opacity(0, 0), 1.0);
+-        assert!((opacity(0, 31) - (1.0 - FALL)).abs() < 1e-6);
+-        assert!((opacity(0, 1) - (1.0 - FALL * 31.0)).abs() < 1e-6, "the dot ahead is the tail's end");
+-        // A step moves the head `PER_STEP` dots on; a turn is `STEPS` steps.
+-        assert_eq!(opacity(1, PER_STEP), 1.0);
+-        assert_eq!(super::super::connecting::STEPS * PER_STEP, DOTS);
++    /// The alpha on the line, `at` of a turn from the top, clockwise.
++    fn on_line(p: &[u8], ring: Ring, at: f32) -> u8 {
++        let (sin, cos) = (at * std::f32::consts::TAU).sin_cos();
++        let m = ring.side as f32 / 2.0;
++        let (x, y) = ((m + ring.radius * sin) as u32, (m - ring.radius * cos) as u32);
++        p[((y * ring.side + x) * 4 + 3) as usize]
+     }
+ 
+     #[test]
+-    fn a_picture_has_the_dots_where_the_ring_has_them_and_nothing_between() {
+-        let ring = Ring::of(180.0, 10.0);
++    fn the_line_has_no_gaps_and_fades_behind_the_head() {
++        let ring = Ring::of(90.0, 4.0);
+         let p = picture(ring, 0);
+         assert_eq!(p.len(), (ring.side * ring.side * 4) as usize);
+-        let m = ring.side as f32 / 2.0;
+-        // Dot 0 is at the top, dot 8 at the right, dot 16 at the bottom.
+-        let top = alpha_at(&p, ring.side, m as u32, (m - ring.radius) as u32);
+-        assert_eq!(top, 255, "the head is opaque");
+-        let right = alpha_at(&p, ring.side, (m + ring.radius) as u32, m as u32);
+-        let left = alpha_at(&p, ring.side, (m - ring.radius) as u32 - 1, m as u32);
+-        assert!(right > 0 && left > 0);
+-        // Dot 8 (right) is 24 dots behind the head: 1 - 24 x 0.029 = 30 %.
+-        assert!((70..=85).contains(&right), "right {right}");
++        assert_eq!(on_line(&p, ring, 0.0), 255, "the head, at the top");
++        // Backwards from the head: always less, in small steps, then nothing.
++        let mut last = 255u8;
++        for i in 1..=80 {
++            let now = on_line(&p, ring, 1.0 - i as f32 / 100.0);
++            assert!(now <= last.saturating_add(3) && last.saturating_sub(now) < 16, "{i} %: {last} to {now}");
++            last = now;
++        }
++        assert_eq!(on_line(&p, ring, 0.08), 0, "nothing ahead of the head");
+         // Inside the ring, and in the corners, nothing.
+-        assert_eq!(alpha_at(&p, ring.side, m as u32, m as u32), 0);
+-        assert_eq!(alpha_at(&p, ring.side, 0, 0), 0);
++        let at = |x: u32, y: u32| p[((y * ring.side + x) * 4 + 3) as usize];
++        assert_eq!((at(ring.side / 2, ring.side / 2), at(0, 0)), (0, 0));
+         // Premultiplied white: the colour channels equal the alpha.
+         assert!(p.chunks_exact(4).all(|c| c[0] == c[3] && c[1] == c[3] && c[2] == c[3]));
+     }
+ 
+     #[test]
+-    fn the_pictures_differ_by_step_and_the_still_one_has_every_dot_opaque() {
++    fn the_head_goes_clockwise_and_the_still_ring_is_whole() {
+         let ring = Ring::of(120.0, 7.0);
+-        let a = picture(ring, 0);
+-        let b = picture(ring, 1);
+-        assert_ne!(a, b);
+-        // One turn later it is the same picture (`STEPS` steps make a turn).
+-        assert_eq!(picture(ring, 0), a);
++        for step in [0, STEPS / 4, STEPS / 2, STEPS * 3 / 4] {
++            let p = picture(ring, step as usize);
++            let head = step as f32 / STEPS as f32;
++            assert_eq!(on_line(&p, ring, head), 255, "step {step}");
++            assert_eq!(on_line(&p, ring, head + 0.08), 0, "step {step}");
++        }
+         let still = picture(ring, STILL);
+-        let m = ring.side as f32 / 2.0;
+-        // Dots at 0 and 16 (top and bottom) are equally opaque at rest.
+-        let top = alpha_at(&still, ring.side, m as u32, (m - ring.radius) as u32);
+-        let bottom = alpha_at(&still, ring.side, m as u32, (m + ring.radius) as u32 - 1);
+-        assert_eq!((top, bottom), (255, 255));
+-        assert_eq!(PICTURES, 9);
++        assert!((0..100).all(|i| on_line(&still, ring, i as f32 / 100.0) == 255));
+     }
+ 
+     #[test]
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index 40de2c21..46c8cdd6 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -101,7 +101,8 @@ It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
+ `--state DIR` keeps the settings and the calibration for the next start; with
+ one of these the calibration opens at the start as on the unit. Settings > Car
+ shows the unit's six rows; changes go nowhere. Keys: arrows,
+-Enter, Escape (Back), H (Home), R (reverse gear on and off).
++Enter, Escape (Back), H (Home), R (reverse gear on and off); with `--demo` also
++P (a phone asks to pair) and C (the "Connecting" card).
+ 
+ `--mcu DIR`, with a checkout of OpenP2000, puts its simulated MCU
+ (`kernel-boot/k612/tools/p2000-mcu-sim.py`) and the real MCU listener between
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 0d76a5c9..9c82f8e4 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -455,6 +455,9 @@ mod frame_log {
+     }
+ }
+ 
++/// The sample data's pairing request (0: none); a new number is a new request.
++static DEMO_PAIRING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
+ /// Where a helper thread wakes the `--core` loop (`Msg::Redraw`).
+ static WAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<core_link::Msg>>> =
+     std::sync::Mutex::new(None);
+@@ -970,6 +973,10 @@ impl Controller {
+             return None;
+         }
+         let mut state = Self::stand_alone_state();
++        let ask = DEMO_PAIRING.load(std::sync::atomic::Ordering::Relaxed);
++        if ask > 0 {
++            state["interaction"] = json!({"kind":"pairing","id":ask,"name":"Demo phone","mac":"AA:00:00:00:00:01","passkey":123456});
++        }
+         merge(&mut state, json!({
+             "devices": [
+                 {"id":"aa:00:00:00:00:01","name":"Demo phone","protocol":"androidauto","status":"active","session":1,"bluetooth":true},
+@@ -6284,6 +6291,26 @@ fn run_with_core(
+                     night.heard(on);
+                     continue;
+                 }
++                // The window's `--demo`: what only a phone brings up.
++                if client.is_none() && Controller::demo_state().is_some()
++                    && let Some(what) = event["demo"].as_str()
++                {
++                    let now = std::time::Instant::now();
++                    match what {
++                        "pairing" => {
++                            DEMO_PAIRING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                            controller.borrow_mut().follow_core_state(ui);
++                        }
++                        "connecting" => {
++                            let shown = connecting.active();
++                            connecting.follow(core_link::Look::None, now);
++                            if !shown {
++                                connecting.follow(core_link::Look::Connected, now);
++                            }
++                        }
++                        _ => continue,
++                    }
++                } else
+                 if let Some(signal) = touch::signal(&event) {
+                     if !hear_touch(ui, controller, &mut touch, signal, reversing.on(), std::time::Instant::now()) {
+                         continue;
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+index 824fd1b5..86ab27c0 100644
+--- a/native/crates/livi-ui/examples/openp2000_window.rs
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -25,7 +25,8 @@
+ //! `--demo` (a phone, a track and a USB stick, made up),
+ //! `--mcu DIR` (a checkout of OpenP2000: mouse and keys go through its
+ //! simulated MCU and the real listener instead of straight to the UI).
+-//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off). With
++//! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off); with
++//! `--demo` also P (a phone asks to pair) and C (the "Connecting" card). With
+ //! `--mcu` only what the PCM 3.0 has: Left and Right turn the knob, Enter
+ //! pushes it, Escape is Back.
+ 
+@@ -226,6 +227,10 @@ fn start(
+         .env("OPENP2000_CAR_SETTINGS_DEFAULT", &car)
+         .env("OPENP2000_CAR_SETTINGS_FILE", state.join("car-settings-changed.conf"))
+         .env("OPENP2000_MCU_READY", "/usr/bin/true")
++        // Settings > Audio > Equalizer likewise.
++        .env("OPENP2000_DSP_TOOL", "/usr/bin/true")
++        .env("OPENP2000_DSP_ENABLE", &car)
++        .env("OPENP2000_DSP_FILE", state.join("dsp-eq.conf"))
+         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
+         .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
+         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
+@@ -303,6 +308,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         let mut unit = u.borrow_mut();
+         if let Some(name) = key_name(&text) {
+             unit.send(&json!({"key":name,"pressed":down}));
++        } else if text.eq_ignore_ascii_case("p") || text.eq_ignore_ascii_case("c") {
++            if down {
++                let what = if text.eq_ignore_ascii_case("p") { "pairing" } else { "connecting" };
++                unit.send(&json!({"demo":what}));
++            }
+         } else if text.eq_ignore_ascii_case("r") {
+             if down {
+                 unit.reverse = !unit.reverse;
+diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
+index 9bd3d29a..db7b2ae5 100644
+--- a/native/crates/livi-ui/ui/media_parts.slint
++++ b/native/crates/livi-ui/ui/media_parts.slint
+@@ -50,6 +50,8 @@ export component RoundButton inherits Rectangle {
+ 
+     property <bool> down: touch.pressed || root.flash || root.pressed;
+     property <bool> hover: touch.has-hover && root.enabled;
++    // The small panel: with the tile's red line at all times.
++    in property <bool> edge;
+ 
+     width: size;
+     height: size;
+@@ -64,6 +66,7 @@ export component RoundButton inherits Rectangle {
+         if Ui.compact: TileFace {
+             lit: root.focused || root.hover;
+             pressed: root.down;
++            edge: root.edge;
+         }
+         if !Ui.compact: Rectangle {
+             border-radius: root.size * 0.13;
+@@ -210,6 +213,7 @@ export component Transport inherits Rectangle {
+             }
+         }
+         RoundButton {
++            edge: true;
+             focused: Focus.main(root.main);
+             flash: Press.prev;
+             size: root.size;
+@@ -218,6 +222,7 @@ export component Transport inherits Rectangle {
+             clicked => { root.prev(); }
+         }
+         RoundButton {
++            edge: true;
+             focused: Focus.main(root.main + 1);
+             flash: Press.play;
+             size: root.size;
+@@ -226,6 +231,7 @@ export component Transport inherits Rectangle {
+             clicked => { root.play-pause(); }
+         }
+         RoundButton {
++            edge: true;
+             focused: Focus.main(root.main + 2);
+             flash: Press.next;
+             size: root.size;
+diff --git a/native/crates/livi-ui/ui/notice.slint b/native/crates/livi-ui/ui/notice.slint
+index db6a5032..a87d7dfd 100644
+--- a/native/crates/livi-ui/ui/notice.slint
++++ b/native/crates/livi-ui/ui/notice.slint
+@@ -13,33 +13,40 @@ export component NoticeCard inherits Rectangle {
+     in property <color> tint;
+     in property <string> title;
+     in property <string> text;
+-    height: 124px;
+-    border-radius: 9px;
+-    background: Theme.text.with-alpha(0.10);
++    // Icon, title and text below each other, in the middle of the space given;
++    // on whole pixels, or the icon would be drawn soft.
++    property <length> top: round((self.height - 120px) / 2 / 1px) * 1px;
+     Image {
+-        x: 18px;
++        x: round((parent.width - self.width) / 2 / 1px) * 1px;
++        y: root.top;
+         width: 60px;
+         height: 60px;
+         source: root.icon;
+         colorize: root.tint;
+     }
+     Text {
+-        x: 96px;
+-        y: 28px;
+-        width: parent.width - self.x - 10px;
++        x: 0px;
++        y: root.top + 72px;
++        width: parent.width;
++        height: 24px;
+         text: root.title;
+         font-size: 19px;
+         font-weight: 700;
++        horizontal-alignment: center;
++        vertical-alignment: center;
+         overflow: elide;
+         color: Theme.text;
+     }
+     Text {
+-        x: 96px;
+-        y: 56px;
+-        width: parent.width - self.x - 10px;
++        x: 0px;
++        y: root.top + 99px;
++        width: parent.width;
++        height: 21px;
+         text: root.text;
+         font-size: 15px;
+-        wrap: word-wrap;
++        horizontal-alignment: center;
++        vertical-alignment: center;
++        overflow: elide;
+         color: Theme.text-secondary;
+     }
+ }
+diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
+index 12d97247..2dad3573 100644
+--- a/native/crates/livi-ui/ui/overlays.slint
++++ b/native/crates/livi-ui/ui/overlays.slint
+@@ -155,7 +155,8 @@ export component ConnectOverlay inherits Rectangle {
+     property <int> picture: Theme.motion ? OverlayState.connect-frame : OverlayState.connect-rings.length - 1;
+     function publish() {
+         OverlayState.ring-diameter = root.diameter / 1px;
+-        OverlayState.ring-dot = max(3px, root.diameter * 0.056) / 1px;
++        // (the width of the spinner's line)
++        OverlayState.ring-dot = Ui.compact ? 3 : max(3px, root.diameter * 0.056) / 1px;
+     }
+     init => { root.publish(); }
+     changed diameter => { root.publish(); }
+diff --git a/native/crates/livi-ui/ui/projection.slint b/native/crates/livi-ui/ui/projection.slint
+index 77db3e21..c89555d4 100644
+--- a/native/crates/livi-ui/ui/projection.slint
++++ b/native/crates/livi-ui/ui/projection.slint
+@@ -108,8 +108,9 @@ export component ProjectionPage inherits Rectangle {
+         }
+         NoticeCard {
+             x: Ui.margin;
+-            y: 50px;
++            y: Ui.top-row;
+             width: parent.width - 2 * Ui.margin;
++            height: parent.height - self.y;
+             icon: root.android ? Art.android-auto : Art.carplay;
+             tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
+             title: root.waiting ? "Connecting…" : "No phone connected";
+diff --git a/native/crates/livi-ui/ui/settings/equalizer.slint b/native/crates/livi-ui/ui/settings/equalizer.slint
+index ae2c5528..8281be6a 100644
+--- a/native/crates/livi-ui/ui/settings/equalizer.slint
++++ b/native/crates/livi-ui/ui/settings/equalizer.slint
+@@ -205,7 +205,9 @@ export component EqualizerBody inherits Rectangle {
+         stroke-width: 3px;
+     }
+ 
+-    // The dots, the selected one larger (white-edged while adjusting).
++    // The dots, the selected one larger (white-edged while adjusting). The small
++    // panel: red, the selected one a lit tile's grey (solid, the
++    // curve runs behind it).
+     for g[i] in root.gains: Rectangle {
+         property <bool> on: i == root.sel;
+         property <length> size: self.on ? 18px : 12px;
+@@ -214,8 +216,8 @@ export component EqualizerBody inherits Rectangle {
+         width: self.size;
+         height: self.size;
+         border-radius: self.size / 2;
+-        background: self.on ? Theme.primary : Theme.text;
+-        border-width: 2px;
++        background: self.on != Ui.compact ? Theme.primary : Ui.compact ? Theme.background.mix(Theme.text, 0.58) : Theme.text;
++        border-width: Ui.compact ? 0px : 2px;
+         border-color: self.on && root.adjusting ? #ffffff : Theme.primary;
+     }
+ 
+diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
+index efd28541..4821fdad 100644
+--- a/native/crates/livi-ui/ui/settings/view.slint
++++ b/native/crates/livi-ui/ui/settings/view.slint
+@@ -255,11 +255,13 @@ export component SettingsView inherits Rectangle {
+                     padding-bottom: Ui.compact ? 0px : 2px;
+                     if SettingsState.kind == ScreenKind.list && SettingsState.empty-title != "": Rectangle {
+                         // Where the CarPlay and Android Auto pages have theirs.
+-                        height: 136px;
++                        height: root.height - Ui.top-row - Metrics.pad-top;
+                         NoticeCard {
+                             x: Ui.margin - Metrics.pad-x;
+-                            y: 10px;
++                            // (as if it began right below the top row)
++                            y: -Metrics.pad-top;
+                             width: parent.width - 2 * self.x;
++                            height: parent.height + Metrics.pad-top;
+                             icon: Icons.phone;
+                             tint: Theme.text;
+                             title: SettingsState.empty-title;
+diff --git a/native/crates/livi-ui/ui/tile.slint b/native/crates/livi-ui/ui/tile.slint
+index dc778061..87926af3 100644
+--- a/native/crates/livi-ui/ui/tile.slint
++++ b/native/crates/livi-ui/ui/tile.slint
+@@ -14,12 +14,14 @@ export component TileFace inherits Rectangle {
+     in property <bool> pressed;
+     // For a tile that is also on or off: the knob is on it.
+     in property <bool> outlined;
++    // The red line is always there (the play buttons).
++    in property <bool> edge;
+     background: root.pressed ? Theme.text.with-alpha(0.5)
+         : root.lit ? @linear-gradient(180deg, Theme.text.with-alpha(0.42), Theme.text.with-alpha(0.28))
+         : Theme.text.with-alpha(0.12);
+     border-width: root.outlined ? 1px : 0px;
+     border-color: Theme.text.with-alpha(0.8);
+-    if root.lit || root.pressed: Rectangle {
++    if root.lit || root.pressed || root.edge: Rectangle {
+         y: parent.height - 2px;
+         height: 2px;
+         background: Theme.primary;

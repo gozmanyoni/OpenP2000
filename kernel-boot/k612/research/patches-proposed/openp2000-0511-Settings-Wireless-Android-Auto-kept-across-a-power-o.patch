@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Tue, 22 Dec 2026 00:02:28 +0100
+Subject: [PATCH 511/531] Settings: Wireless Android Auto, kept across a
+ power-off
+
+On the CarPlay page after the driving side. The value joins the kept
+settings; carplay-config.sh has the same list.
+
+Tested: unit tests, --check at 400x240 and 1280x480, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../crates/livi-ui-model/src/settings/kept.rs | 15 +++++++-------
+ .../livi-ui-model/src/settings/profile.rs     | 20 ++++++++++---------
+ .../livi-ui/examples/openp2000_simulator.rs   |  2 +-
+ 3 files changed, 20 insertions(+), 17 deletions(-)
+
+diff --git a/native/crates/livi-ui-model/src/settings/kept.rs b/native/crates/livi-ui-model/src/settings/kept.rs
+index 623640b2..9c0d4f41 100644
+--- a/native/crates/livi-ui-model/src/settings/kept.rs
++++ b/native/crates/livi-ui-model/src/settings/kept.rs
+@@ -8,8 +8,8 @@
+ // access point's passphrase and is deliberately not in the NAND state), so a
+ // row changed on a settings page was back at its default after the next
+ // start. The rows of the P2000 tree that are core's (`settings::profile`:
+-// CarPlay with the driving side, the camera's automatic switch on Car, and AirPlay's
+-// switch on Media) are therefore also
++// CarPlay with the driving side and Android Auto's switch, the camera's automatic switch on
++// Car, and AirPlay's switch on Media) are therefore also
+ // written here, to a small file of their own:
+ //
+ //   $OPENP2000_UI_SETTINGS_FILE     /newroot/var/lib/openp2000/ui-settings.conf on the unit
+@@ -71,7 +71,7 @@ pub enum Form {
+ 
+ /// Core's configuration keys that are kept, and what a value looks like.
+ /// The same list, in the same order, is in `carplay-config.sh`.
+-pub const KEYS: [(&str, Form); 9] = [
++pub const KEYS: [(&str, Form); 10] = [
+     ("autoConn", Form::Switch),
+     ("appearanceMode", Form::Appearance),
+     ("audioVolume", Form::Level),
+@@ -79,6 +79,7 @@ pub const KEYS: [(&str, Form); 9] = [
+     ("voiceAssistantVolume", Form::Level),
+     ("callVolume", Form::Level),
+     ("hand", Form::Hand),
++    ("wirelessAaEnabled", Form::Switch),
+     ("autoSwitchOnReverse", Form::Switch),
+     ("airplayEnabled", Form::Switch),
+ ];
+@@ -120,7 +121,7 @@ pub fn valid(form: Form, text: &str) -> bool {
+ }
+ 
+ /// One value per key, `None` where the file has none.
+-pub type Values = [Option<String>; 9];
++pub type Values = [Option<String>; 10];
+ 
+ /// The valid lines of a file; anything else in it is left out (as the boot
+ /// script ignores it). The last valid line of a key counts.
+@@ -179,7 +180,7 @@ struct Pending {
+ }
+ 
+ static PENDING: Mutex<Pending> = Mutex::new(Pending {
+-    changes: [None, None, None, None, None, None, None, None, None],
++    changes: [None, None, None, None, None, None, None, None, None, None],
+     due: None,
+     waiting: false,
+ });
+@@ -337,7 +338,7 @@ mod tests {
+             let text = text_of(form, value).unwrap_or_else(|| panic!("{key}: {value}"));
+             assert!(valid(form, &text), "{key}={text}");
+         }
+-        // and a row of the P2000 tree: CarPlay's seven, Car's switch and Media's AirPlay switch,
++        // and a row of the P2000 tree: CarPlay's eight, Car's switch and Media's AirPlay switch,
+         // nothing else of core's
+         let tree = apply_as(
+             crate::settings::raw_schema(),
+@@ -396,7 +397,7 @@ mod tests {
+         let v = parse(text);
+         assert_eq!(
+             v,
+-            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None]
++            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None, None]
+         );
+         assert_eq!(
+             render(&v).lines().skip(2).collect::<Vec<_>>(),
+diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
+index e8cbf73e..df38a41e 100644
+--- a/native/crates/livi-ui-model/src/settings/profile.rs
++++ b/native/crates/livi-ui-model/src/settings/profile.rs
+@@ -1,9 +1,9 @@
+ // SPDX-FileCopyrightText: 2026 Yoni Gozman
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+-// OpenP2000 (fork only): the settings tree of the BMW P2000 head unit.
++// OpenP2000 (fork only): the settings tree of the P2000 head unit.
+ //
+-// The unit has one 1280x480 screen, an iDrive knob, CarPlay only, no
++// The unit has one small screen (PCM 3.0: 400x240) with touch, a knob, no
+ // cluster or second screen, no Wi-Fi settings of its own and no GPS, so most
+ // of LIVI's desktop settings either do nothing there or can break the unit.
+ // `apply` rewrites the tree LIVI builds (`settings::raw_schema`) from the
+@@ -67,10 +67,9 @@ pub const DROP: &[&str] = &[
+     "audio:audioOutputDevice",
+     "audio:audioInputDevice",
+     "audio:huVolumeLinkSystem",
+-    // Fixed radios; CarPlay only.
++    // Fixed radios.
+     "general/connections:btAdapter",
+     "general/connections/wifi",
+-    "general/connections:wirelessAaEnabled",
+     "general/connections:pairingEnabled",
+     "general/gps",
+     // No CD drive or line input; the radio's stations and scan are on the Media page, and gain and
+@@ -96,7 +95,7 @@ pub const DROP: &[&str] = &[
+     "car:carPlayClusterEta",
+     "car:carPlayClusterSpeedLimit",
+     // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no system sounds,
+-    // one (dark) look, no overlay messages; wireless CarPlay is all there is.
++    // one (dark) look, no overlay messages; wireless CarPlay is always on.
+     "car:speedUnit",
+     "car:temperatureUnit",
+     "general/connections:wirelessCpEnabled",
+@@ -155,6 +154,7 @@ pub const MOVE: &[(&str, &str)] = &[
+     // Where the phone puts its side dock (the driver's side). A change ends
+     // the session (core's restart list); the phone connects again.
+     ("car:hand", "carplay"),
++    ("general/connections:wirelessAaEnabled", "carplay"),
+     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
+     // The stock Car Setting rows, all of them, in the stock order.
+     ("car/carSetting:mcuCar.reverseCamera", "car"),
+@@ -431,6 +431,7 @@ mod tests {
+         "carplay:voiceAssistantVolume",
+         "carplay:callVolume",
+         "carplay:hand",
++        "carplay:wirelessAaEnabled",
+         "car:autoSwitchOnReverse",
+         "media:airplayEnabled",
+         "system/about:page=About",
+@@ -538,13 +539,13 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_p2000_tree_has_no_cluster_aux_window_wifi_aa_or_gps_rows() {
++    fn the_p2000_tree_has_no_cluster_aux_window_wifi_or_gps_rows() {
+         for profile in [P2000, P2000_DEV] {
+             let tree = apply_as(raw_schema(), profile);
+             for at in addresses(&tree) {
+                 let lower = at.to_ascii_lowercase();
+                 for word in [
+-                    "cluster", "aux", "window", "wifi", "wirelessaa", "gps", "dashboard",
++                    "cluster", "aux", "window", "wifi", "gps", "dashboard",
+                     "uizoom", "brightness", "poweroff", "softwareupdate", "btadapter",
+                 ] {
+                     assert!(!lower.contains(word), "{at} contains {word}");
+@@ -577,7 +578,7 @@ mod tests {
+         }
+     }
+ 
+-    /// The CarPlay page is the unit's own: seven of LIVI's rows, unchanged but
++    /// The CarPlay page is the unit's own: eight of LIVI's rows, unchanged but
+     /// for the volumes' and the driving side's names.
+     #[test]
+     fn the_carplay_page_has_the_session_rows_with_volume_names() {
+@@ -595,7 +596,8 @@ mod tests {
+                 "Navigation volume",
+                 "Voice assistant volume",
+                 "Call volume",
+-                "Driving side"
++                "Driving side",
++                "Wireless Android Auto"
+             ]
+         );
+         for row in &page.children()[2..6] {
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 73ea758c..ac80ae6c 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -3002,7 +3002,7 @@ fn kept_checks(
+     };
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+-    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
++    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side", "Wireless Android Auto"]);
+     assert!(kept::wait_idle(Duration::from_secs(5)));
+     let on = c.borrow().rows[auto].checked;
+     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");

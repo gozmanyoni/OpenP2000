@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Mon, 21 Dec 2026 17:54:36 +0100
+Subject: [PATCH 506/531] Hide the car settings when the image has no default
+ file
+
+A change on the page sends all six values to the MCU, and without
+/etc/openp2000/car-settings.conf five of them would be the built-in BMW
+defaults. An image built with CAR_SETTINGS=0 (the PCM 3.0) therefore
+shows no car settings. Images with the file are unchanged.
+
+Tested: unit tests, --check at 400x240 and 1280x480, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui-model/src/settings/car_setting.rs     | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index 2274ebc5..977eeea2 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -18,8 +18,9 @@
+ // below the camera's automatic switch. The defaults in `ITEMS` are the values
+ // of the image's default file, so a missing file changes nothing.
+ //
+-// The page exists only where the tool does (`available()`); on the desktop
+-// and in the simulator it is not part of the schema. Paths can be moved for
++// The page exists only where the tool does (`available()`) and the image has
++// the default file (`node()`); on the desktop and in the simulator it is not
++// part of the schema. Paths can be moved for
+ // tests: OPENP2000_CAR_SETTINGS_FILE, OPENP2000_CAR_SETTINGS_DEFAULT and
+ // OPENP2000_MCU_READY.
+ 
+@@ -218,9 +219,11 @@ pub fn write_atomic(path: &Path, values: &Values) -> std::io::Result<()> {
+     result
+ }
+ 
+-/// The page, for the Car section; `None` where the tool is not installed.
++/// The page, for the Car section; `None` where the tool is not installed or
++/// the image has no default file (`CAR_SETTINGS=0`, the PCM 3.0): a change
++/// sends all six values, and the BMW ones in `ITEMS` are not checked there.
+ pub fn node() -> Option<Node> {
+-    available().then(page)
++    (available() && etc_file().is_file()).then(page)
+ }
+ 
+ pub fn page() -> Node {
+@@ -552,6 +555,10 @@ mod tests {
+         assert!(!available(), "not executable yet");
+         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+         assert!(available());
++        assert!(node().is_some());
++        std::fs::rename(dir.join("etc.conf"), dir.join("etc.aside")).unwrap();
++        assert!(node().is_none(), "no page without the image default");
++        std::fs::rename(dir.join("etc.aside"), dir.join("etc.conf")).unwrap();
+         assert_eq!(
+             load(),
+             [2, 2, 0, 0, 1, 1],

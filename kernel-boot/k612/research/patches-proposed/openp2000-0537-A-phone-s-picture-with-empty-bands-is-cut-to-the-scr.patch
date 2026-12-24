@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:00:35 +1100
+Subject: [PATCH 537/538] A phone's picture with empty bands is cut to the
+ screen's shape
+
+Android Auto has a few fixed picture sizes. On a 1280x480 screen it is
+1280x720 with nothing in the top and bottom 120 lines; fitted as a whole it
+would be shown at 853x480. The video layer now starts in the middle part, as
+livi-aa-stack's aspect_margins gives it to the phone. A picture of the
+screen's own shape is scaled as before, CarPlay's is untouched.
+
+Tested: unit tests with a fake device.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ native/crates/openp2000-arkfb/src/format.rs   | 39 ++++++++
+ .../crates/openp2000-arkfb/src/presenter.rs   | 99 +++++++++++++++----
+ 2 files changed, 119 insertions(+), 19 deletions(-)
+
+diff --git a/native/crates/openp2000-arkfb/src/format.rs b/native/crates/openp2000-arkfb/src/format.rs
+index fa4cee97..f8f268c7 100644
+--- a/native/crates/openp2000-arkfb/src/format.rs
++++ b/native/crates/openp2000-arkfb/src/format.rs
+@@ -270,6 +270,45 @@ impl Placement {
+     }
+ }
+ 
++/// The middle of a phone's picture that has the screen's shape. Android Auto has a few fixed
++/// picture sizes: where none has the screen's shape the phone draws in the middle and leaves
++/// even bands at the edges (livi-aa-stack's `aspect_margins`, the same sum). They are cut off.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Crop {
++    pub x: u32,
++    pub y: u32,
++    pub width: u32,
++    pub height: u32,
++}
++
++impl Crop {
++    pub fn to_shape(g: &Geometry, screen: (u32, u32)) -> Self {
++        let (w, h) = (u64::from(g.width), u64::from(g.height));
++        let (sw, sh) = (u64::from(screen.0.max(1)), u64::from(screen.1.max(1)));
++        let even = |n: u64, d: u64| (((n + d / 2) / d) as u32 & !1).max(2);
++        let (width, height) = if sw * h > w * sh {
++            (g.width, even(w * sh, sw).min(g.height))
++        } else {
++            (even(h * sw, sh).min(g.width), g.height)
++        };
++        // Even: a chroma sample covers two pixels each way.
++        Self {
++            x: ((g.width - width) / 2) & !1,
++            y: ((g.height - height) / 2) & !1,
++            width,
++            height,
++        }
++    }
++
++    /// Where the cut picture starts in a buffer with rows of `stride`.
++    pub fn planes(&self, p: Planes, stride: u32) -> Planes {
++        Planes {
++            y_offset: p.y_offset + self.y * stride + self.x,
++            cb_offset: p.cb_offset + self.y / 2 * stride + self.x,
++        }
++    }
++}
++
+ /// The largest picture of the stream's shape the screen takes, centred. `par` is the pixel
+ /// aspect ratio of the stream. Position and width are kept even.
+ pub fn fit(g: &Geometry, stride: u32, par: (u32, u32), screen: Option<(u32, u32)>) -> Placement {
+diff --git a/native/crates/openp2000-arkfb/src/presenter.rs b/native/crates/openp2000-arkfb/src/presenter.rs
+index 85b1d6bc..c2f547ad 100644
+--- a/native/crates/openp2000-arkfb/src/presenter.rs
++++ b/native/crates/openp2000-arkfb/src/presenter.rs
+@@ -10,7 +10,7 @@
+ //! vsyncs, then drop every held picture. Any device error: logged once, the
+ //! layer is hidden, and frames are dropped until the stream changes.
+ 
+-use crate::format::{Geometry, Placement, Planes, Window, centre, fit};
++use crate::format::{Crop, Geometry, Placement, Planes, Window, centre, fit};
+ use crate::hold::HoldQueue;
+ use crate::vstats::{self, Clocks, Report, VideoStats};
+ use std::io;
+@@ -70,6 +70,8 @@ pub struct Presenter<D: Device, T> {
+     geometry: Option<Geometry>,
+     /// Set: the picture is fitted to the screen.
+     source: Option<Source>,
++    /// The part of a phone's picture that is shown, and its row length; set with the layer.
++    crop: Option<(Crop, u32)>,
+     phase: Phase,
+     hold: HoldQueue<T>,
+     log: Log,
+@@ -108,6 +110,7 @@ impl<D: Device, T> Presenter<D, T> {
+             screen,
+             geometry: None,
+             source: None,
++            crop: None,
+             phase: Phase::Idle,
+             hold: HoldQueue::new(),
+             log,
+@@ -313,6 +316,10 @@ impl<D: Device, T> Presenter<D, T> {
+             self.refuse(item);
+             return false;
+         };
++        let planes = match self.crop {
++            Some((crop, stride)) => crop.planes(planes, stride),
++            None => planes,
++        };
+         match dev.set(fd, planes) {
+             Ok((seq, done)) => {
+                 let shown_at = (self.clocks.mono)();
+@@ -356,25 +363,35 @@ impl<D: Device, T> Presenter<D, T> {
+ 
+     fn set_up(&mut self, g: &Geometry) -> Result<(), String> {
+         let init = |e: io::Error| format!("ARKFB_INIT_VIDEO_DISPLAY: {e}");
+-        // Without a source, only a picture larger than the panel is fitted (PCM 3.0: 400x240,
+-        // the smallest picture of Android Auto is 800x480).
+-        let larger = self.screen.is_some_and(|(w, h)| g.width > w || g.height > h);
+-        let source = self.source.or(larger.then_some(Source {
+-            stride: g.width,
+-            par: (1, 1),
+-        }));
+-        if let Some(src) = source {
+-            let p = fit(g, src.stride, src.par, self.screen);
+-            if p.scaled() || p.cropped() {
+-                if let Some(d) = self.device.as_mut() {
+-                    d.init_placed(&p).map_err(init)?;
+-                }
+-                (self.log)(&format!(
+-                    "[arkfb] layer {}x{} (rows of {}) shown {}x{} at ({}, {})",
+-                    p.width, p.height, p.stride, p.out.width, p.out.height, p.out.x, p.out.y
+-                ));
+-                return Ok(());
++        self.crop = None;
++        // Without a source (a phone), only a picture larger than the panel is fitted: Android
++        // Auto's 800x480 on 400x240, the middle of its 1280x720 on 1280x480.
++        let larger = |&(w, h): &(u32, u32)| g.width > w || g.height > h;
++        let placement = match (self.source, self.screen.filter(larger)) {
++            (Some(src), _) => {
++                Some(fit(g, src.stride, src.par, self.screen)).filter(|p| p.scaled() || p.cropped())
++            }
++            (None, Some(screen)) => {
++                let crop = Crop::to_shape(g, screen);
++                self.crop = Some((crop, g.width));
++                let middle = Geometry {
++                    width: crop.width,
++                    height: crop.height,
++                    ..*g
++                };
++                Some(fit(&middle, g.width, (1, 1), Some(screen)))
++            }
++            (None, None) => None,
++        };
++        if let Some(p) = placement {
++            if let Some(d) = self.device.as_mut() {
++                d.init_placed(&p).map_err(init)?;
+             }
++            (self.log)(&format!(
++                "[arkfb] layer {}x{} (rows of {}) shown {}x{} at ({}, {})",
++                p.width, p.height, p.stride, p.out.width, p.out.height, p.out.x, p.out.y
++            ));
++            return Ok(());
+         }
+         let window = centre(g, self.screen).map_err(|e| e.to_string())?;
+         if let Some(d) = self.device.as_mut() {
+@@ -772,6 +789,50 @@ mod tests {
+         assert_eq!(fake.calls().last(), Some(&Call::Show));
+     }
+ 
++    #[test]
++    fn the_empty_bands_of_a_phones_picture_are_cut_off() {
++        let fake = Fake::default();
++        let mut p = Presenter::new(Some(fake.clone()), Some((1280, 480)), Box::new(|_| {}));
++        p.set_geometry(Geometry {
++            width: 1280,
++            height: 720,
++            dma_drm: true,
++        });
++        let planes = Planes {
++            y_offset: 0,
++            cb_offset: 1280 * 720,
++        };
++        assert!(p.present(3, planes, Pic(Arc::new(AtomicUsize::new(0)))));
++        let calls = fake.calls();
++        assert_eq!(
++            calls[0],
++            Call::Placed(Placement {
++                stride: 1280,
++                width: 1280,
++                height: 480,
++                out: Window {
++                    x: 0,
++                    y: 0,
++                    width: 1280,
++                    height: 480,
++                },
++            })
++        );
++        let cut = Planes {
++            y_offset: 120 * 1280,
++            cb_offset: 1280 * 720 + 60 * 1280,
++        };
++        assert!(calls.contains(&Call::Set(3, cut)), "{calls:?}");
++        // CarPlay's picture has the panel's size and is not touched.
++        p.set_geometry(Geometry {
++            width: 1280,
++            height: 480,
++            dma_drm: true,
++        });
++        assert!(p.present(4, planes, Pic(Arc::new(AtomicUsize::new(0)))));
++        assert!(fake.calls().contains(&Call::Set(4, planes)));
++    }
++
+     #[test]
+     fn a_layer_that_cannot_be_set_up_gets_no_picture() {
+         let (fake, mut p, dropped, _) = setup();

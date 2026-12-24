@@ -14,6 +14,12 @@ To release, add bullets under "Unreleased" and run
 ## Unreleased
 
 - Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
+- From Thomas Hack's fork for the Porsche PCM 3.0, thank you. He has run touch, calibration and Android Auto on his unit. Everything below is *offline* for the BMW with CIC.
+  - Android Auto. By cable it is on. Wireless is a new switch in Settings, off until you turn it on.
+  - Settings > Audio > Overall volume, sent to the unit's MCU.
+  - Settings > Car > Camera format, with 720p cameras; the reverse camera follows the format it sees.
+  - Restart System really restarts the unit. Settings has a switch for wireless CarPlay, and lists phones known by Bluetooth alone.
+  - Car profiles. `cic`, the default, keeps 1280x480, 60 pictures per second, the knob and the parking sensors, and has no touch. `pcm30` has touch with a calibration, a 400x240 layout and no parking sensors. The root image's `/etc/openp2000/car-profile` names the profile. There is no PCM 3.0 image yet: the kernel's screen settings are still the CIC's.
 
 ## 0.8.0 (2026-12-24)
 

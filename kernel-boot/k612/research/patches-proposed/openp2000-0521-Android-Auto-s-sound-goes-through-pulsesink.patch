@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 13:46:14 +0100
+Subject: [PATCH 521/531] Android Auto's sound goes through pulsesink
+
+Android Auto opens three plain PCM outputs at once and leaves them silent between sounds. As
+pipewiresink streams they stopped the whole PipeWire graph: no music, no prompts. Files and
+other plain PCM take pulsesink too; CarPlay's music keeps pipewiresink.
+
+Tested in the unit's root image under qemu with a null sink: three outputs through pipewiresink
+record silence, one plays, three through pulsesink play. Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-audio/src/player.rs | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
+index fb6d8c0d..6724788a 100644
+--- a/native/crates/livi-audio/src/player.rs
++++ b/native/crates/livi-audio/src/player.rs
+@@ -260,8 +260,15 @@ fn pipewire_chain(cfg: &Config, extra: &str, realtime_args: &str) -> String {
+     .join(" ")
+ }
+ 
++/// OpenP2000: the streams that never take `pipewiresink`: the low-latency ones, and Android
++/// Auto's plain PCM. Android Auto opens three outputs at once and leaves them silent between
++/// sounds; as `pipewiresink` streams they stopped the whole PipeWire graph, so nothing played.
++fn pulse_only(cfg: &Config) -> bool {
++    cfg.realtime || cfg.paced || cfg.codec == Codec::PcmLe
++}
++
+ fn sink_chain(cfg: &Config) -> String {
+-    let (element, _device_property) = sink_for(cfg.realtime || cfg.paced);
++    let (element, _device_property) = sink_for(pulse_only(cfg));
+     // OpenP2000: `pipewiresink` (LIVI_AUDIO_SINK) is not an audio base sink: it has no
+     // buffer-time or latency-time, the stream's own latency is the graph's. Extra properties
+     // for it come from `LIVI_AUDIO_PW_SINK_ARGS`.
+@@ -1023,7 +1030,7 @@ impl Player {
+         };
+ 
+         if let Some(device) = cfg.device.as_deref().filter(|d| !d.is_empty()) {
+-            let (_, device_property) = sink_for(cfg.realtime || cfg.paced);
++            let (_, device_property) = sink_for(pulse_only(cfg));
+             let sink = pipeline.by_name(SINK_NAME)?;
+             let default = sink.property_value(device_property);
+             sink.set_property(device_property, device);
+@@ -1817,6 +1824,13 @@ mod tests {
+         assert!(!speech.contains("avdec_aac"), "{speech}");
+     }
+ 
++    #[test]
++    fn only_carplay_music_may_take_pipewiresink() {
++        assert!(!pulse_only(&cfg(Codec::AacLc, false)), "CarPlay's music");
++        assert!(pulse_only(&cfg(Codec::Opus, true)), "Siri and calls");
++        assert!(pulse_only(&cfg(Codec::PcmLe, false)), "Android Auto, files");
++    }
++
+     #[test]
+     fn the_sink_is_fed_the_same_way_on_both_systems() {
+         let buffered = sink_chain(&cfg(Codec::AacLc, false));

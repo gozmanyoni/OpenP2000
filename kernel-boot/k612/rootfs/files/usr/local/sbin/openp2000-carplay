@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Yoni Gozman
 # openp2000-carplay start|stop|restart|status|logs [core|keys] [LINES]
-# Runs LIVI's CarPlay processes inside the stick root (use: p2000-root openp2000-carplay start):
+# Runs LIVI's CarPlay and Android Auto processes inside the stick root (use: p2000-root openp2000-carplay start):
 #   livi-core (which starts livi-helperd and livi-gst-host itself) and, after it,
 #   the key bridge openp2000-keys unless the OpenP2000 UI (openp2000-ui) runs and reads the
 #   keys. Binaries: /opt/openp2000 (installed by the image build,
@@ -30,6 +30,11 @@
 # turns it off. Works on the car since 2026-12-16; start() switches on
 # musb_hdrc.ark_bigfifo, which it needs (k612/research/wired-carplay-r7-20261216.md;
 # the r6 attempt: k612/research/wired-carplay-r6-20261211.md).
+# Wired Android Auto is on too (LIVI_AA_USB=1): the same port, watched for phones by a list of
+# phone makers' USB ids. Wireless Android Auto is a setting (wirelessAaEnabled), and
+# so is wireless CarPlay (wirelessCpEnabled); both cables work without them.
+# LIVI_BT_EXTERNAL=1: openp2000-services runs bluetoothd with the plugins and the class the helper
+# needs, so it does not check or restart it.
 # Idempotent: what already runs is left alone. Optional environment for core from
 # /etc/openp2000/carplay.env (NAME=value lines; see carplay.env.example). Logs: /tmp/livi-core.log,
 # /tmp/openp2000-keys.log (the previous run's as .1). `status` and `logs` mask IP and MAC
@@ -244,7 +249,7 @@ start() {
 			env HOME=/root USER=root XDG_RUNTIME_DIR=$RT DBUS_SESSION_BUS_ADDRESS=unix:path=$RT/bus \
 				LIVI_HELPER_BIN="$APP/livi-helperd" LIVI_GST_HOST_BIN="$APP/livi-gst-host" \
 				LIVI_NO_COMPOSITOR=1 LIVI_NO_UI=1 LIVI_GST_SINK=arkfb LIVI_ARKFB_DEVICE=/dev/fb4 \
-				LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=1 LIVI_AUDIO_PREWARM_DELAY_MS=8000 LIVI_AA_USB=0 LIVI_DONGLE=0 LIVI_CAMERAS=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 \
+				LIVI_CP_WIRED=1 LIVI_AUDIO_PREWARM_DELAY_MS=8000 LIVI_AA_USB=1 LIVI_BT_EXTERNAL=1 LIVI_DONGLE=0 LIVI_CAMERAS=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 \
 				LIVI_AUDIO_REALTIME_SINK_ARGS="sync=false buffer-time=100000 latency-time=20000" \
 				LIVI_AUDIO_AAC_DECODER=avdec_aac LIVI_AUDIO_SINK_CAPS=audio/x-raw \
 				LIVI_CALL_MIC_HELPER=/usr/local/sbin/openp2000-call-aec LIVI_CALL_MIC_DEVICE=p2000_mic LIVI_CALL_MIC_WAIT_MS=4000 \

@@ -341,6 +341,19 @@ world; good; { phone; echo 'echo "[06:45:04.950] [uptime 55.000] [CpManager] con
 # an Apple device on USB (wired CarPlay keeps the phone off the Wi-Fi): logged, nothing
 world; good; echo 05ac > "$S/bus/usb/devices/1-1/idVendor"; phone > "$R/ev.sh"; at 50; LIMIT=230; watch
 [ "$(acts)" = 0 ] && seen && ev "but an Apple device is on USB (wired): no step" && ok "wifi: phone on Bluetooth without Wi-Fi while an Apple device is on USB: no step" || bad "wifi: deaf wired $(dump)"
+# the same for an Android phone in accessory mode (wired Android Auto)
+world; good; echo 18d1 > "$S/bus/usb/devices/1-1/idVendor"; echo 2d01 > "$S/bus/usb/devices/1-1/idProduct"; phone > "$R/ev.sh"; at 50; LIMIT=230; watch
+[ "$(acts)" = 0 ] && seen && ev "but an Android phone is on USB (wired): no step" && ok "wifi: an Android phone in accessory mode on USB: no step" || bad "wifi: deaf wired Android $(dump)"
+# a station on the access point since before the Bluetooth connection (Android Auto without a session, 2026-12-23):
+# heard (packets still come in): nothing; not heard any more, or gone: step 3 as before
+rxp='f=$S/class/net/wlan0/statistics/rx_packets; [ -f "$f" ] && echo $(($(cat "$f") + 5)) > "$f"'
+early() { world; good; mkdir -p "$S/class/net/wlan0/statistics"; echo 100 > "$S/class/net/wlan0/statistics/rx_packets"; echo "20: wlan0: AP-STA-CONNECTED 11:22:33:44:55:66" >> "$R/logs/hostapd.log"; phone > "$R/ev.sh"; at 50; LIMIT=230; }
+early; TICK_CMD=$rxp; watch
+[ "$(acts)" = 0 ] && seen && ev "a station is on the access point and is heard: no step" && ok "wifi: a station from before the Bluetooth connection that is still heard: no step" || bad "wifi: deaf early station $(dump)"
+early; watch
+[ "$(acts)" = 1 ] && ev "step 3 for 'deaf'" && ok "wifi: ... that is not heard any more: step 3" || bad "wifi: deaf early station silent $(dump)"
+early; echo "30: wlan0: AP-STA-DISCONNECTED 11:22:33:44:55:66" >> "$R/logs/hostapd.log"; TICK_CMD=$rxp; watch
+[ "$(acts)" = 1 ] && ev "step 3 for 'deaf'" && ok "wifi: ... that has left: step 3" || bad "wifi: deaf early station left $(dump)"
 
 # ---- the chip locks up after the access point started (2026-12-18, research/wifi-locked-chip-20261218.md) ----
 # run12's line formats, made-up addresses: rtw88 on usb1 (2-1) and patch 0016's receive errors

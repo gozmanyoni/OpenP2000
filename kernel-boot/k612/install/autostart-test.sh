@@ -393,7 +393,7 @@ ib=$(steps_in "$K/install/p2000-autostart" '/^bt_bg_start() {/,/^}/p; /^bt_join(
 	bad "install main() and the shared main differ in their steps: $(printf '%s\n' "$sb" > "$T/sb"; printf '%s\n' "$ib" > "$T/ib"; diff "$T/sb" "$T/ib" | grep '^[<>]' | tr '\n' ' ')"
 
 # ---- reverse camera (revcam group, revcam.conf, the UI's flag) ---------------------------
-D="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 cam_mode=ntsc"
+D="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 cam_mode=ntsc ahd=1 detect=1"
 fresh; run ""
 grep -q "^REVCAM kmod/revcam/ark-revcam.ko $D\$" "$U/trace" && grep -q "^INSMOD kmod/revcam/i2c-algo-bit.ko\$" "$U/trace" &&
 	grep -q "^INSMOD kmod/revcam/i2c-gpio.ko\$" "$U/trace" && [ "$(st revcam)" = "loaded ($D; settings: defaults)" ] &&
@@ -403,7 +403,7 @@ grep -q "^REVCAM kmod/revcam/ark-revcam.ko $D\$" "$U/trace" && grep -q "^INSMOD 
 fresh; printf '# test\r\nREVCAM_PRIO=0\r\nREVCAM_LAYER=5\nREVCAM_OUT=1280,480,0,0\nREVCAM_TIMEOUT_MS=abc\nREVCAM_FOO=1\nREVCAM_CAMERA=pal\nnot a pair\nREVCAM_OUT=1280,480,10,0\n' > "$U/mnt/p2000-revcam.conf"
 mkdir -p "$U/root/etc/openp2000"; echo REVCAM=0 > "$U/root/etc/openp2000/revcam.conf"
 run ""
-E="mode=2 layer=3 prio=0 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=1280 out_h=480 out_x=0 out_y=0 cam_mode=pal"
+E="mode=2 layer=3 prio=0 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=1280 out_h=480 out_x=0 out_y=0 cam_mode=pal ahd=1 detect=1"
 grep -q "^REVCAM kmod/revcam/ark-revcam.ko $E\$" "$U/trace" && [ "$(st revcam)" = "loaded ($E; settings: $U/mnt/p2000-revcam.conf)" ] &&
 	grep -q "line 3: bad value for REVCAM_LAYER" "$U/out" && grep -q "line 5: bad value for REVCAM_TIMEOUT_MS" "$U/out" &&
 	grep -q "line 6: unknown key REVCAM_FOO" "$U/out" && grep -q "line 8: not KEY=value" "$U/out" && grep -q "line 9: bad value for REVCAM_OUT" "$U/out" &&
@@ -414,9 +414,18 @@ cmp -s "$U/mnt/p2000-revcam.conf" "$U/root/var/lib/openp2000/revcam.conf" && [ "
 	bad "revcam keep at start: $(ls "$U/root/var/lib/openp2000" 2>&1) / $(cat "$U/run/revcam.args" 2>&1)"
 fresh; mkdir -p "$U/root/var/lib/openp2000" "$U/root/etc/openp2000"; echo REVCAM_CAMERA=pal > "$U/root/var/lib/openp2000/revcam.conf"
 echo REVCAM=0 > "$U/root/etc/openp2000/revcam.conf"; run ""
-P="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 cam_mode=pal"
+P="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 cam_mode=pal ahd=1 detect=1"
 grep -q "^REVCAM kmod/revcam/ark-revcam.ko $P\$" "$U/trace" && [ "$(st revcam)" = "loaded ($P; settings: $U/root/var/lib/openp2000/revcam.conf)" ] &&
 	ok "revcam: no stick at the start: the copy kept from an earlier stick wins over the root's" || bad "revcam kept copy: $(st revcam)"
+# Settings > Car > Camera format: the UI's four keys in the kept copy, a stick's others beside them
+fresh; mkdir -p "$U/root/var/lib/openp2000"
+printf 'REVCAM_PRIO=0\nREVCAM=1\nREVCAM_CAMERA=pal\nREVCAM_AHD=0\nREVCAM_DETECT=0\n' > "$U/root/var/lib/openp2000/revcam.conf"; run ""
+F="${P% ahd=*} ahd=0 detect=0"; F="${F%% prio=1*} prio=0${F#* prio=1}"
+grep -q "^REVCAM kmod/revcam/ark-revcam.ko $F\$" "$U/trace" && ! grep -q "revcam.conf line" "$U/out" &&
+	ok "revcam: a fixed format from the UI: PAL, small buffers, no detection; the stick's REVCAM_PRIO stays" || bad "revcam UI choice: $(st revcam)"
+fresh; mkdir -p "$U/root/var/lib/openp2000"; printf 'REVCAM_AHD=2\nREVCAM_DETECT=\n' > "$U/root/var/lib/openp2000/revcam.conf"; run ""
+grep -q "line 1: bad value for REVCAM_AHD" "$U/out" && grep -q "line 2: bad value for REVCAM_DETECT" "$U/out" && [ "$(cat "$U/run/revcam.args")" = "$D" ] &&
+	ok "revcam: bad REVCAM_AHD and REVCAM_DETECT: the defaults kept" || bad "revcam bad AHD/DETECT: $(st revcam)"
 fresh; run ""
 grep -q "revcam: defaults (no p2000-revcam.conf on a stick at the start, none kept from an earlier stick, no /etc/openp2000/revcam.conf)" "$U/out" &&
 	ok "revcam: defaults say where nothing was found" || bad "revcam defaults message: $(grep revcam "$U/out" | tr '\n' '|')"
