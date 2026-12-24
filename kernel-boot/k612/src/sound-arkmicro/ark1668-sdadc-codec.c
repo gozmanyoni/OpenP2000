@@ -2,14 +2,14 @@
 /*
  * ArkMicro ARK1668 capture codec stub, P2000 Linux 6.12 port.
  *
- * Port of ArkMicro's 4.19 driver (github.com/yogihybo/linux-arkmicro
+ * Port of ArkMicro's 4.19 driver (P305 project copy of github.com/Wh1terat/linux-arkmicro
  * fee2b89e, sound/soc/arkmicro/ark1668-sdadc-codec.c). No register access:
  * stock 3.4's equivalent ("cs4334", a name only) was all no-ops as well. The
  * capture set-up (SAR ADC power, mic/line select, RX DMA) is done by the I2S
  * driver for the 0xE8200000 block. This component only gives the capture
  * DAI link a codec with the stock DAPM inputs.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * sound/soc/arkmicro/ark1668-sdadc-codec.c):
  *
  *   ARKADC - ark digital-to-analog converter

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Yoni Gozman
-# p2000-k419:0.3 - build environment for the ArkMicro Linux 4.19 tree as kept by yogihybo's
-# P305 project (github.com/yogihybo/linux-arkmicro) and for the Linux 6.12 kernels
+# p2000-k419:0.3 - build environment for ArkMicro's Linux 4.19 SDK as published by
+# Wh1terat (github.com/Wh1terat/linux-arkmicro) and for the Linux 6.12 kernels
 # (kernel-boot/k612), plus the userspace for their initramfs: Debian's static BusyBox (armel)
 # and a static hostapd built from Debian's signed wpa source package (armhf, libnl). 0.3 adds
 # squashfs-tools 4.5.1 (lz4, zstd, -tar) and ubi_reader for the root image builds.

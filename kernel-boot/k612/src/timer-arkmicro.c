@@ -4,11 +4,11 @@
  * and sched_clock on timer 1. 24-bit down counters clocked from the APB clock.
  *
  * Ported to Linux 6.12 for the P2000 spike from the ArkMicro 4.19 tree (P305 project copy)
- * (github.com/yogihybo/linux-arkmicro fee2b89e, drivers/clocksource/
+ * (P305 project copy of github.com/Wh1terat/linux-arkmicro fee2b89e, drivers/clocksource/
  * timer-arkmicro.c, Copyright 2018-2019 Arkmicro, Inc.): ARK1668 only,
  * request_irq() instead of the removed setup_irq().
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/clocksource/timer-arkmicro.c):
  *
  *   Copyright 2018-2019 Arkmicro, Inc.

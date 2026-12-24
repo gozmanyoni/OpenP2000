@@ -4,7 +4,7 @@
  * libmfc.so (/dev/hx170dec), P2000 Linux 6.12 port.
  *
  * Ported from ArkMicro's 4.19 drivers/soc/arkmicro/hx170dec/hx170dec.c
- * (github.com/yogihybo/linux-arkmicro fee2b89e; Copyright (C) 2009 Hantro
+ * (P305 project copy of github.com/Wh1terat/linux-arkmicro fee2b89e; Copyright (C) 2009 Hantro
  * Products Oy), with which the unit's own libmfc.so decoded H.264 on the
  * hardware under 4.19. The misc-device ABI is unchanged (ioctl magic 'k',
  * numbers 3, 4, 7-18 and 20, struct core_desc, 60 decoder and 41
@@ -20,7 +20,7 @@
  * divider (0x64) are left as the vendor system set them and only logged. The
  * product ID must read 0x6731, or probe stops.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/soc/arkmicro/hx170dec/hx170dec.c):
  *
  *   On2/Hantro G1 decoder/pp driver. Single core version.

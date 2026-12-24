@@ -11,7 +11,8 @@ OpenP2000 contains no vendor software. It runs on the unit's original boot loade
 Stepldr, U-Boot), installs through the unit's U-Boot updater, talks to the original MCU
 firmware and uses the unit's own Apple authentication chip for CarPlay. Some SoC drivers are
 ports of the chip maker's GPL kernel source (ArkMicro, with Hantro and TI code), from
-ArkMicro's 4.19 SDK as published by Wh1terat, read from the copy kept by yogihybo's P305 project (an independent open source project for the Limcet P305 unit, not affiliated with Limcet).
+ArkMicro's 4.19 SDK as published by Wh1terat, with changes by yogihybo's P305 project
+(an independent open source project for the Limcet P305 unit, not affiliated with Limcet).
 
 | Part | Where |
 | --- | --- |
@@ -243,9 +244,14 @@ Each on-unit step needs the user's approval first. Open risks:
 
 ## Diagnostic Linux 4.19 image (`k419/`, earlier stage)
 
-`k419/build.sh` builds a small Linux 4.19.192 image from the ArkMicro 4.19 tree (P305 project copy)
-(`github.com/yogihybo/linux-arkmicro`, pinned to commit `fee2b89e…`), for kboot
-to boot. It produces `build/k419/zImage-diag`: zImage, built-in initramfs and
+This image can no longer be built from public sources: it needs the P305
+project's copy of the ArkMicro 4.19 tree (commit `fee2b89e…`), which is no
+longer public. `k419/build.sh` now only fetches the LCD driver files that the
+6.12 build reads, from `github.com/Wh1terat/linux-arkmicro`. The rest of this
+section is the record.
+
+`k419/inner.sh` built a small Linux 4.19.192 image for kboot
+to boot. It produced `build/k419/zImage-diag`: zImage, built-in initramfs and
 appended DTB, about 2.8 MB. Its job is to report how a fresh kernel finds the
 hardware after the jump. It is not a usable system.
 

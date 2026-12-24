@@ -66,7 +66,7 @@
  * read-back after a program included, runs at the stock timing. See the
  * ARK-RTIMING block (host-tested: nand/read-timing-test.sh).
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/mtd/nand/raw/ark_nand.c; it has no copyright line, its
  * notice is):
  *

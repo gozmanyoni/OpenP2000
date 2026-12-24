@@ -24,8 +24,8 @@ mkdir -p "$OUT/dl"
   "https://cdn.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "build.sh: build $IMAGE first (kernel-boot/k419/build.sh)" >&2; exit 1; }
 docker volume create "$VOLUME" >/dev/null
-# The ARK LCD driver comes from the P305 project's 4.19 tree (the k419 source volume).
-docker volume inspect "${K419_SRC_VOLUME:-p2000-k419-src}" >/dev/null 2>&1 || { echo "build.sh: run kernel-boot/k419/build.sh first (P305 project source volume)" >&2; exit 1; }
-docker run --rm -v "$VOLUME":/src -v "${K419_SRC_VOLUME:-p2000-k419-src}":/src419:ro -v "$HERE":/k612:ro -v "$HERE/../k419":/k419:ro -v "$OUT":/out \
+# The ARK LCD driver comes from ArkMicro's 4.19 SDK (the k419 source volume).
+docker volume inspect "${K419_SRC_VOLUME:-p2000-arkmicro-sdk-src}" >/dev/null 2>&1 || { echo "build.sh: run kernel-boot/k419/build.sh first (ArkMicro SDK source volume)" >&2; exit 1; }
+docker run --rm -v "$VOLUME":/src -v "${K419_SRC_VOLUME:-p2000-arkmicro-sdk-src}":/src419:ro -v "$HERE":/k612:ro -v "$HERE/../k419":/k419:ro -v "$OUT":/out \
   -e VERSION="$VERSION" -e SHA256="$SHA256" "$IMAGE" sh /k612/inner.sh
 echo "zImage-spike sha256: $(shasum -a 256 "$OUT/zImage-spike" | cut -d' ' -f1)"

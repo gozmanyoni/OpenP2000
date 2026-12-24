@@ -121,17 +121,18 @@ grep -q 'arkmicro,ark1668-dma' "$S/drivers/dma/dw/platform.c" && grep -q 'sound/
   { echo "hooking the audio drivers into the tree failed" >&2; exit 1; }
 # ARK LCD controller driver: ArkMicro's 4.19 files at the pinned commit (read
 # from Git objects in the k419 source volume, so that tree's working state
-# does not matter), our 4.19 P2000 patches 0002-0004, then the 6.12 port.
-P305_COMMIT=fee2b89efd2ad51269e32789dc004aad5cfc3eca
+# does not matter), the P305 project's changes to it, our 4.19 P2000 patches
+# 0002-0004, then the 6.12 port.
+SDK_COMMIT=6a717a73bec1f0f1134d7fcf443ba71f6706cdda
 LD=linux/drivers/video/fbdev/arkmicro
 rm -rf /tmp/lcd && mkdir -p "/tmp/lcd/$LD"
 for f in ark1668_lcdfb.c ark1668_lcdc_funcs.c ark1668_lcdc.h ark_lcdc_common.h; do
-  git -c safe.directory='*' -C /src419/repo show "$P305_COMMIT:$LD/$f" > "/tmp/lcd/$LD/$f"
+  git -c safe.directory='*' -C /src419/repo show "$SDK_COMMIT:$LD/$f" > "/tmp/lcd/$LD/$f"
 done
-git -c safe.directory='*' -C /src419/repo show "$P305_COMMIT:linux/include/linux/soc/arkmicro/ark1668_lcdc_regs.h" > "/tmp/lcd/$LD/ark1668_lcdc_regs.h"
+git -c safe.directory='*' -C /src419/repo show "$SDK_COMMIT:linux/include/linux/soc/arkmicro/ark1668_lcdc_regs.h" > "/tmp/lcd/$LD/ark1668_lcdc_regs.h"
 # 0010: dmabuf import on the video layers (research/video-display-dmabuf.md); 0021: whether a
 # video layer's owner still holds a picture (the reverse camera asks before it shows VIDEO2 again).
-for p in /k419/patches/0002-*.patch /k419/patches/0003-*.patch /k419/patches/0004-*.patch /k612/patches/0001-*.patch \
+for p in /k419/patches/p305-*.patch /k419/patches/0002-*.patch /k419/patches/0003-*.patch /k419/patches/0004-*.patch /k612/patches/0001-*.patch \
          /k612/patches/0010-*.patch /k612/patches/0021-*.patch; do
   (cd /tmp/lcd && git apply "$p") || { echo "LCD driver: $p does not apply" >&2; exit 1; }
 done

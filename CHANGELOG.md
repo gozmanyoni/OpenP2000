@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
 
 ## 0.8.0 (2026-12-24)
 

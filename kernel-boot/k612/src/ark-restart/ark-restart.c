@@ -11,7 +11,7 @@
  * The SoC watchdog resets the SoC only. The vehicle MCU keeps running, so its
  * key-report ready flag stays as it was (set or not) across this restart.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/watchdog/ark_wdt.c):
  *
  *   Arkmicro watchdog driver

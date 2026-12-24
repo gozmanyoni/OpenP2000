@@ -48,11 +48,12 @@ class ThirdPartyNoticesTests(unittest.TestCase):
             self.assertIn(version, self.notices, f"{name} {version} is not named in the notices")
             self.assertIn(version, source, f"{name} {version} is not named in SOURCE.md")
 
-    def test_limcet_commit_is_the_one_the_build_uses(self):
+    def test_arkmicro_sdk_commit_is_the_one_the_build_uses(self):
         commit = re.search(r"^COMMIT=([0-9a-f]{40})", read("kernel-boot/k419/build.sh"), re.M).group(1)
         self.assertIn(commit[:12], self.notices)
         self.assertIn(commit, read("kernel-boot/PROVENANCE.md"))
         self.assertIn(commit, read("SOURCE.md"))
+        self.assertIn(f"SDK_COMMIT={commit}\n", read("kernel-boot/k612/inner.sh"))
 
     def test_vendored_licence_texts_are_reproduced_in_full(self):
         text = read("kernel-boot/k612/ota/monocypher/LICENCE.md").rstrip("\n")

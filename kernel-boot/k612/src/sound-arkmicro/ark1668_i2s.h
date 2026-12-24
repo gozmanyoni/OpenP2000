@@ -3,12 +3,12 @@
  * ArkMicro ARK1668 I2S blocks and the internal sigma-delta DAC/ADC: register
  * map and the one function the codec exports to the I2S driver.
  *
- * Register names and bits as in the ArkMicro 4.19 tree, P305 project copy (github.com/yogihybo/
- * linux-arkmicro fee2b89e, sound/soc/arkmicro/ark1668_i2s_sddac_regs.h,
+ * Register names and bits as in the ArkMicro 4.19 tree, P305 project copy (of
+ * github.com/Wh1terat/linux-arkmicro, fee2b89e, sound/soc/arkmicro/ark1668_i2s_sddac_regs.h,
  * ark_i2s.h), which only carries what the vendor drivers use. Where the two
  * vendor headers disagree on a bit's meaning the comment says so.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * sound/soc/arkmicro/ark1668_i2s_sddac_regs.h and ark_i2s.h; neither carries a
  * copyright or author line, their whole headers are):
  *

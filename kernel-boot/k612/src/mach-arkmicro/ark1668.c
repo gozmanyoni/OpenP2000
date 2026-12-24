@@ -5,7 +5,7 @@
  * describes everything; the L2 auxiliary control value the boot loader set
  * is kept as is.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * arch/arm/mach-arkmicro/ark1668.c):
  *
  *    Setup code for arkmicro soc

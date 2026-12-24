@@ -59,10 +59,12 @@ Several kernel files are ports of GPL drivers from ArkMicro's Linux 4.19 SDK
 for the ARK1668, which contains code by ArkMicro, Hantro and Texas
 Instruments. The SDK was published by Wh1terat
 (<https://github.com/Wh1terat/linux-arkmicro>); my build reads its files from
-the copy kept by yogihybo's P305 project (an independent open source project for the Limcet P305 unit, not affiliated with Limcet)
-(<https://github.com/yogihybo/linux-arkmicro>, pinned commit), which also
-carries that project's own changes. Neither repository has a top-level licence
-file, but the code is kernel code: the kernel in both carries the Linux
+there at a pinned commit. The ports were made from a copy of the SDK, no
+longer public, that yogihybo's [P305 project](https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay)
+(an independent open source project for the Limcet P305 unit, not affiliated with Limcet) kept with its own changes. Those changes to the display driver are in
+[a patch of their own](kernel-boot/k419/patches/p305-ark1668-lcdfb-changes.patch).
+The SDK has no top-level licence
+file, but the code is kernel code: its kernel carries the Linux
 `COPYING` (GPL-2.0 with the syscall note), and the driver files carry GPL
 notices or GPL `MODULE_LICENSE` lines. The ports keep their original
 copyright notices and stay under the GPL-2.0.

@@ -189,13 +189,13 @@ file in [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
   [`Wh1terat/linux-arkmicro`](https://github.com/Wh1terat/linux-arkmicro).
   It is the source of the chip maker's GPL drivers (display, NAND, USB,
   sound, timer, GPIO, Hantro decoder access) that I ported to Linux 6.12.
-- **yogihybo's P305 project** (an independent open source project for the Limcet P305 unit, not affiliated with Limcet, like mine for the P2000): the copy of that SDK at
-  [`yogihybo/linux-arkmicro`](https://github.com/yogihybo/linux-arkmicro),
-  which carries the same ArkMicro history plus that project's own
-  changes and is the tree my build reads at a pinned commit, and the
-  [P305 research notes](https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay)
-  on a sister unit with the same SoC and boot chain, which helped me
-  understand the boot loaders, the NAND layout and the video decoder.
+- **yogihybo's [P305 project](https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay)**
+  (an independent open source project for the Limcet P305 unit, not
+  affiliated with Limcet, like mine for the P2000). Its research notes on a
+  sister unit with the same SoC and boot chain were an inspiration and helped
+  me understand the boot loaders, the NAND layout and the video decoder. Its
+  changes to ArkMicro's SDK are part of the display driver and of some of the
+  drivers I ported.
 - The Linux kernel and its mainline drivers (`hantro`, `rtw88`, `musb`,
   `btrtl` and others), Debian, BusyBox, PipeWire, GStreamer, BlueZ, WebRTC
   audio processing, Dropbear and [Monocypher](kernel-boot/k612/ota/monocypher/README.md).

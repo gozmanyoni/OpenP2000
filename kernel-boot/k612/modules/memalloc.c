@@ -4,7 +4,7 @@
  * P2000 Linux 6.12 port.
  *
  * Ported from ArkMicro's 4.19 drivers/soc/arkmicro/memalloc.c
- * (github.com/yogihybo/linux-arkmicro fee2b89e; Copyright (C) 2009 Hantro
+ * (P305 project copy of github.com/Wh1terat/linux-arkmicro fee2b89e; Copyright (C) 2009 Hantro
  * Products Oy), which the stock libmfc.so used for hardware H.264 decoding on
  * this unit under 4.19. The userspace ABI is unchanged: ioctl 'k' 1 allocates
  * (MemallocParams in/out), 'k' 2 frees by bus address, 'k' 6 flushes the L2
@@ -18,7 +18,7 @@
  * (the attribute ARMv7 gives coherent DMA memory, and what the 4.19 driver's
  * phys_mem_access_prot() returned for an O_SYNC open of RAM).
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/soc/arkmicro/memalloc.c):
  *
  *   Physically contiguous memory allocator

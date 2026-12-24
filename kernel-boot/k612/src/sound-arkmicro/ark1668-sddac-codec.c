@@ -2,7 +2,7 @@
 /*
  * ArkMicro ARK1668 internal sigma-delta DAC (codec), P2000 Linux 6.12 port.
  *
- * Port of ArkMicro's 4.19 driver (github.com/yogihybo/linux-arkmicro
+ * Port of ArkMicro's 4.19 driver (P305 project copy of github.com/Wh1terat/linux-arkmicro
  * fee2b89e, sound/soc/arkmicro/ark1668-sddac-codec.c). The DAC has no
  * registers of its own: its volume is DACR0 of the I2S block at 0xE4000000,
  * which this driver maps without requesting (the I2S driver owns the
@@ -15,7 +15,7 @@
  * is dev_dbg; the no-op digital_mute callback is gone (6.12 has none; it was
  * a no-op in stock and 4.19); ioremap failure is checked against NULL.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * sound/soc/arkmicro/ark1668-sddac-codec.c):
  *
  *   ARKDAC - ark digital-to-analog converter

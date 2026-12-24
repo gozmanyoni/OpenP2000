@@ -2,7 +2,7 @@
 /*
  * ArkMicro ARK1668 I2S controller (CPU DAI), P2000 Linux 6.12 port.
  *
- * Port of ArkMicro's 4.19 driver (github.com/yogihybo/linux-arkmicro
+ * Port of ArkMicro's 4.19 driver (P305 project copy of github.com/Wh1terat/linux-arkmicro
  * fee2b89e, sound/soc/arkmicro/ark1668_i2s.c) to the 6.12 ASoC API. The
  * register writes and their order in stream start-up, hw_params, trigger and
  * probe are the 4.19 driver's; every deviation is marked "P2000:". What
@@ -29,7 +29,7 @@
  * 24 MHz crystal times 10, which sys 0x6C bits 0/2 = 0 select) and the
  * driver programs the sample-rate NCO itself (sys 0x174 / 0x178, "nco-reg").
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * sound/soc/arkmicro/ark1668_i2s.c):
  *
  *   ark_i2s.c -- ALSA SoC Audio Layer

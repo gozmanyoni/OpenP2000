@@ -6,6 +6,8 @@
 set -eu
 # FETCH_ONLY=1 (release/build-release.sh): only the pinned commit's LCD driver files that
 # kernel-boot/k612/inner.sh reads, into a volume of its own; no 4.19 build.
+# Everything after the fetch needs the P305 project's copy of the SDK (commit fee2b89e, no longer
+# public); it is kept as the record of how the diagnostic 4.19 image was built.
 if [ ! -d /src/repo ]; then
   git clone -q --filter=blob:none --sparse "$REPO" /src/repo
   if [ "${FETCH_ONLY:-0}" = 1 ]; then
@@ -20,7 +22,7 @@ cd /src/repo
 [ "${FETCH_ONLY:-0}" = 0 ] || { echo "k419 source volume at $COMMIT (fetch only)"; exit 0; }
 # Start from the pinned commit's files, then apply our patches (k419/patches).
 git checkout -q -- linux
-for p in /k419/patches/*.patch; do git apply "$p"; done
+for p in /k419/patches/0*.patch; do git apply "$p"; done
 [ -z "$(git status --porcelain -- linux | grep -v 'ark1668_p2000_diag.dts\|rtl8811cu/Makefile\|arkmicro/ark1668_lcdfb.c\|serial/ark_uart.c')" ] || { echo "source tree has unexpected changes" >&2; exit 1; }
 S=/src/repo/linux
 O=/src/out-diag

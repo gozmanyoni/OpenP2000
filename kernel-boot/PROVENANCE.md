@@ -10,9 +10,9 @@ in an image are in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 | Name here | What it is |
 | --- | --- |
 | **Linux 6.12** | Linux 6.12.118 from kernel.org (`k612/build.sh`). GPL-2.0-only. |
-| **the ArkMicro SDK** | ArkMicro's vendor SDK for the ARK1668 (Linux 4.19.192, U-Boot, Buildroot), with the chip maker's history from 2022, as published by Wh1terat: <https://github.com/Wh1terat/linux-arkmicro>. This is where the ArkMicro and Hantro driver code comes from. The repository has no top-level licence file; its kernel carries the Linux `COPYING` (GPL-2.0 with the syscall note), and the driver files carry GPL notices or `MODULE_LICENSE` lines. A kernel driver has to be under the GPL, and these are. |
-| **the 4.19 tree** | `linux-arkmicro` as kept by yogihybo's P305 project (an independent open source project for the Limcet P305 unit, not affiliated with Limcet), <https://github.com/yogihybo/linux-arkmicro>, commit `fee2b89efd2ad51269e32789dc004aad5cfc3eca` (`k419/build.sh`). It is a copy of the ArkMicro SDK above: the same vendor commits (re-imported, so the commit ids differ, and a few vendor commits newer than Wh1terat's branches), followed by about 255 commits of the P305 project's own changes (July to September 2026), several of them to the drivers ported here. The build reads this tree, and the ports below were made from its files, so a port can contain P305 project changes as well as ArkMicro code. Its kernel `COPYING` is identical to the one in Wh1terat's tree; the P305 project changes to GPL files are under the same licence. |
-| **the P305 research** | <https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay>: the same project's notes on a sister unit with the same SoC and boot chain. Used to understand the boot chain, NAND layout and video decoder (`docs/KERNEL_419.md`). Notes only, no code taken. |
+| **the ArkMicro SDK** | ArkMicro's vendor SDK for the ARK1668 (Linux 4.19.192, U-Boot, Buildroot), with the chip maker's history from 2022, as published by Wh1terat: <https://github.com/Wh1terat/linux-arkmicro>. This is where the ArkMicro and Hantro driver code comes from. The build reads the LCD controller driver from it, at commit `6a717a73bec1f0f1134d7fcf443ba71f6706cdda` (`k419/build.sh`). The repository has no top-level licence file; its kernel carries the Linux `COPYING` (GPL-2.0 with the syscall note), and the driver files carry GPL notices or `MODULE_LICENSE` lines. A kernel driver has to be under the GPL, and these are. |
+| **the 4.19 tree** | The copy of the ArkMicro SDK that yogihybo's P305 project (an independent open source project for the Limcet P305 unit, not affiliated with Limcet) kept as `linux-arkmicro`, commit `fee2b89efd2ad51269e32789dc004aad5cfc3eca`. It is no longer public (found missing on 2026-12-25). It had the same vendor commits (re-imported, so the commit ids differ, and a few vendor commits newer than Wh1terat's branches), followed by about 255 commits of the P305 project's own changes (July to September 2026), several of them to the drivers ported here. The ports below were made from its files, so a port can contain P305 project changes as well as ArkMicro code. Its kernel `COPYING` is identical to the one in Wh1terat's tree; the P305 project changes to GPL files are under the same licence. The build no longer reads it: its changes to the LCD controller driver are in `k419/patches/p305-ark1668-lcdfb-changes.patch`, which gives the same files byte for byte. |
+| **the P305 research** | <https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay>: the same project's notes on a sister unit with the same SoC and boot chain. Used to understand the boot chain, NAND layout and video decoder (`docs/KERNEL_419.md`). Notes and inspiration only, no code taken from this repository. |
 | **the stock kernel** | The Linux 3.4 kernel binary of the unit's original system. Linux is GPL-2.0; I have no source for this build. Nothing of it is in this repository except the values listed under [Data from the original system](#data-from-the-original-system). |
 
 "Port" below means: the original file was read, the parts needed were
@@ -87,7 +87,7 @@ was taken from another source.
 
 | Patch | Changes | Origin |
 | --- | --- | --- |
-| `0001-ark1668-lcdfb-linux-6.12.patch` | The 4.19 tree's LCD controller driver `drivers/video/fbdev/arkmicro/ark1668_lcdfb.c`, `ark1668_lcdc_funcs.c`, `ark1668_lcdc.h` (author "Sim", "Licensed under GPLv2 or later") | Port to the 6.12 interfaces, as a patch. The driver's files are not stored here: the build reads them from the 4.19 tree at the pinned commit, applies `k419/patches/0002`-`0004`, then this patch, `0010` and `0021`. The originals keep their notices |
+| `0001-ark1668-lcdfb-linux-6.12.patch` | The 4.19 tree's LCD controller driver `drivers/video/fbdev/arkmicro/ark1668_lcdfb.c`, `ark1668_lcdc_funcs.c`, `ark1668_lcdc.h` (author "Sim", "Licensed under GPLv2 or later") | Port to the 6.12 interfaces, as a patch. The driver's files are not stored here: the build reads them from the ArkMicro SDK at the pinned commit, applies `k419/patches/p305-ark1668-lcdfb-changes.patch` and `0002`-`0004`, then this patch, `0010` and `0021`. The originals keep their notices |
 | `0010-ark1668-lcdfb-dmabuf-import.patch` | The same driver and `ark_lcdc_common.h` | New feature (dma-buf import), written new |
 | `0021-ark1668-lcdfb-video-layer-held.patch` | The same driver (`ark1668_lcdc_funcs.c`) | One exported query for the reverse camera driver, written new |
 | `0002-amba-pl011-p2000-rx-only.patch`, `install-mcu-tx-gate.patch` | `drivers/tty/serial/amba-pl011.c` (ARM Ltd, Deep Blue Solutions, and others) | Written new |
@@ -103,12 +103,14 @@ was taken from another source.
 
 ## Patches for the 4.19 tree (`k419/patches/`)
 
-The 4.19 stage builds the 4.19 tree itself, with these patches. It was the
+The 4.19 stage built the 4.19 tree itself, with patches `0001`-`0005`. It was the
 first step and is kept for reference; an OpenP2000 image does not contain it.
+The LCD driver patches (`p305-*`, `0002`-`0004`) are also used by the 6.12 build.
 
 | Patch | Changes | Origin |
 | --- | --- | --- |
 | `0001-rtl8811cu-own-kconfig-symbol.patch` | The Makefile of the Realtek out-of-tree Wi-Fi driver in the 4.19 tree | Written new (build fix) |
+| `p305-ark1668-lcdfb-changes.patch` | `ark1668_lcdfb.c`, `ark1668_lcdc_funcs.c`, `ark_lcdc_common.h` in `drivers/video/fbdev/arkmicro/` | Not mine: the P305 project's changes, unedited, as the difference between the ArkMicro SDK and the 4.19 tree. Copyright their authors; licence of the files ("GPLv2 or later") |
 | `0002`, `0003`, `0004-ark1668-lcdfb-p2000-*.patch` | `drivers/video/fbdev/arkmicro/ark1668_lcdfb.c` | Written new. The register values named in `0002` were read from the running unit |
 | `0005-ark-uart-p2000-rx-only.patch` | `drivers/tty/serial/ark_uart.c` (ARM Limited, Deep Blue Solutions, ST-Ericsson; ArkMicro's copy of `amba-pl011.c`) | Written new |
 

@@ -83,7 +83,7 @@ reading of the code, not a test result.
 ## Sources and licences
 
 The ported drivers are ArkMicro's GPL-2.0 code from its Linux 4.19 SDK,
-published by Wh1terat, read from the copy kept by yogihybo's P305 project
+published by Wh1terat, with changes by yogihybo's P305 project
 (an independent open source project for the Limcet P305 unit, not affiliated
 with Limcet). My own drivers and patches are under the GPL, like the kernel: GPL-2.0, and
 a few files say "or later" (see [LICENSING.md](../LICENSING.md) for how that is

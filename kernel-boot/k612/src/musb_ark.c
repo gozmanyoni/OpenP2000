@@ -3,14 +3,14 @@
  * ArkMicro ARK1668 MUSB glue, host mode only (P2000 Linux 6.12 spike).
  *
  * Ported from ArkMicro's 4.19 drivers/usb/musb/musb_ark.c
- * (github.com/yogihybo/linux-arkmicro fee2b89e, "ARKMICRO MUSB Glue Layer",
+ * (P305 project copy of github.com/Wh1terat/linux-arkmicro fee2b89e, "ARKMICRO MUSB Glue Layer",
  * itself based on TI's DSPS glue): the same controller soft reset through the
  * system register block, interrupt handling and VBUS power cycle on entering
  * host mode. Peripheral/OTG mode, the OTG poll timer and CPPI DMA are left out;
  * VBUS and ID are GPIO descriptors from the device tree (pwr-gpios, id-gpios)
  * instead of global GPIO numbers, and the transceiver is the "phys" phandle.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/usb/musb/musb_ark.c):
  *
  *   Texas Instruments DSPS platforms "glue layer"

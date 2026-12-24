@@ -5,12 +5,12 @@
  * write = output value).
  *
  * Minimal port for the P2000 Linux 6.12 spike of ArkMicro's 4.19 driver
- * (github.com/yogihybo/linux-arkmicro fee2b89e, drivers/gpio/gpio-ark.c):
+ * (P305 project copy of github.com/Wh1terat/linux-arkmicro fee2b89e, drivers/gpio/gpio-ark.c):
  * direction, get and set only. No interrupts, no debounce, and no pinctrl
  * range, so requesting a line never changes a pad's mux; only lines a device
  * tree node asks for are touched.
  *
- * Original notice (github.com/yogihybo/linux-arkmicro, commit fee2b89efd2a,
+ * Original notice (P305 project copy of github.com/Wh1terat/linux-arkmicro, commit fee2b89efd2a,
  * drivers/gpio/gpio-ark.c):
  *
  *   arkmicro gpio driver
