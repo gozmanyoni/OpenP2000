@@ -168,7 +168,7 @@ up, and from the main Settings page to Home, the same way as the Back key.
 
 Below 600x320 (`Ui.compact`) the UI has layouts of its own; 1280x480 is not
 touched by them. Home (`ui/home_compact.slint`) is a picture over a bar:
-Android Auto, CarPlay, Now Playing (the Media page) and Settings. The knob walks
+Android Auto, CarPlay, Media and Settings. The knob walks
 through them. Back on a page they opened leads Home. Android
 Auto opens the projection page under its own name; no phone support is implied.
 Both have plain icons unless the build finds their logos in `ui/assets/local/`
