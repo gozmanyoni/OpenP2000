@@ -140,9 +140,9 @@ fn main() {
     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("icons.rs");
     std::fs::write(out, table).unwrap();
 
-    // OpenP2000: the phone logos, the picture on Home and the font, where this
-    // machine has them (not in the repository, ui/assets/README.md); without
-    // them the UI has icons of its own, its emblem and Roboto.
+    // OpenP2000: the phone logos, the pictures on Home and the font, where this
+    // machine has its own (not in the repository, ui/assets/README.md); without
+    // them the UI has icons, two pictures of a car and Roboto.
     let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
     println!("cargo:rerun-if-changed={}", assets.display());
     let mut logos = String::new();
@@ -152,7 +152,8 @@ fn main() {
         ("HOME_SUMMER", "home-summer.png"),
         ("HOME_WINTER", "home-winter.png"),
     ] {
-        let path = assets.join("local").join(file);
+        let own = assets.join("local").join(file);
+        let path = if own.is_file() { own } else { assets.join(file) };
         let value = if path.is_file() {
             println!("cargo:rerun-if-changed={}", path.display());
             format!("Some(include_bytes!({:?}))", path.display().to_string())
