@@ -187,7 +187,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0535 | A generic car on the small panel's Home, on summer or winter tyres, where the build has no pictures of its own |
 | 0536 | Touch on the small panel: options of a choice, a number's minus and plus, shuffle and repeat that show whether they are on, a page of its own for CarPlay's tile while Android Auto runs (and the other way round), the title as Back |
 | 0537 | A phone's picture with empty bands (Android Auto's 1280x720 on 1280x480) is cut to the screen's shape instead of scaled down |
-| 0538 | Car profiles `cic` (default: no touch, the values before 0510, 0514, 0519 and 0524) and `pcm30`, from `OPENP2000_CAR` or the root image's `/etc/openp2000/car-profile` |
+| 0538 | Car profiles `cic` (default: no touch, the values before 0510, 0514, 0519 and 0524) and `pcm30`, from `OPENP2000_CAR` or the root image's `/etc/openp2000/car-profile`; wireless Android Auto is on for both |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 

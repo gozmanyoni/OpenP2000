@@ -7,8 +7,10 @@ What differs between cars and is no setting hangs on a profile, from
 OPENP2000_CAR or the root image's /etc/openp2000/car-profile. cic is the
 default: 1280x480, 60 pictures/s, the knob, parking sensors, LIVI's button
 name, no touch: touch lines are ignored and there is no calibration.
-Wireless Android Auto is offered there, off until it is switched on. pcm30
+pcm30
 has the values of 0510, 0514, 0519 and 0524.
+
+Wireless Android Auto is on for every car; Settings has the switch.
 
 Tested: unit tests; --check at 1280x480 with cic and 400x240 with pcm30.
 Not-tested: on a unit.
@@ -17,7 +19,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
  native/crates/livi-core-proto/src/car.rs      | 94 +++++++++++++++++++
- native/crates/livi-core-proto/src/config.rs   | 72 +++++++++++---
+ native/crates/livi-core-proto/src/config.rs   | 73 +++++++++++---
  native/crates/livi-core-proto/src/lib.rs      |  1 +
  .../crates/livi-core/src/files/config_file.rs | 14 +--
  .../livi-core/src/projection/carplay.rs       | 48 ++++++++--
@@ -25,7 +27,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  .../livi-ui/examples/openp2000_simulator.md   | 11 ++-
  .../livi-ui/examples/openp2000_simulator.rs   | 52 ++++++++--
  .../livi-ui/examples/openp2000_window.rs      |  2 +
- 9 files changed, 256 insertions(+), 40 deletions(-)
+ 9 files changed, 256 insertions(+), 41 deletions(-)
  create mode 100644 native/crates/livi-core-proto/src/car.rs
 
 diff --git a/native/crates/livi-core-proto/src/car.rs b/native/crates/livi-core-proto/src/car.rs
@@ -129,7 +131,7 @@ index 00000000..0f50a6b2
 +    }
 +}
 diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
-index 41da896b..a1781c97 100644
+index 41da896b..99d1c4e3 100644
 --- a/native/crates/livi-core-proto/src/config.rs
 +++ b/native/crates/livi-core-proto/src/config.rs
 @@ -2,6 +2,7 @@
@@ -140,7 +142,7 @@ index 41da896b..a1781c97 100644
  use serde::{Deserialize, Serialize};
  use serde_repr::{Deserialize_repr, Serialize_repr};
  
-@@ -921,13 +922,36 @@ pub fn defaults() -> Config {
+@@ -921,23 +922,42 @@ pub fn defaults() -> Config {
      }
  }
  
@@ -159,13 +161,13 @@ index 41da896b..a1781c97 100644
 +    c.car_play_hls_video = false;
 +    c.projection_video_codec = VideoCodecPolicy::H264;
 +    c.car_play_home_on_show = false;
++    // Every car; Settings has the switch.
++    c.wireless_aa_enabled = true;
 +    match car {
 +        Car::Cic => {
 +            c.projection_width = 1280;
 +            c.projection_height = 480;
 +            c.car_play_primary_input = PrimaryInput::Knob;
-+            // Offered in the settings; off until it is confirmed on this screen.
-+            c.wireless_aa_enabled = false;
 +            c.bind_knob_wheel();
 +        }
 +        Car::Pcm30 => pcm30(&mut c),
@@ -177,17 +179,17 @@ index 41da896b..a1781c97 100644
      // Twice the PCM 3.0's 400x240 panel; the video layer halves it. Android Auto has no
      // smaller picture.
      c.projection_width = 800;
-@@ -935,9 +959,6 @@ pub fn p2000_defaults() -> Config {
+     c.projection_height = 480;
      // One Cortex-A5 core for the whole unit.
      c.projection_fps = 30;
-     c.wireless_aa_enabled = true;
+-    c.wireless_aa_enabled = true;
 -    c.car_play_hls_video = false;
 -    c.projection_video_codec = VideoCodecPolicy::H264;
 -    c.car_play_home_on_show = false;
      // The PCM 3.0's panel is 1.80:1 with 400x240 pixels, so they are 8 % wider than tall. The
      // area is the one 200 dpi and square pixels gave (102 x 61), so icons and text keep their size.
      c.projection_width_mm = 106;
-@@ -950,7 +971,6 @@ pub fn p2000_defaults() -> Config {
+@@ -950,7 +970,6 @@ pub fn p2000_defaults() -> Config {
      let [left, right] = KNOB_WHEEL_CODES;
      c.bindings.knob_left = left.into();
      c.bindings.knob_right = right.into();
@@ -195,7 +197,7 @@ index 41da896b..a1781c97 100644
  }
  
  /// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
-@@ -1148,8 +1168,30 @@ mod tests {
+@@ -1148,8 +1167,30 @@ mod tests {
      }
  
      #[test]
@@ -208,7 +210,7 @@ index 41da896b..a1781c97 100644
 +        assert_eq!((p.projection_fps, stock.projection_fps), (60, 60));
 +        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
 +        assert_eq!(p.oem_name, stock.oem_name);
-+        assert!(!p.wireless_aa_enabled && p.wireless_cp_enabled == stock.wireless_cp_enabled);
++        assert!(p.wireless_aa_enabled && p.wireless_cp_enabled == stock.wireless_cp_enabled);
 +        let mut same = p.clone();
 +        same.dashboard = stock.dashboard;
 +        same.projection_height = stock.projection_height;
@@ -228,7 +230,7 @@ index 41da896b..a1781c97 100644
          assert_eq!(p.dashboard, PerScreen::default());
          assert_eq!((p.projection_width, p.projection_height), (800, 480));
          assert_eq!(p.projection_fps, 30);
-@@ -1179,14 +1221,16 @@ mod tests {
+@@ -1179,14 +1220,16 @@ mod tests {
  
      #[test]
      fn the_p2000_profile_puts_rotation_on_the_carplay_wheel() {

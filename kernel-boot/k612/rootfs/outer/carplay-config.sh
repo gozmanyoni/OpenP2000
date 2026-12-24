@@ -36,8 +36,8 @@ CONFS=${HOSTAPD_CONFS:-"/carry/hostapd.conf /tmp/hostapd-essential.conf"}
 #                              (the default only: ui-settings.conf's hand= line wins)
 #   CP_INPUT=knob|touch        the car's main input, told to the phone (carPlayPrimaryInput)
 # The picture's size and rate and whether wireless Android Auto is on without a kept value are
-# not written here: they belong to the car's profile in livi-core (p2000_defaults), so to the
-# root image (/etc/openp2000/car-profile).
+# not written here: they are livi-core's (p2000_defaults), the first two by the car's profile in
+# the root image (/etc/openp2000/car-profile); wireless Android Auto is on for every car.
 CP_DOCK=${CP_DOCK:-side}
 CP_HAND=${CP_HAND:-lhd}
 case "$CP_HAND" in lhd) hand=0 ;; rhd) hand=1 ;; *) echo "carplay-config: CP_HAND must be lhd or rhd" >&2; exit 2 ;; esac
