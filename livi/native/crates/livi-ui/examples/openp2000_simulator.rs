@@ -15,6 +15,7 @@ use std::time::Duration;
 use livi_ui_model::i18n::Strings;
 use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
 use livi_ui_model::settings::profile::{self, Profile};
+use livi_core_proto::car::{self, Car};
 use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
@@ -2761,6 +2762,10 @@ fn hear_touch(
     covered: bool,
     now: std::time::Instant,
 ) -> bool {
+    // A car without a touch panel (CIC): whatever the MCU sends is no finger.
+    if !car::current().touch() {
+        return false;
+    }
     touch.watch(signal, now);
     if c.borrow().calibration.is_none() {
         return dispatch_touch(ui, touch.heard(signal, covered));
@@ -3454,6 +3459,28 @@ fn phone_touch_checks(
     Ok(())
 }
 
+/// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
+/// calibration and Settings > System has no page for it.
+fn no_touch_checks(ui: &AppWindow, c: &Rc<RefCell<Controller>>) {
+    use touch::Signal::{Down, Up};
+    let now = std::time::Instant::now();
+    let size = (ui.global::<Ui>().get_width() as u32, ui.global::<Ui>().get_height() as u32);
+    let mut touch = touch::Touch::new(None, size);
+    let page = ui.get_page();
+    for part in 0..=8u16 {
+        let at = Down { x: part * 8128, y: 32512 };
+        assert!(!hear_touch(ui, c, &mut touch, at, false, now), "a touch was heard");
+        assert!(!hear_touch(ui, c, &mut touch, Up, false, now));
+    }
+    hear_touch(ui, c, &mut touch, Down { x: 32512, y: 32512 }, false, now);
+    follow_calibration(ui, c, &mut touch, false, now + touch::HOLD * 2);
+    assert!(c.borrow().calibration.is_none(), "a calibration without a touch panel");
+    assert!(c.borrow().phone_touch.is_none());
+    assert_eq!(ui.get_page(), page);
+    assert!(!touch_panel::available());
+    assert!(c.borrow().settings().find(&["system", touch_panel::ROUTE]).is_none());
+}
+
 /// The calibration's file in the output directory, none yet.
 fn calibration_test_files(output: &Path) -> std::io::Result<()> {
     let dir = output.join("touch-test");
@@ -3776,7 +3803,7 @@ fn reverse_auto_checks(
     Ok(())
 }
 
-/// Without parking sensors (the default, PCM 3.0): in reverse, radar lines
+/// Without parking sensors (PCM 3.0): in reverse, radar lines
 /// draw nothing, whatever they carry; the guidelines still follow the wheel.
 fn no_sensor_checks(
     ui: &AppWindow,
@@ -3789,7 +3816,9 @@ fn no_sensor_checks(
         apply_reverse(ui, &mut rev)
     };
     let state = || ui.global::<ReverseState>();
-    assert!(!state().get_sensors(), "no sensor drawing by default");
+    assert_eq!(state().get_sensors(), car::current().parking_sensors(), "the car's sensors");
+    setup_reverse(ui, &reverse::Config::default());
+    assert!(!state().get_sensors());
     assert!(hear(json!({"signal":"reverse","on":true})));
     let on = capture("reverse-no-sensors")?;
     assert_ne!(on["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
@@ -5223,6 +5252,9 @@ fn check(
     ui.invoke_page_chosen(Page::Home);
     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
+    if !car::current().touch() {
+        no_touch_checks(ui, c);
+    }
     if compact {
         compact_checks(ui, c, &mut capture)?;
         calibration_checks(ui, c, &mut capture)?;
@@ -5631,9 +5663,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => return Err("--steering-left-side needs 0 or 1".into()),
                 }
             }
-            // Draw the car's parking sensors (default: not, the PCM 3.0's MCU
-            // reads none and its radar lines are ignored).
+            // Draw the car's parking sensors also where the car's profile has none
+            // (PCM 3.0: its MCU reads none and its radar lines are ignored).
             "--parking-sensors" => reverse_cfg.sensors = true,
+            // The car's profile (`livi_core_proto::car`) in place of the unit's.
+            "--car" => {
+                let name = args.next().ok_or("--car needs a name")?;
+                car::choose(Car::parse(&name).ok_or("--car needs cic or pcm30")?);
+            }
             // The first four radar bytes are the front zones (the default,
             // seen on the unit); --radar-rear-first for the other way.
             "--radar-front-first" => reverse_cfg.radar.front_first = true,
@@ -5702,7 +5739,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--startup-trace" => {}
             "--help" => {
                 println!(
-                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
+                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--car cic|pcm30] [--parking-sensors] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
                 );
                 return Ok(());
             }
@@ -5712,6 +5749,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if width < 320 || height < 200 || width > 1920 || height > 1200 {
         return Err("dimensions outside supported320x200 through1920x1200".into());
     }
+    reverse_cfg.sensors |= car::current().parking_sensors();
     trace::mark("args parsed");
     prefetch_baked_art();
     std::fs::create_dir_all(&output)?;
@@ -5778,8 +5816,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size = ui.global::<Ui>();
     size.set_width(width as f32);
     size.set_height(height as f32);
-    // The small panel's touch comes from the MCU and wants a calibration.
-    touch_panel::set_available(size.get_compact());
+    // A car's touch panel is read by the MCU and wants a calibration.
+    touch_panel::set_available(car::current().touch());
     tyres::set_available(size.get_compact() && logos::HOME_SUMMER.is_some() && logos::HOME_WINTER.is_some());
     if size.get_compact() {
         set_logos(&ui);

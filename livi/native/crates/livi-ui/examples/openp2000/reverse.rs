@@ -217,7 +217,7 @@ pub struct Config {
     /// The MCU's steering `side` that means the wheel is turned left
     /// (default 0, seen on the unit).
     pub left_side: u8,
-    /// The car's parking sensors are drawn. Off by default: the PCM 3.0's MCU
+    /// The car's parking sensors are drawn. The PCM 3.0's MCU
     /// reads none and reports zeros or leftovers, which would look like a
     /// free path. Off, radar lines are ignored.
     pub sensors: bool,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+use crate::car::Car;
 use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 
@@ -1005,23 +1006,42 @@ pub fn defaults() -> Config {
     }
 }
 
+/// The P2000's defaults in the car it is in (`car::current`).
 pub fn p2000_defaults() -> Config {
+    p2000_defaults_for(crate::car::current())
+}
+
+pub fn p2000_defaults_for(car: Car) -> Config {
     let mut c = defaults();
     c.dashboard = PerScreen {
         main: false,
         cluster: false,
         aux: false,
     };
+    c.car_play_hls_video = false;
+    c.projection_video_codec = VideoCodecPolicy::H264;
+    c.car_play_home_on_show = false;
+    // Every car; Settings has the switch.
+    c.wireless_aa_enabled = true;
+    match car {
+        Car::Cic => {
+            c.projection_width = 1280;
+            c.projection_height = 480;
+            c.car_play_primary_input = PrimaryInput::Knob;
+            c.bind_knob_wheel();
+        }
+        Car::Pcm30 => pcm30(&mut c),
+    }
+    c
+}
+
+fn pcm30(c: &mut Config) {
     // Twice the PCM 3.0's 400x240 panel; the video layer halves it. Android Auto has no
     // smaller picture.
     c.projection_width = 800;
     c.projection_height = 480;
     // One Cortex-A5 core for the whole unit.
     c.projection_fps = 30;
-    c.wireless_aa_enabled = true;
-    c.car_play_hls_video = false;
-    c.projection_video_codec = VideoCodecPolicy::H264;
-    c.car_play_home_on_show = false;
     // The PCM 3.0's panel is 1.80:1 with 400x240 pixels, so they are 8 % wider than tall. The
     // area is the one 200 dpi and square pixels gave (102 x 61), so icons and text keep their size.
     c.projection_width_mm = 106;
@@ -1034,7 +1054,6 @@ pub fn p2000_defaults() -> Config {
     let [left, right] = KNOB_WHEEL_CODES;
     c.bindings.knob_left = left.into();
     c.bindings.knob_right = right.into();
-    c
 }
 
 /// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
@@ -1265,8 +1284,30 @@ mod tests {
     }
 
     #[test]
-    fn the_p2000_profile_changes_only_its_own_keys() {
-        let (stock, p) = (defaults(), p2000_defaults());
+    fn the_cic_keeps_its_screen_knob_and_picture_rate() {
+        let (stock, p) = (defaults(), p2000_defaults_for(Car::Cic));
+        assert_eq!((p.projection_width, p.projection_height), (1280, 480));
+        assert_eq!((p.projection_width_mm, p.projection_height_mm), (0, 0));
+        assert_eq!((p.projection_fps, stock.projection_fps), (60, 60));
+        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
+        assert_eq!(p.oem_name, stock.oem_name);
+        assert!(p.wireless_aa_enabled && p.wireless_cp_enabled == stock.wireless_cp_enabled);
+        let mut same = p.clone();
+        same.dashboard = stock.dashboard;
+        same.projection_height = stock.projection_height;
+        same.wireless_aa_enabled = stock.wireless_aa_enabled;
+        same.car_play_hls_video = true;
+        same.projection_video_codec = VideoCodecPolicy::Auto;
+        same.car_play_primary_input = PrimaryInput::Touch;
+        same.car_play_home_on_show = true;
+        same.bindings.knob_left = String::new();
+        same.bindings.knob_right = String::new();
+        assert_eq!(same, stock);
+    }
+
+    #[test]
+    fn the_pcm30_profile_changes_only_its_own_keys() {
+        let (stock, p) = (defaults(), p2000_defaults_for(Car::Pcm30));
         assert_eq!(p.dashboard, PerScreen::default());
         assert_eq!((p.projection_width, p.projection_height), (800, 480));
         assert_eq!(p.projection_fps, 30);
@@ -1296,14 +1337,16 @@ mod tests {
 
     #[test]
     fn the_p2000_profile_puts_rotation_on_the_carplay_wheel() {
-        let p = p2000_defaults();
-        assert_eq!(
-            [
-                p.bindings.knob_left.as_str(),
-                p.bindings.knob_right.as_str()
-            ],
-            KNOB_WHEEL_CODES
-        );
+        for car in [Car::Cic, Car::Pcm30] {
+            let p = p2000_defaults_for(car);
+            assert_eq!(
+                [
+                    p.bindings.knob_left.as_str(),
+                    p.bindings.knob_right.as_str()
+                ],
+                KNOB_WHEEL_CODES
+            );
+        }
         let stock = defaults();
         assert!(stock.bindings.knob_left.is_empty() && stock.bindings.knob_right.is_empty());
 

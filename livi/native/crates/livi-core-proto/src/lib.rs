@@ -6,6 +6,7 @@ pub mod aa_events;
 #[cfg(test)]
 mod api_doc;
 pub mod apply;
+pub mod car;
 pub mod config;
 pub mod features;
 pub mod frame;

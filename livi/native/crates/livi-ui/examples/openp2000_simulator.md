@@ -400,9 +400,9 @@ right with the parking-sensor zones as curved bands round both bumpers.
   arc), so the obstacle shows against the lines; nothing is drawn over the
   camera area while the rear zones are all 0.
 
-The sensors are drawn only with `--parking-sensors`. By default (PCM 3.0,
-whose MCU reads no parking sensors) `radar` lines are ignored, the car and
-its zones are not shown and the camera area has the whole width.
+The sensors are drawn where the car's profile has them (`--car cic`, the default) or with
+`--parking-sensors`. Otherwise (PCM 3.0, whose MCU reads none) `radar` lines are ignored, the car
+and its zones are not shown and the camera area has the whole width.
 
 The same lines work in `--interactive` mode (simulator injection) and in
 `--core` mode (from the listener's FIFO).
@@ -425,6 +425,11 @@ Flags (defaults in brackets); the unproven ones are marked:
 
 - `--steering-left-side 0|1`: the MCU side that means the wheel is turned
   left [0, seen].
+- `--car cic|pcm30`: the car's profile, in place of `OPENP2000_CAR` and
+  `/etc/openp2000/car-profile` (`livi_core_proto::car`). `cic`, the default,
+  has no touch panel and draws its parking sensors; `pcm30` has touch with a
+  calibration and no sensors. Run `--check` at 1280x480 with `cic` and at
+  400x240 with `pcm30`.
 - `--parking-sensors`: draw the car with the sensor zones and the rear
   obstacles [off]; the `--radar-` flags matter only with it.
 - `--radar-rear-first`: the first four radar bytes are the rear zones

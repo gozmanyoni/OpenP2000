@@ -213,6 +213,8 @@ fn start(
     let mut child = Command::new(simulator)
         .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
         .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
+        // The small panel is the PCM 3.0's, the wide one the CIC's.
+        .args(["--car", if size.0 < 600 { "pcm30" } else { "cic" }])
         .arg("--raw-framebuffer")
         .arg(dir.join("fb"))
         .arg("--output")

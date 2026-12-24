@@ -905,7 +905,8 @@ impl ConfigSource {
 
 #[cfg(test)]
 mod tests {
-    use livi_core_proto::config::defaults;
+    use livi_core_proto::car::Car;
+    use livi_core_proto::config::{defaults, p2000_defaults_for};
     use livi_core_proto::theme::livi_theme;
 
     use super::*;
@@ -963,15 +964,26 @@ mod tests {
     /// interface's own pictures (config `carplayIcon*`) replace it.
     #[test]
     fn the_default_icons_are_rgba_pngs_of_their_size_and_own_ones_win() {
-        let sc = stack_config(&defaults(), &panels(), None, true, &addresses(), &livi_theme());
+        let sc = stack_config(
+            &defaults(),
+            &panels(),
+            None,
+            true,
+            &addresses(),
+            &livi_theme(),
+        );
         let sizes: Vec<_> = sc.info.icons.iter().map(|i| i.width_pixels).collect();
         assert_eq!(sizes, [120, 180, 256]);
         for icon in &sc.info.icons {
             let png = &icon.png;
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
             assert_eq!(&png[12..16], b"IHDR");
-            let side = |at: usize| u64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
-            assert_eq!((side(16), side(20)), (icon.width_pixels, icon.height_pixels));
+            let side =
+                |at: usize| u64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+            assert_eq!(
+                (side(16), side(20)),
+                (icon.width_pixels, icon.height_pixels)
+            );
             assert_eq!((png[24], png[25]), (8, 6), "8-bit RGBA");
             assert!(png.len() < 24 * 1024, "{}", png.len());
         }
@@ -1290,8 +1302,28 @@ mod tests {
     }
 
     #[test]
-    fn the_p2000_profile_advertises_one_touch_h264_display() {
-        let cfg = livi_core_proto::config::p2000_defaults();
+    fn the_cic_profile_advertises_one_knob_driven_display_at_60() {
+        let cfg = p2000_defaults_for(Car::Cic);
+        let sc = stack_config(
+            &cfg,
+            &HashMap::new(),
+            None,
+            false,
+            &addresses(),
+            &livi_theme(),
+        );
+        assert!(sc.info.cluster.is_none());
+        assert_eq!(sc.info.main.primary_input_device, Some(3));
+        assert_eq!(sc.info.main.fps, Some(60));
+        assert_eq!(
+            (sc.info.main.width_pixels, sc.info.main.height_pixels),
+            (1280, 480)
+        );
+    }
+
+    #[test]
+    fn the_pcm30_profile_advertises_one_touch_h264_display() {
+        let cfg = p2000_defaults_for(Car::Pcm30);
         assert!(!cluster_displayed(&cfg));
         let sc = stack_config(
             &cfg,
@@ -1326,8 +1358,8 @@ mod tests {
     }
 
     #[test]
-    fn both_phones_get_the_shape_of_the_p2000_profile() {
-        let mut cfg = livi_core_proto::config::p2000_defaults();
+    fn both_phones_get_the_shape_of_the_pcm30_profile() {
+        let mut cfg = p2000_defaults_for(Car::Pcm30);
         let aa = |cfg: &Config| {
             let aa = aa_config(cfg, &HashMap::new(), None, Codecs::default(), &addresses());
             (aa.pixel_aspect_ratio_e4, aa.video_dpi)
