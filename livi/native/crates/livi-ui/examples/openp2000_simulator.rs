@@ -850,7 +850,8 @@ fn set_late_icons(ui: &AppWindow) {
     if ui.global::<Ui>().get_compact() {
         let icons = ui.global::<Icons>();
         icons.set_back(icon("ArrowBackIosOutlined"));
-        icons.set_forward(icon("ArrowForwardIosOutlined"));
+        // As thin as the arrows of the top row.
+        icons.set_forward(icon("ChevronRight"));
         icons.set_up(icon("ExpandLess"));
         icons.set_down(icon("ExpandMore"));
         icons.set_home(icon("HomeOutlined"));
@@ -1583,6 +1584,10 @@ impl Controller {
                         .enumerate()
                         .map(|(i, row)| {
                             let mut data = row_data(row, i as i32);
+                            // Connections: not the phone of the row below it.
+                            if compact && row.icon == Some("SmartphoneOutlined") {
+                                data.icon = icon("LinkOutlined");
+                            }
                             // Phones' rows are drawn as buttons, "Forget" on each phone
                             // (`phones_step` acts).
                             if on_phones && row.kind == ModelRowKind::Button {

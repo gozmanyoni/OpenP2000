@@ -8,12 +8,14 @@ use std::fmt::Write;
 /// repository) for LIVI's names, by what the P2000's pages use each one for.
 const LOCAL_ICONS: &[(&str, &str)] = &[
     ("ArrowBackIosOutlined", "arrow-head-left"),
-    ("ArrowForwardIosOutlined", "arrow-head-right"),
+    ("ChevronRight", "arrow-head-right"),
     ("ExpandLess", "arrow-head-up"),
     ("ExpandMore", "arrow-head-down"),
     ("HomeOutlined", "home"),
     ("SettingsOutlined", "configurate"),
     ("SmartphoneOutlined", "mobile"),
+    // Settings > Connections
+    ("LinkOutlined", "mobile"),
     ("DeleteOutlined", "delete"),
     ("Check", "check"),
     ("OpenInFull", "external"),
