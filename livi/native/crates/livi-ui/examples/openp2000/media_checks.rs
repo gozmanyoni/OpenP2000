@@ -312,6 +312,27 @@ fn drive(b: &Bench, capture: Capture) -> Check {
         b.push(stop)?;
         assert_eq!(b.sent(), [want], "stop {stop}");
     }
+    // Just used, a switch still says whether it is on.
+    if crate::Ui::get(b.ui).get_compact() {
+        for (stop, on, off) in [
+            (1, json!({"shuffle": true}), json!({"shuffle": false})),
+            (5, json!({"repeat": "all"}), json!({"repeat": "off"})),
+        ] {
+            let mut shown = Vec::new();
+            for parts in [on, off] {
+                b.push(stop)?;
+                b.sent();
+                b.feed(on_drive(song(true, parts)));
+                assert_eq!(b.at(), stop as i32);
+                shown.push(capture(&format!("media-switch-{stop}-{}", shown.len()))?["frame_fingerprint"].clone());
+            }
+            assert_ne!(shown[0], shown[1], "on and off look the same at stop {stop}");
+        }
+        let mut state = on_drive(song(true, json!({"shuffle": true})));
+        state["nowPlaying"] = json!({"title": "Harbour", "artist": "The Ferrymen", "album": "Crossings", "playing": true,
+            "player": "files", "artwork": artwork::sample_png(500, 500)});
+        b.feed(state);
+    }
     // The seek bar: a push takes the knob, turning seeks, a push gives it back.
     b.push(6)?;
     assert!(Focus::get(b.ui).get_editing());

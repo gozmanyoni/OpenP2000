@@ -52,6 +52,9 @@ export component RoundButton inherits Rectangle {
     property <bool> hover: touch.has-hover && root.enabled;
     // The small panel: with the tile's red line at all times.
     in property <bool> edge;
+    // It is on or off (`edge` there). The knob, or the last touch, is a thin
+    // frame then: the tile's own light looked like "on".
+    in property <bool> switches;
 
     width: size;
     height: size;
@@ -64,7 +67,8 @@ export component RoundButton inherits Rectangle {
         background: !Ui.compact && (root.hover || root.down || root.focused) ? Theme.selection : transparent;
         animate width, height { duration: Theme.motion ? 96ms : 0ms; easing: ease; }
         if Ui.compact: TileFace {
-            lit: root.focused || root.hover;
+            lit: (root.focused && !root.switches) || root.hover;
+            outlined: root.focused && root.switches;
             pressed: root.down;
             edge: root.edge;
         }
@@ -77,7 +81,7 @@ export component RoundButton inherits Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icon;
-            colorize: root.hover || root.down || root.focused ? #ffffff : root.icon-color;
+            colorize: root.hover || root.down || (root.focused && !(Ui.compact && root.switches)) ? #ffffff : root.icon-color;
         }
     }
     touch := TouchArea {
@@ -225,6 +229,7 @@ export component Transport inherits Rectangle {
                 icon: @image-url("icons/Shuffle.svg");
                 // The small panel: on is the tile's red line, not a red icon.
                 edge: root.shuffle;
+                switches: true;
                 icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
                 clicked => { root.shuffle-toggle(); }
             }
@@ -264,6 +269,7 @@ export component Transport inherits Rectangle {
                 icon-size: round(root.small * 0.5 / 1px) * 1px;
                 icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
                 edge: root.repeat > 0;
+                switches: true;
                 icon-color: root.repeat <= 0 ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
                 clicked => { root.repeat-cycle(); }
             }

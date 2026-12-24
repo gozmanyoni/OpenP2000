@@ -414,6 +414,7 @@ component CompactPlayer inherits Rectangle {
         size: 42px;
         icon-size: 24px;
         edge: MediaMenu.favourite;
+        switches: true;
         focused: Focus.main(4);
         icon: MediaMenu.favourite ? @image-url("icons/StarRounded.svg") : @image-url("icons/StarBorderRounded.svg");
         clicked => { MediaMenu.pick(4); }

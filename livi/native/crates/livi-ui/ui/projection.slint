@@ -40,6 +40,8 @@ export component ProjectionPage inherits Rectangle {
     in property <bool> can-back;
     // The small panel's page is Android Auto's (its Home has a tile for each).
     in property <bool> android;
+    // ... and the other one runs.
+    in property <bool> other;
     callback back();
 
     background: root.streaming ? transparent : Theme.background;
@@ -113,8 +115,10 @@ export component ProjectionPage inherits Rectangle {
             height: parent.height - self.y;
             icon: root.android ? Art.android-auto : Art.carplay;
             tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
-            title: root.waiting ? "Connecting…" : "No phone connected";
-            text: root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
+            title: root.other ? (root.android ? "CarPlay is running" : "Android Auto is running")
+                : root.waiting ? "Connecting…" : "No phone connected";
+            text: root.other ? "Choose another phone in Settings > Connections."
+                : root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
         }
     }
     if !root.streaming && root.can-back && !Ui.compact: Rectangle {

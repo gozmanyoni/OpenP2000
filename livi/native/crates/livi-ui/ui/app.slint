@@ -307,6 +307,14 @@ export component AppWindow inherits Window {
                 android: root.projection-android;
                 back => { root.projection-back(); }
             }
+            if root.page == Page.other-phone: ProjectionPage {
+                width: parent.width;
+                height: parent.height;
+                can-back: true;
+                other: true;
+                android: root.projection-android;
+                back => { root.projection-back(); }
+            }
             if root.page == Page.media && root.local-video: Rectangle {
                 if root.held: VideoHeld {}
                 VideoControls {

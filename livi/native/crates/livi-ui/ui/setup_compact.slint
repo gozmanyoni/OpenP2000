@@ -119,9 +119,10 @@ export component CompactSetupPage inherits Rectangle {
         x: 0px;
         y: 0px;
         height: root.head-h;
+        reach: label.x + min(label.width, label.preferred-width) + 12px;
         clicked => { SetupState.back(); }
     }
-    Text {
+    label := Text {
         x: SetupState.can-back ? root.pad + 20px : root.pad;
         y: 0px;
         width: root.width - self.x - 92px;

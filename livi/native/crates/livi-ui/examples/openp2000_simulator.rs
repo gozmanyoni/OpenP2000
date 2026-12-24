@@ -1819,6 +1819,28 @@ impl Controller {
         self.activate(ui);
     }
 
+    /// A touch on an option of a choice (SelectBody's `pick`): the same as the
+    /// knob's push on it, chosen and back on the page before.
+    fn pick_touch(&mut self, ui: &AppWindow, option: usize) {
+        let s = ui.global::<SettingsState>();
+        if ui.get_page() != Page::Settings || s.get_kind() != ScreenKind::Select || option >= s.get_picks().row_count() {
+            return;
+        }
+        let f = ui.global::<Focus>();
+        f.set_zone(FocusZone::Main);
+        f.set_main_index(option as i32 + i32::from(s.get_can_back()));
+        self.activate(ui);
+    }
+
+    /// A touch on a number's minus or plus: the value it came to.
+    fn number_touch(&mut self, ui: &AppWindow, value: f32) {
+        if ui.get_page() != Page::Settings || ui.global::<SettingsState>().get_kind() != ScreenKind::Number {
+            return;
+        }
+        self.change(self.settings().number(&self.route, value as f64, &self.state));
+        self.settings_screen(ui);
+    }
+
     fn enter_main(&self, ui: &AppWindow) {
         let f = ui.global::<Focus>();
         f.set_zone(FocusZone::Main);
@@ -1857,7 +1879,17 @@ impl Controller {
     /// A Home tile, pushed or touched.
     fn open_tile(&mut self, ui: &AppWindow, tile: HomeTile) {
         ui.set_projection_android(tile == HomeTile::AndroidAuto);
-        self.open_page(ui, tile_page(tile));
+        // The small panel has a tile for each: the other one's picture is not this one's page.
+        let running = match self.status.session.as_str() {
+            "carplay" => Some(HomeTile::Carplay),
+            "androidauto" => Some(HomeTile::AndroidAuto),
+            _ => None,
+        };
+        let other = ui.global::<Ui>().get_compact()
+            && ui.get_phone() != PhoneState::None
+            && matches!(tile, HomeTile::Carplay | HomeTile::AndroidAuto)
+            && running.is_some_and(|r| r != tile);
+        self.open_page(ui, if other { Page::OtherPhone } else { tile_page(tile) });
     }
 
     fn home(&mut self, ui: &AppWindow) {
@@ -1872,6 +1904,7 @@ impl Controller {
             Page::Media => MEDIA_STOPS,
             // The back chevron while no phone streams (the phone has the keys then).
             Page::Projection if ui.get_phone() != PhoneState::Streaming => 1,
+            Page::OtherPhone => 1,
             Page::Settings => {
                 let s = ui.global::<SettingsState>();
                 let base = i32::from(s.get_can_back());
@@ -1976,6 +2009,7 @@ impl Controller {
                 _ => {}
             },
             Page::Projection if index == 0 && ui.get_phone() != PhoneState::Streaming => self.back(ui),
+            Page::OtherPhone => self.back(ui),
             _ => {
                 self.unavailable_actions += 1;
             }
@@ -3281,6 +3315,34 @@ fn compact_checks(
             assert_eq!((f.get_zone(), f.get_main_index()), (FocusZone::Main, 0), "the knob goes on from there");
         }
     }
+    // While one phone's picture runs, the other tile has a page of its own,
+    // which asks core for no picture; the title is Back like the arrow.
+    for (session, running) in [("androidauto", HomeTile::AndroidAuto), ("carplay", HomeTile::Carplay)] {
+        c.borrow_mut().status.session = session.into();
+        ui.set_phone(PhoneState::Streaming);
+        for i in 0..tiles {
+            let tile = home_tile(ui, i as i32).ok_or("tile")?;
+            if !matches!(tile, HomeTile::Carplay | HomeTile::AndroidAuto) {
+                continue;
+            }
+            tap(ui, "Home")?;
+            touch_at(ui, (i as f32 + 0.5) * width / tiles as f32, height - 27.0);
+            if tile == running {
+                assert_eq!(ui.get_page(), Page::Projection, "{session}");
+                continue;
+            }
+            assert_eq!(ui.get_page(), Page::OtherPhone, "{session}");
+            assert_eq!(c.borrow().target_count(ui), 1);
+            capture(&format!("compact-other-than-{session}"))?;
+            touch_at(ui, 60.0, 18.0);
+            assert_eq!(ui.get_page(), Page::Home, "the title is touched");
+            touch_at(ui, (i as f32 + 0.5) * width / tiles as f32, height - 27.0);
+            tap(ui, "Enter")?;
+            assert_eq!(ui.get_page(), Page::Home, "Back is its only stop");
+        }
+    }
+    c.borrow_mut().status.session.clear();
+    ui.set_phone(PhoneState::None);
     // The picture over the bar opens nothing.
     tap(ui, "Home")?;
     touch_at(ui, width / 2.0, height / 3.0);
@@ -3292,6 +3354,12 @@ fn compact_checks(
     down_enter(ui, 1)?;
     assert_eq!(s.get_title(), "Connections");
     tap(ui, "Escape")?;
+    assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
+    // The title's last letters lead back too, the room behind them does not.
+    down_enter(ui, 1)?;
+    touch_at(ui, 170.0, 18.0);
+    assert_eq!(s.get_title(), "Connections", "beside the title");
+    touch_at(ui, 110.0, 18.0);
     assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
     // A list longer than the page: down to its end and up again by touch, the
     // focus left where it was.
@@ -4293,6 +4361,15 @@ fn car_rows_checks(
         assert_eq!(tyres::parse(&std::fs::read_to_string(tyres::file_path())?), tyres::Tyres::Summer);
         choose("Tyres", 1)?;
         assert_eq!(home(), winter);
+        // The same by touch: the row, then the option where it is drawn.
+        for (at, name) in [(0, "Summer"), (1, "Winter")] {
+            let node = c.borrow().rows.iter().find(|r| r.label == "Tyres").ok_or("Tyres")?.node;
+            c.borrow_mut().open_touch(ui, node);
+            assert_eq!(title(), "Tyres");
+            touch_at(ui, 200.0, 60.0 + 40.0 * at as f32);
+            assert_eq!(value_of("Tyres").as_deref(), Some(name), "touched, and back on the page before");
+            assert_eq!(home() == winter, name == "Winter");
+        }
         assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
     }
     // The camera's format: a stick's own setting stays, nothing goes to the car.
@@ -5809,6 +5886,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             c.borrow_mut().open_touch(&ui, node.max(0) as usize);
         }
     });
+    // Touching an option of a choice (Tyres, Gear, ...) or a number's minus and plus.
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_pick(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().pick_touch(&ui, i.max(0) as usize);
+        }
+    });
+    let weak = ui.as_weak();
+    let c = controller.clone();
+    ui.global::<SettingsState>().on_number_set(move |value| {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().number_touch(&ui, value);
+        }
+    });
     // Touching a button row with its own change (SSH access) presses it.
     let weak = ui.as_weak();
     let c = controller.clone();
@@ -6098,6 +6190,10 @@ fn follow_core(
     };
     if ui.get_phone() != phone {
         ui.set_phone(phone);
+        // The other phone is gone: the page says so.
+        if phone == PhoneState::None && ui.get_page() == Page::OtherPhone {
+            ui.set_page(Page::Projection);
+        }
     }
     if after != before {
         match (after, ui.get_page()) {

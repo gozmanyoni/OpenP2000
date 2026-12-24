@@ -66,6 +66,9 @@ pub fn action_for(change: Change) -> Action {
 pub struct Status {
     /// Name of the phone whose session is the active one; empty without one.
     pub phone: String,
+    /// The active session's protocol as core names it (`carplay`,
+    /// `androidauto`, `airplay`); empty without one.
+    pub session: String,
     /// Paired phones, and those of them that are reachable now.
     pub paired: usize,
     pub connected: usize,
@@ -103,6 +106,7 @@ impl Status {
                 .find(|d| d.status == DeviceStatus::Active)
                 .map(name)
                 .unwrap_or_default(),
+            session: state["sessions"]["active"].as_str().unwrap_or_default().to_string(),
             paired: devices.len(),
             connected: devices
                 .iter()
@@ -248,6 +252,7 @@ mod tests {
             Status::of(&core_state()),
             Status {
                 phone: "iPhone".into(),
+                session: "carplay".into(),
                 paired: 3,
                 connected: 2,
                 bluetooth: true,

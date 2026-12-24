@@ -30,8 +30,10 @@ component Glyph inherits Image {
 
 export component CompactBack inherits Rectangle {
     in property <bool> focused;
+    // Up to the end of the title beside it: that is touched too.
+    in property <length> reach;
     callback clicked();
-    width: Ui.margin + 34px;
+    width: max(Ui.margin + 34px, root.reach);
     height: Ui.top-row;
     // As high as the capitals of the title beside it (16 pixels), drawn for
     // this size: 45 degrees, so every row of pixels has the same share of it.
@@ -57,9 +59,10 @@ export component CompactHeader inherits Rectangle {
     if root.can-back: CompactBack {
         x: 0px;
         focused: root.back-focused;
+        reach: label.x + min(label.width, label.preferred-width) + 12px;
         clicked => { root.back(); }
     }
-    Text {
+    label := Text {
         x: root.can-back ? Ui.margin + 18px : Ui.margin;
         // Up to the clock.
         width: root.width / 2 - 26px - self.x;
