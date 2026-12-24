@@ -270,6 +270,45 @@ impl Placement {
     }
 }
 
+/// The middle of a phone's picture that has the screen's shape. Android Auto has a few fixed
+/// picture sizes: where none has the screen's shape the phone draws in the middle and leaves
+/// even bands at the edges (livi-aa-stack's `aspect_margins`, the same sum). They are cut off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crop {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Crop {
+    pub fn to_shape(g: &Geometry, screen: (u32, u32)) -> Self {
+        let (w, h) = (u64::from(g.width), u64::from(g.height));
+        let (sw, sh) = (u64::from(screen.0.max(1)), u64::from(screen.1.max(1)));
+        let even = |n: u64, d: u64| (((n + d / 2) / d) as u32 & !1).max(2);
+        let (width, height) = if sw * h > w * sh {
+            (g.width, even(w * sh, sw).min(g.height))
+        } else {
+            (even(h * sw, sh).min(g.width), g.height)
+        };
+        // Even: a chroma sample covers two pixels each way.
+        Self {
+            x: ((g.width - width) / 2) & !1,
+            y: ((g.height - height) / 2) & !1,
+            width,
+            height,
+        }
+    }
+
+    /// Where the cut picture starts in a buffer with rows of `stride`.
+    pub fn planes(&self, p: Planes, stride: u32) -> Planes {
+        Planes {
+            y_offset: p.y_offset + self.y * stride + self.x,
+            cb_offset: p.cb_offset + self.y / 2 * stride + self.x,
+        }
+    }
+}
+
 /// The largest picture of the stream's shape the screen takes, centred. `par` is the pixel
 /// aspect ratio of the stream. Position and width are kept even.
 pub fn fit(g: &Geometry, stride: u32, par: (u32, u32), screen: Option<(u32, u32)>) -> Placement {
