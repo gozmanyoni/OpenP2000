@@ -13,6 +13,10 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.9.0 (2026-12-25)
+
 - Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
 - From Thomas Hack's fork for the Porsche PCM 3.0, thank you. He has run touch, calibration and Android Auto on his unit. Everything below is *offline* for the BMW with CIC.
   - Android Auto. By cable and wireless, both on. Settings has a switch for wireless.
