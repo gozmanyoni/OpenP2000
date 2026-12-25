@@ -78,18 +78,116 @@ to get an image out. livi-core is built without the url-video feature (no OpenSS
 `OPENP2000_CORE_URL_VIDEO=1` is set in the environment of `release/build-release.sh`; BUILDINFO says which. Per-step times are in `release/work/times.txt`, logs in
 `release/work/logs/`.
 
-`release/cache/` keeps downloads only (source archives, the Rust toolchain and
-crates, the LIVI upstream commit); every image and output is rebuilt each run.
+The cache keeps downloads (source archives, the Rust toolchain and
+crates, the LIVI upstream commit) and finished build outputs. It is
+`.local/release-cache` in the main checkout, one for all worktrees of the
+clone, so a new worktree does not start cold; `RELEASE_CACHE` names another
+directory (CI uses `release/cache`). An output
+is reused only when its key, a hash over everything its build can read, is the
+same and each file still has the hash recorded when it was stored:
+
+| Output | Built again when |
+| --- | --- |
+| Kernels and modules (`kernel-out`) | any file under `kernel-boot/k612/` or `kernel-boot/k419/` changed, except the notes and UI patches in `k612/research/` and Markdown files. That includes the root's scripts and the web interface: the kernel build's own checks read some of them, and one UI patch (`openp2000-0011-*`), which counts too. |
+| First Debian root (`root1-out`), only linked against and never shipped | `k612/rootfs/`, the k419 Dockerfile, the call helper, a licence notice, or a built file that goes into it changed |
+| Slim FFmpeg (`ffslim-out`) | `ffmpeg-slim/build.sh` or the root's Debian snapshot changed |
+| Dropbear and the echo canceller (`tools-out`) | the SHA-256 the repository pins for them changed |
+
+So a change to UI patches alone reuses all of them. The `BASE` and `VERIFIED`
+checks also run on a reused kernel, and `BUILDINFO` says what was reused and
+which build made it. The kernel is built from a copy of the repository that
+holds only the files in its key, so a file the key misses makes the build fail
+instead of being ignored. LIVI, the shipped roots and the web
+interface are built on every run. The four entries of each output used last
+are kept (`RELEASE_CACHE_KEEP`); caches in `release/cache/` of older checkouts
+are not touched and can be deleted by hand.
+
+One build runs at a time, because builds share image tags, the cache and
+Docker's memory. A second one stops and names the checkout of the first;
+`RELEASE_WAIT=1` makes it wait instead. `RELEASE_REUSE=0 sh release/build-release.sh`
+reuses none of these outputs and no saved build image; downloads (checked by
+hash) and Docker's own layer cache are still used. The rules are in
+`release/cache-keys.sh`, their test is `release/build-cache-test.sh`.
+
 The build images are tagged with the names the scripts use
 (`p2000-k419:0.3`, `mrlivi-builder:0.1`, ...), replacing local images of those
 names. Nothing here touches a unit.
+
+### Which build for UI work
+
+| You want | Run | What you get |
+| --- | --- | --- |
+| To see a screen | the UI on the computer, below | A picture of the screen, no image |
+| To try UI work on a unit | `sh release/build-release.sh --dev-ui`, or with `--livi DIR` | A dev image in `release/out-dev/` |
+| A release | commit, then `sh release/build-release.sh` | `release/out/` |
+
+**The UI on the computer.** The LIVI fork's `openp2000_simulator` example runs
+the real screens without a unit, takes key presses as JSON lines and writes
+what the screen shows as PNG files. In a LIVI checkout, with the build image
+and the crates a release build leaves behind (`C` is the cache directory, `OUT`
+a directory for the pictures):
+
+```sh
+printf '%s\n' '{"snapshot":"home"}' '{"key":"Right","pressed":true}' \
+  '{"key":"Right","pressed":false}' '{"advance_ms":160}' '{"snapshot":"home-right"}' '{"action":"quit"}' |
+docker run --rm -i --network none -v "$PWD:/src:ro" -v "$C/livi-build/cargo:/cargo" \
+  -v "$C/livi-build/rustup:/rustup" -v openp2000-ui-sim:/target -v "$OUT:/out" \
+  -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
+  -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src mrlivi-builder:0.1 \
+  cargo +beta-2026-10-18 run --offline --locked --manifest-path native/Cargo.toml \
+  -p livi-ui --example openp2000_simulator --no-default-features -- \
+  --width 1280 --height 480 --output /out --interactive
+```
+
+The compiler output stays in the Docker volume `openp2000-ui-sim`. The commands
+are listed in the fork's `openp2000_simulator.md`. There is no desktop window
+for the UI in this patch series, and the `openp2000_preview` example does not
+compile with it.
+
+**The dev image.** `--dev-ui` builds `HEAD`'s patch series. `--dev-ui --livi
+DIR` builds the LIVI checkout `DIR` as it is, uncommitted and new files
+included (for example `--livi .local/mrlivi`); the checkout is only read. The
+rest of the image always comes from this repository's `HEAD`. It is quicker
+than a release build in two places. The compiler output of the last `--dev-ui`
+run is kept, so only what changed is compiled. And the LIVI binaries go into
+the first Debian root with the script the full build uses for it
+(`rootfs/install-bins.sh`), instead of installing Debian a second time. Every check and gate
+of a release build runs. The result is marked: the version ends in `-dev`
+(About page, `/etc/p2000-root-nand`, archive names), the second line of
+`BUILDINFO` says `DEV BUILD, NOT A RELEASE`, and with `--livi` it also says
+that the UI is not this repository's. CI refuses to build or publish one.
+Before you give an image to anyone, make a release build.
+
+Apart from the version string, a dev root was compared file by file with a
+normal build of the same source (2026-12-25). It lacks two empty leftovers of
+the second install (`/p2000-bins`, `/p2000-ui`), and the password-change day
+in `/etc/shadow` is that of the first root. Nothing else differs except
+ldconfig's cache in the stick root and the source hash in `/etc/p2000-root-nand`.
+
+Measured on an Apple silicon Mac with 14 cores for Docker, 2026-12-25:
+
+| | Time |
+| --- | --- |
+| Screen pictures, first run / after a one-line UI change | 53 s / 18 s |
+| `--dev-ui` after a UI change | 249 s; the first three runs took 492, 411 and 367 s |
+| Release build, everything reused, with or without a UI change | about 725 s |
+| Release build, `RELEASE_REUSE=0`, downloads present | 1882 s |
+
+In the 249 s, the check of the finished root under emulation takes about 145 s
+and the UI's own compile and link about 80 s. The first runs are slower because Docker's
+file sharing on macOS stores some file times in whole seconds: Cargo then takes
+its own output for outdated and compiles many crates again until the times
+settle. That costs time, not correctness. Keeping `/target` in a Docker volume
+would avoid it, which needs a change in the fork's `platform/p2000/build.sh`.
 
 **Reproducibility (2026-12-12): partly checked.** Two builds of one commit gave the same `zImage`
 (and the `zImage-spike` the install build pins), package lists, source archives and built programs
 (kernel modules, LIVI and UI binaries, Dropbear, web interface, echo canceller). The root image
 (`rootfs.img`) still differs between two builds: the build-time machine id, ldconfig's cache and
-the FFmpeg archive times were found and fixed, and some difference inside the root remains, not yet
-identified. Compare a release's `BUILDINFO` with your own build; see
+the FFmpeg archive times were found and fixed. Two builds compared on 2026-12-25 (one fresh, one with
+reused outputs) had the same files in the root except `/var/cache/ldconfig/aux-cache`, which the
+root build's last `ldconfig` writes again after it was removed, and the hash of that root in
+`/etc/p2000-root-nand`. Not fixed yet. Compare a release's `BUILDINFO` with your own build; see
 [kernel-boot/k612/install/ARTIFACTS.md](../kernel-boot/k612/install/ARTIFACTS.md).
 
 To make a stick from a release, see [INSTALL.md](INSTALL.md).
@@ -107,7 +205,7 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    kernel-boot/k612/webui test`, and the offline shell suites that need no
    build image (install `init`, `bootlog`, `wifi`, `nand`, `wifi-country`, `autostart`; the
    initramfs `autostart`; the root's web service, web outside the root and
-   CarPlay config tests; the call-audio settings test). A shell suite that
+   CarPlay config tests; the call-audio settings test; the test of the build output cache). A shell suite that
    fails is run once more; passing on the second try counts, with a warning
    on the run's page that names the suite (a timing flake to fix). Left out: the QEMU
    NAND-simulator tests (`install/nandsim-test.sh`, `nand/state-nandsim-test.sh`,
@@ -119,14 +217,16 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    `nand/write-path-test.sh` (needs flash dumps from a unit).
 2. **build** (`ubuntu-24.04-arm`, the same architecture as an Apple Silicon
    Mac): `sh release/build-release.sh`, then uploads `release/out/` and the
-   build records as workflow artifacts. Two GitHub Actions caches carry
-   over between runs: `release/cache` (downloads, the Rust toolchain and
-   crates, and the slim FFmpeg build, which is reused while
-   `ffmpeg-slim/build.sh` and the root's Debian snapshot stay the same;
-   `BUILDINFO` says when it was) and `release/image-cache` (`docker save`
+   build records as workflow artifacts. Three GitHub Actions caches carry
+   over between runs: the downloads, the finished outputs described above
+   (kernel, first root, slim FFmpeg) and `release/image-cache` (`docker save`
    archives of the build images, keyed by their Dockerfiles, loaded instead
-   of built). Everything else, the kernel, the roots and LIVI included, is
-   built from source on every run.
+   of built). `release/ci-cache-keys.sh` makes their keys, so that a UI patch
+   stores none of them again. Versioned releases reuse outputs like any other
+   build. To build one without, start the workflow by hand with **fresh**
+   ticked (or `gh workflow run release.yml -f fresh=true`). GitHub never
+   overwrites a cache whose key exists: to replace a cached output there,
+   delete its cache too (`gh cache delete`).
 3. **publish** (`main` only): if the tag `v<version>` does not exist, it tags
    the commit and publishes the release "OpenP2000 <version>" with the
    CHANGELOG section of `VERSION`, the checksums and the files above; a
