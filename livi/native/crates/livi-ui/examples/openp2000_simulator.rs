@@ -2481,7 +2481,10 @@ impl Controller {
                 ScreenKind::Number if f.get_main_index() - i32::from(s.get_can_back()) == 1 => {
                     Focused::Number
                 }
-                ScreenKind::Slider => Focused::Slider,
+                // Not on Back: a push there leaves the page.
+                ScreenKind::Slider if f.get_main_index() >= i32::from(s.get_can_back()) => {
+                    Focused::Slider
+                }
                 ScreenKind::Text => Focused::Text,
                 _ => Focused::Plain,
             }
@@ -4622,11 +4625,16 @@ fn volume_checks(
     // As it was, for the Equalizer's checks.
     std::fs::remove_file(&enable)?;
     std::fs::remove_file(&calls)?;
-    tap(ui, "Escape")?;
-    if s.get_kind() == ScreenKind::Slider {
-        tap(ui, "Escape")?;
+    // The knob alone leaves the page: a push ends adjusting, a push on Back goes back.
+    let f = ui.global::<Focus>();
+    if f.get_editing() {
+        tap(ui, "Enter")?;
     }
-    assert_eq!(title(), "Audio");
+    assert!(!f.get_editing(), "a second push ends adjusting");
+    tap(ui, "Up")?;
+    assert_eq!((f.get_main_index(), f.get_editing(), text()), (0, false, "20".into()), "on Back, the level untouched");
+    tap(ui, "Enter")?;
+    assert_eq!((title(), f.get_editing()), ("Audio".into(), false), "a push on Back leaves the page");
     assert_eq!(c.borrow().rows[row].value, "20");
     for _ in 0..=row + 1 {
         tap(ui, "Up")?;
