@@ -41,6 +41,16 @@ export global ReverseState {
     // The car has parking sensors the MCU reads: the sensor panel is shown.
     // Without, the camera area has the whole width.
     in property <bool> sensors;
+    // The camera has the whole width: the sensor panel's car and bands are
+    // drawn on top of it, or (`panel` off) not at all.
+    in property <bool> wide;
+    in property <bool> panel: true;
+    // Where the whole camera picture lies (width 0: it fills the camera area);
+    // the guide lines and obstacles are drawn on it.
+    in property <length> picture-x;
+    in property <length> picture-y;
+    in property <length> picture-width;
+    in property <length> picture-height;
     // Guideline pieces in the camera view box.
     in property <ReversePath> red;
     in property <ReversePath> yellow;
@@ -74,8 +84,10 @@ component BoxPath inherits Path {
     in property <ReversePath> box;
     in property <length> kx;
     in property <length> ky;
-    x: self.box.x * self.kx - self.stroke-width / 2;
-    y: self.box.y * self.ky - self.stroke-width / 2;
+    in property <length> ox;
+    in property <length> oy;
+    x: self.ox + self.box.x * self.kx - self.stroke-width / 2;
+    y: self.oy + self.box.y * self.ky - self.stroke-width / 2;
     width: self.box.w * self.kx + self.stroke-width;
     height: self.box.h * self.ky + self.stroke-width;
     viewbox-width: self.box.w;
@@ -92,7 +104,8 @@ export component ReverseView inherits Rectangle {
     property <length> panel-shift: (root.panel-full - root.panel-width) / 2;
     // Scale from the P2000's 480-pixel height.
     property <length> u: root.height / 480;
-    property <length> panel-width: !ReverseState.sensors ? 0px : Ui.compact ? 140px : root.panel-full;
+    property <bool> with-panel: ReverseState.sensors && (ReverseState.panel || !ReverseState.wide);
+    property <length> panel-width: !root.with-panel ? 0px : Ui.compact ? 140px : root.panel-full;
 
     // The view takes every touch: nothing under it reacts while reversing.
     TouchArea { }
@@ -100,19 +113,24 @@ export component ReverseView inherits Rectangle {
     camera := Rectangle {
         x: 0px;
         y: 0px;
-        width: root.width - root.panel-width;
+        width: ReverseState.wide ? root.width : root.width - root.panel-width;
         height: root.height;
         background: ReverseState.see-through ? transparent : #000000;
         // A line's start may swing out of the area at full lock.
         clip: true;
-        property <length> kx: self.width / ReverseState.view-width;
-        property <length> ky: self.height / ReverseState.view-height;
+        property <bool> placed: ReverseState.see-through && ReverseState.picture-width > 0;
+        property <length> px: self.placed ? ReverseState.picture-x : 0px;
+        property <length> py: self.placed ? ReverseState.picture-y : 0px;
+        property <length> kx: (self.placed ? ReverseState.picture-width : self.width) / ReverseState.view-width;
+        property <length> ky: (self.placed ? ReverseState.picture-height : self.height) / ReverseState.view-height;
 
         // Rear obstacles first, the guidelines over them.
         for o in ReverseState.obstacles: BoxPath {
             box: o.path;
             kx: parent.kx;
             ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
             fill: Pdc.colour(o.level).with-alpha(0.85);
             stroke: Pdc.colour(o.level);
             stroke-width: 2px;
@@ -121,6 +139,8 @@ export component ReverseView inherits Rectangle {
             box: ReverseState.green;
             kx: parent.kx;
             ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
             stroke: #3ccf4e;
             stroke-width: 5px;
         }
@@ -128,6 +148,8 @@ export component ReverseView inherits Rectangle {
             box: ReverseState.yellow;
             kx: parent.kx;
             ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
             stroke: #f5c400;
             stroke-width: 5px;
         }
@@ -135,6 +157,8 @@ export component ReverseView inherits Rectangle {
             box: ReverseState.red;
             kx: parent.kx;
             ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
             stroke: #e8332b;
             stroke-width: 5px;
         }
@@ -148,13 +172,15 @@ export component ReverseView inherits Rectangle {
         }
     }
 
-    if ReverseState.sensors: Rectangle {
+    if root.with-panel: Rectangle {
         x: root.width - root.panel-width;
         y: 0px;
         width: root.panel-width;
         height: root.height;
-        background: #000000;
-        Rectangle {
+        // Over the picture only the car and its bands: the layer has holes, no
+        // half-transparent pixels.
+        background: ReverseState.wide ? transparent : #000000;
+        if !ReverseState.wide: Rectangle {
             x: 0px;
             y: 0px;
             width: 1px;

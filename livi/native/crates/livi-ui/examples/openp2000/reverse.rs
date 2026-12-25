@@ -249,6 +249,7 @@ impl Default for Config {
 pub struct Camera {
     path: Option<PathBuf>,
     live: bool,
+    picture: Option<[i32; 4]>,
 }
 
 impl Camera {
@@ -256,7 +257,7 @@ impl Camera {
     pub const POLL_MS: u64 = 100;
 
     pub fn new(path: Option<PathBuf>) -> Self {
-        Self { path, live: false }
+        Self { path, ..Self::default() }
     }
 
     /// A driver's file was given.
@@ -273,7 +274,18 @@ impl Camera {
     /// read). True if the reading changed.
     pub fn update(&mut self, reversing: bool) -> bool {
         let live = reversing && self.path.as_deref().is_some_and(showing);
-        std::mem::replace(&mut self.live, live) != live
+        let changed = std::mem::replace(&mut self.live, live) != live;
+        if changed {
+            self.picture = self.path.as_deref().filter(|_| live).and_then(picture);
+        }
+        changed
+    }
+
+    /// Where the driver has the whole picture on the panel (x, y, width,
+    /// height; beyond the panel when it is cut), while it is live: the guide
+    /// lines follow it. `None` from a driver that does not say.
+    pub fn picture(&self) -> Option<[i32; 4]> {
+        self.picture
     }
 }
 
@@ -283,6 +295,13 @@ fn showing(path: &Path) -> bool {
     std::fs::File::open(path)
         .and_then(|mut f| std::io::Read::read(&mut f, &mut b))
         .is_ok_and(|n| n == 1 && b[0] == b'1')
+}
+
+/// The driver's `picture` beside its flag, "x y width height".
+fn picture(flag: &Path) -> Option<[i32; 4]> {
+    let text = std::fs::read_to_string(flag.with_file_name("picture")).ok()?;
+    let v: Vec<i32> = text.split_whitespace().map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    <[i32; 4]>::try_from(v).ok().filter(|[_, _, w, h]| *w > 0 && *h > 0)
 }
 
 /// A path in a tight box of a view: the box in view units and the commands
@@ -717,16 +736,20 @@ mod tests {
         std::fs::write(&file, "1\n").unwrap();
         assert!(cam.update(true), "a picture opens the area");
         assert!(cam.live());
+        assert_eq!(cam.picture(), None, "a driver that does not say where");
         assert!(!cam.update(true), "unchanged");
         // Leaving reverse closes it, whatever the file says.
         assert!(cam.update(false));
         assert!(!cam.live());
         assert!(!cam.update(false));
         // Lost mid-reverse.
+        std::fs::write(dir.join("picture"), "0 -240 1280 960\n").unwrap();
         assert!(cam.update(true));
+        assert_eq!(cam.picture(), Some([0, -240, 1280, 960]));
         std::fs::write(&file, "0\n").unwrap();
         assert!(cam.update(true));
         assert!(!cam.live());
+        assert_eq!(cam.picture(), None);
         std::fs::write(&file, "").unwrap();
         assert!(!cam.update(true), "an empty file is no picture");
         std::fs::remove_dir_all(&dir).unwrap();

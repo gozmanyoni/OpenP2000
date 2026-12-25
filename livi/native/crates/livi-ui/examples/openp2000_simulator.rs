@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, dsp_eq, first_setup, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, dsp_eq, first_setup, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -1081,6 +1081,8 @@ impl Controller {
         });
         // Settings > Car > Camera format: a file for the next start.
         let changes = camera_format::take(changes);
+        // Its size and shape: the same file, and the running driver.
+        let changes = camera_view::take(changes);
         // The Web interface switch (the unit's own file and service), likewise.
         let changes = livi_ui_model::settings::web_setting::take(changes, || {
             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
@@ -2722,9 +2724,26 @@ fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
         set_rows(state.get_obstacles(), obstacles);
     }
     if let Some(shown) = changes.shown {
+        if shown {
+            // As the settings (or a stick's file) have it now.
+            let view = camera_view::current();
+            state.set_wide(view.wide());
+            state.set_panel(view.panel);
+        }
         state.set_shown(shown);
     }
     !changes.is_empty()
+}
+
+/// Where the driver has the camera's picture (panel pixels), for the guide lines.
+fn place_picture(ui: &AppWindow, picture: Option<[i32; 4]>) {
+    let state = ui.global::<ReverseState>();
+    let scale = ui.window().scale_factor();
+    let [x, y, w, h] = picture.unwrap_or_default().map(|n| n as f32 / scale);
+    state.set_picture_x(x);
+    state.set_picture_y(y);
+    state.set_picture_width(w);
+    state.set_picture_height(h);
 }
 
 /// The reverse view's fixed settings and geometry, once at start-up.
@@ -3972,6 +3991,47 @@ fn reverse_checks(
     Ok(())
 }
 
+/// The camera's sizes (Settings > Car > Camera size) with a picture under the
+/// UI: beside the parking display, full, and full with the car and its bands on
+/// top, where everything else stays a hole for the picture. The guide lines
+/// follow the picture's place.
+fn camera_view_checks(
+    ui: &AppWindow,
+    cfg: reverse::Config,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let file = camera_format::file_path();
+    let state = ui.global::<ReverseState>();
+    let mut seen = Vec::new();
+    for (name, conf, picture) in [
+        ("beside", "", [0, 0, 848, 480]),
+        ("full", "REVCAM_OUT=1280,480,0,0\nREVCAM_PANEL=0\n", [0, 0, 1280, 480]),
+        ("over", "REVCAM_OUT=1280,480,0,0\nREVCAM_PANEL=1\n", [0, 0, 1280, 480]),
+        ("over-original", "REVCAM_OUT=1280,480,0,0\nREVCAM_FIT=shape\n", [320, 0, 640, 480]),
+        ("over-cropped", "REVCAM_OUT=1280,480,0,0\nREVCAM_FIT=crop\n", [0, -240, 1280, 960]),
+    ] {
+        std::fs::write(&file, conf)?;
+        let mut rev = reverse::Reverse::new(cfg);
+        state.set_see_through(true);
+        place_picture(ui, Some(picture));
+        for line in [json!({"signal":"radar","d":[4,3,3,0,6,4,0,3]}), json!({"signal":"reverse","on":true})] {
+            rev.heard(reverse::signal(&line).ok_or("signal")?);
+        }
+        apply_reverse(ui, &mut rev);
+        assert_eq!((state.get_wide(), state.get_panel()), (name != "beside", name != "full"));
+        seen.push(capture(&format!("camera-view-{name}"))?["frame_fingerprint"].clone());
+        rev.heard(reverse::Signal::Reverse(false));
+        apply_reverse(ui, &mut rev);
+    }
+    for (i, a) in seen.iter().enumerate() {
+        assert!(!seen[..i].contains(a), "every view is drawn differently");
+    }
+    std::fs::remove_file(&file)?;
+    state.set_see_through(false);
+    place_picture(ui, None);
+    Ok(())
+}
+
 /// What Settings > System > About says about this build: LIVI's credits and
 /// version from the crate, OpenP2000's own version (`OPENP2000_VERSION`, default
 /// 0.2.0), our commit and its date from `platform/p2000/build.sh`
@@ -4234,6 +4294,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
         std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
         std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
+        std::env::set_var(camera_view::DRIVER_ENV, dir.join("revcam-view"));
     }
     Ok(())
 }
@@ -4406,6 +4467,12 @@ fn car_rows_checks(
         assert_eq!(labels.pop().as_deref(), Some("Tyres"));
         assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
     }
+    assert_eq!(labels.pop().as_deref(), Some("Camera shape"));
+    assert_eq!(value_of("Camera shape").as_deref(), Some("Stretched"), "the choice without a file");
+    if car::current().parking_sensors() {
+        assert_eq!(labels.pop().as_deref(), Some("Camera size"));
+        assert_eq!(value_of("Camera size").as_deref(), Some("Beside parking display"), "the choice without a file");
+    }
     assert_eq!(labels.pop().as_deref(), Some("Camera format"));
     assert_eq!(value_of("Camera format").as_deref(), Some("Auto"), "the choice without a file");
     assert_eq!(
@@ -4462,6 +4529,30 @@ fn car_rows_checks(
     }
     assert!(!file.exists() && calls().is_empty(), "the camera's format is not the car's");
     capture("camera-format")?;
+    // Its size and shape: the same file, and at once the driver's when one is loaded.
+    let driver = dir.join("revcam-view");
+    choose("Camera shape", 2)?;
+    assert_eq!(value_of("Camera shape").as_deref(), Some("Cropped"));
+    assert!(!driver.exists(), "no driver: only the file");
+    std::fs::write(&driver, "")?;
+    if car::current().parking_sensors() {
+        for (at, name, line) in [
+            (2, "Full screen, parking on top", "1280 480 0 0 2\n"),
+            (1, "Full screen", "1280 480 0 0 2\n"),
+            (0, "Beside parking display", "848 480 0 0 2\n"),
+        ] {
+            choose("Camera size", at)?;
+            assert_eq!(value_of("Camera size").as_deref(), Some(name));
+            assert_eq!(std::fs::read_to_string(&driver)?, line);
+        }
+    }
+    choose("Camera shape", 0)?;
+    assert_eq!(std::fs::read_to_string(&driver)?, "848 480 0 0 0\n");
+    assert_eq!(value_of("Camera format").as_deref(), Some("Auto"), "the format stays");
+    assert!(!file.exists() && calls().is_empty(), "the camera's picture is not the car's");
+    capture("camera-view")?;
+    std::fs::remove_file(&driver)?;
+    std::fs::remove_file(&camera)?;
     choose("Reverse condition", 1)?;
     assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
     assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
@@ -5324,6 +5415,9 @@ fn check(
     let with_sensors = reverse::Config { sensors: true, ..reverse::Config::default() };
     setup_reverse(ui, &with_sensors);
     reverse_checks(ui, with_sensors, &mut capture, &last)?;
+    if !compact {
+        camera_view_checks(ui, with_sensors, &mut capture)?;
+    }
     setup_reverse(ui, &reverse::Config::default());
     reverse_auto_checks(ui, c, &mut capture, &last)?;
     tap(ui, "Home")?;
@@ -6766,6 +6860,7 @@ fn run_with_core(
         let rs = ui.global::<ReverseState>();
         if rs.get_see_through() != see_through {
             rs.set_see_through(see_through);
+            place_picture(ui, camera.picture());
         }
         // Holes only on the page that shows the phone (never for a request)
         // or a film (`media::Menu::through`), or, while reversing, only where a see-through camera area is.

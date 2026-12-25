@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::settings::node::{Kind, Label, Node, number_choice};
-use crate::settings::{camera_format, tyres, view::Change};
+use crate::settings::{camera_format, camera_view, tyres, view::Change};
 
 pub const VAR_FILE: &str = "/var/lib/openp2000/car-settings.conf";
 pub const ETC_FILE: &str = "/etc/openp2000/car-settings.conf";
@@ -271,7 +271,7 @@ pub fn is_page(node: &Node) -> bool {
 
 /// `state` with the current values under `config.mcuCar`, and those of two rows
 /// of the same page: the tyres in Home's picture (`settings::tyres`) and the
-/// camera's format (`settings::camera_format`).
+/// camera's format and picture (`settings::camera_format`, `camera_view`).
 pub fn with_values(state: &Value) -> Value {
     let mut out = state.clone();
     let values = load();
@@ -290,6 +290,7 @@ pub fn with_values(state: &Value) -> Value {
         out["config"][tyres::CONFIG_KEY] = tyres::value();
     }
     out["config"][camera_format::CONFIG_KEY] = camera_format::value();
+    out["config"][camera_view::CONFIG_KEY] = camera_view::value();
     out
 }
 
