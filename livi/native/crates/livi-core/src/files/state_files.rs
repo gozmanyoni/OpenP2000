@@ -327,9 +327,27 @@ impl Resume {
             }
             r
         };
-        still(self) != still(written)
+        still(self) != still(written) || (cfg!(feature = "p2000") && self.ran_on(written))
+    }
+
+    /// OpenP2000: a file has played on for `RAN_ON_MS`, or was wound. The unit loses its power
+    /// without a word (no ignition signal, no goodbye), so the position is kept on the way; the
+    /// file lies in RAM and the flash copy is made by the system on its own slow round.
+    fn ran_on(&self, written: &Self) -> bool {
+        let at = |r: &Self| {
+            r.media
+                .as_ref()
+                .filter(|m| m.player == Some(Player::Files))
+                .and_then(|m| m.elapsed_ms)
+        };
+        match (at(self), at(written)) {
+            (Some(now), Some(then)) => (now - then).abs() >= RAN_ON_MS,
+            _ => false,
+        }
     }
 }
+
+const RAN_ON_MS: f64 = 30_000.0;
 
 fn ignition_off(s: &State) -> bool {
     s.signals.text(p::LowVoltageSystemState) == Some("OFF")
@@ -685,6 +703,23 @@ mod tests {
         s.now_playing.player = Some(Player::Phone);
         now.follow(&s, "/settings");
         assert_eq!(now.media, None, "a phone brings its own");
+    }
+
+    #[test]
+    fn a_files_position_is_kept_on_the_way_on_the_p2000() {
+        let at = |ms: f64, player: Player| Resume {
+            media: Some(NowPlaying {
+                player: Some(player),
+                elapsed_ms: Some(ms),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let written = at(1_000.0, Player::Files);
+        assert!(!at(30_000.0, Player::Files).moved_on(&written));
+        let p2000 = cfg!(feature = "p2000");
+        assert_eq!(at(31_000.0, Player::Files).moved_on(&written), p2000);
+        assert!(!at(90_000.0, Player::Cd).moved_on(&at(1_000.0, Player::Cd)));
     }
 
     #[tokio::test(start_paused = true)]
