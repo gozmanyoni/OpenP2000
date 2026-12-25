@@ -60,16 +60,17 @@ tree_list() { tl=$1; tc=$2; shift 2; git -C "$tl" -c core.quotePath=off ls-tree 
 
 # kernel_inputs REPO COMMIT: every repository file the kernel build gets to see. The containers mount
 # kernel-boot/k612 and k419 whole, and the build's own checks (verify.sh) read far more than kernel
-# sources: root scripts, the web interface's sources, one UI patch. So all of both directories, except
-#  - kernel-boot/k612/research/: notes, tools and the UI patch series. One file of it is read:
-#    install/nand-test.sh (run by install/verify.sh) compares paths with openp2000-0011-*.patch.
+# sources: root scripts, the web interface's sources, three UI patches. So all of both directories, except
+#  - kernel-boot/k612/research/: notes, tools and the UI patch series. Three files of it are read:
+#    install/nand-test.sh (run by install/verify.sh) compares paths with openp2000-0011-*, 0527-* and
+#    0530-*.patch.
 #  - Markdown files: no script reads one.
 # The Linux version and hash (k612/build.sh), the firmware hashes (k612/inner.sh), the SDK repository
 # and commit (k419/build.sh) and the toolchain (k419/Dockerfile) are in these files.
 # A directory outside both that install/extra-modules.txt ever names has to be added here.
 kernel_inputs() {
 	tree_list "$1" "$2" kernel-boot/k612 kernel-boot/k419 | awk -F '\t' '
-		$2 ~ /^kernel-boot\/k612\/research\/patches-proposed\/openp2000-0011-[^\/]*\.patch$/ { print; next }
+		$2 ~ /^kernel-boot\/k612\/research\/patches-proposed\/openp2000-(0011|0527|0530)-[^\/]*\.patch$/ { print; next }
 		$2 ~ /^kernel-boot\/k612\/research\// { next }
 		$2 ~ /\.md$/ { next }
 		{ print }'

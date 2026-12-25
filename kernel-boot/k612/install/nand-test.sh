@@ -299,12 +299,12 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 # the tyres in Home's picture: the file the UI writes (its default, in the root the autostart uses), kept
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/tyres.conf "*) state_path_ok var/lib/openp2000/tyres.conf ;; *) false ;; esac) &&
 	grep -q '^ROOT=/newroot$' "$K/initramfs/p2000-autostart" &&
-	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/tyres.conf";$' "$K"/research/patches-proposed/openp2000-05*.patch &&
+	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/tyres.conf";$' "$K"/research/patches-proposed/openp2000-0527-*.patch &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/tyres.conf: the file the UI writes" || bad "tyres.conf: NAND_STATE_COPY and the UI's default path disagree"
 # the sound chip's level and the camera's format: likewise
 for f in volume revcam; do
 	(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/$f.conf "*) state_path_ok var/lib/openp2000/$f.conf ;; *) false ;; esac) &&
-		grep -q "^+pub const FILE: &str = \"/newroot/var/lib/openp2000/$f.conf\";\$" "$K"/research/patches-proposed/openp2000-05*.patch &&
+		grep -q "^+pub const FILE: &str = \"/newroot/var/lib/openp2000/$f.conf\";\$" "$K"/research/patches-proposed/openp2000-0530-*.patch &&
 		ok "NAND_STATE_COPY keeps var/lib/openp2000/$f.conf: the file the UI writes" || bad "$f.conf: NAND_STATE_COPY and the UI's default path disagree"
 done
 # the settings of LIVI's configuration that the settings pages keep (research/settings-simplify-and-persist.md)

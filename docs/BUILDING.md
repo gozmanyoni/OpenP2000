@@ -88,7 +88,7 @@ same and each file still has the hash recorded when it was stored:
 
 | Output | Built again when |
 | --- | --- |
-| Kernels and modules (`kernel-out`) | any file under `kernel-boot/k612/` or `kernel-boot/k419/` changed, except the notes and UI patches in `k612/research/` and Markdown files. That includes the root's scripts and the web interface: the kernel build's own checks read some of them, and one UI patch (`openp2000-0011-*`), which counts too. |
+| Kernels and modules (`kernel-out`) | any file under `kernel-boot/k612/` or `kernel-boot/k419/` changed, except the notes and UI patches in `k612/research/` and Markdown files. That includes the root's scripts and the web interface: the kernel build's own checks read some of them, and three UI patches (`openp2000-0011-*`, `0527-*` and `0530-*`), which count too. |
 | First Debian root (`root1-out`), only linked against and never shipped | `k612/rootfs/`, the k419 Dockerfile, the call helper, a licence notice, or a built file that goes into it changed |
 | Slim FFmpeg (`ffslim-out`) | `ffmpeg-slim/build.sh` or the root's Debian snapshot changed |
 | Dropbear and the echo canceller (`tools-out`) | the SHA-256 the repository pins for them changed |
