@@ -5,7 +5,8 @@
 P2000 units are aftermarket CarPlay and Android Auto boxes that plug into a
 car's original screen and controls, built around the ARK1668 SoC. OpenP2000
 replaces the unit's Linux system with a Linux 6.12 kernel, a small
-Debian-based root file system and a new user interface with wireless CarPlay.
+Debian-based root file system and a new user interface with CarPlay, and since
+0.9.0 Android Auto (built, not confirmed on my car yet).
 It contains none of the head unit vendor's software, though it still boots
 through the unit's original boot loaders, installs through the original
 updater, talks to the original MCU firmware, and some of its kernel drivers
@@ -18,13 +19,17 @@ Most of the kernel work is about the ARK1668 chip, not my car, and should be
 reusable on other ARK1668 head units. [docs/PORTING.md](docs/PORTING.md) says
 what carries over, what is specific to the P2000, and how to start safely.
 
-| Home | CarPlay | Media |
+| Home | With an Android phone | Waiting for a phone |
 | --- | --- | --- |
-| <img src="kernel-boot/k612/research/screens-openp2000/8-amber/home.png" width="270" alt="Amber home screen: CarPlay, Media and Settings in a vertical menu, the phone's state and a mountain landscape on the right"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/projection-disconnected.png" width="270" alt="CarPlay page waiting for an iPhone, with a glowing phone over the landscape"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/artwork-media.png" width="270" alt="Media player with album art, title, artist and controls"> |
+| <img src="docs/images/ui-home-phone-none.png" width="270" alt="Home screen with no phone: Phone, Media and Settings, and a mountain landscape"> | <img src="docs/images/ui-home-phone-androidauto.png" width="270" alt="Home screen with an Android phone: the first entry is Android Auto"> | <img src="docs/images/ui-projection-disconnected.png" width="270" alt="Phone page waiting for a phone, with a glowing phone over the landscape"> |
 
-| Settings | Equalizer | Reverse view |
+| Settings | CarPlay and Android Auto | Overall volume |
 | --- | --- | --- |
-| <img src="kernel-boot/k612/research/screens-openp2000/8-amber/settings.png" width="270" alt="Settings menu with a preview picture on the right"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/dsp-eq-touch.png" width="270" alt="16-band graphic equalizer, 600 Hz band selected"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/reverse-right-20-front-rear.png" width="270" alt="Reverse view turning right, with guide lines and front and rear parking sensors"> |
+| <img src="docs/images/ui-settings.png" width="270" alt="Settings menu: Connections, Android Auto and Apple CarPlay, Car, Media, Audio, System"> | <img src="docs/images/ui-settings-carplay.png" width="270" alt="Phone settings with switches for wireless Android Auto and wireless CarPlay"> | <img src="docs/images/ui-overall-volume.png" width="270" alt="Overall volume slider at 20"> |
+
+| Media | Equalizer | Reverse view |
+| --- | --- | --- |
+| <img src="kernel-boot/k612/research/screens-openp2000/8-amber/artwork-media.png" width="270" alt="Media player with album art, title, artist and controls"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/dsp-eq-touch.png" width="270" alt="16-band graphic equalizer, 600 Hz band selected"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/reverse-right-20-front-rear.png" width="270" alt="Reverse view turning right, with guide lines and front and rear parking sensors"> |
 
 | Media sources | USB drive | DAB+ radio |
 | --- | --- | --- |
@@ -34,11 +39,11 @@ what carries over, what is specific to the P2000, and how to start safely.
 | --- | --- |
 | <img src="docs/images/web-overview.png" width="250" alt="Web interface overview page on a phone: kernel, root, memory"> | <img src="docs/images/web-equalizer.png" width="250" alt="Web interface equalizer page on a phone, with the curve and band table"> |
 
-The screen shots show the Amber interface of release 0.4.0-alpha and the media
-sources added in 0.8.0-alpha. They come
-from the UI simulator at the unit's 1280x480, and the web shots from the web
-interface running against a mock unit on my Mac, not from the car. The album
-art is a test image; the drive, song and station names are samples. More in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+The screens come from the UI simulator at the unit's 1280x480, and the web shots
+from the web interface running against a mock unit on my Mac, not from the car.
+Android Auto and the overall volume are not confirmed on my car yet
+([what works](#what-works)). The album art is a test image; the drive, song and
+station names are samples. More in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 > [!WARNING]
 > **UNOFFICIAL EXPERIMENTAL SOFTWARE. INSTALL AND USE AT YOUR OWN RISK.**
