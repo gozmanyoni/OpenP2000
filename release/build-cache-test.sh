@@ -175,6 +175,10 @@ is "changed, deleted and new files are in it, ignored ones are not" \
 	[ "$(git -C "$T/store" ls-tree --name-only "$s2" | tr '\n' ' ')$(git -C "$T/store" show "$s2:one")" = ".gitignore one three changed" ]
 is "the checkout itself is not touched" [ "$(d status --porcelain; cksum < "$D/.git/index")" = "$st" ]
 
+# On Linux a file a container writes is root's, and this script (on CI not root) cannot touch it:
+# containers only read the cache itself (LIVI's build directories below it are mounted on their own)
+no "no container writes into the cache directory" grep -nE '"\$CACHE":/[a-z]+( |$)' "$R/release/build-release.sh"
+
 # CI's cache keys
 # (with the scripts as they are here, committed or not)
 cp "$R/release/cache-keys.sh" "$R/release/ci-cache-keys.sh" "$R/release/build-release.sh" "$G/release/"
