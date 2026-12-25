@@ -241,6 +241,10 @@ mcu_ready_collect() {
 #   REVCAM_TIMEOUT_MS=250  no new frame for this long hides the picture (60..5000)
 #   REVCAM_STATUS_MS=200   decoder status poll (0 off, else 20..5000)
 #   REVCAM_OUT=848,480,0,0 picture width,height,x,y on the panel (the UI's camera area)
+#   REVCAM_FIT=stretch  the picture in that area: stretch, shape (its own shape, black beside
+#                       it) or crop (its own shape, cut at the top and bottom to fill it)
+#   REVCAM_PANEL=1      the UI's parking display: beside an area of up to 848 pixels, on top of
+#                       a wider one; 0 none beside or on top of a wider one (read by the UI only)
 #   REVCAM_CAMERA=ntsc  decoder start format: ntsc, pal, 720p25, 720p30
 #   REVCAM_AHD=1        1 room for 720p cameras (9 MB), 0 PAL and NTSC only (5 MB)
 #   REVCAM_DETECT=1     1 the format the decoder sees wins, 0 REVCAM_CAMERA does (720p: 25 or 30)
@@ -253,6 +257,7 @@ REVCAM_STICK_CONF=p2000-revcam.conf	# in $STICK
 REVCAM_KEPT_CONF=var/lib/openp2000/revcam.conf	# in $ROOT (nand-root.sh NAND_STATE_COPY)
 REVCAM_ROOT_CONF=etc/openp2000/revcam.conf	# in $ROOT
 REVCAM_SHOWING=/sys/devices/platform/p2000-revcam/showing
+REVCAM_VIEW=/sys/devices/platform/p2000-revcam/view
 REVCAM_STATUS=/sys/devices/platform/p2000-revcam/status
 REVCAM_RC=/run/p2000-autostart.revcam-rc
 # the parameters the loaded driver got (written at each load; revcam_stick compares)
@@ -261,6 +266,7 @@ REVCAM_ARGS=/run/p2000-revcam.args
 REVCAM_STICK_WAIT_S=${REVCAM_STICK_WAIT_S:-600}
 REVCAM=1 REVCAM_MODE=2 REVCAM_LAYER=3 REVCAM_PRIO=1 REVCAM_HIDE_VIDEO2=1 REVCAM_TIMEOUT_MS=250
 REVCAM_STATUS_MS=200 REVCAM_OUT=848,480,0,0 REVCAM_CAMERA=ntsc REVCAM_UI=1
+REVCAM_FIT=stretch REVCAM_PANEL=1	# with REVCAM_OUT the UI's (Settings > Car > Camera size, Camera picture)
 REVCAM_AHD=1 REVCAM_DETECT=1	# with REVCAM and REVCAM_CAMERA the UI's (Settings > Car > Camera format, in the kept copy)
 revcam_src=defaults revcam_pid=
 revcam_insmod() { insmod "$@"; }
@@ -300,12 +306,13 @@ revcam_conf() {
 		[ "$key" != "$line" ] || { say "revcam.conf line $n: not KEY=value, ignored"; continue; }
 		good=1
 		case $key in
-		REVCAM | REVCAM_PRIO | REVCAM_HIDE_VIDEO2 | REVCAM_UI | REVCAM_AHD | REVCAM_DETECT) case $val in 0 | 1) ;; *) good=0 ;; esac ;;
+		REVCAM | REVCAM_PRIO | REVCAM_HIDE_VIDEO2 | REVCAM_UI | REVCAM_AHD | REVCAM_DETECT | REVCAM_PANEL) case $val in 0 | 1) ;; *) good=0 ;; esac ;;
 		REVCAM_MODE) case $val in 0 | 1 | 2) ;; *) good=0 ;; esac ;;
 		REVCAM_LAYER) case $val in 3 | 4) ;; *) good=0 ;; esac ;;
 		REVCAM_TIMEOUT_MS) num_in "$val" 60 5000 || good=0 ;;
 		REVCAM_STATUS_MS) [ "$val" = 0 ] || num_in "$val" 20 5000 || good=0 ;;
 		REVCAM_OUT) out_ok "$val" || good=0 ;;
+		REVCAM_FIT) case $val in stretch | shape | crop) ;; *) good=0 ;; esac ;;
 		REVCAM_CAMERA) case $val in ntsc | pal | 720p25 | 720p30) ;; *) good=0 ;; esac ;;
 		*) say "revcam.conf line $n: unknown key $key, ignored"; continue ;;
 		esac
@@ -327,10 +334,16 @@ revcam_keep() {
 	return 0
 }
 # the module's parameters from the settings
+revcam_fit() { case $REVCAM_FIT in shape) echo 1 ;; crop) echo 2 ;; *) echo 0 ;; esac; }
+# the loaded driver's picture as the settings say (the UI may have changed it since the load)
+revcam_view() {
+	oldifs=$IFS; IFS=,; set -- $REVCAM_OUT; IFS=$oldifs
+	{ echo "$1 $2 $3 $4 $(revcam_fit)" > "$REVCAM_VIEW"; } 2> /dev/null || true
+}
 revcam_args() {
 	oldifs=$IFS; IFS=,; set -- $REVCAM_OUT; IFS=$oldifs
 	echo "mode=$REVCAM_MODE layer=$REVCAM_LAYER prio=$REVCAM_PRIO hide_video2=$REVCAM_HIDE_VIDEO2" \
-		"frame_timeout_ms=$REVCAM_TIMEOUT_MS status_ms=$REVCAM_STATUS_MS out_w=$1 out_h=$2 out_x=$3 out_y=$4" \
+		"frame_timeout_ms=$REVCAM_TIMEOUT_MS status_ms=$REVCAM_STATUS_MS out_w=$1 out_h=$2 out_x=$3 out_y=$4 fit=$(revcam_fit)" \
 		"cam_mode=$REVCAM_CAMERA ahd=$REVCAM_AHD detect=$REVCAM_DETECT"
 }
 # the UI's camera area follows the driver only when the driver may show a picture
@@ -393,6 +406,7 @@ revcam_stick_locked() {
 	loaded=; { read -r loaded < "$REVCAM_ARGS"; } 2> /dev/null
 	is_loaded=; mod_loaded ark-revcam.ko && is_loaded=1
 	if [ "$REVCAM" = 1 ] && [ -n "$is_loaded" ] && [ "$(revcam_args)" = "$loaded" ]; then
+		revcam_view
 		mark revcam-stick "unchanged ($loaded; $how)"; return 0
 	fi
 	if [ "$REVCAM" = 0 ] && [ -z "$is_loaded" ]; then
