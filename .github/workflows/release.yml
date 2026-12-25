@@ -28,6 +28,11 @@ on:
       - 'AGENTS.md'
       - 'kernel-boot/k612/research/*.md'
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: Build everything fresh (reuse no kernel, first root, slim FFmpeg or build image of an earlier run)
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -74,6 +79,9 @@ jobs:
           sh release/gst-registry-input-test.sh || fail=1
           sh kernel-boot/k612/rootfs-nand/gst-registry-mtime-test.sh || fail=1
           echo "::endgroup::"
+          echo "::group::Reuse of build outputs (keys, damaged entries, switches)"
+          sh release/build-cache-test.sh || fail=1
+          echo "::endgroup::"
           exit $fail
 
   build:
@@ -96,28 +104,52 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends zstd
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
           df -h / /var/lib/docker 2>/dev/null || df -h /
+      # Three caches, so that a change stores again only what it changed (10 GB per repository).
+      # The paths are named one by one: LIVI's build directories (livi-build/target and others)
+      # stay out. A key that exists is never written again: release/ci-cache-keys.sh.
+      - name: Cache keys
+        id: keys
+        run: sh release/ci-cache-keys.sh | tee -a "$GITHUB_OUTPUT"
       - name: Download cache (archives, Rust toolchain and crates, LIVI upstream commit)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            release/cache
-            !release/cache/livi-build/target
-            !release/cache/livi-build/artifacts
-            !release/cache/livi-build/stickroot
-            !release/cache/livi-build/sysroot
-          key: release-cache-${{ hashFiles('kernel-boot/k612/build.sh', 'kernel-boot/k612/rootfs/ffmpeg-slim/build.sh', 'kernel-boot/k612/rootfs/build.sh', 'ssh/build-dropbear.sh', 'audio/aec3-spa/source.json', 'release/build-release.sh', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
-          restore-keys: release-cache-
+            release/cache/dl
+            release/cache/ssh
+            release/cache/aec
+            release/cache/ffslim
+            release/cache/linux-*.tar.xz
+            release/cache/livi-upstream.git
+            release/cache/livi-build/cargo
+            release/cache/livi-build/rustup
+          key: release-downloads-${{ steps.keys.outputs.downloads }}
+          restore-keys: release-downloads-
+      # Finished outputs: the kernel, the first Debian root, the slim FFmpeg. build-release.sh
+      # decides on its own keys and hashes whether it uses them.
+      - name: Build output cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            release/cache/kernel-out
+            release/cache/root1-out
+            release/cache/ffslim-out
+            release/cache/tools-out
+          key: release-built-${{ steps.keys.outputs.built }}
+          restore-keys: release-built-
       # `docker save` archives of the build images, keyed by their Dockerfiles (the fork's comes
       # from the patch series); release/build-release.sh loads them instead of building
       - name: Build image cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: release/image-cache
-          key: release-images-${{ hashFiles('kernel-boot/k419/Dockerfile', 'docker_build/Dockerfile.rootfs-tools', 'docker_build/Dockerfile.livi-base', 'ssh/Dockerfile.toolchain', 'audio/aec3-spa/Dockerfile', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
+          key: release-images-${{ steps.keys.outputs.images }}
           restore-keys: release-images-
       - name: Build the release
         env:
           RELEASE_IMAGE_CACHE: ${{ github.workspace }}/release/image-cache
+          RELEASE_CACHE: ${{ github.workspace }}/release/cache
+          RELEASE_CACHE_KEEP: 1
+          RELEASE_REUSE: ${{ inputs.fresh && '0' || '1' }}
         run: sh release/build-release.sh
       - name: Build records
         if: always()
@@ -170,6 +202,7 @@ jobs:
           full=$version${stage:+-$stage}
           grep -q "^OpenP2000 $full\$" out/BUILDINFO || { echo "::error::out/BUILDINFO is not version $full"; exit 1; }
           grep -q "^commit  *$GITHUB_SHA " out/BUILDINFO || { echo "::error::out/BUILDINFO is not commit $GITHUB_SHA"; exit 1; }
+          ! grep -q '^DEV BUILD' out/BUILDINFO || { echo "::error::out/ is a dev build"; exit 1; }
           (cd out && sha256sum -c SHA256SUMS)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "stage=$stage" >> "$GITHUB_OUTPUT"

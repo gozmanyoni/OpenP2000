@@ -67,8 +67,8 @@ a release's notes say otherwise, that exact image has not been run on a car
 | USB drive playback (songs and videos) (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. Mounting (FAT, exFAT, read-only) tested in QEMU; audio formats decoded under emulation; video playback, seeking and the hand-over of the video layer tested with stand-ins for the hardware decoder, the display and the sound output. Not measured on the unit: decoder, scaler, processor load. NTFS does not work. See the [design](../kernel-boot/k612/research/media-sources-20261223.md) and the [drive notes](../kernel-boot/k612/research/usb-media-20261223.md). |
 | DAB+ radio with a USB stick (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's driver for Raontech sticks (USB 16c0:05dc). Unit tests only; no stick is known to have been tried. RTL-SDR sticks are not offered: DAB+ in software needs an estimated 280 to 380 % of the processor. |
 | AirPlay sound and mirroring (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's receiver, off by default (Settings > Media). Unit tests only; no phone is known to have been tried. |
-| Android Auto | Offline only | By cable and wireless, both on; Settings has a switch for wireless. Not tried on the BMW. On a PCM 3.0, the author of the fork it comes from reports wireless sessions with sound (one drop, reconnected), and cable sessions before 0.8.0. |
-| Touch input | Offline only | Only with the car profile `pcm30`; the CIC has no touchscreen and its profile ignores touch. The same author reports touch and calibration working on a PCM 3.0. |
+| Android Auto | Offline only | By cable and wireless, both on; Settings has a switch for wireless. By Thomas Hack. A 0.9.0 test image worked well on the car by the owner's report (2026-12-25); the report does not say whether this part was tried. On his PCM 3.0, Thomas reports wireless sessions with sound (one drop, reconnected), and cable sessions before 0.8.0. |
+| Touch input | Offline only | Only with the car profile `pcm30`; the CIC has no touchscreen and its profile ignores touch. By Thomas Hack, who reports touch and calibration working on his PCM 3.0. |
 
 ## Known gaps and risks
 
@@ -115,7 +115,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 
 **Not working or not done**
 
-- Android Auto: no session tried on the BMW with CIC.
+- Android Auto: no session confirmed on the BMW with CIC.
 - Wired CarPlay: calls over the cable and the fallback to wireless after a
   silent cable have not been checked on the car. The kernel without the
   debugging traces (since the wired change) is built, not yet confirmed on

@@ -17,14 +17,28 @@ Nothing yet.
 
 ## 0.9.0 (2026-12-25)
 
-- Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
-- From Thomas Hack's fork for the Porsche PCM 3.0, thank you. He has run touch, calibration and Android Auto on his unit. Everything below is *offline* for the BMW with CIC.
-  - Android Auto. By cable and wireless, both on. Settings has a switch for wireless.
-  - The first tile on Home is called "Phone", and changes to "CarPlay" or "Android Auto" when one runs. The page without a phone no longer asks for an iPhone.
+- **By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)), from [his fork](https://github.com/ThomasHack/OpenP2000) for the Porsche PCM 3.0. Thank you, Thomas!** He has run touch, calibration and Android Auto on his unit. A test image with this work ran well *on the car* (BMW with CIC, 25 December 2026), but each part is still *offline* there: none is confirmed on its own.
+  - Android Auto, by cable and wireless, both on. Settings has a switch for wireless.
+  - A fix in the USB driver that Android Auto by cable needs.
   - Settings > Audio > Overall volume, sent to the unit's MCU.
   - Settings > Car > Camera format, with 720p cameras; the reverse camera follows the format it sees.
   - Restart System really restarts the unit. Settings has a switch for wireless CarPlay, and lists phones known by Bluetooth alone.
-  - Car profiles. `cic`, the default, keeps 1280x480, 60 pictures per second, the knob and the parking sensors, and has no touch. `pcm30` has touch with a calibration, a 400x240 layout and no parking sensors. The root image's `/etc/openp2000/car-profile` names the profile. There is no PCM 3.0 image yet: the kernel's screen settings are still the CIC's.
+  - Touch with a calibration, and layouts for a 400x240 screen.
+  - A simulator of the unit's MCU, for testing without a unit.
+- Car profiles, so that one source serves both cars (*offline*). `cic`, the default, keeps 1280x480, 60 pictures per second, the knob and the parking sensors, and has no touch. `pcm30` has Thomas's touch, 400x240 layouts and no parking sensors. The root image's `/etc/openp2000/car-profile` names the profile. There is no PCM 3.0 image yet: the kernel's screen settings are still the CIC's.
+- Android Auto's picture fills the wide screen, without empty bands (*offline*).
+- The first tile on Home is called "Phone", and changes to "CarPlay" or "Android Auto" when one runs. The page without a phone no longer asks for an iPhone (*offline*; not in the image tested on the car).
+- Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
+- Release builds reuse the finished kernel, the first Debian root and the slim FFmpeg while nothing that goes into them has changed. `BUILDINFO` says when; `RELEASE_REUSE=0` builds everything fresh. All worktrees share one cache. `build-release.sh --dev-ui` makes a quick image for trying UI work, marked as not a release (*offline*).
+
+Known issues:
+
+- An install can write the kernel but not the system: CarPlay then does not connect and the screen can freeze. Seen once, cause not known; installing again with the same stick fixed it. If the stick still has a file named `update` after the unit has started, the install is not complete.
+- USB drives formatted as NTFS do not work.
+- The live reverse camera picture has not been seen on my car yet.
+- After pairing again, CarPlay can show the connecting spinner with no picture until Bluetooth or Wi-Fi is switched off and on at the phone. Cause not known yet.
+- Music starts a few seconds after the picture, by design.
+- The connecting spinner is not perfectly steady.
 
 ## 0.8.0 (2026-12-24)
 
@@ -33,7 +47,7 @@ Nothing yet.
   - DAB+ radio with a USB stick that decodes by itself (Raontech, USB ID 16c0:05dc, sold as DTR-100 or C100). RTL-SDR sticks are not offered: they need more than this processor has.
   - AirPlay sound and screen mirroring from a phone on the unit's Wi-Fi. Off by default, Settings > Media.
 - The unit no longer writes a diagnostic record to a USB drive that holds only files of your own, unless the root in flash fails to start. An empty stick, or one with OpenP2000 or update files, works as before. *Offline.*
-- Reverse camera: the decoder reads video input 1, as the original firmware does while reversing. Before, it read the other input and reported "no video". The live picture was seen on a P2000 in a Porsche with PCM 3.0 (a fork's image with this change, 23 December 2026). *Offline* for the BMW with CIC. It was not in the build tested on my car.
+- Reverse camera, a fix by Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)): the decoder reads video input 1, as the original firmware does while reversing. Before, it read the other input and reported "no video". The live picture was seen on a P2000 in a Porsche with PCM 3.0 (a fork's image with this change, 23 December 2026). *Offline* for the BMW with CIC. It was not in the build tested on my car.
 
 Known issues:
 
