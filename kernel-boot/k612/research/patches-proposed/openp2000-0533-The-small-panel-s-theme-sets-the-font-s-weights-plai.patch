@@ -1,0 +1,583 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Thu, 24 Dec 2026 11:04:47 +0100
+Subject: [PATCH 533/534] The small panel's theme sets the font's weights;
+ plain icons on Home's bar are white
+
+Theme has three weights (text, strong, bold) where the pages had fixed numbers. The
+wide panel keeps 500, 600 and 700. The small one takes them from ui/assets/theme.conf,
+which a build's own ui/assets/local/theme.conf overrides line by line. A font of
+one's own is every .ttf in that folder, whatever its files are called.
+
+Roboto has the weight 500, Porsche Next does not: with Roboto all texts were bolder
+than meant. The public theme is 400, 500 and 700.
+
+Android Auto and CarPlay on Home's bar have the colour of the other two icons, unless
+the build has the logos.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/livi-ui/build.rs                | 34 ++++++++++++++++---
+ .../livi-ui/examples/openp2000_simulator.rs   | 12 +++++--
+ native/crates/livi-ui/ui/app.slint            |  4 +--
+ native/crates/livi-ui/ui/assets/README.md     |  3 +-
+ native/crates/livi-ui/ui/assets/theme.conf    | 14 ++++++++
+ native/crates/livi-ui/ui/home_compact.slint   |  2 +-
+ native/crates/livi-ui/ui/interaction.slint    |  4 +--
+ native/crates/livi-ui/ui/media.slint          |  4 +--
+ native/crates/livi-ui/ui/notice.slint         |  2 +-
+ .../crates/livi-ui/ui/openp2000_media.slint   | 16 ++++-----
+ native/crates/livi-ui/ui/projection.slint     |  2 +-
+ .../crates/livi-ui/ui/settings/actions.slint  |  2 +-
+ .../crates/livi-ui/ui/settings/controls.slint |  4 +--
+ .../crates/livi-ui/ui/settings/device.slint   |  2 +-
+ .../livi-ui/ui/settings/equalizer.slint       |  6 ++--
+ .../crates/livi-ui/ui/settings/fields.slint   |  2 +-
+ .../crates/livi-ui/ui/settings/header.slint   |  2 +-
+ native/crates/livi-ui/ui/settings/row.slint   |  2 +-
+ native/crates/livi-ui/ui/settings/view.slint  |  6 ++--
+ native/crates/livi-ui/ui/setup.slint          |  2 +-
+ native/crates/livi-ui/ui/setup_compact.slint  |  2 +-
+ native/crates/livi-ui/ui/theme.slint          | 10 ++++--
+ native/crates/livi-ui/ui/top_bar.slint        |  4 +--
+ 23 files changed, 98 insertions(+), 43 deletions(-)
+ create mode 100644 native/crates/livi-ui/ui/assets/theme.conf
+
+diff --git a/native/crates/livi-ui/build.rs b/native/crates/livi-ui/build.rs
+index d3e7b265..d92f609e 100644
+--- a/native/crates/livi-ui/build.rs
++++ b/native/crates/livi-ui/build.rs
+@@ -68,6 +68,28 @@ const BAR_ICONS: &[(&str, &str)] = &[
+     ("link-phone", "mobile-status"),
+ ];
+ 
++/// The small panel's font weights (text, strong, bold) from `theme.conf`: ours,
++/// then the owner's in `local/`, which need not have every line.
++fn font_weights(assets: &std::path::Path) -> [i32; 3] {
++    const KEYS: [&str; 3] = ["font-weight-text", "font-weight-strong", "font-weight-bold"];
++    let mut weights = [0; 3];
++    for path in [assets.join("theme.conf"), assets.join("local/theme.conf")] {
++        let Ok(text) = std::fs::read_to_string(&path) else { continue };
++        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
++            let known = line.split_once('=').and_then(|(key, value)| {
++                let weight = value.trim().parse().ok().filter(|w| (100..=900).contains(w))?;
++                Some((KEYS.iter().position(|k| *k == key.trim())?, weight))
++            });
++            let Some((i, weight)) = known else {
++                panic!("{}: {line:?} is not one of {KEYS:?} with 100 to 900", path.display());
++            };
++            weights[i] = weight;
++        }
++    }
++    assert!(!weights.contains(&0), "ui/assets/theme.conf lacks one of {KEYS:?}");
++    weights
++}
++
+ fn main() {
+     livi_cfg::emit();
+     println!("cargo::rustc-check-cfg=cfg(winit)");
+@@ -137,11 +159,15 @@ fn main() {
+         };
+         writeln!(logos, "pub static {name}: Option<&[u8]> = {value};").unwrap();
+     }
+-    let fonts: Vec<_> = [400, 600, 700]
+-        .iter()
+-        .map(|weight| assets.join("local").join(format!("porsche-next-{weight}.ttf")))
+-        .filter(|path| path.is_file())
++    writeln!(logos, "pub static FONT_WEIGHTS: [i32; 3] = {:?};", font_weights(&assets)).unwrap();
++    // One family, a file for each weight.
++    let mut fonts: Vec<_> = std::fs::read_dir(assets.join("local"))
++        .into_iter()
++        .flatten()
++        .filter_map(|entry| Some(entry.ok()?.path()))
++        .filter(|path| path.extension().is_some_and(|e| e == "ttf"))
+         .collect();
++    fonts.sort();
+     logos.push_str("pub static FONTS: &[&[u8]] = &[\n");
+     for path in fonts {
+         println!("cargo:rerun-if-changed={}", path.display());
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 767cb119..11da6f6a 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -758,11 +758,13 @@ fn set_logos(ui: &AppWindow) {
+     let none = slint::Color::default();
+     if let Some(image) = load(logos::CARPLAY) {
+         art.set_carplay_bar(picture(&image, Some(bar)));
++        art.set_bar_lines(false);
+         art.set_carplay(picture(&image, None));
+         art.set_carplay_tint(none);
+     }
+     if let Some(image) = load(logos::ANDROID_AUTO) {
+         art.set_android_auto_bar(picture(&image, Some(bar)));
++        art.set_bar_lines(false);
+         art.set_android_auto(picture(&image, None));
+         art.set_android_auto_tint(none);
+     }
+@@ -786,10 +788,16 @@ fn picture(image: &image::RgbaImage, side: Option<u32>) -> slint::Image {
+     slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height))
+ }
+ 
+-/// The local font (Porsche Next) in place of Roboto, where the build has it.
++/// The small panel's weights (`ui/assets/theme.conf`), and the local font in place
++/// of Roboto, where the build has one.
+ /// Characters it lacks come from the other fonts, as Roboto's do.
+ fn set_font(ui: &AppWindow) {
+     use slint::fontique_012::fontique::Blob;
++    let theme = ui.global::<Theme>();
++    let [text, strong, bold] = logos::FONT_WEIGHTS;
++    theme.set_weight_text(text);
++    theme.set_weight_strong(strong);
++    theme.set_weight_bold(bold);
+     let mut collection = slint::fontique_012::shared_collection();
+     let mut family = None;
+     for &bytes in logos::FONTS {
+@@ -797,7 +805,7 @@ fn set_font(ui: &AppWindow) {
+         family = fonts.first().map(|(id, _)| *id).or(family);
+     }
+     if let Some(name) = family.and_then(|id| collection.family_name(id).map(slint::SharedString::from)) {
+-        ui.global::<Theme>().set_font(name);
++        theme.set_font(name);
+     }
+ }
+ 
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 330ce12d..34d5caaa 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -152,7 +152,7 @@ export component AppWindow inherits Window {
+ 
+     title: root.product-name;
+     default-font-family: Theme.font;
+-    default-font-weight: 500;
++    default-font-weight: Theme.weight-text;
+     preferred-width: 1600px;
+     preferred-height: 600px;
+     min-width: 320px;
+@@ -474,7 +474,7 @@ export component SecondaryWindow inherits Window {
+     title: root.window-title;
+     in property <string> empty-label: "No content on this screen";
+     default-font-family: Theme.font;
+-    default-font-weight: 500;
++    default-font-weight: Theme.weight-text;
+     background: root.has-dashboard ? transparent : #000000;
+ 
+     property <bool> banded: root.has-dashboard && DashState.enabled && DashState.strip;
+diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
+index 43c4a0fe..2b01ce61 100644
+--- a/native/crates/livi-ui/ui/assets/README.md
++++ b/native/crates/livi-ui/ui/assets/README.md
+@@ -29,7 +29,8 @@ this repository. A build takes them from `local/carplay.png` and
+ `local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
+ the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
+ (400 x 186, chosen in Settings > Car > Tyres; else the emblem), and a
+-font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
++font in place of Roboto, every `.ttf` in `local/` (one family, a file for each weight;
++the weights the pages use are in `theme.conf`, `local/theme.conf` overrides them),
+ and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
+ and the picture of CarPlay's button back to the car, `local/carplay-icon-120.png`,
+ `-180` and `-256` (all three, livi-core-proto's `build.rs`; else the ring in its `res/`);
+diff --git a/native/crates/livi-ui/ui/assets/theme.conf b/native/crates/livi-ui/ui/assets/theme.conf
+new file mode 100644
+index 00000000..0ac042e1
+--- /dev/null
++++ b/native/crates/livi-ui/ui/assets/theme.conf
+@@ -0,0 +1,14 @@
++# The small panel's theme (a screen like the Porsche PCM 3.0's 400x240).
++#
++# To change it, put a theme.conf of your own into local/ beside this file; it needs only the
++# lines that differ. For a font of your own, put its .ttf files there too: one family, a file
++# for each weight. Without any, the font is Roboto (300, 400, 500 and 700).
++#
++# Weights from 100 (thin) to 900 (black). One the font does not have becomes its nearest.
++
++# running text, the rows of a list
++font-weight-text=400
++# the top row, buttons, the bar on Home
++font-weight-strong=500
++# titles, the selected row
++font-weight-bold=700
+diff --git a/native/crates/livi-ui/ui/home_compact.slint b/native/crates/livi-ui/ui/home_compact.slint
+index 2cc99781..13442583 100644
+--- a/native/crates/livi-ui/ui/home_compact.slint
++++ b/native/crates/livi-ui/ui/home_compact.slint
+@@ -51,7 +51,7 @@ component BarItem inherits Rectangle {
+             : root.tile == HomeTile.media ? "Media"
+             : "Settings";
+         font-size: 14px;
+-        font-weight: 600;
++        font-weight: Theme.weight-strong;
+         color: root.lit ? Theme.text : Theme.text-secondary;
+         horizontal-alignment: center;
+         vertical-alignment: center;
+diff --git a/native/crates/livi-ui/ui/interaction.slint b/native/crates/livi-ui/ui/interaction.slint
+index 0fd82f96..f6260599 100644
+--- a/native/crates/livi-ui/ui/interaction.slint
++++ b/native/crates/livi-ui/ui/interaction.slint
+@@ -50,7 +50,7 @@ export component InteractionPage inherits Rectangle {
+                 text: InteractionState.message;
+                 color: Theme.text;
+                 font-size: Ui.compact ? 20px : 26px;
+-                font-weight: 500;
++                font-weight: Theme.weight-text;
+                 horizontal-alignment: center;
+                 wrap: word-wrap;
+             }
+@@ -60,7 +60,7 @@ export component InteractionPage inherits Rectangle {
+                 vertical-alignment: center;
+                 color: Ui.compact ? Theme.text : Theme.primary;
+                 font-size: Ui.compact ? 40px : 48px;
+-                font-weight: 700;
++                font-weight: Theme.weight-bold;
+                 letter-spacing: 4px;
+                 horizontal-alignment: center;
+             }
+diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
+index bcb375c6..20e468f5 100644
+--- a/native/crates/livi-ui/ui/media.slint
++++ b/native/crates/livi-ui/ui/media.slint
+@@ -210,7 +210,7 @@ component PhonePlayer inherits Rectangle {
+                 text: root.track-title == "" ? "No media playing" : root.track-title;
+                 color: Theme.text;
+                 font-size: 56px * Ui.nbt-scale;
+-                font-weight: 700;
++                font-weight: Theme.weight-bold;
+                 overflow: elide;
+                 vertical-alignment: center;
+             }
+@@ -297,7 +297,7 @@ component PhonePlayer inherits Rectangle {
+             text: root.track-title == "" ? "No media playing" : root.track-title;
+             color: Theme.text;
+             font-size: 21px;
+-            font-weight: 700;
++            font-weight: Theme.weight-bold;
+             overflow: elide;
+             vertical-alignment: center;
+         }
+diff --git a/native/crates/livi-ui/ui/notice.slint b/native/crates/livi-ui/ui/notice.slint
+index a87d7dfd..4ec0dcbc 100644
+--- a/native/crates/livi-ui/ui/notice.slint
++++ b/native/crates/livi-ui/ui/notice.slint
+@@ -31,7 +31,7 @@ export component NoticeCard inherits Rectangle {
+         height: 24px;
+         text: root.title;
+         font-size: 19px;
+-        font-weight: 700;
++        font-weight: Theme.weight-bold;
+         horizontal-alignment: center;
+         vertical-alignment: center;
+         overflow: elide;
+diff --git a/native/crates/livi-ui/ui/openp2000_media.slint b/native/crates/livi-ui/ui/openp2000_media.slint
+index ade399b4..09550afc 100644
+--- a/native/crates/livi-ui/ui/openp2000_media.slint
++++ b/native/crates/livi-ui/ui/openp2000_media.slint
+@@ -270,7 +270,7 @@ component MenuList inherits Rectangle {
+                 text: MediaMenu.message;
+                 color: Theme.text;
+                 font-size: Metrics.title-px;
+-                font-weight: 500;
++                font-weight: Theme.weight-text;
+                 horizontal-alignment: center;
+             }
+             if MediaMenu.message-more != "": Text {
+@@ -341,7 +341,7 @@ component CompactPlayer inherits Rectangle {
+         text: MediaMenu.heading;
+         color: Theme.text;
+         font-size: 21px;
+-        font-weight: 700;
++        font-weight: Theme.weight-bold;
+         overflow: elide;
+         vertical-alignment: center;
+     }
+@@ -450,7 +450,7 @@ component CompactPlayer inherits Rectangle {
+             text: MediaMenu.heading;
+             color: Theme.text;
+             font-size: 19px;
+-            font-weight: 700;
++            font-weight: Theme.weight-bold;
+         }
+         for line[i] in MediaMenu.steps: HorizontalLayout {
+             Text {
+@@ -458,7 +458,7 @@ component CompactPlayer inherits Rectangle {
+                 text: i + 1;
+                 color: Theme.text-secondary;
+                 font-size: 15px;
+-                font-weight: 700;
++                font-weight: Theme.weight-bold;
+             }
+             Text {
+                 horizontal-stretch: 1;
+@@ -544,7 +544,7 @@ component MenuPlayer inherits Rectangle {
+             text: MediaMenu.heading;
+             color: Theme.text;
+             font-size: (root.waits ? 44px : 52px) * Ui.nbt-scale;
+-            font-weight: 700;
++            font-weight: Theme.weight-bold;
+             overflow: elide;
+             vertical-alignment: center;
+         }
+@@ -652,7 +652,7 @@ component MenuPlayer inherits Rectangle {
+                     text: i + 1;
+                     color: Theme.primary;
+                     font-size: Metrics.row-font;
+-                    font-weight: 700;
++                    font-weight: Theme.weight-bold;
+                 }
+                 Text {
+                     horizontal-stretch: 1;
+@@ -681,7 +681,7 @@ component MenuVideo inherits Rectangle {
+             text: MediaMenu.curtain;
+             color: Theme.text;
+             font-size: Metrics.title-px;
+-            font-weight: 500;
++            font-weight: Theme.weight-text;
+             horizontal-alignment: center;
+             wrap: word-wrap;
+         }
+@@ -737,7 +737,7 @@ component MenuVideo inherits Rectangle {
+                     text: MediaMenu.heading;
+                     color: Theme.text;
+                     font-size: Ui.compact ? 14px : Metrics.row-font;
+-                    font-weight: 500;
++                    font-weight: Theme.weight-text;
+                     overflow: elide;
+                 }
+                 if root.file && MediaMenu.length > 0: Progress {
+diff --git a/native/crates/livi-ui/ui/projection.slint b/native/crates/livi-ui/ui/projection.slint
+index c89555d4..6d23b035 100644
+--- a/native/crates/livi-ui/ui/projection.slint
++++ b/native/crates/livi-ui/ui/projection.slint
+@@ -141,7 +141,7 @@ export component ProjectionPage inherits Rectangle {
+             height: parent.height * 0.22;
+             text: root.waiting ? "Connecting…" : "Connect iPhone";
+             font-size: min(58px * Ui.nbt-scale, root.width * 0.045);
+-            font-weight: 700;
++            font-weight: Theme.weight-bold;
+             vertical-alignment: center;
+             overflow: elide;
+             color: Theme.text;
+diff --git a/native/crates/livi-ui/ui/settings/actions.slint b/native/crates/livi-ui/ui/settings/actions.slint
+index cc2e6c07..df7e3edb 100644
+--- a/native/crates/livi-ui/ui/settings/actions.slint
++++ b/native/crates/livi-ui/ui/settings/actions.slint
+@@ -42,7 +42,7 @@ export component RowButton inherits Rectangle {
+         text: root.text;
+         visible: !root.has-icon;
+         font-size: max(16px, Metrics.row-font * 0.85);
+-        font-weight: 500;
++        font-weight: Theme.weight-text;
+         letter-spacing: 0.4px;
+         color: root.lit ? #ffffff : Theme.text;
+     }
+diff --git a/native/crates/livi-ui/ui/settings/controls.slint b/native/crates/livi-ui/ui/settings/controls.slint
+index 0d2f8502..817a0023 100644
+--- a/native/crates/livi-ui/ui/settings/controls.slint
++++ b/native/crates/livi-ui/ui/settings/controls.slint
+@@ -25,7 +25,7 @@ export component Switch inherits Rectangle {
+             text: root.checked ? "ON" : "OFF";
+             color: root.checked ? Theme.text : Theme.text-secondary;
+             font-size: 14px;
+-            font-weight: 600;
++            font-weight: Theme.weight-strong;
+         }
+     }
+     if !Ui.compact: Rectangle {
+@@ -139,7 +139,7 @@ export component Slider inherits Rectangle {
+         y: 0px;
+         text: root.text;
+         font-size: root.small ? Metrics.pill-font-small : Metrics.pill-font;
+-        font-weight: 500;
++        font-weight: Theme.weight-text;
+         color: Theme.text;
+     }
+     touch := TouchArea {
+diff --git a/native/crates/livi-ui/ui/settings/device.slint b/native/crates/livi-ui/ui/settings/device.slint
+index e5625e88..1d21f573 100644
+--- a/native/crates/livi-ui/ui/settings/device.slint
++++ b/native/crates/livi-ui/ui/settings/device.slint
+@@ -41,7 +41,7 @@ export component Battery inherits Rectangle {
+         y: 12px - self.height / 2;
+         text: root.pct;
+         font-size: 10.5px;
+-        font-weight: 700;
++        font-weight: Theme.weight-bold;
+         color: Theme.text;
+         stroke: Theme.paper;
+         stroke-width: 2px;
+diff --git a/native/crates/livi-ui/ui/settings/equalizer.slint b/native/crates/livi-ui/ui/settings/equalizer.slint
+index 8281be6a..b38a103a 100644
+--- a/native/crates/livi-ui/ui/settings/equalizer.slint
++++ b/native/crates/livi-ui/ui/settings/equalizer.slint
+@@ -112,7 +112,7 @@ export component EqualizerBody inherits Rectangle {
+             text: Ui.compact ? root.names[root.sel] : root.texts[root.sel] + " at " + root.names[root.sel];
+             color: root.adjusting && !Ui.compact ? Theme.primary : Theme.text;
+             font-size: Metrics.row-font;
+-            font-weight: 600;
++            font-weight: Theme.weight-strong;
+             vertical-alignment: center;
+         }
+     }
+@@ -185,7 +185,7 @@ export component EqualizerBody inherits Rectangle {
+             visible: !Ui.compact || mod(i, 3) == 0;
+             color: parent.on ? (Ui.compact ? Theme.text : Theme.primary) : Theme.text-secondary;
+             font-size: Ui.compact ? 11px : 17px;
+-            font-weight: parent.on ? 700 : 500;
++            font-weight: parent.on ? Theme.weight-bold : Theme.weight-text;
+             horizontal-alignment: center;
+             vertical-alignment: center;
+         }
+@@ -232,7 +232,7 @@ export component EqualizerBody inherits Rectangle {
+         text: root.texts[root.sel];
+         color: #ffffff;
+         font-size: 17px;
+-        font-weight: 600;
++        font-weight: Theme.weight-strong;
+         horizontal-alignment: center;
+     }
+ 
+diff --git a/native/crates/livi-ui/ui/settings/fields.slint b/native/crates/livi-ui/ui/settings/fields.slint
+index a4e1c62a..d6b7561f 100644
+--- a/native/crates/livi-ui/ui/settings/fields.slint
++++ b/native/crates/livi-ui/ui/settings/fields.slint
+@@ -466,7 +466,7 @@ export component SliderBody inherits VerticalLayout {
+         height: Ui.height * 0.19;
+         text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
+         font-size: Ui.compact ? 46px : 84px * Ui.nbt-scale;
+-        font-weight: 700;
++        font-weight: Theme.weight-bold;
+         color: Theme.text;
+         horizontal-alignment: center;
+         vertical-alignment: center;
+diff --git a/native/crates/livi-ui/ui/settings/header.slint b/native/crates/livi-ui/ui/settings/header.slint
+index c88d031a..2222ab32 100644
+--- a/native/crates/livi-ui/ui/settings/header.slint
++++ b/native/crates/livi-ui/ui/settings/header.slint
+@@ -52,7 +52,7 @@ export component SettingsHeader inherits Rectangle {
+         color: Theme.text;
+         font-size: self.long ? 15px : Metrics.title-px;
+         wrap: self.long ? word-wrap : no-wrap;
+-        font-weight: 500;
++        font-weight: Theme.weight-text;
+         horizontal-alignment: left;
+         vertical-alignment: center;
+         overflow: elide;
+diff --git a/native/crates/livi-ui/ui/settings/row.slint b/native/crates/livi-ui/ui/settings/row.slint
+index d6939761..fd7125ff 100644
+--- a/native/crates/livi-ui/ui/settings/row.slint
++++ b/native/crates/livi-ui/ui/settings/row.slint
+@@ -165,7 +165,7 @@ export component RowFrame inherits Rectangle {
+                 color: root.highlighted ? Theme.text : root.alert ? #f44336 : Theme.text;
+                 font-size: root.two-lines ? 14px : Metrics.row-font;
+                 wrap: root.two-lines ? word-wrap : no-wrap;
+-                font-weight: root.highlighted ? 700 : 500;
++                font-weight: root.highlighted ? Theme.weight-bold : Theme.weight-text;
+                 vertical-alignment: center;
+                 overflow: elide;
+             }
+diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
+index 4821fdad..696d013c 100644
+--- a/native/crates/livi-ui/ui/settings/view.slint
++++ b/native/crates/livi-ui/ui/settings/view.slint
+@@ -154,7 +154,7 @@ export component SettingsView inherits Rectangle {
+                 height: parent.height * 0.18;
+                 text: "Equalizer";
+                 font-size: 48px * Ui.nbt-scale;
+-                font-weight: 700;
++                font-weight: Theme.weight-bold;
+                 color: Theme.text;
+             }
+             if root.saved-eq: Text {
+@@ -332,7 +332,7 @@ export component SettingsView inherits Rectangle {
+                                         text: p.label;
+                                         color: p.on ? #ffffff : Theme.text-disabled;
+                                         font-size: 11px;
+-                                        font-weight: 700;
++                                        font-weight: Theme.weight-bold;
+                                     }
+                                 }
+                             }
+@@ -534,7 +534,7 @@ export component SettingsView inherits Rectangle {
+                     text: SettingsState.capture-title;
+                     color: Theme.text;
+                     font-size: 20px;
+-                    font-weight: 500;
++                    font-weight: Theme.weight-text;
+                     wrap: word-wrap;
+                 }
+                 Text {
+diff --git a/native/crates/livi-ui/ui/setup.slint b/native/crates/livi-ui/ui/setup.slint
+index 0758352e..5e63c8ba 100644
+--- a/native/crates/livi-ui/ui/setup.slint
++++ b/native/crates/livi-ui/ui/setup.slint
+@@ -210,7 +210,7 @@ export component SetupPage inherits Rectangle {
+             text: SetupState.title;
+             color: Theme.text;
+             font-size: 40px * root.s;
+-            font-weight: 500;
++            font-weight: Theme.weight-text;
+             wrap: word-wrap;
+         }
+         for line in SetupState.lines: Text {
+diff --git a/native/crates/livi-ui/ui/setup_compact.slint b/native/crates/livi-ui/ui/setup_compact.slint
+index 6ceb57b5..98be6b44 100644
+--- a/native/crates/livi-ui/ui/setup_compact.slint
++++ b/native/crates/livi-ui/ui/setup_compact.slint
+@@ -129,7 +129,7 @@ export component CompactSetupPage inherits Rectangle {
+         text: SetupState.title;
+         color: Theme.text;
+         font-size: 16px;
+-        font-weight: 600;
++        font-weight: Theme.weight-strong;
+         vertical-alignment: center;
+         overflow: elide;
+     }
+diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
+index d7678430..0cfc027b 100644
+--- a/native/crates/livi-ui/ui/theme.slint
++++ b/native/crates/livi-ui/ui/theme.slint
+@@ -5,6 +5,11 @@
+ export global Theme {
+     // OpenP2000 (fork only): a platform with a font of its own names it here.
+     in property <string> font: "Roboto";
++    // Its weights: running text and rows; the top row, buttons and the bar; titles
++    // and the row under the knob. The small panel's come from assets/theme.conf.
++    in property <int> weight-text: 500;
++    in property <int> weight-strong: 600;
++    in property <int> weight-bold: 700;
+     in property <bool> dark: true;
+     in property <color> primary-override: transparent;
+     in property <color> highlight-override: transparent;
+@@ -51,8 +56,9 @@ export global Art {
+     out property <length> bar-icon: 28px;
+     in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
+     in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
+-    // They are line icons, in the text's colour, instead of the logos.
+-    in property <bool> bar-lines;
++    // They are line icons, in the text's colour as the bar's others; false: logos
++    // in their own colours.
++    in property <bool> bar-lines: true;
+     in property <image> carplay: @image-url("icons/PlayCircleOutlined.svg");
+     in property <color> carplay-tint: #4cd964;
+     in property <image> android-auto: @image-url("icons/NavigationOutlined.svg");
+diff --git a/native/crates/livi-ui/ui/top_bar.slint b/native/crates/livi-ui/ui/top_bar.slint
+index 80bb029b..8ebd2d9c 100644
+--- a/native/crates/livi-ui/ui/top_bar.slint
++++ b/native/crates/livi-ui/ui/top_bar.slint
+@@ -70,7 +70,7 @@ export component CompactHeader inherits Rectangle {
+         color: Theme.text;
+         font-size: self.long ? 13px : 16px;
+         wrap: self.long ? word-wrap : no-wrap;
+-        font-weight: 600;
++        font-weight: Theme.weight-strong;
+         vertical-alignment: center;
+         overflow: elide;
+     }
+@@ -114,7 +114,7 @@ export component TopBar inherits Rectangle {
+         text: root.clock;
+         color: Theme.text;
+         font-size: 16px;
+-        font-weight: 600;
++        font-weight: Theme.weight-strong;
+         horizontal-alignment: center;
+         vertical-alignment: center;
+     }

@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Tue, 22 Dec 2026 00:02:28 +0100
+Subject: [PATCH 508/531] Scale a picture larger than the panel in the video
+ layer
+
+The PCM 3.0's panel is 400x240 and Android Auto's smallest picture is
+800x480. Such a stream was refused. The scaler that files and AirPlay use
+now also fits it to the screen, keeping its shape.
+Smaller and equal pictures are shown as before.
+
+Tested: unit tests with a fake device.
+On a unit (PCM 3.0, 2026-12-23) an earlier version of this patch showed both phones'
+pictures with the same driver calls; this version has not run there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../crates/openp2000-arkfb/src/presenter.rs   | 49 +++++++++++++++----
+ 1 file changed, 40 insertions(+), 9 deletions(-)
+
+diff --git a/native/crates/openp2000-arkfb/src/presenter.rs b/native/crates/openp2000-arkfb/src/presenter.rs
+index f5e19ff8..85b1d6bc 100644
+--- a/native/crates/openp2000-arkfb/src/presenter.rs
++++ b/native/crates/openp2000-arkfb/src/presenter.rs
+@@ -47,8 +47,8 @@ enum Phase {
+     Failed,
+ }
+ 
+-/// How a stream that may be scaled lies in memory (files and AirPlay; the phone's own screen
+-/// has the panel's size and is always shown 1:1).
++/// How a stream that is fitted to the screen lies in memory (files and AirPlay). The phone's own
++/// screen has none: it is shown 1:1, or scaled down where the panel is smaller than its picture.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct Source {
+     /// Row length in memory.
+@@ -356,7 +356,14 @@ impl<D: Device, T> Presenter<D, T> {
+ 
+     fn set_up(&mut self, g: &Geometry) -> Result<(), String> {
+         let init = |e: io::Error| format!("ARKFB_INIT_VIDEO_DISPLAY: {e}");
+-        if let Some(src) = self.source {
++        // Without a source, only a picture larger than the panel is fitted (PCM 3.0: 400x240,
++        // the smallest picture of Android Auto is 800x480).
++        let larger = self.screen.is_some_and(|(w, h)| g.width > w || g.height > h);
++        let source = self.source.or(larger.then_some(Source {
++            stride: g.width,
++            par: (1, 1),
++        }));
++        if let Some(src) = source {
+             let p = fit(g, src.stride, src.par, self.screen);
+             if p.scaled() || p.cropped() {
+                 if let Some(d) = self.device.as_mut() {
+@@ -739,20 +746,44 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_stream_larger_than_the_screen_fails_without_touching_the_layer() {
+-        let (fake, mut p, dropped, _) = setup();
++    fn a_phones_picture_larger_than_the_screen_is_scaled_down() {
++        let fake = Fake::default();
++        let mut p = Presenter::new(Some(fake.clone()), Some((400, 240)), Box::new(|_| {}));
+         p.set_geometry(Geometry {
+-            width: 1920,
+-            height: 720,
+-            dma_drm: false,
++            width: 800,
++            height: 480,
++            dma_drm: true,
+         });
++        assert!(p.present(3, P, Pic(Arc::new(AtomicUsize::new(0)))));
++        assert_eq!(
++            fake.calls()[0],
++            Call::Placed(Placement {
++                stride: 800,
++                width: 800,
++                height: 480,
++                out: Window {
++                    x: 0,
++                    y: 0,
++                    width: 400,
++                    height: 240,
++                },
++            })
++        );
++        assert_eq!(fake.calls().last(), Some(&Call::Show));
++    }
++
++    #[test]
++    fn a_layer_that_cannot_be_set_up_gets_no_picture() {
++        let (fake, mut p, dropped, _) = setup();
++        fake.0.lock().unwrap().fail_init = true;
++        p.set_geometry(G);
+         assert!(!p.present(1, P, Pic(dropped.clone())));
+         assert!(p.is_failed());
+         assert!(
+             !fake
+                 .calls()
+                 .iter()
+-                .any(|c| matches!(c, Call::Init(_) | Call::Set(..)))
++                .any(|c| matches!(c, Call::Set(..) | Call::Show))
+         );
+     }
+ 

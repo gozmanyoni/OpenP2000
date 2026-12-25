@@ -9,9 +9,10 @@ Without an argument the listener is compiled from ../../k419/tools/mculisten.c
 with the host's cc. MCU frames are written to a pty; the listener forwards
 JSON lines to a FIFO (keys=), which this test reads. Checks: reverse (13/13
 bit 1) on change only, headlight on every status frame (unchanged behaviour),
-steering and radar on change only, short payloads ignored, bad checksums
-ignored, and the whole last state written to a reader that comes later or
-comes again. /dev/mem is not readable on the host; the listener only warns.
+steering and radar on change only, touch (13/20) press, move and release,
+short payloads ignored, bad checksums ignored, and the whole last state
+written to a reader that comes later or comes again. /dev/mem is not readable
+on the host; the listener only warns.
 """
 import json
 import os
@@ -125,6 +126,29 @@ def main():
     got = feed(frame(0x16, 0x10, [1, 2, 3]))
     check(got == [], "16/10 short payload ignored (%s)" % got)
 
+    # 13/20: state, x, y big-endian; 3 = released, without coordinates. Built from
+    # the static analysis in docs/vendor-system/MCU.md, not captured on a unit.
+    down = lambda x, y: {"signal": "touch", "pressed": True, "x": x, "y": y}
+    up = {"signal": "touch", "pressed": False}
+    got = feed(frame(0x13, 0x20, [0, 0, 0, 0, 0]))
+    check(got == [], "13/20 all-zero announcement: nothing (%s)" % got)
+    got = feed(frame(0x13, 0x20, [3, 0, 0, 0, 0]))
+    check(got == [], "13/20 release without a press: nothing (%s)" % got)
+    got = feed(frame(0x13, 0x20, [1, 0x7f, 0x80, 0xfe, 0x01]))
+    check(got == [down(0x7f80, 0xfe01)], "13/20 press, 16-bit big-endian (%s)" % got)
+    got = feed(frame(0x13, 0x20, [2, 0x7f, 0x80, 0xfe, 0x01]))
+    check(got == [], "13/20 held at the same place: nothing (%s)" % got)
+    got = feed(frame(0x13, 0x20, [2, 0, 0xff, 0xfe, 0x01]))
+    check(got == [down(0xff, 0xfe01)], "13/20 move (%s)" % got)
+    got = feed(frame(0x13, 0x20, [3, 0, 0, 0, 0]), frame(0x13, 0x20, [3, 0, 0, 0, 0]))
+    check(got == [up], "13/20 release once (%s)" % got)
+    got = feed(frame(0x13, 0x20, [1, 0, 0xff, 0xfe, 0x01]), frame(0x13, 0x20, [3, 0, 0, 0, 0]))
+    check(got == [down(0xff, 0xfe01), up], "13/20 second tap at the same place (%s)" % got)
+    got = feed(frame(0x13, 0x20, [1, 0, 1, 0]))
+    check(got == [], "13/20 short payload ignored (%s)" % got)
+    got = feed(frame(0x16, 0x04, [0, 15]))
+    check(got == [], "16/04 panel profile: console only (%s)" % got)
+
     bad = bytearray(frame(0x16, 0x11, [0, 0, 9]))
     bad[-2] ^= 0xff
     got = feed(bytes(bad))
@@ -158,6 +182,8 @@ def main():
     out, _ = p.communicate(timeout=5)
     check(b"reader: state sent (reverse=1)" in out, "console logs the state sent to a new reader")
     check(b"radar" in out and b"steering" in out, "console decode still prints radar and steering")
+    check(b"touch state=1 x=32640 y=65025" in out, "console decode prints touch")
+    check(b"profile select 15" in out, "console decode prints the panel profile number")
     os.close(master)
     os.close(rd)
     print("%d failed" % failed)

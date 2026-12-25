@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Mon, 21 Dec 2026 16:59:00 +0100
+Subject: [PATCH 504/531] Phones on the small panel: icon buttons and one wide
+ Forget all
+
+Below 600x320 each phone has a bin and the CarPlay row an open icon in
+place of "Forget" and "Show", which leaves the names more room. "Forget
+all" is one button as wide as the list, without a label beside it. All
+text buttons there are rounded like the tiles and the side buttons.
+
+The simulator's description covers the small panel's pages and the logos.
+
+Tested: --check at 400x240 (the new buttons touched where they are drawn)
+and 1280x480 (frames unchanged), unit tests, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui/examples/openp2000_simulator.md   |  7 ++++-
+ .../livi-ui/examples/openp2000_simulator.rs   | 29 ++++++++++++++++++-
+ .../livi-ui/ui/icons/DeleteOutlined.svg       |  1 +
+ .../crates/livi-ui/ui/settings/actions.slint  | 24 +++++++++++----
+ .../livi-ui/ui/settings/equalizer.slint       |  8 +++--
+ native/crates/livi-ui/ui/settings/row.slint   |  9 +++++-
+ native/crates/livi-ui/ui/settings/view.slint  | 13 ++++++++-
+ 7 files changed, 78 insertions(+), 13 deletions(-)
+ create mode 100644 native/crates/livi-ui/ui/icons/DeleteOutlined.svg
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index 51beefa7..c28c0b6e 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -130,11 +130,16 @@ touched by them. Home (`ui/home_compact.slint`) shows five tiles in two rows of
+ three: CarPlay, Android Auto, Media, Phones and Settings. Turning the knob walks through them, Up and Down change the row. Back
+ on a page a tile opened leads Home. Android
+ Auto opens the projection page under its own name; no phone support is implied.
++Both have plain icons unless the build finds their logos in `ui/assets/local/`
++(not in the repository, `ui/assets/README.md`).
+ 
+ On every page but Home a column on the right (`ui/side_bar.slint`) replaces the
+ top bar: clock, phone,
+ a Home button and, on lists longer than the page, up and down buttons that move
+-four rows. The first-start setup is `ui/setup_compact.slint`. The accent is red
++four rows. Settings > Phones has a bin on each phone, an open icon on the
++CarPlay row and one full-width "Forget all"; without phones it shows the card
++the CarPlay and Android Auto pages have (`ui/notice.slint`). Buttons are
++rounded, page titles have no line under them. The first-start setup is `ui/setup_compact.slint`. The accent is red
+ unless `OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every
+ tile by knob and touch and uses the column's buttons (`compact-*.png`).
+ 
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 83b1ebf8..74959459 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -1351,8 +1351,9 @@ impl Controller {
+                     (title, rows)
+                 };
+                 // The small panel says it in a card, as CarPlay's page does.
++                let compact = ui.global::<Ui>().get_compact();
+                 let empty = on_phones
+-                    && ui.global::<Ui>().get_compact()
++                    && compact
+                     && rows.first().is_some_and(|r| r.label == phones::EMPTY);
+                 let (head, text) = phones::EMPTY.split_once(". ").filter(|_| empty).unwrap_or_default();
+                 s.set_empty_title(head.into());
+@@ -1380,6 +1381,14 @@ impl Controller {
+                             // (`phones_step` acts).
+                             if on_phones && row.kind == ModelRowKind::Button {
+                                 data.kind = RowKind::Button;
++                                if compact {
++                                    match row.button.as_str() {
++                                        phones::FORGET => data.button_icon = icon("DeleteOutlined"),
++                                        phones::SHOW => data.button_icon = icon("OpenInFull"),
++                                        _ => data.wide_button = true,
++                                    }
++                                    data.has_button_icon = !data.wide_button;
++                                }
+                             }
+                             data
+                         })
+@@ -4609,6 +4618,24 @@ fn phones_checks(
+     let drawn = ui.global::<SettingsState>().get_rows();
+     assert!((0..4).all(|i| drawn.row_data(i).unwrap().kind == RowKind::Button), "drawn as buttons");
+     capture("phones-list")?;
++    if ui.global::<Ui>().get_compact() {
++        // The small panel: the bin on the second phone, and the last row, a
++        // button from edge to edge; touched where they are drawn.
++        for (x, y, message) in [(306.0, 103.0, "Forget Test Phone Two?"), (30.0, 180.0, "Forget all 2 phones?")] {
++            touch_at(ui, x, y);
++            assert_eq!(ui.get_page(), Page::Interaction, "{message}");
++            assert_eq!(ui.global::<InteractionState>().get_message().as_str(), message);
++            tap(ui, "Escape")?;
++            assert_eq!(ui.get_page(), Page::Settings);
++        }
++        ui.global::<Focus>().set_main_index(4);
++        settle(ui);
++        capture("compact-phones-forget-all")?;
++        ui.global::<Focus>().set_main_index(2);
++        settle(ui);
++        capture("compact-phones-focus")?;
++        ui.global::<Focus>().set_main_index(0);
++    }
+     // The knob: a phone's row asks at once, Cancel has the focus; Cancel and Back forget nothing.
+     down_enter(ui, 2)?;
+     assert_eq!(ui.get_page(), Page::Interaction);
+diff --git a/native/crates/livi-ui/ui/icons/DeleteOutlined.svg b/native/crates/livi-ui/ui/icons/DeleteOutlined.svg
+new file mode 100644
+index 00000000..2cc7b66c
+--- /dev/null
++++ b/native/crates/livi-ui/ui/icons/DeleteOutlined.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6zM8 9h8v10H8zm7.5-5-1-1h-5l-1 1H5v2h14V4z"/></svg>
+\ No newline at end of file
+diff --git a/native/crates/livi-ui/ui/settings/actions.slint b/native/crates/livi-ui/ui/settings/actions.slint
+index 57450c58..ca0eac33 100644
+--- a/native/crates/livi-ui/ui/settings/actions.slint
++++ b/native/crates/livi-ui/ui/settings/actions.slint
+@@ -11,20 +11,25 @@ export component RowButton inherits Rectangle {
+     in property <bool> outlined;
+     in property <bool> enabled: true;
+     in property <bool> focused;
++    // Ui.compact: an icon in place of the text.
++    in property <image> icon;
++    in property <bool> has-icon;
+     callback clicked();
+ 
+     property <bool> lit: touch.has-hover || touch.pressed || root.focused;
+     property <bool> filled: root.focused || (!root.outlined && Focus.zone != FocusZone.main);
+ 
+-    width: Ui.compact ? max(88px, label.preferred-width + 24px) : max(140px, label.preferred-width + 48px);
++    width: Ui.compact ? (root.has-icon ? 52px : max(88px, label.preferred-width + 24px)) : max(140px, label.preferred-width + 48px);
+     height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
+-    border-radius: 0px;
++    // The small panel's buttons are rounded like its tiles and side buttons.
++    border-radius: Ui.compact ? 7px : 0px;
+     opacity: root.enabled ? 1 : 0.45;
+-    background: root.lit ? Theme.selection : Theme.panel;
+-    border-width: 1px;
+-    border-color: root.lit ? Theme.selection-edge : #555555;
++    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.lit ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
++        : root.lit ? Theme.selection : Theme.panel;
++    border-width: Ui.compact && root.lit ? 2px : 1px;
++    border-color: root.lit ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : #555555;
+     drop-shadow-blur: 0;
+-    drop-shadow-color: Theme.highlight.with-alpha(0.55);
++    drop-shadow-color: Ui.compact ? transparent : Theme.highlight.with-alpha(0.55);
+     Rectangle {
+         border-radius: 0px;
+         border-width: 0;
+@@ -32,11 +37,18 @@ export component RowButton inherits Rectangle {
+     }
+     label := Text {
+         text: root.text;
++        visible: !root.has-icon;
+         font-size: max(16px, Metrics.row-font * 0.85);
+         font-weight: 500;
+         letter-spacing: 0.4px;
+         color: root.lit ? #ffffff : Theme.text;
+     }
++    if root.has-icon: Image {
++        width: 22px;
++        height: 22px;
++        source: root.icon;
++        colorize: Theme.text;
++    }
+     touch := TouchArea {
+         enabled: root.enabled;
+         clicked => { root.clicked(); }
+diff --git a/native/crates/livi-ui/ui/settings/equalizer.slint b/native/crates/livi-ui/ui/settings/equalizer.slint
+index 7f780574..793db5cc 100644
+--- a/native/crates/livi-ui/ui/settings/equalizer.slint
++++ b/native/crates/livi-ui/ui/settings/equalizer.slint
+@@ -22,9 +22,11 @@ component Chip inherits Rectangle {
+ 
+     height: Metrics.pill-h-small;
+     width: label.preferred-width + (Ui.compact ? 20px : 36px);
+-    background: root.focused || touch.pressed ? Theme.selection : Theme.surface;
+-    border-width: 1px;
+-    border-color: root.focused ? Theme.selection-edge : Theme.divider;
++    border-radius: Ui.compact ? 7px : 0px;
++    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.focused ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
++        : root.focused || touch.pressed ? Theme.selection : Theme.surface;
++    border-width: Ui.compact && root.focused ? 2px : 1px;
++    border-color: root.focused ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : Theme.divider;
+     label := Text {
+         width: parent.width;
+         height: parent.height;
+diff --git a/native/crates/livi-ui/ui/settings/row.slint b/native/crates/livi-ui/ui/settings/row.slint
+index f02f1a23..69f0bbc4 100644
+--- a/native/crates/livi-ui/ui/settings/row.slint
++++ b/native/crates/livi-ui/ui/settings/row.slint
+@@ -43,6 +43,11 @@ export struct RowData {
+     node: int,
+     focus-at: int,
+     button: string,
++    // OpenP2000 (Ui.compact): the button's icon in place of its text; a button
++    // as wide as the list, without a label.
++    has-button-icon: bool,
++    button-icon: image,
++    wide-button: bool,
+     outlined: bool,
+     dimmed: bool,
+     has-badge: bool,
+@@ -203,7 +208,7 @@ export component SettingsRow inherits RowFrame {
+     badge-has-logo: root.data.badge-has-logo;
+     badge-logo: root.data.badge-logo;
+     label: root.data.label;
+-    two-lines: Ui.compact && root.data.label.character-count > 20 && root.data.value == "" && (root.data.kind == RowKind.button || root.data.kind == RowKind.info);
++    two-lines: Ui.compact && root.data.label.character-count > (root.data.has-button-icon ? 24 : 20) && root.data.value == "" && (root.data.kind == RowKind.button || root.data.kind == RowKind.info);
+     dimmed: root.data.dimmed;
+     alert: root.data.alert;
+     enabled: root.data.kind == RowKind.button || root.data.kind == RowKind.device || root.data.enabled;
+@@ -221,6 +226,8 @@ export component SettingsRow inherits RowFrame {
+     if root.data.kind == RowKind.button: RowButton {
+         y: (parent.height - self.height) / 2;
+         text: root.data.button;
++        icon: root.data.button-icon;
++        has-icon: root.data.has-button-icon;
+         outlined: root.data.outlined;
+         enabled: root.data.enabled;
+         focused: root.focused;
+diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
+index a856e117..f7567ee9 100644
+--- a/native/crates/livi-ui/ui/settings/view.slint
++++ b/native/crates/livi-ui/ui/settings/view.slint
+@@ -353,7 +353,18 @@ export component SettingsView inherits Rectangle {
+                                     background: Theme.primary;
+                                 }
+                             }
+-                            if r.kind != RowKind.progress && r.kind != RowKind.picture && r.kind != RowKind.curve: SettingsRow {
++                            if r.wide-button: RowButton {
++                                x: Metrics.row-pad;
++                                y: 2px;
++                                width: parent.width - 2 * Metrics.row-pad;
++                                height: parent.height - 2px;
++                                text: r.button;
++                                enabled: r.enabled;
++                                outlined: r.outlined;
++                                focused: r.focus-at >= 0 && parent.rel == 0;
++                                clicked => { SettingsState.press(i); }
++                            }
++                            if r.kind != RowKind.progress && r.kind != RowKind.picture && r.kind != RowKind.curve && !r.wide-button: SettingsRow {
+                                 width: parent.width;
+                                 height: parent.height;
+                                 data: r;

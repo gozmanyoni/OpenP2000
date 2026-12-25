@@ -129,7 +129,7 @@ never run on a unit.
 | UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car |
 | Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
-| Android Auto, touch input | Not working |
+| Android Auto; touch input (PCM 3.0 profile only) | Built, not confirmed on my car |
 
 Start-up is faster than the original firmware: on my unit, wireless CarPlay's
 first picture comes about 22-24 s after power-on (best runs about 22 s; it varies by
@@ -185,6 +185,12 @@ file in [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
   OpenP2000 user interface, with LIVI's CarPlay and Android Auto stacks, is
   a fork of LIVI, used under GPL-3.0-or-later with LIVI's attribution term. The About screen on the unit carries the same
   line and LIVI's copyright notice.
+- **Thomas Hack ([@ThomasHack](https://github.com/ThomasHack))**, from
+  [his fork for the Porsche PCM 3.0](https://github.com/ThomasHack/OpenP2000):
+  Android Auto on the P2000, the USB fix it needs by cable, touch and its
+  calibration, the 400x240 layouts, the overall volume, the camera formats
+  and the camera input fix, Restart System, the MCU simulator and fixes to
+  the offline tests. The UI patches `openp2000-0501` to `0536` are his.
 - **ArkMicro's Linux 4.19 SDK for the ARK1668**, as published by Wh1terat in
   [`Wh1terat/linux-arkmicro`](https://github.com/Wh1terat/linux-arkmicro).
   It is the source of the chip maker's GPL drivers (display, NAND, USB,

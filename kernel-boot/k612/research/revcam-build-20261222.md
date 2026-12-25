@@ -88,6 +88,8 @@ keeps the default, an unknown key is ignored (both logged). Defaults and checks:
 | `REVCAM_STATUS_MS` | 200 | decoder status poll (0 off, 20..5000) |
 | `REVCAM_OUT` | 848,480,0,0 | width,height,x,y on the panel |
 | `REVCAM_CAMERA` | ntsc | decoder start format: ntsc, pal, 720p25, 720p30 |
+| `REVCAM_AHD` | 1 | 1 room for 720p cameras (9 MB), 0 PAL and NTSC only (5 MB) |
+| `REVCAM_DETECT` | 1 | 1 the format the decoder sees wins, 0 `REVCAM_CAMERA` does (720p: 25 or 30 pictures/s still told apart). `REVCAM`, `_CAMERA`, `_AHD` and `_DETECT` are what Settings > Car > Camera format writes into the kept `revcam.conf` |
 | `REVCAM_UI` | 1 | the UI opens its camera area while `showing` = 1 |
 
 Examples: off — `REVCAM=0`; stock layer — `REVCAM_LAYER=4`; picture on top without guides —

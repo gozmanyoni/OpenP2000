@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 12:31:00 +0100
+Subject: [PATCH 517/531] Restart System asks and restarts
+
+LIVI's page has no rows, it restarts when it is opened; the P2000 UI did not
+do that and showed an empty page. The row now asks "Restart OpenP2000?"
+(Cancel first) and sends LIVI's restart: core and its helper start again,
+the UI stays and connects anew. The unit itself is not rebooted.
+
+Tested: unit tests, --check at 400x240 and 1280x480, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui/examples/openp2000/phones.rs      | 19 +++++-
+ .../livi-ui/examples/openp2000_simulator.rs   | 67 ++++++++++++++++---
+ 2 files changed, 76 insertions(+), 10 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000/phones.rs b/native/crates/livi-ui/examples/openp2000/phones.rs
+index d3a0942d..3832212f 100644
+--- a/native/crates/livi-ui/examples/openp2000/phones.rs
++++ b/native/crates/livi-ui/examples/openp2000/phones.rs
+@@ -206,6 +206,8 @@ pub fn phone_label(d: &DeviceView) -> String {
+ pub enum Forget {
+     One(String),
+     All,
++    /// No phone: Settings > System > Restart System, asked the same way.
++    Restart,
+ }
+ 
+ /// "Forget …?" as the screen shows it; Cancel has the focus first.
+@@ -224,7 +226,7 @@ pub enum Outcome {
+     Moved,
+     /// Nothing is forgotten; back to the page.
+     Cancel,
+-    /// Send this to core.
++    /// Send this to core (a Forget, or the restart).
+     Forget(Action),
+ }
+ 
+@@ -233,7 +235,9 @@ impl Confirm {
+         let action = match &forget {
+             Forget::One(id) => Action::ForgetDevice { id: id.clone() },
+             Forget::All => Action::ForgetAllDevices,
++            Forget::Restart => Action::Restart,
+         };
++        let go = if forget == Forget::Restart { "Restart" } else { "Forget" };
+         let choice = |label: &str, outlined, act| Choice {
+             label: label.into(),
+             outlined,
+@@ -254,7 +258,7 @@ impl Confirm {
+                 alert: ends_session,
+                 choices: vec![
+                     choice("Cancel", true, Act::Dismiss),
+-                    choice("Forget", false, Act::Send(action)),
++                    choice(go, false, Act::Send(action)),
+                 ],
+                 ..InteractionView::default()
+             },
+@@ -282,6 +286,17 @@ impl Confirm {
+         )
+     }
+ 
++    /// Core and its helper start again; this UI stays and connects to it anew.
++    pub fn restart() -> Self {
++        Self::new(
++            Forget::Restart,
++            "Restart System",
++            "Restart OpenP2000?".into(),
++            "The phone connection stops and starts again.",
++            false,
++        )
++    }
++
+     fn choose(&self, i: usize) -> Outcome {
+         match self.view.choices.get(i).map(|c| &c.act) {
+             Some(Act::Send(action)) => Outcome::Forget(action.clone()),
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index e0849546..cad77597 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -1141,8 +1141,14 @@ impl Controller {
+             phones::Outcome::Moved => self.show_forget(ui),
+             phones::Outcome::Cancel => self.close_forget(ui, false),
+             phones::Outcome::Forget(action) => {
+-                let all = action == Action::ForgetAllDevices;
+-                println!("[ui] phones: {}", if all { "forget all" } else { "forget one" });
++                println!(
++                    "[ui] {}",
++                    match action {
++                        Action::Restart => "restart asked for",
++                        Action::ForgetAllDevices => "phones: forget all",
++                        _ => "phones: forget one",
++                    }
++                );
+                 self.phone_act(action);
+                 self.close_forget(ui, true);
+             }
+@@ -1211,16 +1217,29 @@ impl Controller {
+             == Some(phones::ROUTE)
+     }
+ 
++    /// A question over the open settings page; Cancel returns to the row.
++    fn ask(&mut self, ui: &AppWindow, confirm: phones::Confirm) {
++        self.forget_focus = ui.global::<Focus>().get_main_index();
++        self.forget = Some(confirm);
++        ui.set_page(Page::Interaction);
++        self.show_forget(ui);
++    }
++
++    /// Whether child `node` of the open page is LIVI's Restart System. Its page has no rows:
++    /// the desktop UI restarts on opening it. Here the row asks first.
++    fn is_restart(&self, node: usize) -> bool {
++        let at: Vec<usize> = self.route.iter().copied().chain([node]).collect();
++        self.settings()
++            .node(&at)
++            .and_then(livi_ui_model::settings::node::Node::route_key)
++            == Some("restart")
++    }
++
+     /// A push or touch on row `index` of Settings > Phones.
+     fn phones_step(&mut self, ui: &AppWindow, index: usize) {
+         match self.phones.step(index, &self.state) {
+             phones::Step::Nothing => {}
+-            phones::Step::Ask(confirm) => {
+-                self.forget_focus = ui.global::<Focus>().get_main_index();
+-                self.forget = Some(confirm);
+-                ui.set_page(Page::Interaction);
+-                self.show_forget(ui);
+-            }
++            phones::Step::Ask(confirm) => self.ask(ui, confirm),
+             phones::Step::Show(id) => {
+                 self.phone_act(Action::SelectDevice { id });
+                 self.open_page(ui, Page::Projection);
+@@ -1774,6 +1793,8 @@ impl Controller {
+                             } else if row.change.is_some() {
+                                 // A button with its own change: in place too.
+                                 return self.press(ui, index);
++                            } else if self.is_restart(row.node) {
++                                return self.ask(ui, phones::Confirm::restart());
+                             } else if self.settings().opens(&self.route, row.node) {
+                                 self.route.push(row.node);
+                             }
+@@ -7427,6 +7448,36 @@ mod phones_tests {
+         Action::ForgetDevice { id: format!("aa:00:00:00:00:0{n}") }
+     }
+ 
++    #[test]
++    fn restart_system_asks_first_and_returns_to_its_row() {
++        let ui = ui();
++        let mut c = Controller::new();
++        c.open_page(&ui, Page::Settings);
++        let row = |c: &Controller, label: &str| c.rows.iter().position(|r| r.label == label).unwrap();
++        let system = c.rows[row(&c, "System")].node;
++        c.open_touch(&ui, system);
++        let at = row(&c, "Restart System");
++        let node = c.rows[at].node;
++        for _ in 0..=at {
++            key(&ui, &mut c, "Down");
++        }
++        let (route, on) = (c.route.clone(), focus(&ui));
++        // By knob: Cancel has the focus, so a second push changes nothing.
++        key(&ui, &mut c, "Enter");
++        assert_eq!(ui.get_page(), Page::Interaction);
++        assert_eq!(ui.global::<InteractionState>().get_message().as_str(), "Restart OpenP2000?");
++        key(&ui, &mut c, "Enter");
++        assert_eq!((ui.get_page(), focus(&ui)), (Page::Settings, on));
++        assert!(c.route == route && c.phone_actions.is_empty(), "nothing sent");
++        // By touch, then Restart.
++        c.open_touch(&ui, node);
++        assert_eq!(ui.get_page(), Page::Interaction);
++        c.forget_touch(&ui, 1);
++        assert_eq!(c.phone_actions, [Action::Restart]);
++        assert_eq!(ui.get_page(), Page::Settings);
++        assert_eq!(c.route, route, "no empty page");
++    }
++
+     #[test]
+     fn the_knob_reaches_each_phones_forget_and_back_leaves_without_change() {
+         let ui = ui();

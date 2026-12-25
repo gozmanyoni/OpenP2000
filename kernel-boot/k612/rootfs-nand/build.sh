@@ -50,6 +50,9 @@
 #         the install autostart then sends the MCU ready frame without a stick file (a stick's
 #         p2000-mcu-ready.off still vetoes it). Confirmed on the car; on in every release image since
 #         0.3.0 (release/build-release.sh). The default image never has the file (checked).
+#         CAR_SETTINGS=1 (default) adds /etc/openp2000/car-settings.conf, the settings sent to the MCU at every start
+#         for the reverse camera. With CAR_SETTINGS=0 nothing sends car settings (the MCU keeps the ones it
+#         has stored) and the UI does not offer them.
 #         STATE_FLASH=1 (default 0) adds an empty /etc/openp2000/state-flash.enable (root:root
 #         0644): the NAND init then switches NAND writing on for the p2000-state partition
 #         and keeps Bluetooth bonds etc. there (research/persistent-state.md; a stick's
@@ -154,6 +157,8 @@ STOCK_DIR=usr/share/p2000-stock
 MCU_READY=${MCU_READY:-0}
 case $MCU_READY in 0 | 1) ;; *) echo "MCU_READY is 0 or 1" >&2; exit 1 ;; esac
 MCU_FLAG=etc/openp2000/mcu-ready.enable
+CAR_SETTINGS=${CAR_SETTINGS:-1}
+case $CAR_SETTINGS in 0 | 1) ;; *) echo "CAR_SETTINGS is 0 or 1" >&2; exit 1 ;; esac
 DSP_EQ=${DSP_EQ:-0}
 case $DSP_EQ in 0 | 1) ;; *) echo "DSP_EQ is 0 or 1" >&2; exit 1 ;; esac
 DSP_FLAG=etc/openp2000/dsp-eq.enable
@@ -268,7 +273,7 @@ docker run --rm -v "$VOL":/w -v "$(dirname "$SRC_SQSH")":/src:ro -v "$(mnt_of "$
 	-e SRC="$(basename "$SRC_SQSH")" -e KMOD="$(basename "$KMOD_SQSH")" -e KTAR="$(basename "$KMOD_TAR")" \
 	-e SET="$(basename "$SETTINGS")" -e SRC_SHA256="$SRC_SHA256" -e KMOD_SHA256="$kmod_sum" -e KTAR_SHA256="$ktar_sum" \
 	-e CARRY_FILES="$CARRY_FILES" -e STOCK_DIR="$STOCK_DIR" -e DROPBEAR_SUM="$dropbear_sum" -e AP_PASS="$ap_pass" \
-	-e DSP_EQ="$DSP_EQ" -e DSP_FLAG="$DSP_FLAG" -e MCU_READY="$MCU_READY" -e MCU_FLAG="$MCU_FLAG" -e STATE_FLASH="$STATE_FLASH" -e STATE_FLAG="$STATE_FLAG" \
+	-e DSP_EQ="$DSP_EQ" -e DSP_FLAG="$DSP_FLAG" -e MCU_READY="$MCU_READY" -e MCU_FLAG="$MCU_FLAG" -e CAR_SETTINGS="$CAR_SETTINGS" -e STATE_FLASH="$STATE_FLASH" -e STATE_FLAG="$STATE_FLAG" \
 	-e OTA_PUBKEY="$OTA_PUBKEY" -e OTA_VERSION="$OTA_VERSION" -e OTA_KEYFILE="$OTA_KEYFILE" -e OTA_VERFILE="$OTA_VERFILE" \
 	-e OPENP2000_VERSION="$OPENP2000_VERSION" -e OPENP2000_BUILD_SHA="$OPENP2000_BUILD_SHA" \
 	"$TOOLS" sh -ec '
@@ -348,10 +353,12 @@ docker run --rm -v "$VOL":/w -v "$(dirname "$SRC_SQSH")":/src:ro -v "$(mnt_of "$
 		mkdir -p /w/root/$(dirname $MCU_FLAG) && install -m 0644 /dev/null /w/root/$MCU_FLAG
 		echo "MCU_READY=1: /$MCU_FLAG added (the autostart sends the MCU ready frame without a stick file)"
 	fi
-	# the default boot car settings (tools/p2000-mcu-ready.c): sent only where MCU ready sending is on
+	# the default boot car settings (tools/p2000-mcu-ready.c): sent only where MCU ready sending is on; not with CAR_SETTINGS=0
 	[ ! -e /w/root/etc/openp2000/car-settings.conf ] || { echo "car-settings.conf already in the trimmed root" >&2; exit 1; }
-	mkdir -p /w/root/etc/openp2000 && install -m 0644 /t/car-settings.conf /w/root/etc/openp2000/car-settings.conf
-	echo "/etc/openp2000/car-settings.conf added (root:root 0644)"
+	if [ "$CAR_SETTINGS" = 1 ]; then
+		mkdir -p /w/root/etc/openp2000 && install -m 0644 /t/car-settings.conf /w/root/etc/openp2000/car-settings.conf
+		echo "/etc/openp2000/car-settings.conf added (root:root 0644)"
+	fi
 	# the flash state opt-in (install/nand-root.sh state_flash_up): only with STATE_FLASH=1
 	[ ! -e /w/root/$STATE_FLAG ] || { echo "$STATE_FLAG already in the trimmed root" >&2; exit 1; }
 	if [ "$STATE_FLASH" = 1 ]; then
@@ -386,7 +393,7 @@ docker run --rm -v "$VOL":/w -v "$(dirname "$SRC_SQSH")":/src:ro -v "$(mnt_of "$
 	  [ -z "$OPENP2000_BUILD_SHA" ] || echo build_sha=$OPENP2000_BUILD_SHA; echo source_sha256=$SRC_SHA256; echo modules_sqsh_sha256=$KMOD_SHA256; echo kmod_tar_sha256=$KTAR_SHA256
 	  echo kernel_ids=$(ls $K | tr "\n" " ")
 	  [ "$CARRY_FILES" = 0 ] || { echo stock_dir=$STOCK_DIR; echo dropbear_sha256=$DROPBEAR_SUM; echo ap_passphrase=$AP_PASS; }
-	  echo mcu_ready=$MCU_READY; [ "$DSP_EQ" = 0 ] || echo dsp_eq=1; [ "$STATE_FLASH" = 0 ] || echo state_flash=1
+	  echo mcu_ready=$MCU_READY; [ "$CAR_SETTINGS" = 1 ] || echo car_settings=0; [ "$DSP_EQ" = 0 ] || echo dsp_eq=1; [ "$STATE_FLASH" = 0 ] || echo state_flash=1
 	  [ -z "$OTA_PUBKEY" ] || echo ota_pubkey=$OTA_PUBKEY; [ -z "$OTA_VERSION" ] || echo ota_version=$OTA_VERSION
 	  [ "$GST_REG_SUM" = none ] || echo gst_registry_sha256=$GST_REG_SUM; } > /w/root/etc/p2000-root-nand
 	ls $K > /w/kernel-ids
@@ -407,7 +414,7 @@ gst_used() { printf '%s\n' "$GST_USED" | sed -n "s/^$1=//p"; }
 gst_mode=$(gst_used mode) gst_files_time=$(gst_used files_time) gst_reg_sum=$(gst_used sha256) gst_reason=$(gst_used reason)
 echo "== 3/5 mksquashfs $SQSH_COMP -b $SQSH_BLOCK"
 docker run --rm -v "$VOL":/w -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOCK" -e STOCK_DIR="$STOCK_DIR" \
-	-e DSP_EQ="$DSP_EQ" -e DSP_FLAG="$DSP_FLAG" -e MCU_READY="$MCU_READY" -e MCU_FLAG="$MCU_FLAG" -e STATE_FLASH="$STATE_FLASH" -e STATE_FLAG="$STATE_FLAG" \
+	-e DSP_EQ="$DSP_EQ" -e DSP_FLAG="$DSP_FLAG" -e MCU_READY="$MCU_READY" -e MCU_FLAG="$MCU_FLAG" -e CAR_SETTINGS="$CAR_SETTINGS" -e STATE_FLASH="$STATE_FLASH" -e STATE_FLAG="$STATE_FLAG" \
 	-e OTA_PUBKEY="$OTA_PUBKEY" -e OTA_KEYFILE="$OTA_KEYFILE" -e OTA_VERSION="$OTA_VERSION" -e OTA_VERFILE="$OTA_VERFILE" "$TOOLS" sh -ec '
 	t=$(cat /w/mkfs-time) ft=$(cat /w/files-time)
 	# fixed times, root-owned, no xattrs (the kernel has no SQUASHFS_XATTR): reproducible
@@ -441,10 +448,15 @@ docker run --rm -v "$VOL":/w -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOC
 		[ -z "$f" ] || { echo "/$MCU_FLAG in a default (MCU_READY=0) image" >&2; exit 1; }
 		echo "no /$MCU_FLAG in the image (MCU_READY=0)"
 	fi
-	# the default boot car settings: always present, root:root 0644, not empty
-	unsquashfs -lls /w/p2000-root-nand.sqsh etc/openp2000/car-settings.conf | grep -q "^-rw-r--r-- root/root  *[1-9][0-9]* .*squashfs-root/etc/openp2000/car-settings.conf\$" ||
-		{ echo "/etc/openp2000/car-settings.conf missing or with other mode/owner" >&2; exit 1; }
-	echo "/etc/openp2000/car-settings.conf in the image (root:root 0644)"
+	# the default boot car settings: present (root:root 0644, not empty) exactly when CAR_SETTINGS=1
+	f=$(unsquashfs -lls /w/p2000-root-nand.sqsh etc/openp2000/car-settings.conf | grep " squashfs-root/etc/openp2000/car-settings.conf\$" || true)
+	if [ "$CAR_SETTINGS" = 1 ]; then
+		echo "$f" | grep -q "^-rw-r--r-- root/root  *[1-9][0-9]* " || { echo "/etc/openp2000/car-settings.conf missing or with other mode/owner" >&2; exit 1; }
+		echo "/etc/openp2000/car-settings.conf in the image (root:root 0644)"
+	else
+		[ -z "$f" ] || { echo "/etc/openp2000/car-settings.conf in a CAR_SETTINGS=0 image" >&2; exit 1; }
+		echo "no /etc/openp2000/car-settings.conf in the image (CAR_SETTINGS=0)"
+	fi
 	# the flash state opt-in: present (root:root 0644, empty) exactly when STATE_FLASH=1
 	f=$(unsquashfs -lls /w/p2000-root-nand.sqsh "$STATE_FLAG" | grep " squashfs-root/$STATE_FLAG\$" || true)
 	if [ "$STATE_FLASH" = 1 ]; then
@@ -532,6 +544,7 @@ img_pebs=$((img_bytes / PEB))
 	else
 		echo "MCU ready switch  none (MCU_READY=0: only a stick's p2000-mcu-ready.enable enables the frame)"
 	fi
+	[ "$CAR_SETTINGS" = 1 ] || echo "car settings      none (CAR_SETTINGS=0: no 16/xx settings are sent, the MCU keeps its stored ones)"
 	case $gst_mode in
 	image) echo "gst registry      /$GST_REGFILE made in the build for this root (GST_REGISTRY=$GST_REGISTRY; gst-registry.sh; v4l2codecs and video4linux2 scanned on the unit), sha256 $gst_reg_sum" ;;
 	image-fallback)

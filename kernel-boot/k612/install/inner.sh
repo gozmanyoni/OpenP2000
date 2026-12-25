@@ -365,6 +365,8 @@ if [ "$VARIANT" = nand ]; then
   # when no phone is on it (research/first-start-setup-20261215.md). Offline checks:
   # install/wifi-country-apply-test.sh.
   echo "file /bin/p2000-wifi-country /k612/install/p2000-wifi-country 0755 0 0" >> "$O/initramfs-install-base.list"
+  # Settings > System > Restart System
+  echo "file /bin/p2000-restart /k612/install/p2000-restart 0755 0 0" >> "$O/initramfs-install-base.list"
   # The MCU listener (k419/tools/mculisten.c) with nolibc too: about 9 KB instead of the
   # spike's static glibc build (387,456 B, 234 KB gzip; research/install-kernel-size.md
   # section 11). The host test runs on the host build (as the spike's inner.sh) and, where

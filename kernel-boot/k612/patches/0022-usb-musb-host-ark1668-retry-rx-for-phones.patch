@@ -1,0 +1,111 @@
+usb: musb: host: ARK1668: ask a phone again after an RX three-strikes error
+
+Mainline takes three missed IN tokens for a device that is gone and ends the
+transfer with -ESHUTDOWN. On the P2000's external port an Android phone does
+that within 0.3 to 3 s of every Android Auto session (Pixel 9 Pro, five of
+five, 2026-12-23) while it is still there and enumerated. The phone's data
+then stops: the picture stands still, no sound comes.
+
+The vendor's 4.19 core ignores the error for a phone and retries
+(research/musb-storage-hang.md). Do the same for bulk IN on controllers with
+MUSB_ARK_VENDOR_XFERS: clear the error, set REQPKT, keep the data toggle.
+USB storage and shared endpoints keep mainline's behaviour. Errors without a
+gap for 100 ms still end the transfer, so a pulled phone is noticed.
+
+Written new. Applies after 0006, 0007 and 0015. Compile-checked; not tested
+on a unit.
+diff --git a/drivers/usb/musb/musb_host.c b/drivers/usb/musb/musb_host.c
+index 640058b..aa7e890 100644
+--- a/drivers/usb/musb/musb_host.c
++++ b/drivers/usb/musb/musb_host.c
+@@ -1751,6 +1751,44 @@ static inline int musb_rx_dma_in_inventra_cppi41(struct dma_controller *dma,
+ }
+ #endif
+ 
++/*
++ * MUSB_ARK_VENDOR_XFERS: whether to ask again after an RX three-strikes error.
++ * Phones miss a few tokens while they are still there; the vendor's 4.19 core
++ * ignores the error for them. Not for USB storage (tested as it is), nor on a
++ * shared endpoint. A phone that was pulled fails again within microseconds:
++ * errors that go on for MUSB_ARK_STRIKE_MS end the transfer. After a gap the
++ * phone was answering (NAKs raise no interrupt), so counting starts again.
++ */
++#define MUSB_ARK_STRIKE_MS	100
++#define MUSB_ARK_STRIKE_GAP_MS	20
++
++static bool musb_ark_rx_again(struct musb *musb, struct musb_qh *qh,
++			      struct urb *urb, struct dma_channel *dma)
++{
++	struct usb_host_config *cfg = urb->dev->actconfig;
++
++	if (!musb_ark_vendor_xfers(musb) || !usb_pipebulk(urb->pipe) ||
++	    qh->mux || urb->status != -EINPROGRESS ||
++	    dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY)
++		return false;
++	if (!cfg || !cfg->desc.bNumInterfaces || !cfg->interface[0] ||
++	    cfg->interface[0]->cur_altsetting->desc.bInterfaceClass ==
++						USB_CLASS_MASS_STORAGE)
++		return false;
++	if (!qh->ark_strikes ||
++	    time_after(jiffies, qh->ark_strike_last +
++				msecs_to_jiffies(MUSB_ARK_STRIKE_GAP_MS))) {
++		qh->ark_strikes = 0;
++		qh->ark_strike_first = jiffies;
++	}
++	qh->ark_strike_last = jiffies;
++	if (time_after(jiffies, qh->ark_strike_first +
++				msecs_to_jiffies(MUSB_ARK_STRIKE_MS)))
++		return false;
++	qh->ark_strikes++;
++	return true;
++}
++
+ /*
+  * Service an RX interrupt for the given IN endpoint; docs cover bulk, iso,
+  * and high-bandwidth IN transfer cases.
+@@ -1802,6 +1840,15 @@ void musb_host_rx(struct musb *musb, u8 epnum)
+ 		/* stall; record URB status */
+ 		status = -EPIPE;
+ 
++	} else if ((rx_csr & MUSB_RXCSR_H_ERROR) &&
++		   !(rx_csr & MUSB_RXCSR_RXPKTRDY) &&
++		   musb_ark_rx_again(musb, qh, urb, dma)) {
++		/* the toggle stays: the phone sends the same packet again */
++		rx_csr |= MUSB_RXCSR_H_WZC_BITS | MUSB_RXCSR_H_REQPKT;
++		rx_csr &= ~MUSB_RXCSR_H_ERROR;
++		musb_writew(epio, MUSB_RXCSR, rx_csr);
++		return;
++
+ 	} else if (rx_csr & MUSB_RXCSR_H_ERROR) {
+ 		dev_err_ratelimited(musb->controller,
+ 				    "ep%d RX three-strikes error\n", epnum);
+@@ -1885,6 +1932,15 @@ void musb_host_rx(struct musb *musb, u8 epnum)
+ 		goto finish;
+ 	}
+ 
++	if (unlikely(qh->ark_strikes) && !(rx_csr & MUSB_RXCSR_DATAERROR)) {
++		dev_info_ratelimited(musb->controller,
++				     "ep%d RX: %u errors in %u ms, then data again\n",
++				     epnum, qh->ark_strikes,
++				     jiffies_to_msecs(qh->ark_strike_last -
++						      qh->ark_strike_first));
++		qh->ark_strikes = 0;
++	}
++
+ 	/* thorough shutdown for now ... given more precise fault handling
+ 	 * and better queueing support, we might keep a DMA pipeline going
+ 	 * while processing this irq for earlier completions.
+diff --git a/drivers/usb/musb/musb_host.h b/drivers/usb/musb/musb_host.h
+index 63298bd..6bb01dd 100644
+--- a/drivers/usb/musb/musb_host.h
++++ b/drivers/usb/musb/musb_host.h
+@@ -40,6 +40,9 @@ struct musb_qh {
+ 	unsigned		iso_idx;	/* in urb->iso_frame_desc[] */
+ 	struct sg_mapping_iter sg_miter;	/* for highmem in PIO mode */
+ 	bool			use_sg;		/* to track urb using sglist */
++	unsigned		ark_strikes;	/* RX errors since the last packet */
++	unsigned long		ark_strike_first;	/* jiffies of the first */
++	unsigned long		ark_strike_last;	/* and of the latest */
+ };
+ 
+ /* map from control or bulk queue head to the first qh on that ring */

@@ -1,0 +1,543 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 19:40:21 +0100
+Subject: [PATCH 527/531] Settings > Car > Tyres chooses the picture on Home
+
+Summer or Winter, for the owner's two pictures of the car (ui/assets/local/home-summer.png and
+home-winter.png, not in the repository). The row is there only when the build has both. Kept in
+a file of its own, /var/lib/openp2000/tyres.conf; nothing goes to core or to the car.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/livi-ui-model/src/icons.rs      |   2 +
+ .../livi-ui-model/src/settings/car_setting.rs |   8 +-
+ .../crates/livi-ui-model/src/settings/mod.rs  |   1 +
+ .../livi-ui-model/src/settings/schemas/car.rs |   4 +
+ .../livi-ui-model/src/settings/tyres.rs       | 191 ++++++++++++++++++
+ .../crates/livi-ui-model/src/settings/view.rs |   6 +-
+ native/crates/livi-ui/build.rs                |   8 +-
+ .../livi-ui/examples/openp2000_simulator.rs   |  68 +++++--
+ .../livi-ui/examples/openp2000_window.rs      |   1 +
+ native/crates/livi-ui/ui/assets/README.md     |   3 +-
+ native/crates/livi-ui/ui/icons/Tyre.svg       |   1 +
+ 11 files changed, 273 insertions(+), 20 deletions(-)
+ create mode 100644 native/crates/livi-ui-model/src/settings/tyres.rs
+ create mode 100644 native/crates/livi-ui/ui/icons/Tyre.svg
+
+diff --git a/native/crates/livi-ui-model/src/icons.rs b/native/crates/livi-ui-model/src/icons.rs
+index aad318b1..557c21a4 100644
+--- a/native/crates/livi-ui-model/src/icons.rs
++++ b/native/crates/livi-ui-model/src/icons.rs
+@@ -151,6 +151,8 @@ const SETTINGS: &[(&str, &str)] = &[
+     ("carRightView", "VisibilityOutlined"),
+     ("carReverseGuidelines", "Route"),
+     ("carReverseRadar", "SettingsInputAntennaOutlined"),
++    // OpenP2000: the picture on Home (settings::tyres).
++    ("tyres", "Tyre"),
+ ];
+ 
+ pub fn settings_icon(key: &str) -> Option<&'static str> {
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index e88b5e42..ceb037c4 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
+ use serde_json::{Value, json};
+ 
+ use crate::settings::node::{Kind, Label, Node, number_choice};
+-use crate::settings::view::Change;
++use crate::settings::{tyres, view::Change};
+ 
+ pub const VAR_FILE: &str = "/var/lib/openp2000/car-settings.conf";
+ pub const ETC_FILE: &str = "/etc/openp2000/car-settings.conf";
+@@ -269,7 +269,8 @@ pub fn is_page(node: &Node) -> bool {
+     }
+ }
+ 
+-/// `state` with the current values under `config.mcuCar`.
++/// `state` with the current values under `config.mcuCar`, and the tyres in
++/// Home's picture, a row of the same page (`settings::tyres`).
+ pub fn with_values(state: &Value) -> Value {
+     let mut out = state.clone();
+     let values = load();
+@@ -284,6 +285,9 @@ pub fn with_values(state: &Value) -> Value {
+         out["config"] = json!({});
+     }
+     out["config"][CONFIG_KEY] = Value::Object(object);
++    if tyres::available() {
++        out["config"][tyres::CONFIG_KEY] = tyres::value();
++    }
+     out
+ }
+ 
+diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
+index e538f439..f0bcfcb1 100644
+--- a/native/crates/livi-ui-model/src/settings/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/mod.rs
+@@ -17,6 +17,7 @@ pub mod sources;
+ pub mod ssh_access;
+ pub mod sysinfo;
+ pub mod touch_panel;
++pub mod tyres;
+ pub mod value;
+ pub mod view;
+ pub mod web_setting;
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/car.rs b/native/crates/livi-ui-model/src/settings/schemas/car.rs
+index e230ede2..485ea2d5 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/car.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/car.rs
+@@ -206,5 +206,9 @@ pub fn schema() -> Node {
+     {
+         children.push(setting);
+     }
++    // Which picture of the car Home shows: only where the build has both.
++    if let (Some(row), Kind::Route { children, .. }) = (crate::settings::tyres::node(), &mut page.kind) {
++        children.push(row);
++    }
+     page
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/tyres.rs b/native/crates/livi-ui-model/src/settings/tyres.rs
+new file mode 100644
+index 00000000..8d05c080
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/tyres.rs
+@@ -0,0 +1,191 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++//
++// OpenP2000 (fork only): Settings > Car > Tyres, which of the owner's two
++// pictures of the car Home shows. Only a picture: nothing is sent to the car.
++//
++//   /var/lib/openp2000/tyres.conf   `tyres=summer` or `tyres=winter`; kept in
++//                                   the NAND state (NAND_STATE_COPY). Without
++//                                   it: winter.
++//
++// Neither core's configuration (`settings::kept`) nor the MCU's
++// (`car_setting`): `take` keeps the change from both. The row is there only
++// where the build has both pictures (`set_available`).
++//
++// The file's path can be moved: OPENP2000_TYRES_FILE.
++
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use serde_json::{Value, json};
++
++use crate::settings::node::{Label, Node, text_choice};
++use crate::settings::view::Change;
++
++pub const FILE: &str = "/newroot/var/lib/openp2000/tyres.conf";
++pub const FILE_ENV: &str = "OPENP2000_TYRES_FILE";
++/// The config object of the row (never sent to core).
++pub const CONFIG_KEY: &str = "openp2000Tyres";
++const FITTED: &str = "fitted";
++const PATH: &str = "openp2000Tyres.fitted";
++/// A file longer than this is not ours.
++const MAX_BYTES: usize = 1024;
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Tyres {
++    Summer,
++    #[default]
++    Winter,
++}
++
++impl Tyres {
++    pub fn key(self) -> &'static str {
++        match self {
++            Self::Summer => "summer",
++            Self::Winter => "winter",
++        }
++    }
++
++    fn from_key(key: &str) -> Option<Self> {
++        [Self::Summer, Self::Winter].into_iter().find(|t| t.key() == key)
++    }
++}
++
++static AVAILABLE: AtomicBool = AtomicBool::new(false);
++/// The choice as this process has it: the file is read once.
++static CURRENT: Mutex<Option<Tyres>> = Mutex::new(None);
++
++/// Said once by the UI at its start: whether it has a picture for both.
++pub fn set_available(on: bool) {
++    AVAILABLE.store(on, Ordering::Relaxed);
++}
++
++pub fn available() -> bool {
++    AVAILABLE.load(Ordering::Relaxed)
++}
++
++pub fn file_path() -> PathBuf {
++    std::env::var_os(FILE_ENV)
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(FILE), PathBuf::from)
++}
++
++/// The last valid line counts; winter without one.
++pub fn parse(text: &str) -> Tyres {
++    if text.len() > MAX_BYTES {
++        return Tyres::default();
++    }
++    text.lines()
++        .filter_map(|line| Tyres::from_key(line.strip_prefix("tyres=")?))
++        .next_back()
++        .unwrap_or_default()
++}
++
++pub fn render(tyres: Tyres) -> String {
++    format!(
++        "# The tyres in the picture on Home, written by Settings > Car > Tyres.\n\
++         tyres={}\n",
++        tyres.key()
++    )
++}
++
++pub fn current() -> Tyres {
++    let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
++    *current.get_or_insert_with(|| std::fs::read_to_string(file_path()).map_or_else(|_| Tyres::default(), |t| parse(&t)))
++}
++
++/// The row, for the Car section; `None` without the pictures.
++pub fn node() -> Option<Node> {
++    // (not in this crate's own tests: the tree they compare is LIVI's)
++    (!cfg!(test) && available()).then(row)
++}
++
++fn row() -> Node {
++    Node::select(
++        Label::plain("Tyres"),
++        PATH,
++        vec![text_choice("Summer", Tyres::Summer.key()), text_choice("Winter", Tyres::Winter.key())],
++    )
++    .icon("tyres")
++    .display_value()
++    .page(Label::plain("Tyres"))
++}
++
++/// Whether the node is the row or a page showing it: what needs the value.
++pub fn is_page(node: &Node) -> bool {
++    node.path == PATH || node.children().iter().any(|c| c.path == PATH)
++}
++
++/// What the row reads, under `config.<CONFIG_KEY>`.
++pub fn value() -> Value {
++    json!({ FITTED: current().key() })
++}
++
++/// Takes the row's change out of `changes` (it is neither core's nor the
++/// MCU's) and saves it. It counts for this run even if it cannot be saved.
++pub fn take(changes: Vec<Change>) -> Vec<Change> {
++    let (rest, chosen) = split(changes);
++    if let Some(tyres) = chosen {
++        *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(tyres);
++        let path = file_path();
++        match livi_base::fs::write_atomic(&path, render(tyres), livi_base::fs::SHARED) {
++            Ok(()) => println!("[ui] tyres: wrote {} ({})", path.display(), tyres.key()),
++            Err(e) => println!("[ui] tyres: cannot write {}: {e}", path.display()),
++        }
++    }
++    rest
++}
++
++fn split(changes: Vec<Change>) -> (Vec<Change>, Option<Tyres>) {
++    let mut chosen = None;
++    let rest = changes
++        .into_iter()
++        .filter(|change| {
++            let Change::Config(patch) = change else {
++                return true;
++            };
++            let Some(ours) = patch.get(CONFIG_KEY) else {
++                return true;
++            };
++            chosen = ours.get(FITTED).and_then(Value::as_str).and_then(Tyres::from_key).or(chosen);
++            false
++        })
++        .collect();
++    (rest, chosen)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_file_says_what_was_saved() {
++        for tyres in [Tyres::Summer, Tyres::Winter] {
++            assert_eq!(parse(&render(tyres)), tyres);
++        }
++        assert_eq!(parse("tyres=winter\r\ntyres=summer\r\n"), Tyres::Summer);
++        assert_eq!(parse("tyres=summer\ntyres=slicks\n"), Tyres::Summer, "a bad line does not undo a good one");
++        for bad in ["", "tyres=", "tyres=Summer", "summer", &format!("tyres=summer\n{}", "#".repeat(MAX_BYTES))] {
++            assert_eq!(parse(bad), Tyres::Winter, "{bad:.20}");
++        }
++    }
++
++    #[test]
++    fn the_change_is_not_passed_on() {
++        let other = Change::Config(json!({"hand": 0}));
++        let ours = |v: &str| Change::Config(json!({ CONFIG_KEY: { FITTED: v } }));
++        assert_eq!(split(vec![other.clone(), ours("summer")]), (vec![other.clone()], Some(Tyres::Summer)));
++        assert_eq!(split(vec![ours("slicks"), other.clone()]), (vec![other.clone()], None));
++        assert_eq!(split(vec![other.clone()]), (vec![other], None));
++    }
++
++    #[test]
++    fn the_row_is_a_page_of_two() {
++        let row = row();
++        assert!(is_page(&row));
++        assert!(is_page(&Node::route("car", Label::plain("Car"), vec![row])));
++        assert!(!is_page(&Node::route("car", Label::plain("Car"), Vec::new())));
++    }
++}
+diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
+index 35b76dce..b63a740c 100644
+--- a/native/crates/livi-ui-model/src/settings/view.rs
++++ b/native/crates/livi-ui-model/src/settings/view.rs
+@@ -10,7 +10,7 @@ use crate::icons::settings_icon;
+ use crate::settings::calibration;
+ use crate::settings::car_setting;
+ use crate::settings::dsp_eq;
+-use crate::settings::web_setting;
++use crate::settings::{tyres, web_setting};
+ use crate::settings::custom::{self, rows as custom_rows};
+ use crate::settings::mask;
+ use crate::settings::node::{
+@@ -535,7 +535,7 @@ impl Settings {
+         let equalizer = dsp_eq::is_page(node);
+         let web_setting = web_setting::is_page(node);
+         let shown;
+-        let state = if car_setting {
++        let state = if car_setting || tyres::is_page(node) {
+             shown = car_setting::with_values(state);
+             &shown
+         } else if equalizer {
+@@ -741,7 +741,7 @@ impl Settings {
+             return Vec::new();
+         };
+         let shown;
+-        let state = if car_setting::is_page(node) {
++        let state = if car_setting::is_page(node) || tyres::is_page(node) {
+             shown = car_setting::with_values(state);
+             &shown
+         } else if dsp_eq::is_page(node) {
+diff --git a/native/crates/livi-ui/build.rs b/native/crates/livi-ui/build.rs
+index 606bf4c2..d3e7b265 100644
+--- a/native/crates/livi-ui/build.rs
++++ b/native/crates/livi-ui/build.rs
+@@ -42,6 +42,7 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
+     ("VisibilityOutlined", "view"),
+     ("Route", "road"),
+     ("SettingsInputAntennaOutlined", "radar"),
++    ("Tyre", "tire"),
+     // Audio, System
+     ("GraphicEqOutlined", "adjust"),
+     ("InfoOutlined", "information"),
+@@ -121,7 +122,12 @@ fn main() {
+     let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
+     println!("cargo:rerun-if-changed={}", assets.display());
+     let mut logos = String::new();
+-    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png"), ("HOME", "home.png")] {
++    for (name, file) in [
++        ("CARPLAY", "carplay.png"),
++        ("ANDROID_AUTO", "android-auto.png"),
++        ("HOME_SUMMER", "home-summer.png"),
++        ("HOME_WINTER", "home-winter.png"),
++    ] {
+         let path = assets.join("local").join(file);
+         let value = if path.is_file() {
+             println!("cargo:rerun-if-changed={}", path.display());
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 98b888eb..0d76a5c9 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -19,7 +19,7 @@ use livi_core_proto::input::{Input, Phase, Point};
+ use livi_core_proto::message::{Action, MediaControl};
+ use livi_core_proto::state::Screen as CoreScreen;
+ use livi_ui_model::settings::{
+-    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, web_setting, wifi_country,
++    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+ };
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+@@ -728,13 +728,26 @@ mod logos {
+ 
+ /// The phones with their logos, and Home's picture, where the build has them;
+ /// otherwise the plain icons of the `Art` global and the emblem stay.
+-fn set_logos(ui: &AppWindow) {
+-    let load = |bytes: Option<&[u8]>| {
+-        image::load_from_memory(bytes?)
+-            .inspect_err(|e| eprintln!("openp2000-ui: a local picture does not decode: {e}"))
+-            .ok()
+-            .map(|image| image.into_rgba8())
++/// One of the local pictures, decoded.
++fn load(bytes: Option<&[u8]>) -> Option<image::RgbaImage> {
++    image::load_from_memory(bytes?)
++        .inspect_err(|e| eprintln!("openp2000-ui: a local picture does not decode: {e}"))
++        .ok()
++        .map(|image| image.into_rgba8())
++}
++
++/// Home's picture: the car on the tyres chosen in Settings > Car.
++fn set_home_picture(ui: &AppWindow, on: tyres::Tyres) {
++    let bytes = match on {
++        tyres::Tyres::Summer => logos::HOME_SUMMER,
++        tyres::Tyres::Winter => logos::HOME_WINTER,
+     };
++    if let Some(image) = load(bytes) {
++        ui.global::<Art>().set_home(picture(&image, None));
++    }
++}
++
++fn set_logos(ui: &AppWindow) {
+     let art = ui.global::<Art>();
+     let bar = (art.get_bar_icon() * ui.window().scale_factor()).round() as u32;
+     let none = slint::Color::default();
+@@ -748,9 +761,7 @@ fn set_logos(ui: &AppWindow) {
+         art.set_android_auto(picture(&image, None));
+         art.set_android_auto_tint(none);
+     }
+-    if let Some(image) = load(logos::HOME) {
+-        art.set_home(picture(&image, None));
+-    }
++    set_home_picture(ui, tyres::current());
+ }
+ 
+ /// A decoded picture for Slint; `side`: made smaller to that square first, with
+@@ -944,6 +955,8 @@ struct Controller {
+     /// its `Touch` (`Some(None)`: the default).
+     calibration: Option<calibrate::Calibration>,
+     touch_ask: Option<touch_panel::Ask>,
++    /// Other tyres were chosen; Home's picture is not changed yet.
++    tyres_new: bool,
+     touch_matrix: Option<Option<[f64; 6]>>,
+ }
+ 
+@@ -1005,6 +1018,7 @@ impl Controller {
+             phone_touch: None,
+             calibration: None,
+             touch_ask: None,
++            tyres_new: false,
+             touch_matrix: None,
+             held: HashSet::new(),
+             pressed: 0,
+@@ -1046,6 +1060,12 @@ impl Controller {
+         // Settings > System > Setup's "Run again": this UI's, never core's.
+         let (changes, again) = first_setup::take(changes);
+         self.setup_again |= again;
++        // Settings > Car > Tyres: Home's picture, likewise; `settings_screen` shows it.
++        let before = tyres::current();
++        let changes = tyres::take(changes);
++        if tyres::current() != before {
++            self.tyres_new = true;
++        }
+         // Settings > System > Touchscreen: likewise.
+         let (changes, ask) = touch_panel::take(changes);
+         self.touch_ask = ask.or(self.touch_ask);
+@@ -1470,6 +1490,9 @@ impl Controller {
+     }
+ 
+     fn settings_screen(&mut self, ui: &AppWindow) {
++        if std::mem::take(&mut self.tyres_new) {
++            set_home_picture(ui, tyres::current());
++        }
+         // SSH access: its status is read in the background while its page
+         // is open (first, so that the first draw says "Checking…"); a
+         // password made there is forgotten as soon as the page is left.
+@@ -4025,6 +4048,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
+         std::env::set_var("OPENP2000_MCU_READY", &tool);
+         std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
+         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
++        std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
+     }
+     Ok(())
+ }
+@@ -4191,7 +4215,12 @@ fn car_rows_checks(
+         c.borrow_mut().redraw_settings(ui);
+         Ok(())
+     };
+-    let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
++    let mut labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
++    let stops = labels.len() as i32;
++    if tyres::available() {
++        assert_eq!(labels.pop().as_deref(), Some("Tyres"));
++        assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
++    }
+     assert_eq!(
+         labels,
+         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
+@@ -4201,7 +4230,7 @@ fn car_rows_checks(
+     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+     capture("car-setting")?;
+     // The knob: one stop a row after Back, in order, the last one the end.
+-    for stop in 1..=labels.len() as i32 {
++    for stop in 1..=stops {
+         tap(ui, "Down")?;
+         assert_eq!(ui.global::<Focus>().get_main_index(), stop);
+         if stop == 1 {
+@@ -4209,8 +4238,20 @@ fn car_rows_checks(
+         }
+     }
+     tap(ui, "Down")?;
+-    assert_eq!(ui.global::<Focus>().get_main_index(), labels.len() as i32);
++    assert_eq!(ui.global::<Focus>().get_main_index(), stops);
+     capture("car-setting-last-row")?;
++    if tyres::available() {
++        let home = || ui.global::<Art>().get_home().to_rgba8().map(|p| p.as_bytes().to_vec());
++        let winter = home();
++        assert!(winter.is_some());
++        choose("Tyres", 0)?;
++        assert_eq!(value_of("Tyres").as_deref(), Some("Summer"));
++        assert_ne!(home(), winter, "Home has the other picture");
++        assert_eq!(tyres::parse(&std::fs::read_to_string(tyres::file_path())?), tyres::Tyres::Summer);
++        choose("Tyres", 1)?;
++        assert_eq!(home(), winter);
++        assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
++    }
+     choose("Reverse condition", 1)?;
+     assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
+     assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
+@@ -5539,6 +5580,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     size.set_height(height as f32);
+     // The small panel's touch comes from the MCU and wants a calibration.
+     touch_panel::set_available(size.get_compact());
++    tyres::set_available(size.get_compact() && logos::HOME_SUMMER.is_some() && logos::HOME_WINTER.is_some());
+     if size.get_compact() {
+         set_logos(&ui);
+         set_font(&ui);
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+index 772e280e..824fd1b5 100644
+--- a/native/crates/livi-ui/examples/openp2000_window.rs
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -227,6 +227,7 @@ fn start(
+         .env("OPENP2000_CAR_SETTINGS_FILE", state.join("car-settings-changed.conf"))
+         .env("OPENP2000_MCU_READY", "/usr/bin/true")
+         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
++        .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
+         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
+         .stdin(heard.map_or_else(Stdio::piped, Stdio::from))
+         .stdout(Stdio::null())
+diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
+index 88d9ce21..d8c57299 100644
+--- a/native/crates/livi-ui/ui/assets/README.md
++++ b/native/crates/livi-ui/ui/assets/README.md
+@@ -27,7 +27,8 @@ The small panel's items for CarPlay and Android Auto have plain icons here. The
+ logos themselves are trademarks of Apple Inc. and Google LLC and are not part of
+ this repository. A build takes them from `local/carplay.png` and
+ `local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
+-the small panel's Home, `local/home.png` (400 x 180, else the emblem), and a
++the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
++(400 x 186, chosen in Settings > Car > Tyres; else the emblem), and a
+ font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
+ and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
+ that directory is ignored by git. Images built with them are not for publishing.
+diff --git a/native/crates/livi-ui/ui/icons/Tyre.svg b/native/crates/livi-ui/ui/icons/Tyre.svg
+new file mode 100644
+index 00000000..04f8b5de
+--- /dev/null
++++ b/native/crates/livi-ui/ui/icons/Tyre.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16m0 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10m0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6" fill="#fff"/></svg>

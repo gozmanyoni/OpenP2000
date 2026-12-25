@@ -1,0 +1,227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 12:42:30 +0100
+Subject: [PATCH 518/531] Wired Android Auto ends when the phone's data stops
+
+When the USB read failed, the helper only passed "eof" on; core stopped its
+pings and waited, and the last picture stayed until the phone was unplugged
+(five of five sessions on a P2000, 2026-12-23). The session now ends 2 s after
+the phone's stream did, and the accessory is reset so the phone connects
+again. After four sessions in a row that lost their data within a minute the
+phone is left alone until it is plugged in again.
+
+Tested: livi-aa's unit tests on a Mac (two new ones).
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-aa/src/session.rs | 45 ++++++++++++++++++++++++++++
+ native/crates/livi-aa/src/usb.rs     | 39 ++++++++++++++++++++++--
+ 2 files changed, 82 insertions(+), 2 deletions(-)
+
+diff --git a/native/crates/livi-aa/src/session.rs b/native/crates/livi-aa/src/session.rs
+index d93eed5f..b0ebe328 100644
+--- a/native/crates/livi-aa/src/session.rs
++++ b/native/crates/livi-aa/src/session.rs
+@@ -25,6 +25,7 @@ use livi_session_io::link;
+ 
+ const NODE_ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
+ const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
++const EOF_GRACE: Duration = Duration::from_secs(2);
+ const VIDEO_BACKLOG: usize = 240;
+ const AUDIO_BACKLOG: usize = 64;
+ const READ_CHUNK: usize = 65536;
+@@ -45,6 +46,8 @@ pub struct Peer {
+ pub struct SessionEnd {
+     pub closed_by_node: bool,
+     pub running: bool,
++    /// The phone's data stopped although nobody ended the session.
++    pub lost: bool,
+ }
+ 
+ #[derive(PartialEq, Eq)]
+@@ -237,6 +240,7 @@ where
+             return SessionEnd {
+                 closed_by_node: false,
+                 running: false,
++                lost: false,
+             };
+         }
+     };
+@@ -308,19 +312,26 @@ where
+         return SessionEnd {
+             closed_by_node: false,
+             running: false,
++            lost: false,
+         };
+     }
+ 
+     let mut buf = vec![0u8; READ_CHUNK];
+     let mut phone_open = true;
++    let mut lost = false;
+     let setup_deadline = tokio::time::sleep(SETUP_TIMEOUT);
+     tokio::pin!(setup_deadline);
++    let eof_deadline = tokio::time::sleep(EOF_GRACE);
++    tokio::pin!(eof_deadline);
+     loop {
+         let setting_up = s.phase != Phase::Running;
+         tokio::select! {
+             r = rd.read(&mut buf), if phone_open => match r {
+                 Ok(0) => {
+                     phone_open = false;
++                    eof_deadline
++                        .as_mut()
++                        .reset(tokio::time::Instant::now() + EOF_GRACE);
+                     if !s.control("{\"type\":\"eof\"}").await {
+                         break;
+                     }
+@@ -362,6 +373,13 @@ where
+                 s.closed("setup timeout").await;
+                 break;
+             }
++            // Nothing can arrive any more: without an end here the last
++            // picture would stay on the screen until the phone is unplugged.
++            _ = &mut eof_deadline, if !phone_open => {
++                lost = true;
++                s.closed("the phone's data stopped").await;
++                break;
++            }
+             _ = cancel.notified() => {
+                 s.closed("phone unplugged").await;
+                 break;
+@@ -375,6 +393,7 @@ where
+     SessionEnd {
+         closed_by_node: s.closed_by_node,
+         running: s.phase == Phase::Running,
++        lost,
+     }
+ }
+ 
+@@ -718,6 +737,32 @@ fn now_ns() -> u64 {
+ mod tests {
+     use super::*;
+ 
++    #[tokio::test]
++    async fn a_session_whose_phone_goes_silent_ends_by_itself() {
++        let path = std::env::temp_dir()
++            .join(format!("aa-eof-{}.sock", std::process::id()))
++            .to_string_lossy()
++            .into_owned();
++        let _ = std::fs::remove_file(&path);
++        let listener = UnixListener::bind(&path).unwrap();
++        let _core = UnixStream::connect(&path).await.unwrap();
++        let (unit, phone) = tokio::io::duplex(4096);
++        let peer = Peer {
++            label: "test".into(),
++            ip: std::net::Ipv4Addr::LOCALHOST.into(),
++        };
++        let cancel = Arc::new(Notify::new());
++        let (_rd, mut wr) = tokio::io::split(phone);
++        let run = tokio::spawn(run(unit, peer, listener, path, cancel));
++        // Only the phone's sending side ends; the unit can still write.
++        wr.shutdown().await.unwrap();
++        let end = tokio::time::timeout(EOF_GRACE * 3, run)
++            .await
++            .expect("the session stays open")
++            .unwrap();
++        assert!(end.lost && !end.closed_by_node && !end.running);
++    }
++
+     #[test]
+     fn the_phone_ping_wishes_come_out_of_the_version_response() {
+         let ping = [
+diff --git a/native/crates/livi-aa/src/usb.rs b/native/crates/livi-aa/src/usb.rs
+index 55bcc4a1..333c4949 100644
+--- a/native/crates/livi-aa/src/usb.rs
++++ b/native/crates/livi-aa/src/usb.rs
+@@ -48,6 +48,8 @@ const RESET_RETRIES: usize = 10;
+ const RESET_RETRY: Duration = Duration::from_millis(100);
+ const RESETS: bool = !cfg!(target_os = "android");
+ const RESTART_SETTLE: Duration = Duration::from_secs(2);
++const LOST_EARLY: Duration = Duration::from_secs(60);
++const LOST_TRIES: u32 = 4;
+ 
+ pub type OnSession = dyn Fn(&str, &str, &str) + Send + Sync;
+ 
+@@ -65,6 +67,21 @@ struct Phones {
+     resetting: HashMap<String, Instant>,
+     cancel: HashMap<DeviceId, Arc<Notify>>,
+     leftover: HashSet<String>,
++    lost: HashMap<String, u32>,
++}
++
++impl Phones {
++    /// Counts sessions in a row whose data stopped soon after the start; true
++    /// when the phone should be left alone until it is plugged in again.
++    fn give_up(&mut self, serial: &str, lost: bool, lasted: Duration) -> bool {
++        if !lost || lasted >= LOST_EARLY {
++            self.lost.remove(serial);
++            return false;
++        }
++        let n = self.lost.entry(serial.to_owned()).or_default();
++        *n += 1;
++        *n >= LOST_TRIES
++    }
+ }
+ 
+ type Shared = Arc<Mutex<Phones>>;
+@@ -232,6 +249,7 @@ fn gone(phones: &Shared, id: DeviceId) {
+     {
+         return;
+     }
++    p.lost.remove(&serial);
+     if p.parked.remove(&serial) {
+         println!("[aa-usb] {}: unplugged, no longer parked", label(&serial));
+     }
+@@ -348,7 +366,7 @@ async fn serve(
+ ) {
+     let l = label(&serial);
+     let mut restarted = RESETS;
+-    let (dev, end) = loop {
++    let (dev, end, lasted) = loop {
+         let dev = match info.open().await {
+             Ok(d) => d,
+             Err(e) => {
+@@ -372,9 +390,10 @@ async fn serve(
+             label: l.clone(),
+             ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+         };
++        let started = Instant::now();
+         let end = session::run(UsbStream::new(pipe), peer, node, path, cancel.clone()).await;
+         if end.running || std::mem::replace(&mut restarted, true) {
+-            break (dev, end);
++            break (dev, end, started.elapsed());
+         }
+         drop(dev);
+         match restart(&info).await {
+@@ -389,6 +408,9 @@ async fn serve(
+         let mut p = phones.lock().unwrap();
+         if end.closed_by_node {
+             p.parked.insert(serial.clone());
++        } else if p.give_up(&serial, end.lost, lasted) {
++            println!("[aa-usb] {l}: its data stopped {LOST_TRIES} times, waiting for a replug");
++            p.parked.insert(serial.clone());
+         }
+         if RESETS {
+             p.resetting.insert(serial.clone(), Instant::now());
+@@ -417,6 +439,19 @@ async fn serve(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_phone_that_keeps_losing_its_data_is_left_alone() {
++        let mut p = Phones::default();
++        let short = Duration::from_secs(5);
++        for _ in 1..LOST_TRIES {
++            assert!(!p.give_up("a", true, short));
++        }
++        assert!(!p.give_up("b", true, short));
++        assert!(p.give_up("a", true, short));
++        assert!(!p.give_up("a", true, LOST_EARLY));
++        assert!(!p.give_up("a", true, short));
++    }
++
+     #[test]
+     fn the_label_names_the_serial_or_falls_back() {
+         assert_eq!(label("39181FDJH00276"), "usb:39181FDJH00276");

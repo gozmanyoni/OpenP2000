@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 13:46:14 +0100
+Subject: [PATCH 522/531] Phones on Bluetooth alone are listed
+
+A paired phone came into the list only with its first CarPlay or Android Auto session, so a
+phone whose session does not start could not be seen or forgotten. Its hands-free link now
+lists it, with the name it gave when it paired.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-core/src/devices.rs        | 74 ++++++++++++++++++-
+ native/crates/livi-core/src/projection/aa.rs  | 20 ++++-
+ .../livi-core/src/projection/hands_free.rs    |  2 +
+ .../crates/livi-core/src/projection/tests.rs  | 21 ++++++
+ 4 files changed, 111 insertions(+), 6 deletions(-)
+
+diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
+index a0e4b68a..7e0ba8b3 100644
+--- a/native/crates/livi-core/src/devices.rs
++++ b/native/crates/livi-core/src/devices.rs
+@@ -477,10 +477,44 @@ impl Registry {
+     pub fn clear_presence(&mut self, ids: &Ids) {
+         let Some(i) = self.find(ids) else { return };
+         let e = &mut self.entries[i];
+-        e.present = Present::default();
++        // OpenP2000: the hands-free link outlives a session; it reports its own end
++        e.present = Present {
++            bt: e.present.bt,
++            ..Present::default()
++        };
+         e.current_ip = None;
+     }
+ 
++    /// OpenP2000: a phone's hands-free link came up or went. A phone that is only connected over
++    /// Bluetooth (no CarPlay or Android Auto session yet) is listed too, so it can be seen and
++    /// forgotten; `name` is what it gave when it paired. A session's own name replaces it.
++    pub fn note_bluetooth(&mut self, mac: &str, name: Option<&str>, up: bool) {
++        let ids = Ids {
++            bt_mac: Some(norm_mac(mac)),
++            ..Default::default()
++        };
++        let i = match self.find(&ids) {
++            Some(i) => i,
++            None if up => {
++                self.entries.push(Entry::default());
++                self.entries.len() - 1
++            }
++            None => return,
++        };
++        let e = &mut self.entries[i];
++        e.present.bt = up;
++        if !up {
++            return;
++        }
++        let s = &mut e.stored;
++        s.bt_mac.clone_from(&ids.bt_mac);
++        if s.name.is_none() {
++            s.name = Some(real_name(name).unwrap_or_else(|| "Phone".into()));
++        }
++        s.last_seen = Some(unix_ms().floor());
++        self.persist();
++    }
++
+     pub fn note_status(&mut self, ids: &Ids, status: &Status) {
+         let Some(i) = self.find(ids) else { return };
+         let s = &mut self.entries[i].status;
+@@ -535,7 +569,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
+             let status = match session {
+                 Some((_, true)) => DeviceStatus::Active,
+                 Some((_, false)) => DeviceStatus::Available,
+-                None if e.present.wifi => DeviceStatus::Available,
++                None if e.present.wifi || e.present.bt => DeviceStatus::Available,
+                 None => DeviceStatus::Offline,
+             };
+             let view = DeviceView {
+@@ -1232,6 +1266,42 @@ mod tests {
+         assert!(!phone_like(0x240404));
+     }
+ 
++    #[test]
++    fn a_phone_on_bluetooth_alone_is_listed_until_a_session_names_it() {
++        let dir = TempDir::new();
++        let path = dir.0.join("devices.json");
++        let mut reg = Registry::load(&path);
++        let none = |_: &Ids| None;
++        reg.note_bluetooth("aa:00:00:00:00:01", None, false);
++        assert!(views(&reg, &none).is_empty(), "a link that ends names nobody");
++
++        reg.note_bluetooth("aa:00:00:00:00:01", Some("Pixel 9 Pro"), true);
++        reg.note_bluetooth("aa:00:00:00:00:02", None, true);
++        let list = views(&reg, &none);
++        let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
++        assert_eq!(one.name.as_deref(), Some("Pixel 9 Pro"));
++        assert_eq!((one.status, one.session), (DeviceStatus::Available, None));
++        assert!(list.iter().any(|d| d.name.as_deref() == Some("Phone")));
++        assert_eq!(views(&Registry::load(&path), &none).len(), 2, "kept");
++
++        // Its session names it: still one phone. The session's end leaves the link.
++        let mut aa = seen("aa:00:00:00:00:01", "", "My Pixel", false);
++        aa.protocol = Some(Protocol::Androidauto);
++        reg.note_device(&aa);
++        reg.clear_presence(&aa.ids);
++        let list = views(&reg, &none);
++        assert_eq!(list.len(), 2);
++        let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
++        assert_eq!(one.name.as_deref(), Some("My Pixel"));
++        assert_eq!(one.status, DeviceStatus::Available);
++
++        reg.note_bluetooth("AA:00:00:00:00:01", None, false);
++        let list = views(&reg, &none);
++        let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
++        assert_eq!(one.status, DeviceStatus::Offline);
++        assert!(reg.forget("AA:00:00:00:00:01").is_some());
++    }
++
+     #[test]
+     fn presence_and_status_need_a_known_phone() {
+         let dir = TempDir::new();
+diff --git a/native/crates/livi-core/src/projection/aa.rs b/native/crates/livi-core/src/projection/aa.rs
+index a676c3c9..20125b4a 100644
+--- a/native/crates/livi-core/src/projection/aa.rs
++++ b/native/crates/livi-core/src/projection/aa.rs
+@@ -114,9 +114,17 @@ impl Projection {
+         let given = |v: &str| (!v.is_empty()).then(|| v.to_string());
+         match ev {
+             AaHelperEvent::Sco { up, .. } => self.call_audio(up),
+-            AaHelperEvent::Hfp { up, mac } => self
+-                .hands_free
+-                .on_link(up, mac.as_deref().filter(|m| !m.is_empty())),
++            AaHelperEvent::Hfp { up, mac } => {
++                let mac = mac.filter(|m| !m.is_empty());
++                self.hands_free.on_link(up, mac.as_deref());
++                if let Some(mac) = mac {
++                    let name = self.hands_free.names.get(&mac.to_lowercase());
++                    self.devices
++                        .registry
++                        .note_bluetooth(&mac, name.map(String::as_str), up);
++                    self.publish();
++                }
++            }
+             AaHelperEvent::PhoneBattery { mac, pct } => {
+                 println!("[core] HFP battery {mac}: ~{pct}%");
+                 if self.hands_free.battery_precise || mac.is_empty() {
+@@ -153,9 +161,13 @@ impl Projection {
+                         .insert(instance_id, serial);
+                 }
+             }
++            AaHelperEvent::Pairing { mac, name, .. } => {
++                if let Some(name) = given(&name) {
++                    self.hands_free.names.insert(mac.to_lowercase(), name);
++                }
++            }
+             AaHelperEvent::Input { .. }
+             | AaHelperEvent::AaSession { .. }
+-            | AaHelperEvent::Pairing { .. }
+             | AaHelperEvent::PairingDone { .. } => {}
+         }
+     }
+diff --git a/native/crates/livi-core/src/projection/hands_free.rs b/native/crates/livi-core/src/projection/hands_free.rs
+index 95658ad0..b3a5dd4f 100644
+--- a/native/crates/livi-core/src/projection/hands_free.rs
++++ b/native/crates/livi-core/src/projection/hands_free.rs
+@@ -27,6 +27,8 @@ pub enum Back {
+ pub struct HandsFree {
+     pub bt_by_instance: HashMap<String, String>,
+     pub serial_by_instance: HashMap<String, String>,
++    /// OpenP2000: what a phone called itself when it asked to pair, by its address in lower case.
++    pub names: HashMap<String, String>,
+     link_up: bool,
+     links: HashMap<String, bool>,
+     kept: HashSet<String>,
+diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
+index a416e9f3..836b50d2 100644
+--- a/native/crates/livi-core/src/projection/tests.rs
++++ b/native/crates/livi-core/src/projection/tests.rs
+@@ -2381,6 +2381,27 @@ async fn the_helper_names_the_android_auto_phone_and_its_link_is_kept() {
+     assert_eq!(rig.io_drain(), [Io::Nudge(mac.into())]);
+ }
+ 
++#[tokio::test]
++async fn a_paired_phone_is_listed_before_it_has_a_session() {
++    let mut rig = Rig::new();
++    let mac = "aa:00:00:00:00:07";
++    rig.p.on_aa(helper(
++        json!({ "event": "pairing", "id": 1, "mac": "AA:00:00:00:00:07", "name": "Pixel 9 Pro" }),
++    ));
++    assert!(listed(&rig).is_empty());
++    rig.p
++        .on_aa(helper(json!({ "event": "hfp", "up": true, "mac": mac })));
++    let phone = listed(&rig)[0].clone();
++    assert_eq!(phone.name.as_deref(), Some("Pixel 9 Pro"));
++    assert_eq!(
++        (phone.status, phone.session),
++        (livi_core_proto::state::DeviceStatus::Available, None)
++    );
++    rig.p
++        .on_aa(helper(json!({ "event": "hfp", "up": false, "mac": mac })));
++    assert_eq!(listed(&rig)[0].status, livi_core_proto::state::DeviceStatus::Offline);
++}
++
+ #[tokio::test]
+ async fn the_helper_hears_which_android_auto_phones_are_on_the_cable() {
+     let mut rig = Rig::new();

@@ -406,7 +406,8 @@ if nand:
              ("lib/p2000/wifi-watch.sh", "install/wifi-watch.sh"), ("lib/p2000/usb-media.sh", "install/usb-media.sh"),
              ("bin/p2000-state", "install/p2000-state"), ("lib/p2000/addon-root.sh", "install/addon-root.sh"),
              ("bin/p2000-ssh", "install/p2000-ssh"), ("lib/p2000/bootlog.sh", "install/bootlog.sh"),
-             ("bin/p2000-bootlog", "install/p2000-bootlog"), ("bin/p2000-wifi-country", "install/p2000-wifi-country"))
+             ("bin/p2000-bootlog", "install/p2000-bootlog"), ("bin/p2000-wifi-country", "install/p2000-wifi-country"),
+             ("bin/p2000-restart", "install/p2000-restart"))
 else:
     say(r.returncode == 0 and files.get("init") == rd(pinit), "initramfs /init is initramfs/init + install/init.patch")
     extra = (("bin/p2000-autostart", "install/p2000-autostart"),)

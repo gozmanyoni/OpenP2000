@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:18:33 +1100
+Subject: [PATCH 539/539] The wide Home's first tile is "Phone", then what the
+ phone runs
+
+It said CarPlay whatever was connected. Now "Phone" without a session, and
+"CarPlay" or "Android Auto" while one runs, on the tile and as the title of
+its page, which asks for a phone and no longer for an iPhone. It also names
+Settings > Connections, as that page is called now. The small panel, with a
+tile for each, is unchanged.
+
+Tested: --check at 1280x480 with cic and 400x240 with pcm30; unit tests.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ .../livi-ui/examples/openp2000_simulator.rs   | 47 +++++++++++++++++++
+ native/crates/livi-ui/ui/app.slint            |  4 ++
+ native/crates/livi-ui/ui/home.slint           |  8 +++-
+ native/crates/livi-ui/ui/projection.slint     |  8 ++--
+ 4 files changed, 62 insertions(+), 5 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 23088b65..77f5f1b3 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -843,6 +843,15 @@ fn prefetch_baked_art() {
+     trace::mark("madvise(WILLNEED) on baked art");
+ }
+ 
++/// The wide Home's first tile: what the active session (core's name for it) runs.
++fn phone_name(session: &str) -> &'static str {
++    match session {
++        "carplay" => "CarPlay",
++        "androidauto" => "Android Auto",
++        _ => "Phone",
++    }
++}
++
+ /// The projection page's icon. It is SVG, parsed when loaded, and is not
+ /// drawn on the home page, so the first frame does not wait for it: it is set
+ /// after that frame is on screen (or before the checks run).
+@@ -1141,6 +1150,7 @@ impl Controller {
+             ui.set_artist(status.artist.as_str().into());
+             ui.set_album(status.album.as_str().into());
+             ui.set_playing(status.playing);
++            ui.set_phone_name(phone_name(&status.session).into());
+             let links = ui.global::<Links>();
+             links.set_phone(!status.phone.is_empty());
+             links.set_bluetooth(status.bluetooth);
+@@ -3459,6 +3469,40 @@ fn phone_touch_checks(
+     Ok(())
+ }
+ 
++/// The wide Home's first tile and its page say what the connected phone runs, and "Phone"
++/// before and after.
++fn phone_name_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    tap(ui, "Home")?;
++    let phone = ui.get_phone();
++    assert_eq!(ui.get_phone_name(), "Phone");
++    let idle = capture("home-phone-none")?;
++    for (session, name) in [("carplay", "CarPlay"), ("androidauto", "Android Auto")] {
++        let state = json!({"sessions": {"active": session}, "devices": [
++            {"id": "aa", "name": "Test phone", "protocol": session, "status": "active", "session": 1}
++        ]});
++        c.borrow_mut().follow(ui, Some(&state));
++        assert_eq!(ui.get_phone_name(), name);
++        assert_eq!(c.borrow().status.phone, "Test phone");
++        ui.set_phone(PhoneState::Streaming);
++        let on = capture(&format!("home-phone-{session}"))?;
++        assert_ne!(on["frame_fingerprint"], idle["frame_fingerprint"], "{name} is on the tile");
++        ui.set_phone(PhoneState::Connected);
++        tap(ui, "Enter")?;
++        assert_eq!(ui.get_page(), Page::Projection);
++        capture(&format!("projection-connecting-{session}"))?;
++        tap(ui, "Escape")?;
++    }
++    c.borrow_mut().follow(ui, None);
++    ui.set_phone(phone);
++    assert_eq!(ui.get_phone_name(), "Phone", "the phone is gone");
++    assert_eq!(capture("home-phone-gone")?["frame_fingerprint"], idle["frame_fingerprint"]);
++    Ok(())
++}
++
+ /// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
+ /// calibration and Settings > System has no page for it.
+ fn no_touch_checks(ui: &AppWindow, c: &Rc<RefCell<Controller>>) {
+@@ -5255,6 +5299,9 @@ fn check(
+     if !car::current().touch() {
+         no_touch_checks(ui, c);
+     }
++    if !compact {
++        phone_name_checks(ui, c, &mut capture)?;
++    }
+     if compact {
+         compact_checks(ui, c, &mut capture)?;
+         calibration_checks(ui, c, &mut capture)?;
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 0ca61a90..708eec89 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -66,6 +66,8 @@ export component AppWindow inherits Window {
+     in property <[TabData]> tabs;
+     in property <image> projection-icon;
+     in property <PhoneState> phone;
++    // The wide Home's first tile and its page: "CarPlay" or "Android Auto" while one runs.
++    in property <string> phone-name: "Phone";
+     in property <string> clock;
+     in property <string> calendar-day;
+     in property <string> calendar-month;
+@@ -260,6 +262,7 @@ export component AppWindow inherits Window {
+                 height: parent.height;
+                 tiles: root.home-tiles;
+                 phone: root.phone;
++                phone-name: root.phone-name;
+                 track-title: root.track-title;
+                 artist: root.artist;
+                 artwork: root.artwork;
+@@ -304,6 +307,7 @@ export component AppWindow inherits Window {
+                 mirror-idle <=> root.mirror-idle;
+                 mirror-leave => { root.mirror-leave(); }
+                 can-back: root.projection-can-back;
++                phone-name: root.phone-name;
+                 android: root.projection-android;
+                 back => { root.projection-back(); }
+             }
+diff --git a/native/crates/livi-ui/ui/home.slint b/native/crates/livi-ui/ui/home.slint
+index 22f3ebce..0dfb9825 100644
+--- a/native/crates/livi-ui/ui/home.slint
++++ b/native/crates/livi-ui/ui/home.slint
+@@ -14,6 +14,7 @@ export enum HomeTile { carplay, media, settings, android-auto }
+ // Only the narrow leading edge moves. Text and activation follow the knob immediately.
+ component Destination inherits Rectangle {
+     in property <HomeTile> tile;
++    in property <string> phone-name;
+     in property <bool> selected;
+     in property <bool> available;
+     in property <bool> interactive;
+@@ -47,7 +48,7 @@ component Destination inherits Rectangle {
+     Text {
+         x: parent.width * 0.26;
+         width: parent.width * 0.63;
+-        text: root.tile == HomeTile.carplay ? "CarPlay" : root.tile == HomeTile.media ? "Media" : "Settings";
++        text: root.tile == HomeTile.carplay ? root.phone-name : root.tile == HomeTile.media ? "Media" : "Settings";
+         font-size: min(54px * root.s, min(parent.width * 0.128, parent.height * 0.44));
+         font-weight: root.selected ? 700 : 500;
+         color: Theme.text;
+@@ -72,6 +73,8 @@ export component HomePage inherits Rectangle {
+     in property <[HomeTile]> tiles;
+     in property <bool> interactive: true;
+     in property <PhoneState> phone;
++    // The first tile: "Phone", or what the connected phone runs.
++    in property <string> phone-name;
+     in property <string> track-title;
+     in property <string> artist;
+     in property <image> artwork;
+@@ -105,6 +108,7 @@ export component HomePage inherits Rectangle {
+         width: root.rail - self.x;
+         height: root.row-h;
+         tile: tile;
++        phone-name: root.phone-name;
+         available: tile != HomeTile.media || root.media-enabled;
+         interactive: root.interactive;
+         selected: root.current == i;
+@@ -134,7 +138,7 @@ export component HomePage inherits Rectangle {
+             width: parent.width * 0.69;
+             horizontal-alignment: left;
+             vertical-alignment: center;
+-            text: root.phone == PhoneState.none ? "Connect iPhone" : root.phone == PhoneState.streaming ? "Open CarPlay" : "Phone connected";
++            text: root.phone == PhoneState.none ? "Connect your phone" : root.phone == PhoneState.streaming ? "Open " + root.phone-name : "Phone connected";
+             font-size: min(43px * root.s, parent.width * 0.082);
+             color: Theme.text;
+             overflow: elide;
+diff --git a/native/crates/livi-ui/ui/projection.slint b/native/crates/livi-ui/ui/projection.slint
+index 35acdffc..3d1d189c 100644
+--- a/native/crates/livi-ui/ui/projection.slint
++++ b/native/crates/livi-ui/ui/projection.slint
+@@ -38,6 +38,8 @@ export component ProjectionPage inherits Rectangle {
+     // OpenP2000 (fork only): the settings pages' back chevron, the first knob stop, while no
+     // phone streams (the phone's picture then has the whole page). Off by default.
+     in property <bool> can-back;
++    // The wide page's title: "Phone", or what the connected phone runs.
++    in property <string> phone-name: "Phone";
+     // The small panel's page is Android Auto's (its Home has a tile for each).
+     in property <bool> android;
+     // ... and the other one runs.
+@@ -133,7 +135,7 @@ export component ProjectionPage inherits Rectangle {
+             x: Metrics.pad-x + Metrics.slot-left + 8px;
+             y: Metrics.pad-top;
+             height: Metrics.header-h;
+-            text: "CarPlay";
++            text: root.phone-name;
+             font-size: Metrics.title-px;
+             vertical-alignment: center;
+             color: Theme.text;
+@@ -143,7 +145,7 @@ export component ProjectionPage inherits Rectangle {
+             width: parent.width * 0.40;
+             y: parent.height * 0.31;
+             height: parent.height * 0.22;
+-            text: root.waiting ? "Connecting…" : "Connect iPhone";
++            text: root.waiting ? "Connecting…" : "Connect your phone";
+             font-size: min(58px * Ui.nbt-scale, root.width * 0.045);
+             font-weight: Theme.weight-bold;
+             vertical-alignment: center;
+@@ -155,7 +157,7 @@ export component ProjectionPage inherits Rectangle {
+             width: parent.width * 0.40;
+             y: parent.height * 0.55;
+             height: parent.height * 0.28;
+-            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Devices";
++            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Connections";
+             font-size: min(34px * Ui.nbt-scale, root.width * 0.03);
+             color: Theme.text-secondary;
+         }

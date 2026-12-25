@@ -1,0 +1,2899 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 19:03:06 +0100
+Subject: [PATCH 526/531] The small panel in the look of the newer PCM; a
+ switch for wireless CarPlay
+
+Only below 600x320; larger screens keep their look.
+- Home: a bar at the bottom with Android Auto, CarPlay, Now Playing and Settings, above it the
+  owner's picture, the clock and symbols for phone, Bluetooth and USB (top_bar.slint).
+- The other pages: a slim top row with Back, title, clock and Home instead of the side column.
+- Buttons, switches and the bar's selected item are flat tiles with a red line (tile.slint).
+  Red is only a solid line or bar; the row under the knob is grey.
+- Names: Now Playing, Connections, Touchscreen, Android Auto & Apple CarPlay. The front
+  camera's time out is written 5s, not 5S.
+- Settings: Wireless Android Auto first, then the new switch Wireless CarPlay, kept across a
+  power-off (kept.rs, ten keys).
+- The owner's icons, font and picture are read from ui/assets/local when they are there
+  (build.rs); Git ignores that folder. Without them LIVI's own are used.
+- openp2000_window --demo: a made-up phone, song and USB stick.
+
+Looked at in the window on a Mac. The full tests have not run since the last changes, and it
+has not been on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/livi-ui-model/src/icons.rs      |   7 +
+ .../livi-ui-model/src/settings/car_setting.rs |  10 +-
+ .../livi-ui-model/src/settings/dsp_eq.rs      |   2 +-
+ .../crates/livi-ui-model/src/settings/kept.rs |  19 +-
+ .../livi-ui-model/src/settings/profile.rs     |  36 +--
+ .../livi-ui-model/src/settings/touch_panel.rs |   4 +-
+ native/crates/livi-ui/build.rs                |  97 ++++++-
+ .../livi-ui/examples/openp2000/core_state.rs  |  14 +-
+ .../livi-ui/examples/openp2000_simulator.md   |  50 ++--
+ .../livi-ui/examples/openp2000_simulator.rs   | 245 +++++++++++-------
+ .../livi-ui/examples/openp2000_window.rs      |  14 +-
+ native/crates/livi-ui/ui/app.slint            |  38 +--
+ native/crates/livi-ui/ui/assets/README.md     |   9 +-
+ native/crates/livi-ui/ui/home.slint           |   6 +-
+ native/crates/livi-ui/ui/home_compact.slint   | 100 +++----
+ native/crates/livi-ui/ui/icons/Check.svg      |   1 +
+ native/crates/livi-ui/ui/icons/TitleBack.svg  |   1 +
+ native/crates/livi-ui/ui/interaction.slint    |   4 +-
+ native/crates/livi-ui/ui/media.slint          |  47 ++--
+ native/crates/livi-ui/ui/media_parts.slint    |  25 +-
+ native/crates/livi-ui/ui/overlays.slint       |  14 +-
+ native/crates/livi-ui/ui/projection.slint     |  23 +-
+ .../crates/livi-ui/ui/settings/actions.slint  |  15 +-
+ .../crates/livi-ui/ui/settings/controls.slint |  37 ++-
+ .../livi-ui/ui/settings/equalizer.slint       |  25 +-
+ .../crates/livi-ui/ui/settings/fields.slint   |  14 +-
+ .../crates/livi-ui/ui/settings/header.slint   |   4 +-
+ .../crates/livi-ui/ui/settings/metrics.slint  |  12 +-
+ native/crates/livi-ui/ui/settings/row.slint   |  41 +--
+ native/crates/livi-ui/ui/settings/view.slint  |  66 +++--
+ native/crates/livi-ui/ui/setup_compact.slint  |  30 +--
+ native/crates/livi-ui/ui/side_bar.slint       |  74 ------
+ native/crates/livi-ui/ui/theme.slint          |  52 +++-
+ native/crates/livi-ui/ui/tile.slint           |  27 ++
+ native/crates/livi-ui/ui/top_bar.slint        | 148 +++++++++++
+ 35 files changed, 866 insertions(+), 445 deletions(-)
+ create mode 100644 native/crates/livi-ui/ui/icons/Check.svg
+ create mode 100644 native/crates/livi-ui/ui/icons/TitleBack.svg
+ delete mode 100644 native/crates/livi-ui/ui/side_bar.slint
+ create mode 100644 native/crates/livi-ui/ui/tile.slint
+ create mode 100644 native/crates/livi-ui/ui/top_bar.slint
+
+diff --git a/native/crates/livi-ui-model/src/icons.rs b/native/crates/livi-ui-model/src/icons.rs
+index f8aa3d03..aad318b1 100644
+--- a/native/crates/livi-ui-model/src/icons.rs
++++ b/native/crates/livi-ui-model/src/icons.rs
+@@ -144,6 +144,13 @@ const SETTINGS: &[(&str, &str)] = &[
+     ("debugLogging", "BugReportOutlined"),
+     ("restart", "RestartAltOutlined"),
+     ("poweroff", "PowerSettingsNewOutlined"),
++    // OpenP2000: the stock Car Setting rows.
++    ("carReverseCamera", "CameraAltOutlined"),
++    ("carReverseCondition", "LinearScaleOutlined"),
++    ("carFrontCameraTimeout", "ScheduleOutlined"),
++    ("carRightView", "VisibilityOutlined"),
++    ("carReverseGuidelines", "Route"),
++    ("carReverseRadar", "SettingsInputAntennaOutlined"),
+ ];
+ 
+ pub fn settings_icon(key: &str) -> Option<&'static str> {
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index 977eeea2..e88b5e42 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -47,6 +47,7 @@ struct Item {
+     id: u8,
+     key: &'static str,
+     path: &'static str,
++    icon: &'static str,
+     label: &'static str,
+     choices: &'static [&'static str],
+     default: u8,
+@@ -58,6 +59,7 @@ const ITEMS: [Item; 6] = [
+         id: 0x83,
+         key: "reverseCamera",
+         path: "mcuCar.reverseCamera",
++        icon: "carReverseCamera",
+         label: "Reverse camera",
+         choices: &[
+             "None",
+@@ -71,6 +73,7 @@ const ITEMS: [Item; 6] = [
+         id: 0x8A,
+         key: "reverseCondition",
+         path: "mcuCar.reverseCondition",
++        icon: "carReverseCondition",
+         label: "Reverse condition",
+         choices: &["Parking Key", "Reverse State", "Gear Position"],
+         default: 2,
+@@ -79,14 +82,16 @@ const ITEMS: [Item; 6] = [
+         id: 0x84,
+         key: "frontCameraTimeout",
+         path: "mcuCar.frontCameraTimeout",
++        icon: "carFrontCameraTimeout",
+         label: "Front camera time out",
+-        choices: &["0S", "5S", "10S", "15S", "20S", "25S", "30S"],
++        choices: &["0s", "5s", "10s", "15s", "20s", "25s", "30s"],
+         default: 0,
+     },
+     Item {
+         id: 0x87,
+         key: "rightView",
+         path: "mcuCar.rightView",
++        icon: "carRightView",
+         label: "Dedicated right view",
+         choices: &["Off", "CAN Active", "12V Active"],
+         default: 0,
+@@ -95,6 +100,7 @@ const ITEMS: [Item; 6] = [
+         id: 0x93,
+         key: "reverseGuidelines",
+         path: "mcuCar.reverseGuidelines",
++        icon: "carReverseGuidelines",
+         label: "Reverse Guidelines",
+         choices: &["Off", "On"],
+         default: 1,
+@@ -103,6 +109,7 @@ const ITEMS: [Item; 6] = [
+         id: 0x94,
+         key: "reverseRadar",
+         path: "mcuCar.reverseRadar",
++        icon: "carReverseRadar",
+         label: "Reverse radar",
+         choices: &["Off", "On"],
+         default: 1,
+@@ -242,6 +249,7 @@ pub fn page() -> Node {
+                         .map(|(i, text)| number_choice(text, i as f64))
+                         .collect(),
+                 )
++                .icon(item.icon)
+                 .display_value()
+                 .page(Label::plain(item.label))
+             })
+diff --git a/native/crates/livi-ui-model/src/settings/dsp_eq.rs b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+index 2128c0ea..1e62eb4d 100644
+--- a/native/crates/livi-ui-model/src/settings/dsp_eq.rs
++++ b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+@@ -359,7 +359,7 @@ pub fn page() -> Node {
+             .page(Label::plain("Reset to flat")),
+         ],
+     )
+-    .icon("audio")
++    .icon("equalizer")
+ }
+ 
+ /// Whether the node is the page or one of its rows (what needs the values).
+diff --git a/native/crates/livi-ui-model/src/settings/kept.rs b/native/crates/livi-ui-model/src/settings/kept.rs
+index 9c0d4f41..c54b2de7 100644
+--- a/native/crates/livi-ui-model/src/settings/kept.rs
++++ b/native/crates/livi-ui-model/src/settings/kept.rs
+@@ -71,7 +71,7 @@ pub enum Form {
+ 
+ /// Core's configuration keys that are kept, and what a value looks like.
+ /// The same list, in the same order, is in `carplay-config.sh`.
+-pub const KEYS: [(&str, Form); 10] = [
++pub const KEYS: [(&str, Form); 11] = [
+     ("autoConn", Form::Switch),
+     ("appearanceMode", Form::Appearance),
+     ("audioVolume", Form::Level),
+@@ -80,6 +80,7 @@ pub const KEYS: [(&str, Form); 10] = [
+     ("callVolume", Form::Level),
+     ("hand", Form::Hand),
+     ("wirelessAaEnabled", Form::Switch),
++    ("wirelessCpEnabled", Form::Switch),
+     ("autoSwitchOnReverse", Form::Switch),
+     ("airplayEnabled", Form::Switch),
+ ];
+@@ -121,7 +122,7 @@ pub fn valid(form: Form, text: &str) -> bool {
+ }
+ 
+ /// One value per key, `None` where the file has none.
+-pub type Values = [Option<String>; 10];
++pub type Values = [Option<String>; 11];
+ 
+ /// The valid lines of a file; anything else in it is left out (as the boot
+ /// script ignores it). The last valid line of a key counts.
+@@ -180,7 +181,7 @@ struct Pending {
+ }
+ 
+ static PENDING: Mutex<Pending> = Mutex::new(Pending {
+-    changes: [None, None, None, None, None, None, None, None, None, None],
++    changes: [None, None, None, None, None, None, None, None, None, None, None],
+     due: None,
+     waiting: false,
+ });
+@@ -338,8 +339,8 @@ mod tests {
+             let text = text_of(form, value).unwrap_or_else(|| panic!("{key}: {value}"));
+             assert!(valid(form, &text), "{key}={text}");
+         }
+-        // and a row of the P2000 tree: CarPlay's eight, Car's switch and Media's AirPlay switch,
+-        // nothing else of core's
++        // and a row of the P2000 tree: CarPlay's nine, Car's switch and Media's AirPlay switch,
++        // nothing else of core's (in any order: the file's lines are read by name)
+         let tree = apply_as(
+             crate::settings::raw_schema(),
+             Profile {
+@@ -355,8 +356,10 @@ mod tests {
+                 .filter(|p| !p.starts_with("mcuCar."))
+                 .collect()
+         };
+-        let shown: Vec<_> = ["carplay", "car", "media"].into_iter().flat_map(rows).collect();
+-        let kept: Vec<_> = KEYS.iter().map(|(k, _)| *k).collect();
++        let mut shown: Vec<_> = ["carplay", "car", "media"].into_iter().flat_map(rows).collect();
++        let mut kept: Vec<_> = KEYS.iter().map(|(k, _)| *k).collect();
++        shown.sort_unstable();
++        kept.sort_unstable();
+         assert_eq!(shown, kept);
+     }
+ 
+@@ -397,7 +400,7 @@ mod tests {
+         let v = parse(text);
+         assert_eq!(
+             v,
+-            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None, None]
++            [Some("false".into()), None, None, Some("0.30".into()), None, None, Some("1".into()), None, None, None, None]
+         );
+         assert_eq!(
+             render(&v).lines().skip(2).collect::<Vec<_>>(),
+diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
+index df38a41e..f47dfa6d 100644
+--- a/native/crates/livi-ui-model/src/settings/profile.rs
++++ b/native/crates/livi-ui-model/src/settings/profile.rs
+@@ -22,7 +22,7 @@
+ // - LAST and LABELS: a row put last on its page; a row named differently.
+ //
+ // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
+-// in the P2000 tree; the driving side since 2026-12-16): Phones (LIVI's Devices); CarPlay (auto
++// in the P2000 tree; the driving side since 2026-12-16): Connections (LIVI's Devices); CarPlay (auto
+ // connect, phone appearance, four volumes, driving side); Car (camera on reverse gear, then the six rows of the stock Car
+ // Setting page); Media (since 2026-12-23: the AirPlay switch); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
+ // Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
+@@ -95,10 +95,9 @@ pub const DROP: &[&str] = &[
+     "car:carPlayClusterEta",
+     "car:carPlayClusterSpeedLimit",
+     // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no system sounds,
+-    // one (dark) look, no overlay messages; wireless CarPlay is always on.
++    // one (dark) look, no overlay messages.
+     "car:speedUnit",
+     "car:temperatureUnit",
+-    "general/connections:wirelessCpEnabled",
+     "general:startPage",
+     "general:language",
+     "audio:systemSoundsVolume",
+@@ -138,13 +137,16 @@ pub const DEVELOPER: &[&str] = &[
+ /// The unit's own top-level pages: (route, label, icon, the page it follows).
+ /// They hold what MOVE sends them.
+ pub const PAGES: &[(&str, &str, &str, &str)] = &[
+-    ("carplay", "CarPlay", "wirelessCp", "devices"),
++    ("carplay", "Android Auto & Apple CarPlay", "wirelessCp", "devices"),
+     ("media", "Media", "media", "car"),
+ ];
+ 
+ /// Shown elsewhere: (row, the top-level page it goes to). The rows come first
+ /// on that page, in this order.
+ pub const MOVE: &[(&str, &str)] = &[
++    ("general/connections:wirelessAaEnabled", "carplay"),
++    // Off: an iPhone only by cable, and the unit does not look for one.
++    ("general/connections:wirelessCpEnabled", "carplay"),
+     ("general/connections:autoConn", "carplay"),
+     ("appearance:appearanceMode", "carplay"),
+     ("audio:audioVolume", "carplay"),
+@@ -154,7 +156,6 @@ pub const MOVE: &[(&str, &str)] = &[
+     // Where the phone puts its side dock (the driver's side). A change ends
+     // the session (core's restart list); the phone connects again.
+     ("car:hand", "carplay"),
+-    ("general/connections:wirelessAaEnabled", "carplay"),
+     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
+     // The stock Car Setting rows, all of them, in the stock order.
+     ("car/carSetting:mcuCar.reverseCamera", "car"),
+@@ -171,10 +172,10 @@ pub const MOVE: &[(&str, &str)] = &[
+ pub const LAST: &[&str] = &["system/restart"];
+ 
+ /// Named differently (the row and its own page): on LIVI's Audio page "Music"
+-/// is a volume by its place, on the CarPlay page it has to say so. The unit
+-/// knows phones only: Devices is Phones (forget them there, 2026-12-21).
++/// is a volume by its place, on the CarPlay page it has to say so. Devices
++/// is Connections (forget phones there; the owner's name for it, 2026-12-23).
+ pub const LABELS: &[(&str, &str)] = &[
+-    ("devices", "Phones"),
++    ("devices", "Connections"),
+     ("audio:audioVolume", "Music volume"),
+     ("audio:navVolume", "Navigation volume"),
+     ("audio:voiceAssistantVolume", "Voice assistant volume"),
+@@ -424,6 +425,8 @@ mod tests {
+     /// Web interface, SSH access) are checked by their own tests.
+     const VISIBLE: &[&str] = &[
+         "devices:bluetoothPairedDevices",
++        "carplay:wirelessAaEnabled",
++        "carplay:wirelessCpEnabled",
+         "carplay:autoConn",
+         "carplay:appearanceMode",
+         "carplay:audioVolume",
+@@ -431,7 +434,6 @@ mod tests {
+         "carplay:voiceAssistantVolume",
+         "carplay:callVolume",
+         "carplay:hand",
+-        "carplay:wirelessAaEnabled",
+         "car:autoSwitchOnReverse",
+         "media:airplayEnabled",
+         "system/about:page=About",
+@@ -535,7 +537,7 @@ mod tests {
+             "General, Video, Appearance and an empty Audio are gone; no Developer page without the flag"
+         );
+         let phones = tree.children().iter().find(|c| c.route_key() == Some("devices")).unwrap();
+-        assert_eq!(phones.label.text, "Phones", "the unit knows phones only");
++        assert_eq!(phones.label.text, "Connections");
+     }
+ 
+     #[test]
+@@ -564,7 +566,6 @@ mod tests {
+             for hidden in [
+                 ":speedUnit",
+                 ":temperatureUnit",
+-                ":wirelessCpEnabled",
+                 ":startPage",
+                 ":language",
+                 "dab",
+@@ -578,33 +579,34 @@ mod tests {
+         }
+     }
+ 
+-    /// The CarPlay page is the unit's own: eight of LIVI's rows, unchanged but
++    /// The CarPlay page is the unit's own: nine of LIVI's rows, unchanged but
+     /// for the volumes' and the driving side's names.
+     #[test]
+     fn the_carplay_page_has_the_session_rows_with_volume_names() {
+         let tree = apply_as(raw_schema(), P2000);
+         let page = &tree.children()[1];
+         assert_eq!(page.route_key(), Some("carplay"));
+-        assert_eq!((page.label.text, page.icon), ("CarPlay", Some("wirelessCp")));
++        assert_eq!((page.label.text, page.icon), ("Android Auto & Apple CarPlay", Some("wirelessCp")));
+         let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
+         assert_eq!(
+             labels,
+             [
++                "Wireless Android Auto",
++                "Wireless CarPlay",
+                 "Auto Connect",
+                 "Phone Appearance",
+                 "Music volume",
+                 "Navigation volume",
+                 "Voice assistant volume",
+                 "Call volume",
+-                "Driving side",
+-                "Wireless Android Auto"
++                "Driving side"
+             ]
+         );
+-        for row in &page.children()[2..6] {
++        for row in &page.children()[4..8] {
+             assert!(matches!(row.kind, Kind::Slider));
+             assert_eq!(row.page_title.map(|l| l.text), Some(row.label.text));
+         }
+-        let hand = &page.children()[6];
++        let hand = &page.children()[8];
+         assert_eq!(hand.path, "hand");
+         assert_eq!(hand.page_title.map(|l| l.text), Some("Driving side"));
+         let Kind::Select { options, .. } = &hand.kind else {
+diff --git a/native/crates/livi-ui-model/src/settings/touch_panel.rs b/native/crates/livi-ui-model/src/settings/touch_panel.rs
+index 1c634d64..09440d84 100644
+--- a/native/crates/livi-ui-model/src/settings/touch_panel.rs
++++ b/native/crates/livi-ui-model/src/settings/touch_panel.rs
+@@ -179,10 +179,10 @@ pub fn node() -> Option<Node> {
+ pub fn page() -> Node {
+     Node::route(
+         ROUTE,
+-        Label::plain("Touch"),
++        Label::plain("Touchscreen"),
+         vec![Node::new(
+             Kind::Custom(CustomPage::TouchPanel),
+-            Label::plain("Touch"),
++            Label::plain("Touchscreen"),
+             "",
+         )],
+     )
+diff --git a/native/crates/livi-ui/build.rs b/native/crates/livi-ui/build.rs
+index 71e148fa..606bf4c2 100644
+--- a/native/crates/livi-ui/build.rs
++++ b/native/crates/livi-ui/build.rs
+@@ -4,6 +4,69 @@
+ 
+ use std::fmt::Write;
+ 
++/// OpenP2000: the owner's icons (`ui/assets/local/icons/`, not in the
++/// repository) for LIVI's names, by what the P2000's pages use each one for.
++const LOCAL_ICONS: &[(&str, &str)] = &[
++    ("ArrowBackIosOutlined", "arrow-head-left"),
++    ("ArrowForwardIosOutlined", "arrow-head-right"),
++    ("ExpandLess", "arrow-head-up"),
++    ("ExpandMore", "arrow-head-down"),
++    ("HomeOutlined", "home"),
++    ("SettingsOutlined", "configurate"),
++    ("SmartphoneOutlined", "mobile"),
++    ("DeleteOutlined", "delete"),
++    ("Check", "check"),
++    ("OpenInFull", "external"),
++    ("SkipPrevious", "skip-backward"),
++    ("PlayArrow", "play"),
++    ("Pause", "pause"),
++    ("SkipNext", "skip-forward"),
++    // Settings
++    ("PhoneIphoneOutlined", "logo-apple-carplay"),
++    ("DirectionsCarOutlined", "coupe"),
++    ("VolumeUpOutlined", "volume-up"),
++    ("MemoryOutlined", "configurate"),
++    // Android Auto & Apple CarPlay
++    ("AutorenewOutlined", "refresh"),
++    ("BrightnessAutoOutlined", "theme"),
++    ("MusicNoteOutlined", "volume-up"),
++    ("NavigationOutlined", "north-arrow"),
++    ("RecordVoiceOverOutlined", "microphone"),
++    ("CallOutlined", "phone"),
++    ("SwapHorizOutlined", "steering-wheel"),
++    // Car
++    ("UTurnLeftOutlined", "return"),
++    ("CameraAltOutlined", "camera"),
++    ("LinearScaleOutlined", "switch"),
++    ("ScheduleOutlined", "stopwatch"),
++    ("VisibilityOutlined", "view"),
++    ("Route", "road"),
++    ("SettingsInputAntennaOutlined", "radar"),
++    // Audio, System
++    ("GraphicEqOutlined", "adjust"),
++    ("InfoOutlined", "information"),
++    ("WifiOutlined", "wifi"),
++    ("KeyOutlined", "lock"),
++    ("PublicOutlined", "globe"),
++    ("TouchAppOutlined", "trigger-finger"),
++    ("RestartAltOutlined", "reset"),
++    // Connections in the top row; drawn for this set, which has none
++    ("BluetoothOutlined", "bluetooth"),
++    ("Usb", "usb"),
++    ("AndroidOutlined", "android"),
++];
++
++/// The bar on the small panel's Home, and the phone in its top row, under names
++/// of their own: LIVI has no icon for the first two, its music note stands for a
++/// volume above, and the top row's phone is drawn for 18 pixels: each line
++/// lies in one row or column of them.
++const BAR_ICONS: &[(&str, &str)] = &[
++    ("bar-android-auto", "logo-android-auto"),
++    ("bar-carplay", "logo-apple-carplay"),
++    ("bar-music", "music-note"),
++    ("link-phone", "mobile-status"),
++];
++
+ fn main() {
+     livi_cfg::emit();
+     println!("cargo::rustc-check-cfg=cfg(winit)");
+@@ -27,7 +90,13 @@ fn main() {
+     names.sort();
+     let mut table = String::from("pub static ICONS: &[(&str, &[u8])] = &[\n");
+     for n in &names {
+-        let path = dir.join(format!("{n}.svg"));
++        let local = LOCAL_ICONS
++            .iter()
++            .find(|(name, _)| name == n)
++            .map(|(_, file)| dir.join("../assets/local/icons").join(format!("{file}.svg")))
++            .filter(|path| path.is_file());
++        let path = local.unwrap_or_else(|| dir.join(format!("{n}.svg")));
++        println!("cargo:rerun-if-changed={}", path.display());
+         writeln!(
+             table,
+             "    ({n:?}, include_bytes!({:?})),",
+@@ -35,24 +104,44 @@ fn main() {
+         )
+         .unwrap();
+     }
++    for (name, file) in BAR_ICONS {
++        let path = dir.join("../assets/local/icons").join(format!("{file}.svg"));
++        if path.is_file() {
++            println!("cargo:rerun-if-changed={}", path.display());
++            writeln!(table, "    ({name:?}, include_bytes!({:?})),", path.display().to_string()).unwrap();
++        }
++    }
+     table.push_str("];\n");
+     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("icons.rs");
+     std::fs::write(out, table).unwrap();
+ 
+-    // OpenP2000: the phone logos, where this machine has them (not in the
+-    // repository, ui/assets/README.md); without them the UI has icons of its own.
++    // OpenP2000: the phone logos, the picture on Home and the font, where this
++    // machine has them (not in the repository, ui/assets/README.md); without
++    // them the UI has icons of its own, its emblem and Roboto.
+     let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
+     println!("cargo:rerun-if-changed={}", assets.display());
+     let mut logos = String::new();
+-    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png")] {
++    for (name, file) in [("CARPLAY", "carplay.png"), ("ANDROID_AUTO", "android-auto.png"), ("HOME", "home.png")] {
+         let path = assets.join("local").join(file);
+         let value = if path.is_file() {
++            println!("cargo:rerun-if-changed={}", path.display());
+             format!("Some(include_bytes!({:?}))", path.display().to_string())
+         } else {
+             "None".into()
+         };
+         writeln!(logos, "pub static {name}: Option<&[u8]> = {value};").unwrap();
+     }
++    let fonts: Vec<_> = [400, 600, 700]
++        .iter()
++        .map(|weight| assets.join("local").join(format!("porsche-next-{weight}.ttf")))
++        .filter(|path| path.is_file())
++        .collect();
++    logos.push_str("pub static FONTS: &[&[u8]] = &[\n");
++    for path in fonts {
++        println!("cargo:rerun-if-changed={}", path.display());
++        writeln!(logos, "    include_bytes!({:?}),", path.display().to_string()).unwrap();
++    }
++    logos.push_str("];\n");
+     let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("logos.rs");
+     std::fs::write(out, logos).unwrap();
+ }
+diff --git a/native/crates/livi-ui/examples/openp2000/core_state.rs b/native/crates/livi-ui/examples/openp2000/core_state.rs
+index 965053af..17e4b948 100644
+--- a/native/crates/livi-ui/examples/openp2000/core_state.rs
++++ b/native/crates/livi-ui/examples/openp2000/core_state.rs
+@@ -69,10 +69,14 @@ pub struct Status {
+     /// Paired phones, and those of them that are reachable now.
+     pub paired: usize,
+     pub connected: usize,
++    /// A phone's hands-free link over Bluetooth is up.
++    pub bluetooth: bool,
+     pub title: String,
+     pub artist: String,
+     pub album: String,
+     pub playing: bool,
++    /// A USB stick with music or films is there (core lists no other).
++    pub usb: bool,
+     /// Which cover core publishes (`artwork::ArtKey`; the picture itself is
+     /// not copied here, and so not compared on every patch).
+     pub artwork: ArtKey,
+@@ -104,10 +108,14 @@ impl Status {
+                 .iter()
+                 .filter(|d| d.status != DeviceStatus::Offline)
+                 .count(),
++            bluetooth: devices.iter().any(|d| d.bluetooth),
+             title: text("title"),
+             artist: text("artist"),
+             album: text("album"),
+             playing: now["playing"].as_bool().unwrap_or(false),
++            usb: state["library"]["volumes"]
++                .as_array()
++                .is_some_and(|v| v.iter().any(|v| v["kind"] == "removable")),
+             artwork: ArtKey::of(state),
+         }
+     }
+@@ -132,7 +140,7 @@ mod tests {
+             "nowPlaying": {"title": "Song", "artist": "Band", "playing": true, "elapsedMs": 5.0},
+             "devices": [
+                 {"id": "aa", "name": "iPhone", "protocol": "carplay", "lastTransport": "wifi",
+-                 "status": "active", "session": 1, "batteryLevel": 80.0},
++                 "status": "active", "session": 1, "bluetooth": true, "batteryLevel": 80.0},
+                 {"id": "bb", "model": "Pixel 9", "protocol": "androidauto", "status": "offline"},
+                 {"id": "cc", "status": "available", "session": 2}
+             ]
+@@ -242,14 +250,18 @@ mod tests {
+                 phone: "iPhone".into(),
+                 paired: 3,
+                 connected: 2,
++                bluetooth: true,
+                 title: "Song".into(),
+                 artist: "Band".into(),
+                 album: String::new(),
+                 playing: true,
++                usb: false,
+                 artwork: ArtKey::default(),
+             }
+         );
+         assert_eq!(Status::of(&Value::Null), Status::default());
++        let drives = |kind: &str| json!({"library": {"volumes": [{"kind": "local"}, {"kind": kind}]}});
++        assert!(Status::of(&drives("removable")).usb && !Status::of(&drives("local")).usb);
+         // A phone without a name is shown by its model, then its id.
+         let s = json!({"devices": [{"id": "bb", "model": "Pixel 9", "status": "active"}]});
+         assert_eq!(Status::of(&s).phone, "Pixel 9");
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index ec4bf96f..40de2c21 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -73,7 +73,7 @@ It opens
+ 
+ - at the start (`--core`) while none is saved, over the first-start setup,
+ - with a finger resting anywhere for 10 s (not under the reverse view),
+-- with Settings > System > Touch > Calibrate,
++- with Settings > System > Touchscreen > Calibrate,
+ - at the start with `OPENP2000_TOUCH_CALIBRATE=1`, which the unit's autostart
+   sets for a file `touch-calibrate` on the stick; `0` never opens it at the
+   start.
+@@ -96,9 +96,11 @@ cargo run --manifest-path native/Cargo.toml -p livi-ui \
+ 
+ It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
+ `--scale` change that, `--setup` shows the first-start setup.
++`--demo` makes up a phone, a track and a USB stick.
+ `--panel shifted,mirrored,swapped` (one or more) makes the touch panel wrong,
+ `--state DIR` keeps the settings and the calibration for the next start; with
+-one of these the calibration opens at the start as on the unit. Keys: arrows,
++one of these the calibration opens at the start as on the unit. Settings > Car
++shows the unit's six rows; changes go nowhere. Keys: arrows,
+ Enter, Escape (Back), H (Home), R (reverse gear on and off).
+ 
+ `--mcu DIR`, with a checkout of OpenP2000, puts its simulated MCU
+@@ -157,22 +159,30 @@ up, and from the main Settings page to Home, the same way as the Back key.
+ ## Small panels (PCM 3.0, 400x240)
+ 
+ Below 600x320 (`Ui.compact`) the UI has layouts of its own; 1280x480 is not
+-touched by them. Home (`ui/home_compact.slint`) shows five tiles in two rows of
+-three: CarPlay, Android Auto, Media, Phones and Settings. Turning the knob walks through them, Up and Down change the row. Back
+-on a page a tile opened leads Home. Android
++touched by them. Home (`ui/home_compact.slint`) is a picture over a bar:
++Android Auto, CarPlay, Now Playing (the Media page) and Settings. The knob walks
++through them. Back on a page they opened leads Home. Android
+ Auto opens the projection page under its own name; no phone support is implied.
+ Both have plain icons unless the build finds their logos in `ui/assets/local/`
+-(not in the repository, `ui/assets/README.md`).
+-
+-On every page but Home a column on the right (`ui/side_bar.slint`) replaces the
+-top bar: clock, phone,
+-a Home button and, on lists longer than the page, up and down buttons that move
+-four rows. Settings > Phones has a bin on each phone, an open icon on the
+-CarPlay row and one full-width "Forget all"; without phones it shows the card
+-the CarPlay and Android Auto pages have (`ui/notice.slint`). Buttons are
+-rounded, page titles have no line under them. The first-start setup is `ui/setup_compact.slint`. The accent is red
+-unless `OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every
+-tile by knob and touch and uses the column's buttons (`compact-*.png`).
++(not in the repository, `ui/assets/README.md`); Home's picture and a font in
++place of Roboto come from there too.
++
++Home shows the clock and the connections over the picture (a phone in CarPlay or
++Android Auto, a phone's hands-free link, a USB stick with music; dimmed while
++there is none, as on the original system). Every other page has a top row
++(`ui/top_bar.slint`): Back and the title on the left, the clock in the middle and
++a Home button on the right. Back stays white with the knob on it; no item of the
++page is marked then. What is seen ends 12 pixels from the edges, as the content does (`Ui.margin`). A list longer
++than the page has up and down buttons beside the clock, which move four rows; the row
++itself does not scroll. Settings > Connections (LIVI's Devices) has a bin on each
++phone, an open icon on the CarPlay row and one full-width "Forget all"; without
++phones it shows the card the CarPlay and Android Auto pages have
++(`ui/notice.slint`). Buttons and switches are flat square tiles, lighter and
++with a red line at the bottom while on, touched or under the knob
++(`ui/tile.slint`); page titles have no line under them.
++The first-start setup is `ui/setup_compact.slint`. The accent is red unless
++`OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every item by
++knob and touch and uses the top row's buttons (`compact-*.png`).
+ 
+ ## Settings on the P2000
+ 
+@@ -293,7 +303,7 @@ restarts and runs as a stand-alone UI while there is no core.
+   leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
+   frame.
+ - The settings pages show core's state (`openp2000/core_state.rs`): Settings >
+-  Phones lists the paired phones (see below), and what is changed on a page
++  Connections lists the paired phones (see below), and what is changed on a page
+   goes to core as `setConfig`. The home page's
+   track title follows `nowPlaying`. Without a core the stand-alone state is
+   shown.
+@@ -328,9 +338,9 @@ Settings.
+ Before this the UI drew no prompt, so every request went unanswered and was
+ declined after 10 s: no phone could pair from the screen.
+ 
+-## Settings > Phones
++## Settings > Connections
+ 
+-LIVI's Devices page, named Phones on the P2000 (`profile::LABELS`), drawn by
++LIVI's Devices page, named Connections on the P2000 (`profile::LABELS`), drawn by
+ `openp2000/phones.rs` from the same state publish as before:
+ 
+ - the list: each phone core knows, by name (with "· Connected" while it
+@@ -351,7 +361,7 @@ LIVI's Devices page, named Phones on the P2000 (`profile::LABELS`), drawn by
+   entry as above, then every phone bond the helper lists, also one core's
+   list never had. The adapter stays discoverable and pairable throughout.
+ - a pairing request that comes while a "Forget …?" is open replaces it
+-  (nothing is forgotten) and returns to the Phones page.
++  (nothing is forgotten) and returns to the Connections page.
+ 
+ A touch on a settings row that opens a page (SettingsRow's `open`) now opens
+ it, as the knob's push does; before, only switches and buttons took touch.
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 3b49654b..98b888eb 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -721,32 +721,68 @@ fn prerender_art(ui: &AppWindow) {
+     }
+ }
+ 
+-/// The phone logos this machine had at build time (`build.rs`).
++/// The phone logos, Home's picture and the font this machine had at build time (`build.rs`).
+ mod logos {
+     include!(concat!(env!("OUT_DIR"), "/logos.rs"));
+ }
+ 
+-/// The phones' tiles with their logos where the build has them; otherwise the
+-/// plain icons of the `Art` global stay.
++/// The phones with their logos, and Home's picture, where the build has them;
++/// otherwise the plain icons of the `Art` global and the emblem stay.
+ fn set_logos(ui: &AppWindow) {
+-    let load = |bytes: Option<&[u8]>| -> Option<slint::Image> {
+-        let image = image::load_from_memory(bytes?)
+-            .inspect_err(|e| eprintln!("openp2000-ui: a phone logo does not decode: {e}"))
+-            .ok()?
+-            .into_rgba8();
+-        let (width, height) = image.dimensions();
+-        Some(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height)))
++    let load = |bytes: Option<&[u8]>| {
++        image::load_from_memory(bytes?)
++            .inspect_err(|e| eprintln!("openp2000-ui: a local picture does not decode: {e}"))
++            .ok()
++            .map(|image| image.into_rgba8())
+     };
+     let art = ui.global::<Art>();
++    let bar = (art.get_bar_icon() * ui.window().scale_factor()).round() as u32;
+     let none = slint::Color::default();
+     if let Some(image) = load(logos::CARPLAY) {
+-        art.set_carplay(image);
++        art.set_carplay_bar(picture(&image, Some(bar)));
++        art.set_carplay(picture(&image, None));
+         art.set_carplay_tint(none);
+     }
+     if let Some(image) = load(logos::ANDROID_AUTO) {
+-        art.set_android_auto(image);
++        art.set_android_auto_bar(picture(&image, Some(bar)));
++        art.set_android_auto(picture(&image, None));
+         art.set_android_auto_tint(none);
+     }
++    if let Some(image) = load(logos::HOME) {
++        art.set_home(picture(&image, None));
++    }
++}
++
++/// A decoded picture for Slint; `side`: made smaller to that square first, with
++/// the colours weighted by their alpha, so transparent edges get no dark rim.
++fn picture(image: &image::RgbaImage, side: Option<u32>) -> slint::Image {
++    let mut image = image.clone();
++    for p in image.pixels_mut() {
++        let a = u16::from(p.0[3]);
++        for c in &mut p.0[..3] {
++            *c = ((u16::from(*c) * a + 127) / 255) as u8;
++        }
++    }
++    if let Some(side) = side {
++        image = image::imageops::resize(&image, side, side, image::imageops::FilterType::Triangle);
++    }
++    let (width, height) = image.dimensions();
++    slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height))
++}
++
++/// The local font (Porsche Next) in place of Roboto, where the build has it.
++/// Characters it lacks come from the other fonts, as Roboto's do.
++fn set_font(ui: &AppWindow) {
++    use slint::fontique_012::fontique::Blob;
++    let mut collection = slint::fontique_012::shared_collection();
++    let mut family = None;
++    for &bytes in logos::FONTS {
++        let fonts = collection.register_fonts(Blob::new(std::sync::Arc::new(bytes)), None);
++        family = fonts.first().map(|(id, _)| *id).or(family);
++    }
++    if let Some(name) = family.and_then(|id| collection.family_name(id).map(slint::SharedString::from)) {
++        ui.global::<Theme>().set_font(name);
++    }
+ }
+ 
+ /// `--bake-art DIR`: rasterise the home artwork for this window size and write
+@@ -787,6 +823,20 @@ fn prefetch_baked_art() {
+ /// after that frame is on screen (or before the checks run).
+ fn set_late_icons(ui: &AppWindow) {
+     ui.set_projection_icon(icon("CropPortraitOutlined"));
++    if ui.global::<Ui>().get_compact() {
++        let icons = ui.global::<Icons>();
++        icons.set_back(icon("ArrowBackIosOutlined"));
++        icons.set_forward(icon("ArrowForwardIosOutlined"));
++        icons.set_up(icon("ExpandLess"));
++        icons.set_down(icon("ExpandMore"));
++        icons.set_home(icon("HomeOutlined"));
++        icons.set_check(icon("Check"));
++        icons.set_phone(icon("SmartphoneOutlined"));
++        icons.set_previous(icon("SkipPrevious"));
++        icons.set_play(icon("PlayArrow"));
++        icons.set_pause(icon("Pause"));
++        icons.set_next(icon("SkipNext"));
++    }
+     trace::mark("projection icon (svg parse)");
+ }
+ 
+@@ -796,22 +846,10 @@ fn tile_page(tile: HomeTile) -> Page {
+     match tile {
+         HomeTile::Carplay | HomeTile::AndroidAuto => Page::Projection,
+         HomeTile::Media => Page::Media,
+-        HomeTile::Settings | HomeTile::Phones => Page::Settings,
++        HomeTile::Settings => Page::Settings,
+     }
+ }
+ 
+-/// The settings page a tile of the small panel's Home opens, as the rows that
+-/// lead to it from the main settings page.
+-fn tile_settings(tile: HomeTile) -> &'static [&'static str] {
+-    match tile {
+-        HomeTile::Phones => &["Phones"],
+-        _ => &[],
+-    }
+-}
+-
+-/// The tiles in a row of the small panel's Home (`home_compact.slint`).
+-const COMPACT_COLUMNS: i32 = 3;
+-
+ /// The home tile at a knob focus position, if there is one.
+ fn home_tile(ui: &AppWindow, index: i32) -> Option<HomeTile> {
+     usize::try_from(index).ok().and_then(|i| ui.get_home_tiles().row_data(i))
+@@ -902,7 +940,7 @@ struct Controller {
+     /// a check) takes it.
+     phone_touch: Option<Input>,
+     /// The touch panel's calibration while it is open, what a button on
+-    /// Settings > System > Touch asked for, and a matrix the loop is to give
++    /// Settings > System > Touchscreen asked for, and a matrix the loop is to give
+     /// its `Touch` (`Some(None)`: the default).
+     calibration: Option<calibrate::Calibration>,
+     touch_ask: Option<touch_panel::Ask>,
+@@ -912,8 +950,27 @@ struct Controller {
+ impl Controller {
+     /// The state the settings pages show without a core (with core's
+     /// defaults for what this UI itself acts on: `autoSwitchOnReverse`).
++    /// `OPENP2000_DEMO=1` (`openp2000_window --demo`): without a core, a phone
++    /// with a track and a USB stick, to see the pages with something on them.
++    fn demo_state() -> Option<Value> {
++        if std::env::var("OPENP2000_DEMO").as_deref() != Ok("1") {
++            return None;
++        }
++        let mut state = Self::stand_alone_state();
++        merge(&mut state, json!({
++            "devices": [
++                {"id":"aa:00:00:00:00:01","name":"Demo phone","protocol":"androidauto","status":"active","session":1,"bluetooth":true},
++                {"id":"aa:00:00:00:00:02","name":"Second phone","protocol":"carplay","status":"offline"},
++            ],
++            "nowPlaying": {"title":"A Rather Long Title of a Song","artist":"The Artist","album":"The Album","playing":true},
++            "library": {"volumes":[{"kind":"removable","path":"/media/demo"}]},
++            "system": {"utcOffsetMinutes":60},
++        }));
++        Some(state)
++    }
++
+     fn stand_alone_state() -> Value {
+-        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenP2000","androidAutoName":"OpenP2000"},"system":{},"devices":[]})
++        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenP2000","androidAutoName":"OpenP2000","wirelessAaEnabled":true,"wirelessCpEnabled":true},"system":{},"devices":[]})
+     }
+ 
+     fn new() -> Self {
+@@ -989,7 +1046,7 @@ impl Controller {
+         // Settings > System > Setup's "Run again": this UI's, never core's.
+         let (changes, again) = first_setup::take(changes);
+         self.setup_again |= again;
+-        // Settings > System > Touch: likewise.
++        // Settings > System > Touchscreen: likewise.
+         let (changes, ask) = touch_panel::take(changes);
+         self.touch_ask = ask.or(self.touch_ask);
+         // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
+@@ -1017,7 +1074,7 @@ impl Controller {
+         let t = std::time::Instant::now();
+         let changed = match &core {
+             Some(core) => self.follow(ui, Some(&core.mirror().json)),
+-            None => self.follow(ui, None),
++            None => self.follow(ui, Self::demo_state().as_ref()),
+         };
+         self.core = core;
+         self.detail.state_us += t.elapsed().as_micros() as u64;
+@@ -1037,6 +1094,10 @@ impl Controller {
+             ui.set_artist(status.artist.as_str().into());
+             ui.set_album(status.album.as_str().into());
+             ui.set_playing(status.playing);
++            let links = ui.global::<Links>();
++            links.set_phone(!status.phone.is_empty());
++            links.set_bluetooth(status.bluetooth);
++            links.set_usb(status.usb);
+             let old = &self.status;
+             let album_changed = status.album != old.album || (status.album.is_empty() && status.artist != old.artist);
+             // Decoded only when the cover itself changed (`artwork::Tracker`).
+@@ -1456,6 +1517,7 @@ impl Controller {
+                 s.set_empty_text(text.into());
+                 s.set_title(title.into());
+                 s.set_kind(ScreenKind::List);
++                s.set_icons(rows.iter().any(|r| r.icon.is_some()));
+                 self.rows = rows;
+                 // Read the saved curve on entry, never on each knob detent.
+                 if self.route.is_empty() && self.rows.iter().any(|row| row.label == "Audio") {
+@@ -1735,18 +1797,6 @@ impl Controller {
+     fn open_tile(&mut self, ui: &AppWindow, tile: HomeTile) {
+         ui.set_projection_android(tile == HomeTile::AndroidAuto);
+         self.open_page(ui, tile_page(tile));
+-        for label in tile_settings(tile) {
+-            let Some(node) = self.rows.iter().find(|r| r.label == *label && r.enabled).map(|r| r.node) else {
+-                break;
+-            };
+-            if !self.settings().opens(&self.route, node) {
+-                break;
+-            }
+-            self.route.push(node);
+-            self.settings_screen(ui);
+-        }
+-        self.entry = self.route.len();
+-        self.enter_main(ui);
+     }
+ 
+     fn home(&mut self, ui: &AppWindow) {
+@@ -2347,17 +2397,6 @@ impl Controller {
+             repeat,
+             keyboard: false,
+         };
+-        if ui.get_page() == Page::Home && ui.global::<Ui>().get_compact() && matches!(code, "ArrowUp" | "ArrowDown") {
+-            // Two rows of tiles: up and down keep the column.
+-            // (the lower row's free place stands for its last tile).
+-            let (at, last) = (f.get_main_index(), self.target_count(ui) - 1);
+-            if code == "ArrowDown" && at < COMPACT_COLUMNS {
+-                f.set_main_index((at + COMPACT_COLUMNS).min(last));
+-            } else if code == "ArrowUp" && at >= COMPACT_COLUMNS {
+-                f.set_main_index(at - COMPACT_COLUMNS);
+-            }
+-            return true;
+-        }
+         let outcome = decide(code, ctx, &self.state["config"]);
+         match outcome {
+             Outcome::EnterMain => self.enter_main(ui),
+@@ -2941,7 +2980,7 @@ fn toggle_checks(
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+-    let (page, label) = if Profile::detect().p2000 { ("CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
++    let (page, label) = if Profile::detect().p2000 { ("Android Auto & Apple CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
+     let appearance = index_of(page).ok_or("no page with a checkbox")?;
+     // Back is focus stop 0 on every page: row i is focus stop i + 1.
+     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+@@ -3090,7 +3129,7 @@ fn kept_checks(
+     };
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+-    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side", "Wireless Android Auto"]);
++    assert_eq!(labels, ["Wireless Android Auto", "Wireless CarPlay", "Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
+     assert!(kept::wait_idle(Duration::from_secs(5)));
+     let on = c.borrow().rows[auto].checked;
+     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
+@@ -3115,7 +3154,7 @@ fn kept_checks(
+     assert_eq!(kept::writes(), written + 1, "ten steps, one write");
+     assert!(!file.with_extension("conf.tmp").exists());
+     tap(ui, "Escape")?;
+-    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "CarPlay");
++    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Android Auto & Apple CarPlay");
+     Ok(())
+ }
+ 
+@@ -3138,9 +3177,9 @@ fn touch_at(ui: &AppWindow, x: f32, y: f32) {
+     settle(ui);
+ }
+ 
+-/// The small panel's Home and side column (`Ui.compact`): every tile opens
++/// The small panel's Home and top row (`Ui.compact`): every tile opens
+ /// its own page, pushed and touched where it is drawn; Back leads Home from
+-/// there and up one page from a page below it; the side column's Home and
++/// there and up one page from a page below it; the top row's Home and
+ /// scroll buttons work. From and back to Home.
+ fn compact_checks(
+     ui: &AppWindow,
+@@ -3149,20 +3188,19 @@ fn compact_checks(
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let f = ui.global::<Focus>();
+     let s = ui.global::<SettingsState>();
+-    let titles = ["", "", "", "Phones", "Settings"];
++    let tiles = ui.get_home_tiles().row_count();
+     let opened = |i: usize| {
+         let tile = home_tile(ui, i as i32);
+         assert_eq!(Some(ui.get_page()), tile.map(tile_page), "tile {i}");
+         assert_eq!(ui.get_projection_android(), tile == Some(HomeTile::AndroidAuto), "tile {i}");
+         if ui.get_page() == Page::Settings {
+-            assert_eq!(s.get_title(), titles[i], "tile {i}");
++            assert_eq!(s.get_title(), "Settings", "tile {i}");
+         }
+         assert_eq!(f.get_main_index(), 0, "tile {i}: on Back, as every page starts");
+     };
+-    let side = ui.global::<Ui>().get_side_bar();
+     let (width, height) = (ui.global::<Ui>().get_width(), ui.global::<Ui>().get_height());
+-    let home_button = (width - side / 2.0, height - 20.0);
+-    for i in 0..titles.len() {
++    let home_button = (width - 20.0, 18.0);
++    for i in 0..tiles {
+         tap(ui, "Home")?;
+         for _ in 0..i {
+             tap(ui, "Right")?;
+@@ -3172,31 +3210,25 @@ fn compact_checks(
+         capture(&format!("compact-tile-{i}"))?;
+         tap(ui, "Escape")?;
+         assert_eq!((ui.get_page(), f.get_main_index()), (Page::Home, 0), "Back from tile {i}");
+-        // The tile's outer corner and its middle, then the column's Home button.
+-        let (column, row) = ((i % 3) as f32, (i / 3) as f32);
++        // The tile's outer corner and its middle, then the top row's Home button.
+         for (dx, dy) in [(0.5, 0.5), (0.06, 0.04)] {
+-            touch_at(ui, 4.0 + (column + dx) * (width - 8.0) / 3.0, (row + dy) * height / 2.0);
++            touch_at(ui, (i as f32 + dx) * width / tiles as f32, height - 54.0 * (1.0 - dy));
+             opened(i);
+             touch_at(ui, home_button.0, home_button.1);
+             assert_eq!(ui.get_page(), Page::Home, "the Home button from tile {i}");
+             assert_eq!((f.get_zone(), f.get_main_index()), (FocusZone::Main, 0), "the knob goes on from there");
+         }
+     }
+-    // The lower row's free place: down from the third tile reaches the last one.
++    // The picture over the bar opens nothing.
+     tap(ui, "Home")?;
+-    f.set_main_index(2);
+-    tap(ui, "Down")?;
+-    assert_eq!(f.get_main_index(), 4);
+-    tap(ui, "Down")?;
+-    assert_eq!(f.get_main_index(), 4);
+-    tap(ui, "Up")?;
+-    assert_eq!(f.get_main_index(), 1);
+-    // From Settings itself Back on Phones leads to Settings.
++    touch_at(ui, width / 2.0, height / 3.0);
++    assert_eq!(ui.get_page(), Page::Home);
++    // From Settings itself Back on Connections leads to Settings.
+     tap(ui, "Home")?;
+     turn_to(ui, HomeTile::Settings)?;
+     tap(ui, "Enter")?;
+     down_enter(ui, 1)?;
+-    assert_eq!(s.get_title(), "Phones");
++    assert_eq!(s.get_title(), "Connections");
+     tap(ui, "Escape")?;
+     assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
+     // A list longer than the page: down to its end and up again by touch, the
+@@ -3208,7 +3240,7 @@ fn compact_checks(
+     down_enter(ui, 1 + car)?;
+     let print = |v: Value| v["frame_fingerprint"].clone();
+     let top = print(capture("compact-scroll-top")?);
+-    let (up, down) = ((width - side / 2.0, 108.0), (width - side / 2.0, 158.0));
++    let (up, down) = ((width - 40.0 - 54.0, 18.0), (width - 40.0 - 18.0, 18.0));
+     touch_at(ui, up.0, up.1);
+     assert_eq!(print(capture("compact-scroll-top")?), top, "nothing above the first row");
+     touch_at(ui, down.0, down.1);
+@@ -3327,14 +3359,14 @@ fn calibration_checks(
+         settle(ui);
+     };
+     let open = || ui.global::<TouchCalibrationState>().get_active();
+-    let settings_tile = (0.5, 0.75);
+-    assert_eq!(home_tile(ui, 4), Some(HomeTile::Settings));
++    let settings_tile = (0.875, 0.875);
++    assert_eq!(home_tile(ui, 3), Some(HomeTile::Settings));
+ 
+     tap(ui, "Home")?;
+     let home = capture("touch-home")?["frame_fingerprint"].clone();
+     assert_eq!(touch_panel::load(), touch_panel::Saved::Nothing);
+-    press(&mut touch, (0.17, 0.25), 0);
+-    assert_eq!(ui.get_page(), Page::Media, "CarPlay touched, the tile on the other side opens");
++    press(&mut touch, (0.125, 0.875), 0);
++    assert_eq!(ui.get_page(), Page::Settings, "Android Auto touched, the tile on the other side opens");
+     tap(ui, "Home")?;
+ 
+     // A finger rests on a tile: the calibration, and no click on the tile.
+@@ -3391,7 +3423,7 @@ fn calibration_checks(
+     assert!(!open());
+     assert_eq!(capture("touch-home")?["frame_fingerprint"], home);
+     let lands = |touch: &mut touch::Touch| -> Result<(), String> {
+-        for (at, tile) in [((0.17, 0.25), HomeTile::Carplay), ((0.83, 0.25), HomeTile::Media), (settings_tile, HomeTile::Settings)] {
++        for (at, tile) in [((0.125, 0.875), HomeTile::AndroidAuto), ((0.625, 0.875), HomeTile::Media), (settings_tile, HomeTile::Settings)] {
+             press(touch, at, 320);
+             assert_eq!(ui.get_page(), tile_page(tile));
+             tap(ui, "Home")?;
+@@ -3404,7 +3436,7 @@ fn calibration_checks(
+     again.set_matrix(touch_panel::load().matrix());
+     lands(&mut again)?;
+ 
+-    // Settings > System > Touch, where this system has the page.
++    // Settings > System > Touchscreen, where this system has the page.
+     let at_page = c.borrow().settings().find(&["system", touch_panel::ROUTE]).ok_or("no Touch page")?;
+     let mut page = |name: &str| -> Result<(), Box<dyn std::error::Error>> {
+         c.borrow_mut().open_page(ui, Page::Settings);
+@@ -3455,7 +3487,7 @@ fn profile_checks(
+     let full = tree(Profile::FULL);
+     let p2000 = tree(Profile { p2000: true, developer: false });
+     let developer = tree(Profile { p2000: true, developer: true });
+-    let sections = ["Phones", "CarPlay", "Car", "Media", "Audio", "System"];
++    let sections = ["Connections", "Android Auto & Apple CarPlay", "Car", "Media", "Audio", "System"];
+     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
+     assert!(full.find(&["general", "screenSettings"]).is_some());
+     assert!(full.find(&["video", "clusterVideo"]).is_some());
+@@ -3492,8 +3524,8 @@ fn profile_checks(
+     }
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     for (label, name) in [
+-        ("Phones", "settings-devices"),
+-        ("CarPlay", "settings-carplay"),
++        ("Connections", "settings-devices"),
++        ("Android Auto & Apple CarPlay", "settings-carplay"),
+         ("Car", "settings-car"),
+         ("Audio", "settings-audio"),
+         ("System", "settings-system"),
+@@ -3502,7 +3534,7 @@ fn profile_checks(
+         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
+         capture(name)?;
+         // Visit read-only choice and level pages without activating any option.
+-        if matches!(label, "Car" | "CarPlay") {
++        if matches!(label, "Car" | "Android Auto & Apple CarPlay") {
+             let children: Vec<_> = c.borrow().rows.iter().enumerate()
+                 .filter(|(_, row)| row.enabled && matches!(row.label.as_str(),
+                     "Phone Appearance" | "Music volume" | "Navigation volume" |
+@@ -4046,7 +4078,7 @@ fn car_setting_checks(
+     let shown: Vec<_> = labels.iter().map(|l| value_of(l).unwrap_or_default()).collect();
+     assert_eq!(
+         shown,
+-        ["After loading Track", "Gear Position", "0S", "Off", "On", "On"],
++        ["After loading Track", "Gear Position", "0s", "Off", "On", "On"],
+         "the image's default file is shown"
+     );
+     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+@@ -4087,7 +4119,7 @@ fn car_setting_checks(
+     tap(ui, "Enter")?;
+     assert!(car_setting::wait_idle(Duration::from_secs(10)));
+     c.borrow_mut().redraw_settings(ui);
+-    assert_eq!(value_of("Front camera time out").as_deref(), Some("15S"));
++    assert_eq!(value_of("Front camera time out").as_deref(), Some("15s"));
+     let text = std::fs::read_to_string(&file)?;
+     assert!(text.contains("0x84=3\n") && text.contains("0x8A=1\n") && text.ends_with("0x94=1\n"), "{text}");
+     assert_eq!(calls().lines().count(), 4, "a second call");
+@@ -4165,7 +4197,7 @@ fn car_rows_checks(
+         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
+     );
+     let shown: Vec<_> = labels[1..].iter().map(|l| value_of(l).unwrap_or_default()).collect();
+-    assert_eq!(shown, ["After loading Track", "Gear Position", "0S", "Off", "On", "On"], "the image's default file is shown");
++    assert_eq!(shown, ["After loading Track", "Gear Position", "0s", "Off", "On", "On"], "the image's default file is shown");
+     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+     capture("car-setting")?;
+     // The knob: one stop a row after Back, in order, the last one the end.
+@@ -4830,14 +4862,14 @@ fn check(
+     if compact {
+         assert_eq!(
+             tiles,
+-            [HomeTile::Carplay, HomeTile::AndroidAuto, HomeTile::Media, HomeTile::Phones, HomeTile::Settings],
+-            "two rows of three"
++            [HomeTile::AndroidAuto, HomeTile::Carplay, HomeTile::Media, HomeTile::Settings],
++            "one bar"
+         );
+     } else {
+         assert_eq!(tiles, [HomeTile::Carplay, HomeTile::Media, HomeTile::Settings], "one page of three tiles");
+     }
+     let last_tile = tiles.len() as i32 - 1;
+-    assert_eq!(index(), 0, "CarPlay has the focus");
++    assert_eq!(index(), 0, "the first tile has the focus");
+     assert_eq!(zone(), FocusZone::Main);
+     dispatch(ui, "Right", true)?;
+     assert_eq!(index(), 1, "Slint KeyPressed must move native focus");
+@@ -4858,7 +4890,7 @@ fn check(
+     }
+     assert_eq!(index(), 0);
+     tap(ui, "Down")?;
+-    assert_eq!(index(), if compact { COMPACT_COLUMNS } else { 1 });
++    assert_eq!(index(), 1);
+     tap(ui, "Up")?;
+     assert_eq!(index(), 0);
+     // Back on Home does nothing (no side menu).
+@@ -4891,7 +4923,7 @@ fn check(
+     tap(ui, "Home")?;
+     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
+     tap(ui, "Enter")?;
+-    assert_eq!(ui.get_page(), Page::Projection, "the CarPlay tile");
++    assert_eq!(ui.get_page(), Page::Projection, "the first tile");
+     assert_eq!(ui.get_phone(), PhoneState::None);
+     capture("projection-disconnected")?;
+     // No phone: the back chevron is the one knob stop, and a push on it goes Home.
+@@ -5074,7 +5106,7 @@ fn phones_checks(
+     let one = |n: u8| Action::ForgetDevice { id: format!("aa:00:00:00:00:0{n}") };
+     tap(ui, "Home")?;
+     ui.invoke_home_open(HomeTile::Settings);
+-    let list_title = if Profile::detect().p2000 { "Phones" } else { "Devices" };
++    let list_title = if Profile::detect().p2000 { "Connections" } else { "Devices" };
+     let at = c.borrow().rows.iter().position(|r| r.label == list_title).ok_or("no Phones row")?;
+     down_enter(ui, 1 + at)?;
+     assert_eq!(title(), list_title);
+@@ -5088,7 +5120,7 @@ fn phones_checks(
+     if ui.global::<Ui>().get_compact() {
+         // The small panel: the bin on the second phone, and the last row, a
+         // button from edge to edge; touched where they are drawn.
+-        for (x, y, message) in [(306.0, 103.0, "Forget Test Phone Two?"), (30.0, 180.0, "Forget all 2 phones?")] {
++        for (x, y, message) in [(362.0, 98.0, "Forget Test Phone Two?"), (30.0, 178.0, "Forget all 2 phones?")] {
+             touch_at(ui, x, y);
+             assert_eq!(ui.get_page(), Page::Interaction, "{message}");
+             assert_eq!(ui.global::<InteractionState>().get_message().as_str(), message);
+@@ -5509,6 +5541,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     touch_panel::set_available(size.get_compact());
+     if size.get_compact() {
+         set_logos(&ui);
++        set_font(&ui);
++        // Those of these icons that Home shows; the others: `set_late_icons`.
++        let icons = ui.global::<Icons>();
++        icons.set_settings(icon("SettingsOutlined"));
++        icons.set_link_phone(icon(if icon_bytes("link-phone").is_some() { "link-phone" } else { "SmartphoneOutlined" }));
++        icons.set_bluetooth(icon("BluetoothOutlined"));
++        icons.set_usb(icon("Usb"));
++        if icon_bytes("bar-music").is_some() {
++            icons.set_music(icon("bar-music"));
++        }
++        if ["bar-carplay", "bar-android-auto"].iter().all(|name| icon_bytes(name).is_some()) {
++            let art = ui.global::<Art>();
++            art.set_carplay_bar(icon("bar-carplay"));
++            art.set_android_auto_bar(icon("bar-android-auto"));
++            art.set_bar_lines(true);
++        }
+         theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
+         if theme.get_primary_override().alpha() == 0 {
+             let red = slint::Color::from_rgb_u8(0xf0, 0x38, 0x32);
+@@ -5551,6 +5599,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     }
+     let controller = Rc::new(RefCell::new(Controller::new()));
+     trace::mark("Controller::new (settings schema)");
++    if !checking && Controller::demo_state().is_some() {
++        controller.borrow_mut().follow_core_state(&ui);
++    }
+     let weak = ui.as_weak();
+     let c = controller.clone();
+     ui.on_platform_key(move |text, down| {
+@@ -7458,7 +7509,7 @@ mod phones_tests {
+     /// state `state` (as the `--core` loop feeds it).
+     fn on_phones(ui: &AppWindow, c: &mut Controller, state: &Value) {
+         c.open_page(ui, Page::Settings);
+-        let at = c.rows.iter().position(|r| r.label == "Phones" || r.label == "Devices").unwrap();
++        let at = c.rows.iter().position(|r| r.label == "Connections" || r.label == "Devices").unwrap();
+         for _ in 0..=at {
+             key(ui, c, "Down");
+         }
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+index cd0b88f4..772e280e 100644
+--- a/native/crates/livi-ui/examples/openp2000_window.rs
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -22,6 +22,7 @@
+ //! `--panel shifted,mirrored,swapped` (one or more: a touch panel that is off,
+ //! for the calibration), `--state DIR` (keep the settings and the calibration
+ //! there for the next start; without it they are gone with the window),
++//! `--demo` (a phone, a track and a USB stick, made up),
+ //! `--mcu DIR` (a checkout of OpenP2000: mouse and keys go through its
+ //! simulated MCU and the real listener instead of straight to the UI).
+ //! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off). With
+@@ -178,6 +179,7 @@ fn start(
+     setup: bool,
+     calibrate: bool,
+     kept: Option<&Path>,
++    demo: bool,
+     openp2000: Option<&Path>,
+ ) -> Result<Unit, Box<dyn std::error::Error>> {
+     let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
+@@ -192,6 +194,10 @@ fn start(
+     std::fs::create_dir(&dir)?;
+     let state = kept.unwrap_or(&dir);
+     std::fs::create_dir_all(state)?;
++    // Settings > Car as on the unit: the image's six values, and a tool that
++    // takes every change and does nothing (there is no MCU to tell).
++    let car = dir.join("car-settings.conf");
++    std::fs::write(&car, "0x83=1\n0x8A=2\n0x84=0\n0x87=0\n0x93=1\n0x94=0\n")?;
+     let mut mcu = player
+         .map(|player| {
+             Command::new("python3")
+@@ -213,9 +219,13 @@ fn start(
+         // No LIVI core that happens to run on this computer.
+         .env("LIVI_CORE_SOCKET", dir.join("no-core.sock"))
+         .env("OPENP2000_PROFILE", "p2000")
++        .env("OPENP2000_DEMO", if demo { "1" } else { "0" })
+         .env("OPENP2000_SETUP", if setup { "1" } else { "0" })
+         .env("OPENP2000_SETUP_FILE", state.join("setup.conf"))
+         .env("OPENP2000_UI_SETTINGS_FILE", state.join("ui-settings.conf"))
++        .env("OPENP2000_CAR_SETTINGS_DEFAULT", &car)
++        .env("OPENP2000_CAR_SETTINGS_FILE", state.join("car-settings-changed.conf"))
++        .env("OPENP2000_MCU_READY", "/usr/bin/true")
+         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
+         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
+         .stdin(heard.map_or_else(Stdio::piped, Stdio::from))
+@@ -234,7 +244,7 @@ fn start(
+ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
+     let (mut panel_faults, mut kept) = (Vec::new(), None::<PathBuf>);
+-    let mut openp2000 = None::<PathBuf>;
++    let (mut openp2000, mut demo) = (None::<PathBuf>, false);
+     let mut args = std::env::args().skip(1);
+     while let Some(arg) = args.next() {
+         let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
+@@ -245,6 +255,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--height" => height = number()?,
+             "--scale" => scale = number()?.clamp(1, 4),
+             "--setup" => setup = true,
++            "--demo" => demo = true,
+             "--panel" => {
+                 panel_faults = args
+                     .next()
+@@ -262,6 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         setup,
+         setup || !panel_faults.is_empty() || kept.is_some(),
+         kept.as_deref(),
++        demo,
+         openp2000.as_deref(),
+     )?));
+     let framebuffer = unit.borrow().dir.join("fb");
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 762c2c3c..330ce12d 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -6,7 +6,7 @@ import "fonts/Roboto-300.ttf";
+ import "fonts/Roboto-400.ttf";
+ import "fonts/Roboto-500.ttf";
+ import "fonts/Roboto-700.ttf";
+-import { Art, Theme, Ui } from "theme.slint";
++import { Art, Icons, Theme, Ui } from "theme.slint";
+ import { Amber } from "amber.slint";
+ import { Focus, FocusZone } from "focus.slint";
+ import { Page, PhoneState, TabData } from "nav.slint";
+@@ -26,9 +26,9 @@ import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
+ import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
+ import { CompactHome } from "home_compact.slint";
+ import { CompactSetupPage } from "setup_compact.slint";
+-import { SideBar } from "side_bar.slint";
++import { Links, TopBar } from "top_bar.slint";
+ 
+-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
++export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
+ 
+ export component AppWindow inherits Window {
+     in property <string> product-name: "OpenP2000";
+@@ -51,8 +51,7 @@ export component AppWindow inherits Window {
+     in-out property <Page> page: Page.home;
+     // The home tiles in screen order; the knob's focus index is a position here.
+     in property <[HomeTile]> home-tiles: Ui.compact ? [
+-        HomeTile.carplay, HomeTile.android-auto, HomeTile.media,
+-        HomeTile.phones, HomeTile.settings,
++        HomeTile.android-auto, HomeTile.carplay, HomeTile.media, HomeTile.settings,
+     ] : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
+     // The tile that opened the projection page (Ui.compact names the page after it).
+     in property <bool> projection-android: false;
+@@ -152,7 +151,7 @@ export component AppWindow inherits Window {
+     }
+ 
+     title: root.product-name;
+-    default-font-family: "Roboto";
++    default-font-family: Theme.font;
+     default-font-weight: 500;
+     preferred-width: 1600px;
+     preferred-height: 600px;
+@@ -197,14 +196,6 @@ export component AppWindow inherits Window {
+     }
+ 
+     property <length> chrome-height: root.nav-hidden || Ui.compact ? 0px : 62px * Ui.nbt-scale;
+-    // The small panel's column on the right, in place of the top bar; Home has
+-    // the whole width for its tiles.
+-    property <length> side-width: root.nav-hidden || !Ui.compact || root.page == Page.home ? 0px : Ui.side-bar;
+-    if root.side-width > 0px && !root.reversing: Rectangle {
+-        x: root.width - self.width;
+-        width: root.side-width;
+-        background: Theme.background;
+-    }
+     if !root.nav-hidden && !root.reversing && !Ui.compact: Rectangle {
+         y: 0px;
+         height: root.chrome-height;
+@@ -257,7 +248,7 @@ export component AppWindow inherits Window {
+     HorizontalLayout {
+         x: 0px;
+         y: root.chrome-height;
+-        width: root.width - root.side-width;
++        width: root.width;
+         height: root.height - root.chrome-height;
+         page-area := Rectangle {
+             horizontal-stretch: 1;
+@@ -393,9 +384,7 @@ export component AppWindow inherits Window {
+                 back => { root.media-back(); }
+             }
+             if root.page == Page.settings: SettingsView {
+-                // Under the side column too: it puts its scroll buttons there.
+-                x: 0px;
+-                width: parent.width + root.side-width;
++                width: parent.width;
+                 height: parent.height;
+             }
+             if root.page == Page.interaction: InteractionPage {
+@@ -413,14 +402,13 @@ export component AppWindow inherits Window {
+         }
+     }
+ 
+-    if root.side-width > 0px && !root.reversing: SideBar {
+-        x: root.width - self.width;
++    // The small panel: clock and Home (on Home the connections) over every page, but not over a question.
++    if Ui.compact && !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
++        on-home: root.page == Page.home;
++        x: 0px;
+         y: 0px;
+-        width: root.side-width;
+-        height: root.height;
++        width: root.width;
+         clock: root.clock;
+-        phone: root.phone;
+-        home-shown: root.page != Page.interaction;
+         home => {
+             root.page = Page.home;
+             root.page-chosen(Page.home);
+@@ -485,7 +473,7 @@ export component SecondaryWindow inherits Window {
+     in property <string> window-title;
+     title: root.window-title;
+     in property <string> empty-label: "No content on this screen";
+-    default-font-family: "Roboto";
++    default-font-family: Theme.font;
+     default-font-weight: 500;
+     background: root.has-dashboard ? transparent : #000000;
+ 
+diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
+index 40fa7093..88d9ce21 100644
+--- a/native/crates/livi-ui/ui/assets/README.md
++++ b/native/crates/livi-ui/ui/assets/README.md
+@@ -21,12 +21,15 @@ the shape of the boot logo) on a dark disc: original OpenP2000 vector artwork
+ under GPL-3.0-or-later. It sits in the status strip and returns Home when
+ touched. No car maker's logo or badge is included in this interface.
+ 
+-## Phone logos
++## Phone logos, Home's picture and the font
+ 
+-The small panel's tiles for CarPlay and Android Auto have plain icons here. The
++The small panel's items for CarPlay and Android Auto have plain icons here. The
+ logos themselves are trademarks of Apple Inc. and Google LLC and are not part of
+ this repository. A build takes them from `local/carplay.png` and
+-`local/android-auto.png` (60 x 60, the size they are drawn at) if they exist;
++`local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
++the small panel's Home, `local/home.png` (400 x 180, else the emblem), and a
++font in place of Roboto, `local/porsche-next-400.ttf`, `-600` and `-700`,
++and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
+ that directory is ignored by git. Images built with them are not for publishing.
+ 
+ ## Rendered illustrations
+diff --git a/native/crates/livi-ui/ui/home.slint b/native/crates/livi-ui/ui/home.slint
+index 456f8609..22f3ebce 100644
+--- a/native/crates/livi-ui/ui/home.slint
++++ b/native/crates/livi-ui/ui/home.slint
+@@ -7,9 +7,9 @@ import { Art, Theme, Ui } from "theme.slint";
+ import { Focus, FocusZone } from "focus.slint";
+ import { PhoneState } from "nav.slint";
+ 
+-// The first three are the wide Home's; the others are only on the small
+-// panel's (home_compact.slint). Phones is a page of the settings tree.
+-export enum HomeTile { carplay, media, settings, android-auto, phones }
++// The first three are the wide Home's; Android Auto is only on the small
++// panel's (home_compact.slint).
++export enum HomeTile { carplay, media, settings, android-auto }
+ 
+ // Only the narrow leading edge moves. Text and activation follow the knob immediately.
+ component Destination inherits Rectangle {
+diff --git a/native/crates/livi-ui/ui/home_compact.slint b/native/crates/livi-ui/ui/home_compact.slint
+index 9f629a5a..b6b5333b 100644
+--- a/native/crates/livi-ui/ui/home_compact.slint
++++ b/native/crates/livi-ui/ui/home_compact.slint
+@@ -3,60 +3,60 @@
+ // Additional terms: see NOTICE
+ 
+ // OpenP2000 (fork only): Home on a small panel (Ui.compact, the Porsche PCM
+-// 3.0's 400x240). Every destination at once, in two rows of three: nothing to
+-// swipe on a resistive touch screen. Turning the knob walks through the tiles
+-// in reading order, Up and Down change the row (the platform's keys).
++// 3.0's 400x240). A picture, and under it a bar with every destination:
++// nothing to swipe on a resistive touch screen. The look follows Porsche's
++// newer PCM: a thin line along the bar, and the item the knob is on is a lit tile
++// like the buttons (tile.slint).
+ 
+-import { Art, Theme } from "theme.slint";
++import { Art, Icons, Theme } from "theme.slint";
+ import { Focus, FocusZone } from "focus.slint";
+ import { HomeTile } from "home.slint";
++import { TileFace } from "tile.slint";
+ 
+-component Tile inherits Rectangle {
++component BarItem inherits Rectangle {
+     in property <HomeTile> tile;
+     in property <bool> selected;
+     callback open();
+     property <bool> lit: root.selected || touch.pressed;
+ 
+-    face := Rectangle {
+-        x: (parent.width - self.width) / 2;
+-        y: 7px;
+-        width: 84px;
+-        height: 84px;
+-        border-radius: 11px;
+-        border-width: root.lit ? 2px : 1px;
+-        border-color: root.lit ? Theme.primary : Theme.text.with-alpha(0.28);
+-        background: touch.pressed ? Theme.primary.with-alpha(0.55) : root.selected ? Theme.primary.with-alpha(0.26) : Theme.text.with-alpha(0.12);
+-        Image {
+-            width: 60px;
+-            height: 60px;
+-            source: root.tile == HomeTile.carplay ? Art.carplay
+-                : root.tile == HomeTile.android-auto ? Art.android-auto
+-                : root.tile == HomeTile.media ? @image-url("icons/MusicNoteOutlined.svg")
+-                : root.tile == HomeTile.phones ? @image-url("icons/SmartphoneOutlined.svg")
+-                : @image-url("icons/SettingsOutlined.svg");
+-            colorize: root.tile == HomeTile.carplay ? Art.carplay-tint
+-                : root.tile == HomeTile.android-auto ? Art.android-auto-tint
+-                : root.tile == HomeTile.media ? #ff4a45
+-                : #ececf0;
+-        }
++    if root.lit: TileFace {
++        lit: true;
++        pressed: touch.pressed;
++    }
++    Rectangle {
++        y: 0px;
++        height: 1px;
++        background: Theme.text.with-alpha(0.45);
++    }
++    Image {
++        // 8 pixels from the line to the icons, and from the text's baseline to the edge.
++        y: 6px;
++        width: Art.bar-icon;
++        height: Art.bar-icon;
++        source: root.tile == HomeTile.carplay ? Art.carplay-bar
++            : root.tile == HomeTile.android-auto ? Art.android-auto-bar
++            : root.tile == HomeTile.media ? Icons.music
++            : Icons.settings;
++        colorize: Art.bar-lines ? Theme.text
++            : root.tile == HomeTile.carplay ? Art.carplay-tint
++            : root.tile == HomeTile.android-auto ? Art.android-auto-tint
++            : Theme.text;
+     }
+     Text {
+-        y: face.y + face.height + 3px;
++        y: 32px;
+         width: parent.width;
+-        height: 20px;
++        height: 17px;
+         text: root.tile == HomeTile.carplay ? "CarPlay"
+             : root.tile == HomeTile.android-auto ? "Android Auto"
+-            : root.tile == HomeTile.media ? "Media"
+-            : root.tile == HomeTile.phones ? "Phones"
++            : root.tile == HomeTile.media ? "Now Playing"
+             : "Settings";
+-        font-size: 16px;
+-        font-weight: root.selected ? 700 : 500;
+-        color: Theme.text;
++        font-size: 14px;
++        font-weight: 600;
++        color: root.lit ? Theme.text : Theme.text-secondary;
+         horizontal-alignment: center;
+         vertical-alignment: center;
+     }
+-    // The whole cell, not the drawn button only: neighbours touch, so no tap
+-    // between two tiles is lost.
++    // The whole cell: neighbours touch, so no tap between two items is lost.
+     touch := TouchArea {
+         clicked => { root.open(); }
+     }
+@@ -65,16 +65,28 @@ component Tile inherits Rectangle {
+ export component CompactHome inherits Rectangle {
+     in property <[HomeTile]> tiles;
+     callback open(HomeTile);
+-    property <int> columns: 3;
+-    property <length> side: 4px;
+-    property <length> cell-w: (root.width - 2 * root.side) / root.columns;
+-    property <length> cell-h: root.height / 2;
++    property <length> bar-h: 54px;
++    property <length> cell-w: root.width / max(1, root.tiles.length);
+     background: Theme.background;
+-    for tile[i] in root.tiles: Tile {
+-        x: root.side + mod(i, root.columns) * root.cell-w;
+-        y: floor(i / root.columns) * root.cell-h;
++    if Art.home.width > 0: Image {
++        x: 0px;
++        y: 0px;
++        width: root.width;
++        height: root.height - root.bar-h;
++        source: Art.home;
++        image-fit: contain;
++    }
++    if Art.home.width == 0: Image {
++        y: (root.height - root.bar-h - self.height) / 2;
++        width: 96px;
++        height: 96px;
++        source: @image-url("assets/emblem.svg");
++    }
++    for tile[i] in root.tiles: BarItem {
++        x: i * root.cell-w;
++        y: root.height - root.bar-h;
+         width: root.cell-w;
+-        height: root.cell-h;
++        height: root.bar-h;
+         tile: tile;
+         selected: Focus.zone == FocusZone.main && Focus.main-index == i;
+         open => { root.open(tile); }
+diff --git a/native/crates/livi-ui/ui/icons/Check.svg b/native/crates/livi-ui/ui/icons/Check.svg
+new file mode 100644
+index 00000000..3837947d
+--- /dev/null
++++ b/native/crates/livi-ui/ui/icons/Check.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19.5 7" fill="none" stroke="#fff" stroke-width="2"/></svg>
+diff --git a/native/crates/livi-ui/ui/icons/TitleBack.svg b/native/crates/livi-ui/ui/icons/TitleBack.svg
+new file mode 100644
+index 00000000..e1d20dab
+--- /dev/null
++++ b/native/crates/livi-ui/ui/icons/TitleBack.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 12"><path d="M0 6 6 0h2L2 6l6 6H6z" fill="#fff"/></svg>
+diff --git a/native/crates/livi-ui/ui/interaction.slint b/native/crates/livi-ui/ui/interaction.slint
+index 47c591c2..0fd82f96 100644
+--- a/native/crates/livi-ui/ui/interaction.slint
++++ b/native/crates/livi-ui/ui/interaction.slint
+@@ -58,7 +58,7 @@ export component InteractionPage inherits Rectangle {
+                 text: InteractionState.code;
+                 height: Ui.compact ? 46px : 60px;
+                 vertical-alignment: center;
+-                color: Theme.primary;
++                color: Ui.compact ? Theme.text : Theme.primary;
+                 font-size: Ui.compact ? 40px : 48px;
+                 font-weight: 700;
+                 letter-spacing: 4px;
+@@ -70,7 +70,7 @@ export component InteractionPage inherits Rectangle {
+                 Rectangle {
+                     width: min(root.width - 48px, 444px);
+                     height: 4px;
+-                    background: Theme.primary.with-alpha(0.3);
++                    background: Ui.compact ? Theme.track : Theme.primary.with-alpha(0.3);
+                     Rectangle {
+                         x: 0;
+                         width: parent.width * InteractionState.progress;
+diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
+index 08884713..95ca1053 100644
+--- a/native/crates/livi-ui/ui/media.slint
++++ b/native/crates/livi-ui/ui/media.slint
+@@ -2,7 +2,9 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-import { Theme, Ui } from "theme.slint";
++import { Icons, Theme, Ui } from "theme.slint";
++import { TileFace } from "tile.slint";
++import { CompactHeader } from "top_bar.slint";
+ import { Focus } from "focus.slint";
+ import { MediaGeometry, MediaSource, MediaText, Press, SourceData, Spectrum, Transport } from "media_parts.slint";
+ import { DabPage, DabState, StationData } from "dab.slint";
+@@ -52,10 +54,10 @@ export component Progress inherits Rectangle {
+             Rectangle {
+                 y: (parent.height - root.bar-height) / 2;
+                 height: root.bar-height;
+-                border-radius: root.bar-height / 1.6;
++                border-radius: Ui.compact ? 0px : root.bar-height / 1.6;
+                 clip: true;
+                 background: Theme.track;
+-                drop-shadow-blur: root.focused ? 8px : 0;
++                drop-shadow-blur: root.focused && !Ui.compact ? 8px : 0;
+                 drop-shadow-color: Theme.highlight.with-alpha(0.35);
+                 Rectangle {
+                     x: 0;
+@@ -63,7 +65,15 @@ export component Progress inherits Rectangle {
+                     background: Theme.highlight;
+                 }
+             }
+-            if root.can-seek: Rectangle {
++            // The small panel: a square handle like the volumes' (controls.slint).
++            if root.can-seek && Ui.compact: Rectangle {
++                width: 10px;
++                height: 20px;
++                y: (parent.height - self.height) / 2;
++                x: root.shown * (parent.width - self.width);
++                background: root.focused || root.dragging ? #ffffff : #a8a8aa;
++            }
++            if root.can-seek && !Ui.compact: Rectangle {
+                 width: root.knob-w + 16px;
+                 height: root.knob-h + 16px;
+                 y: (parent.height - self.height) / 2;
+@@ -73,7 +83,7 @@ export component Progress inherits Rectangle {
+                 opacity: root.focused ? 1 : 0;
+                 animate opacity, background { duration: 140ms; }
+             }
+-            if root.can-seek: Rectangle {
++            if root.can-seek && !Ui.compact: Rectangle {
+                 width: root.knob-w;
+                 height: root.knob-h;
+                 y: (parent.height - self.height) / 2;
+@@ -253,7 +263,7 @@ component PhonePlayer inherits Rectangle {
+     property <bool> compact-phone: Ui.compact && !root.art-stop && !root.extras && !root.has-placeholder;
+     if root.compact-phone: Rectangle {
+         Rectangle {
+-            x: 14px;
++            x: Ui.margin;
+             y: 46px;
+             width: 94px;
+             height: 94px;
+@@ -263,8 +273,8 @@ component PhonePlayer inherits Rectangle {
+             if !root.show-spectrum: Image {
+                 width: parent.width * (root.has-artwork ? 1 : 0.5);
+                 height: self.width;
+-                source: root.has-artwork ? root.artwork : @image-url("icons/MusicNoteOutlined.svg");
+-                colorize: root.has-artwork ? transparent : Theme.primary;
++                source: root.has-artwork ? root.artwork : Icons.music;
++                colorize: root.has-artwork ? transparent : Theme.text;
+                 image-fit: contain;
+             }
+             if root.show-spectrum: Spectrum {
+@@ -282,7 +292,7 @@ component PhonePlayer inherits Rectangle {
+         Text {
+             x: 120px;
+             y: 50px;
+-            width: parent.width - self.x - 8px;
++            width: parent.width - self.x - Ui.margin;
+             height: 30px;
+             text: root.track-title == "" ? "No media playing" : root.track-title;
+             color: Theme.text;
+@@ -294,7 +304,7 @@ component PhonePlayer inherits Rectangle {
+         Text {
+             x: 120px;
+             y: 82px;
+-            width: parent.width - self.x - 8px;
++            width: parent.width - self.x - Ui.margin;
+             height: 24px;
+             text: root.artist;
+             color: Theme.text;
+@@ -305,7 +315,7 @@ component PhonePlayer inherits Rectangle {
+         Text {
+             x: 120px;
+             y: 108px;
+-            width: parent.width - self.x - 8px;
++            width: parent.width - self.x - Ui.margin;
+             height: 22px;
+             text: root.album;
+             color: Theme.text-secondary;
+@@ -326,9 +336,9 @@ component PhonePlayer inherits Rectangle {
+             next => { root.next(); }
+         }
+         Progress {
+-            x: 14px;
++            x: Ui.margin;
+             y: 210px;
+-            width: parent.width - 22px;
++            width: parent.width - 2 * Ui.margin;
+             height: 26px;
+             focused: root.can-seek && Focus.main(root.off + 3);
+             progress: root.progress;
+@@ -558,13 +568,20 @@ export component MediaPage inherits Rectangle {
+         spectrum-changed(on) => { root.spectrum-changed(on); }
+     }
+     property <bool> phone-heading: root.can-back && !DabState.can-pick && DabState.view == MediaSource.phone;
+-    if root.phone-heading && !DabState.picking: Rectangle {
++    if root.phone-heading && !DabState.picking && Ui.compact: CompactHeader {
++        x: 0px;
++        y: 0px;
++        title: "Now Playing";
++        back-focused: Focus.main(0);
++        back => { root.back(); }
++    }
++    if root.phone-heading && !DabState.picking && !Ui.compact: Rectangle {
+         x: Metrics.pad-x;
+         y: Metrics.pad-top;
+         height: Metrics.header-h;
+         width: root.width * 0.4;
+         Image {
+-            x: Ui.compact ? 0.5rem + (Metrics.slot-left - self.width) / 2 : 24px;
++            x: 24px;
+             width: Metrics.icon-px;
+             height: self.width;
+             source: @image-url("icons/ArrowBackIosOutlined.svg");
+diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
+index 9c1b0e13..9bd3d29a 100644
+--- a/native/crates/livi-ui/ui/media_parts.slint
++++ b/native/crates/livi-ui/ui/media_parts.slint
+@@ -2,7 +2,8 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-import { Theme } from "theme.slint";
++import { Icons, Theme, Ui } from "theme.slint";
++import { TileFace } from "tile.slint";
+ import { Focus } from "focus.slint";
+ 
+ export enum MediaSource { phone, dab, fm, line, files, cd }
+@@ -57,10 +58,14 @@ export component RoundButton inherits Rectangle {
+         property <float> s: root.down && !root.focused ? 0.94 : 1;
+         width: root.size * s;
+         height: root.size * s;
+-        border-radius: root.size * 0.13;
+-        background: root.hover || root.down || root.focused ? Theme.selection : transparent;
++        border-radius: Ui.compact ? 0px : root.size * 0.13;
++        background: !Ui.compact && (root.hover || root.down || root.focused) ? Theme.selection : transparent;
+         animate width, height { duration: Theme.motion ? 96ms : 0ms; easing: ease; }
+-        Rectangle {
++        if Ui.compact: TileFace {
++            lit: root.focused || root.hover;
++            pressed: root.down;
++        }
++        if !Ui.compact: Rectangle {
+             border-radius: root.size * 0.13;
+             border-width: 2px;
+             border-color: root.focused || root.down || root.hover ? Theme.selection-edge : transparent;
+@@ -208,24 +213,24 @@ export component Transport inherits Rectangle {
+             focused: Focus.main(root.main);
+             flash: Press.prev;
+             size: root.size;
+-            icon-size: round(root.size * 0.46 / 1px) * 1px;
+-            icon: @image-url("icons/SkipPrevious.svg");
++            icon-size: round(root.size * (Ui.compact ? 0.6 : 0.46) / 1px) * 1px;
++            icon: Icons.previous;
+             clicked => { root.prev(); }
+         }
+         RoundButton {
+             focused: Focus.main(root.main + 1);
+             flash: Press.play;
+             size: root.size;
+-            icon-size: round(root.size * 0.46 / 1px) * 1px;
+-            icon: root.playing ? @image-url("icons/Pause.svg") : @image-url("icons/PlayArrow.svg");
++            icon-size: round(root.size * (Ui.compact ? 0.6 : 0.46) / 1px) * 1px;
++            icon: root.playing ? Icons.pause : Icons.play;
+             clicked => { root.play-pause(); }
+         }
+         RoundButton {
+             focused: Focus.main(root.main + 2);
+             flash: Press.next;
+             size: root.size;
+-            icon-size: round(root.size * 0.46 / 1px) * 1px;
+-            icon: @image-url("icons/SkipNext.svg");
++            icon-size: round(root.size * (Ui.compact ? 0.6 : 0.46) / 1px) * 1px;
++            icon: Icons.next;
+             clicked => { root.next(); }
+         }
+         if root.extras: VerticalLayout {
+diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
+index d81821df..12d97247 100644
+--- a/native/crates/livi-ui/ui/overlays.slint
++++ b/native/crates/livi-ui/ui/overlays.slint
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-import { Theme, Ui } from "theme.slint";
++import { Icons, Theme, Ui } from "theme.slint";
+ 
+ export global OverlayState {
+     in property <bool> level-shown;
+@@ -135,14 +135,20 @@ export component ConnectOverlay inherits Rectangle {
+     height: min(Ui.height * 0.72, 388px * Ui.nbt-scale);
+     opacity: OverlayState.connect-alpha;
+     background: @linear-gradient(160deg, #232224, #0c0b0b);
+-    border-width: 2px;
++    // The small panel: a lit tile's red line at the bottom, no frame (tile.slint).
++    border-width: Ui.compact ? 0px : 2px;
+     border-color: Theme.primary;
+-    border-radius: 22px * Ui.nbt-scale;
++    border-radius: Ui.compact ? 0px : 22px * Ui.nbt-scale;
++    if Ui.compact: Rectangle {
++        y: parent.height - 2px;
++        height: 2px;
++        background: Theme.primary;
++    }
+     Image {
+         y: parent.height * 0.22;
+         width: root.diameter * 0.48;
+         height: self.width;
+-        source: @image-url("icons/SmartphoneOutlined.svg");
++        source: Icons.phone;
+         colorize: #ffffff;
+     }
+     // Which picture: the step, or the last one (the ring at rest) without motion.
+diff --git a/native/crates/livi-ui/ui/projection.slint b/native/crates/livi-ui/ui/projection.slint
+index f6630394..77db3e21 100644
+--- a/native/crates/livi-ui/ui/projection.slint
++++ b/native/crates/livi-ui/ui/projection.slint
+@@ -4,6 +4,7 @@
+ 
+ import { Amber } from "amber.slint";
+ import { Art, Theme, Ui } from "theme.slint";
++import { CompactHeader } from "top_bar.slint";
+ import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
+ import { VideoControls, VideoHeld } from "video_controls.slint";
+ import { Focus } from "focus.slint";
+@@ -98,19 +99,17 @@ export component ProjectionPage inherits Rectangle {
+     }
+ 
+     if !root.streaming && root.can-back && Ui.compact: Rectangle {
+-        Text {
+-            x: Metrics.pad-x + Metrics.slot-left + 8px;
+-            y: Metrics.pad-top;
+-            height: Metrics.header-h;
+-            text: root.android ? "Android Auto" : "CarPlay";
+-            font-size: Metrics.title-px;
+-            vertical-alignment: center;
+-            color: Theme.text;
++        CompactHeader {
++            x: 0px;
++            y: 0px;
++            title: root.android ? "Android Auto" : "CarPlay";
++            back-focused: Focus.main(0);
++            back => { root.back(); }
+         }
+         NoticeCard {
+-            x: 14px;
+-            y: 56px;
+-            width: parent.width - 24px;
++            x: Ui.margin;
++            y: 50px;
++            width: parent.width - 2 * Ui.margin;
+             icon: root.android ? Art.android-auto : Art.carplay;
+             tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
+             title: root.waiting ? "Connecting…" : "No phone connected";
+@@ -185,7 +184,7 @@ export component ProjectionPage inherits Rectangle {
+         }
+     }
+ 
+-    if root.can-back && !root.streaming: Rectangle {
++    if root.can-back && !root.streaming && !Ui.compact: Rectangle {
+         x: Metrics.pad-x + 0.5rem;
+         y: Metrics.pad-top;
+         width: Metrics.slot-left;
+diff --git a/native/crates/livi-ui/ui/settings/actions.slint b/native/crates/livi-ui/ui/settings/actions.slint
+index ca0eac33..cc2e6c07 100644
+--- a/native/crates/livi-ui/ui/settings/actions.slint
++++ b/native/crates/livi-ui/ui/settings/actions.slint
+@@ -3,6 +3,7 @@
+ // Additional terms: see NOTICE
+ 
+ import { Theme, Ui } from "../theme.slint";
++import { TileFace } from "../tile.slint";
+ import { Metrics } from "metrics.slint";
+ import { Focus, FocusZone } from "../focus.slint";
+ 
+@@ -21,13 +22,11 @@ export component RowButton inherits Rectangle {
+ 
+     width: Ui.compact ? (root.has-icon ? 52px : max(88px, label.preferred-width + 24px)) : max(140px, label.preferred-width + 48px);
+     height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
+-    // The small panel's buttons are rounded like its tiles and side buttons.
+-    border-radius: Ui.compact ? 7px : 0px;
++    border-radius: 0px;
+     opacity: root.enabled ? 1 : 0.45;
+-    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.lit ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
+-        : root.lit ? Theme.selection : Theme.panel;
+-    border-width: Ui.compact && root.lit ? 2px : 1px;
+-    border-color: root.lit ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : #555555;
++    background: Ui.compact ? transparent : root.lit ? Theme.selection : Theme.panel;
++    border-width: Ui.compact ? 0px : 1px;
++    border-color: root.lit ? Theme.selection-edge : #555555;
+     drop-shadow-blur: 0;
+     drop-shadow-color: Ui.compact ? transparent : Theme.highlight.with-alpha(0.55);
+     Rectangle {
+@@ -35,6 +34,10 @@ export component RowButton inherits Rectangle {
+         border-width: 0;
+         border-color: Theme.highlight.with-alpha(root.focused ? 0.85 : 0.65);
+     }
++    if Ui.compact: TileFace {
++        lit: root.lit;
++        pressed: touch.pressed;
++    }
+     label := Text {
+         text: root.text;
+         visible: !root.has-icon;
+diff --git a/native/crates/livi-ui/ui/settings/controls.slint b/native/crates/livi-ui/ui/settings/controls.slint
+index 4e5d9c6b..0d2f8502 100644
+--- a/native/crates/livi-ui/ui/settings/controls.slint
++++ b/native/crates/livi-ui/ui/settings/controls.slint
+@@ -2,7 +2,8 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-import { Theme } from "../theme.slint";
++import { Theme, Ui } from "../theme.slint";
++import { TileFace } from "../tile.slint";
+ import { Metrics } from "metrics.slint";
+ import { Focus } from "../focus.slint";
+ 
+@@ -11,10 +12,23 @@ export component Switch inherits Rectangle {
+     in property <bool> enabled: true;
+     callback toggled();
+ 
+-    width: Metrics.touch-size;
++    // The small panel: a tile as wide as the icon buttons, lit while it is on.
++    width: Ui.compact ? 52px : Metrics.touch-size;
+     height: Metrics.touch-size;
+ 
+-    Rectangle {
++    if Ui.compact: TileFace {
++        y: (parent.height - self.height) / 2;
++        height: 30px;
++        lit: root.checked;
++        pressed: touch.pressed;
++        Text {
++            text: root.checked ? "ON" : "OFF";
++            color: root.checked ? Theme.text : Theme.text-secondary;
++            font-size: 14px;
++            font-weight: 600;
++        }
++    }
++    if !Ui.compact: Rectangle {
+         x: (parent.width - self.width) / 2;
+         y: (parent.height - self.height) / 2;
+         width: clamp(Metrics.touch-size * 0.45, 24px, 34px);
+@@ -34,7 +48,7 @@ export component Switch inherits Rectangle {
+             stroke-width: max(2px, parent.height / 12);
+         }
+     }
+-    TouchArea {
++    touch := TouchArea {
+         enabled: root.enabled;
+         clicked => { root.toggled(); }
+     }
+@@ -73,10 +87,11 @@ export component Slider inherits Rectangle {
+         height: 6px;
+         border-radius: 0px;
+         background: Theme.track;
+-        border-width: root.lit ? 1px : 0px;
++        // Compact: only while it is being set; the row shows the focus.
++        border-width: (Ui.compact ? root.active || root.dragging : root.lit) ? 1px : 0px;
+         border-color: Theme.text;
+     }
+-    Rectangle {
++    if !Ui.compact: Rectangle {
+         width: root.pill + 16px;
+         height: self.width;
+         x: clamp(root.fill, root.pill, parent.width) - root.pill / 2 - self.width / 2;
+@@ -94,7 +109,15 @@ export component Slider inherits Rectangle {
+         border-radius: 0px;
+         background: root.tint;
+     }
+-    if root.standalone: Rectangle {
++    // The small panel: a square handle, grey until the knob is on it.
++    if root.standalone && Ui.compact: Rectangle {
++        x: root.shown * (parent.width - self.width);
++        y: (parent.height - self.height) / 2;
++        width: 10px;
++        height: 24px;
++        background: root.focused || root.dragging ? #ffffff : #a8a8aa;
++    }
++    if root.standalone && !Ui.compact: Rectangle {
+         x: root.shown * (parent.width - self.width);
+         width: 22px;
+         height: self.width;
+diff --git a/native/crates/livi-ui/ui/settings/equalizer.slint b/native/crates/livi-ui/ui/settings/equalizer.slint
+index 793db5cc..ae2c5528 100644
+--- a/native/crates/livi-ui/ui/settings/equalizer.slint
++++ b/native/crates/livi-ui/ui/settings/equalizer.slint
+@@ -12,6 +12,7 @@
+ // changes (no animation), and the line is one Path the model computes.
+ 
+ import { Theme, Ui } from "../theme.slint";
++import { TileFace } from "../tile.slint";
+ import { Metrics } from "metrics.slint";
+ import { Focus, FocusZone } from "../focus.slint";
+ 
+@@ -22,11 +23,15 @@ component Chip inherits Rectangle {
+ 
+     height: Metrics.pill-h-small;
+     width: label.preferred-width + (Ui.compact ? 20px : 36px);
+-    border-radius: Ui.compact ? 7px : 0px;
+-    background: Ui.compact ? (touch.pressed ? Theme.primary.with-alpha(0.55) : root.focused ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10))
++    border-radius: 0px;
++    background: Ui.compact ? transparent
+         : root.focused || touch.pressed ? Theme.selection : Theme.surface;
+-    border-width: Ui.compact && root.focused ? 2px : 1px;
+-    border-color: root.focused ? Theme.selection-edge : Ui.compact ? Theme.text.with-alpha(0.22) : Theme.divider;
++    border-width: Ui.compact ? 0px : 1px;
++    border-color: root.focused ? Theme.selection-edge : Theme.divider;
++    if Ui.compact: TileFace {
++        lit: root.focused;
++        pressed: touch.pressed;
++    }
+     label := Text {
+         width: parent.width;
+         height: parent.height;
+@@ -105,7 +110,7 @@ export component EqualizerBody inherits Rectangle {
+         }
+         if root.has-sel: Text {
+             text: Ui.compact ? root.names[root.sel] : root.texts[root.sel] + " at " + root.names[root.sel];
+-            color: root.adjusting ? Theme.primary : Theme.text;
++            color: root.adjusting && !Ui.compact ? Theme.primary : Theme.text;
+             font-size: Metrics.row-font;
+             font-weight: 600;
+             vertical-alignment: center;
+@@ -118,8 +123,8 @@ export component EqualizerBody inherits Rectangle {
+         y: root.plot-y;
+         width: root.col-w;
+         height: root.plot-h + root.label-h;
+-        background: root.adjusting ? Theme.primary.with-alpha(0.16) : #ffffff12;
+-        border-width: root.adjusting ? 1px : 0px;
++        background: root.adjusting ? (Ui.compact ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.16)) : #ffffff12;
++        border-width: root.adjusting && !Ui.compact ? 1px : 0px;
+         border-color: Theme.primary;
+     }
+ 
+@@ -160,14 +165,14 @@ export component EqualizerBody inherits Rectangle {
+             y: root.gy(36);
+             width: parent.on ? parent.width * 0.58 : 1px;
+             height: root.gy(0) - root.gy(36);
+-            background: parent.on ? Theme.primary.with-alpha(0.23) : Theme.text.with-alpha(0.10);
++            background: parent.on ? (Ui.compact ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.23)) : Theme.text.with-alpha(0.10);
+         }
+         Rectangle {
+             x: (parent.width - self.width) / 2;
+             y: min(root.gy(g), root.zero-y);
+             width: parent.on ? 4px : 1px;
+             height: abs(root.gy(g) - root.zero-y);
+-            background: parent.on ? Theme.primary : Theme.primary.with-alpha(0.38);
++            background: parent.on ? Theme.primary : Ui.compact ? Theme.text.with-alpha(0.35) : Theme.primary.with-alpha(0.38);
+         }
+         Text {
+             x: Ui.compact ? -parent.width : 0px;
+@@ -178,7 +183,7 @@ export component EqualizerBody inherits Rectangle {
+             // selected band's name is above the graph.
+             text: root.labels[i];
+             visible: !Ui.compact || mod(i, 3) == 0;
+-            color: parent.on ? Theme.primary : Theme.text-secondary;
++            color: parent.on ? (Ui.compact ? Theme.text : Theme.primary) : Theme.text-secondary;
+             font-size: Ui.compact ? 11px : 17px;
+             font-weight: parent.on ? 700 : 500;
+             horizontal-alignment: center;
+diff --git a/native/crates/livi-ui/ui/settings/fields.slint b/native/crates/livi-ui/ui/settings/fields.slint
+index 97560534..a4e1c62a 100644
+--- a/native/crates/livi-ui/ui/settings/fields.slint
++++ b/native/crates/livi-ui/ui/settings/fields.slint
+@@ -3,7 +3,7 @@
+ // Additional terms: see NOTICE
+ 
+ import { Amber } from "../amber.slint";
+-import { Theme, Ui } from "../theme.slint";
++import { Icons, Theme, Ui } from "../theme.slint";
+ import { Metrics } from "metrics.slint";
+ import { RowFrame } from "row.slint";
+ import { Slider, SliderGrab } from "controls.slint";
+@@ -17,12 +17,22 @@ export struct PickData {
+ 
+ component OptionRow inherits RowFrame {
+     in property <bool> selected;
++    icon-slot: !Ui.compact;
+     clickable: true;
+     Rectangle {
+         y: (parent.height - self.height) / 2;
+         width: Metrics.row-icon;
+         height: self.width;
+-        if root.selected: Path {
++        // Compact: the icon at its own size; what is seen of it (to 21 of 24)
++        // ends at the margin.
++        if root.selected && Ui.compact: Image {
++            x: parent.width - 21px;
++            width: 24px;
++            height: 24px;
++            source: Icons.check;
++            colorize: Theme.text;
++        }
++        if root.selected && !Ui.compact: Path {
+             width: parent.width;
+             height: parent.height;
+             viewbox-width: 24;
+diff --git a/native/crates/livi-ui/ui/settings/header.slint b/native/crates/livi-ui/ui/settings/header.slint
+index 2a47aa09..c88d031a 100644
+--- a/native/crates/livi-ui/ui/settings/header.slint
++++ b/native/crates/livi-ui/ui/settings/header.slint
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-import { Theme, Ui } from "../theme.slint";
++import { Icons, Theme, Ui } from "../theme.slint";
+ import { Metrics } from "metrics.slint";
+ 
+ export component SettingsHeader inherits Rectangle {
+@@ -34,7 +34,7 @@ export component SettingsHeader inherits Rectangle {
+         Image {
+             width: Metrics.icon-px;
+             height: Metrics.icon-px;
+-            source: @image-url("../icons/ArrowBackIosOutlined.svg");
++            source: Icons.back;
+             colorize: back-touch.has-hover || back-touch.pressed || root.back-focused ? Theme.primary : Theme.text;
+         }
+         back-touch := TouchArea {
+diff --git a/native/crates/livi-ui/ui/settings/metrics.slint b/native/crates/livi-ui/ui/settings/metrics.slint
+index bc545030..09eaeb6d 100644
+--- a/native/crates/livi-ui/ui/settings/metrics.slint
++++ b/native/crates/livi-ui/ui/settings/metrics.slint
+@@ -11,13 +11,13 @@ export global Metrics {
+     property <float> vh: Ui.height / 1px / 100;
+ 
+     out property <length> pad-x: Ui.compact ? 6px : clampf(12, 1.5 * vw, 28) * 1px;
+-    out property <length> pad-top: Ui.compact ? 2px : clampf(8, 2.2 * vh, 18) * 1px;
+-    out property <length> pad-bottom: Ui.compact ? 2px : clampf(10, 2.2 * vh, 18) * 1px;
++    out property <length> pad-top: Ui.compact ? 4px : clampf(8, 2.2 * vh, 18) * 1px;
++    out property <length> pad-bottom: Ui.compact ? 0px : clampf(10, 2.2 * vh, 18) * 1px;
+     out property <length> touch-size: Ui.compact ? 38px : round(clampf(44, 12 * vh, 72)) * 1px;
+-    out property <length> header-h: Ui.compact ? 40px : clampf(44, 11.5 * vh, 70) * 1px;
+-    out property <length> header-mb: Ui.compact ? 4px : 10px;
+-    // Compact: the header and five whole rows fill 240 pixels.
+-    out property <length> row-h: Ui.compact ? 38px : max(touch-size, round(clampf(34, 10.3 * vh, 62)) * 1px);
++    out property <length> header-h: Ui.compact ? 34px : clampf(44, 11.5 * vh, 70) * 1px;
++    out property <length> header-mb: Ui.compact ? 2px : 10px;
++    // Compact: the top row (Ui.top-row), 4 pixels and five whole rows fill 240.
++    out property <length> row-h: Ui.compact ? 40px : max(touch-size, round(clampf(34, 10.3 * vh, 62)) * 1px);
+     out property <length> row-pad: Ui.compact ? 6px : round(clampf(10, 1.9 * vh, 16)) * 1px;
+     out property <length> row-gap: Ui.compact ? 6px : round(clampf(12, 2.6 * vh, 48)) * 1px;
+     out property <length> row-icon: round(clampf(20, 5.3 * vh, 33)) * 1px;
+diff --git a/native/crates/livi-ui/ui/settings/row.slint b/native/crates/livi-ui/ui/settings/row.slint
+index 69f0bbc4..d6939761 100644
+--- a/native/crates/livi-ui/ui/settings/row.slint
++++ b/native/crates/livi-ui/ui/settings/row.slint
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-import { Theme, Ui } from "../theme.slint";
++import { Icons, Theme, Ui } from "../theme.slint";
+ import { Metrics } from "metrics.slint";
+ import { Switch, Slider } from "controls.slint";
+ import { RowButton, ToolButton } from "actions.slint";
+@@ -92,7 +92,10 @@ export component RowFrame inherits Rectangle {
+     in property <bool> alert;
+     // A label too long for its row, in two smaller lines (Ui.compact).
+     in property <bool> two-lines;
+-    in property <color> icon-tint: Theme.icon-dim;
++    // The small panel: no room for icons in a list that has none.
++    in property <bool> icon-slot: true;
++    property <length> inset: root.icon-slot ? Metrics.row-inset : Metrics.row-pad;
++    in property <color> icon-tint: Ui.compact ? Theme.text : Theme.icon-dim;
+     in property <bool> has-badge;
+     in property <string> badge-initials;
+     in property <color> badge-color;
+@@ -103,7 +106,7 @@ export component RowFrame inherits Rectangle {
+     in property <bool> on-paper;
+     out property <bool> highlighted: root.lit;
+     // Room left for a value after the whole label: labels are never cut short.
+-    out property <length> value-room: max(0px, root.width - Metrics.row-inset - label-text.preferred-width - 2 * Metrics.row-pad - Metrics.row-gap);
++    out property <length> value-room: max(0px, root.width - root.inset - label-text.preferred-width - 2 * Metrics.row-pad - Metrics.row-gap);
+     callback clicked();
+ 
+     height: Metrics.row-h;
+@@ -116,7 +119,7 @@ export component RowFrame inherits Rectangle {
+     opacity: root.enabled ? 1 : 0.45;
+ 
+     Rectangle {
+-        background: !root.lit ? transparent : touch.pressed ? Theme.lit-pressed : Theme.lit;
++        background: !root.lit ? transparent : touch.pressed ? Theme.lit-pressed : Ui.compact ? transparent : Theme.lit;
+         border-top-left-radius: root.border-top-left-radius;
+         border-top-right-radius: root.border-top-right-radius;
+         border-bottom-left-radius: root.border-bottom-left-radius;
+@@ -132,12 +135,15 @@ export component RowFrame inherits Rectangle {
+         padding-left: Metrics.row-pad;
+         padding-right: Metrics.row-pad;
+         spacing: Metrics.row-gap;
+-        Rectangle {
++        if root.icon-slot: Rectangle {
+             width: Metrics.row-icon;
+             opacity: root.dimmed ? 0.45 : 1;
+             if root.has-icon: Image {
+-                width: Metrics.row-icon;
+-                height: Metrics.row-icon;
++                // Compact: at the icons' own size, 3 of 24 pixels empty at
++                // either side, so what is seen starts at the margin.
++                x: Ui.compact ? -3px : 0px;
++                width: Ui.compact ? 24px : Metrics.row-icon;
++                height: self.width;
+                 source: root.icon;
+                 colorize: root.highlighted ? Theme.text : root.icon-tint;
+             }
+@@ -152,7 +158,7 @@ export component RowFrame inherits Rectangle {
+         HorizontalLayout {
+             horizontal-stretch: 1;
+             opacity: root.dimmed ? 0.45 : 1;
+-            padding-left: Metrics.row-pad;
++            padding-left: root.icon-slot ? Metrics.row-pad : 0px;
+             padding-right: Metrics.row-pad;
+             label-text := Text {
+                 text: root.label;
+@@ -168,9 +174,9 @@ export component RowFrame inherits Rectangle {
+     }
+ 
+     if !root.last: Rectangle {
+-        x: Metrics.row-inset;
++        x: root.inset;
+         y: parent.height - 1px;
+-        width: parent.width - Metrics.row-inset - Metrics.row-inset-r;
++        width: parent.width - root.inset - Metrics.row-inset-r;
+         height: 1px;
+         background: Theme.hairline;
+     }
+@@ -178,12 +184,13 @@ export component RowFrame inherits Rectangle {
+ 
+ export component Chevron inherits Rectangle {
+     in property <bool> active;
+-    width: Metrics.icon-px * 0.7 + 3px;
++    // Compact: what is seen of it (to 15.15 of 24) ends at the margin.
++    width: Ui.compact ? 10px : Metrics.icon-px * 0.7 + 3px;
+     Image {
+-        x: root.active ? 3px : 0;
+-        width: Metrics.icon-px * 0.7;
+-        height: Metrics.icon-px * 0.7;
+-        source: @image-url("../icons/ArrowForwardIosOutlined.svg");
++        x: Ui.compact ? parent.width - 15.15px : root.active ? 3px : 0;
++        width: Ui.compact ? 24px : Metrics.icon-px * 0.7;
++        height: self.width;
++        source: Icons.forward;
+         colorize: root.active ? #ffffff : Theme.text;
+     }
+ }
+@@ -201,7 +208,7 @@ export component SettingsRow inherits RowFrame {
+ 
+     icon: root.data.icon;
+     has-icon: root.data.has-icon;
+-    icon-tint: root.data.icon-active ? Theme.highlight : Theme.icon-dim;
++    icon-tint: root.data.icon-active ? Theme.highlight : Ui.compact ? Theme.text : Theme.icon-dim;
+     has-badge: root.data.has-badge;
+     badge-initials: root.data.badge-initials;
+     badge-color: root.data.badge-color;
+@@ -246,7 +253,7 @@ export component SettingsRow inherits RowFrame {
+     if root.data.value != "" && root.data.kind != RowKind.slider: Text {
+         text: root.data.value;
+         color: Theme.text;
+-        font-family: root.data.mono ? "monospace" : "Roboto";
++        font-family: root.data.mono ? "monospace" : Theme.font;
+         font-size: Metrics.row-font;
+         vertical-alignment: center;
+         horizontal-alignment: right;
+diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
+index f7567ee9..efd28541 100644
+--- a/native/crates/livi-ui/ui/settings/view.slint
++++ b/native/crates/livi-ui/ui/settings/view.slint
+@@ -3,7 +3,7 @@
+ // Additional terms: see NOTICE
+ 
+ import { Amber } from "../amber.slint";
+-import { Art, Theme, Ui } from "../theme.slint";
++import { Art, Icons, Theme, Ui } from "../theme.slint";
+ import { Metrics } from "metrics.slint";
+ import { SettingsHeader } from "header.slint";
+ import { SettingsRow, RowData, RowKind } from "row.slint";
+@@ -14,7 +14,7 @@ import { SliderGrab } from "controls.slint";
+ import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
+ import { WheelBody, WheelData } from "wheels.slint";
+ import { EqualizerBody } from "equalizer.slint";
+-import { SideButton } from "../side_bar.slint";
++import { CompactHeader, TopButton } from "../top_bar.slint";
+ import { NoticeCard } from "../notice.slint";
+ 
+ export { RowData, RowKind, PickData, KnobData, WheelData }
+@@ -28,6 +28,8 @@ export global SettingsState {
+     in property <bool> show-apply;
+     in property <string> apply-text: "Apply";
+     in property <[RowData]> rows;
++    // OpenP2000 (fork only): a row of the list has an icon (Ui.compact: else no room for them).
++    in property <bool> icons: true;
+     // OpenP2000 (fork only): a card in place of the rows (Phones without a phone).
+     in property <string> empty-title;
+     in property <string> empty-text;
+@@ -186,7 +188,9 @@ export component SettingsView inherits Rectangle {
+     }
+ 
+     property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
+-    property <length> lead: Metrics.header-h + Metrics.header-mb;
++    // The small panel's header stays where it is; elsewhere it scrolls with the page.
++    property <length> head: Metrics.header-h + Metrics.header-mb;
++    property <length> lead: Ui.compact ? 0px : root.head;
+     property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
+     property <bool> keyboard-shown: Keyboard.available && root.typing;
+     property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
+@@ -222,8 +226,8 @@ export component SettingsView inherits Rectangle {
+ 
+     VerticalLayout {
+         padding-left: Metrics.pad-x;
+-        padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Ui.compact ? Metrics.pad-x + Ui.side-bar : Metrics.pad-x;
+-        padding-top: Metrics.pad-top;
++        padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Metrics.pad-x;
++        padding-top: Metrics.pad-top + (Ui.compact ? root.head : 0px);
+         padding-bottom: Metrics.pad-bottom;
+ 
+         flick := Flickable {
+@@ -232,7 +236,7 @@ export component SettingsView inherits Rectangle {
+             content-height: body.preferred-height;
+             body := VerticalLayout {
+                 width: parent.width;
+-                SettingsHeader {
++                if !Ui.compact: SettingsHeader {
+                     title: SettingsState.title;
+                     can-back: SettingsState.can-back;
+                     show-apply: SettingsState.show-apply;
+@@ -242,19 +246,21 @@ export component SettingsView inherits Rectangle {
+                     back => { SettingsState.back(); }
+                     apply => { SettingsState.apply(); }
+                 }
+-                Rectangle { height: Metrics.header-mb; }
++                if !Ui.compact: Rectangle { height: Metrics.header-mb; }
+                 VerticalLayout {
+-                    padding-left: Ui.compact ? 0px : 0.5rem;
+-                    padding-right: Ui.compact ? 0px : 0.5rem;
+-                    padding-bottom: 2px;
++                    // Compact: rows have the rest of the margin in themselves.
++                    property <length> side: !Ui.compact ? 0.5rem : SettingsState.kind == ScreenKind.list || SettingsState.kind == ScreenKind.select ? 0px : Ui.margin - Metrics.pad-x;
++                    padding-left: self.side;
++                    padding-right: self.side;
++                    padding-bottom: Ui.compact ? 0px : 2px;
+                     if SettingsState.kind == ScreenKind.list && SettingsState.empty-title != "": Rectangle {
+                         // Where the CarPlay and Android Auto pages have theirs.
+                         height: 136px;
+                         NoticeCard {
+-                            x: 8px;
++                            x: Ui.margin - Metrics.pad-x;
+                             y: 10px;
+-                            width: parent.width - 12px;
+-                            icon: @image-url("../icons/SmartphoneOutlined.svg");
++                            width: parent.width - 2 * self.x;
++                            icon: Icons.phone;
+                             tint: Theme.text;
+                             title: SettingsState.empty-title;
+                             text: SettingsState.empty-text;
+@@ -346,7 +352,7 @@ export component SettingsView inherits Rectangle {
+                                 }
+                             }
+                             if r.kind == RowKind.progress: Rectangle {
+-                                background: Theme.primary.with-alpha(0.3);
++                                background: Ui.compact ? Theme.track : Theme.primary.with-alpha(0.3);
+                                 Rectangle {
+                                     x: 0;
+                                     width: parent.width * r.level;
+@@ -369,6 +375,7 @@ export component SettingsView inherits Rectangle {
+                                 height: parent.height;
+                                 data: r;
+                                 on-paper: true;
++                                icon-slot: !Ui.compact || SettingsState.icons;
+                                 focused: r.tool-offset != 0 && r.focus-at >= 0 && parent.rel == 0;
+                                 capture => { SettingsState.capture(i); }
+                                 focus-tool: r.tool-offset >= 0 && r.focus-at >= 0 && parent.rel >= r.tool-offset && parent.rel - r.tool-offset < r.tools.length ? parent.rel - r.tool-offset : -1;
+@@ -455,7 +462,7 @@ export component SettingsView inherits Rectangle {
+                     }
+                     if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
+                         // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
+-                        height: Ui.compact ? Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.lead - 2px : max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
++                        height: Ui.compact ? Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.head - 2px : max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
+                         base: SettingsState.focus-base;
+                         gains: SettingsState.eq-gains;
+                         texts: SettingsState.eq-texts;
+@@ -478,21 +485,30 @@ export component SettingsView inherits Rectangle {
+         if root.keyboard-shown: KeyboardPanel {}
+     }
+ 
+-    // A long list on the small panel: a page up or down at a tap, in the side
+-    // column (dragging a list is hard on a resistive panel).
++    // The small panel's header. A long list also has a page up or down at a tap
++    // in it (dragging a list is hard on a resistive panel).
++    property <bool> scrolls: Ui.compact && root.scroll-end < -2px && !root.keyboard-shown;
++    if Ui.compact: CompactHeader {
++        x: 0px;
++        y: 0px;
++        title: SettingsState.title;
++        can-back: SettingsState.can-back;
++        back-focused: SettingsState.can-back && Focus.main(0);
++        back => { SettingsState.back(); }
++    }
+     property <length> scroll-end: min(0px, flick.height - flick.content-height);
+     property <length> scroll-step: 4 * Metrics.row-h;
+-    if Ui.compact && root.scroll-end < -2px && !root.keyboard-shown: SideButton {
+-        x: root.width - Ui.side-bar + 4px;
+-        y: 86px;
+-        icon: @image-url("../icons/ExpandLess.svg");
++    if root.scrolls: TopButton {
++        x: root.width - Ui.top-right - 72px;
++        y: 0px;
++        icon: Icons.up;
+         enabled: flick.content-y < -1px;
+         clicked => { flick.content-y = min(0px, flick.content-y + root.scroll-step); }
+     }
+-    if Ui.compact && root.scroll-end < -2px && !root.keyboard-shown: SideButton {
+-        x: root.width - Ui.side-bar + 4px;
+-        y: 136px;
+-        icon: @image-url("../icons/ExpandMore.svg");
++    if root.scrolls: TopButton {
++        x: root.width - Ui.top-right - 36px;
++        y: 0px;
++        icon: Icons.down;
+         enabled: flick.content-y > root.scroll-end + 1px;
+         clicked => { flick.content-y = max(root.scroll-end, flick.content-y - root.scroll-step); }
+     }
+diff --git a/native/crates/livi-ui/ui/setup_compact.slint b/native/crates/livi-ui/ui/setup_compact.slint
+index e6df3a82..6ceb57b5 100644
+--- a/native/crates/livi-ui/ui/setup_compact.slint
++++ b/native/crates/livi-ui/ui/setup_compact.slint
+@@ -8,17 +8,18 @@
+ // the header, the text over the full width, the buttons in a row below it.
+ 
+ import { Theme } from "theme.slint";
++import { TileFace } from "tile.slint";
++import { CompactBack } from "top_bar.slint";
+ import { SetupState, SetupStep } from "setup.slint";
+ 
+ component SetupButton inherits Rectangle {
+     in property <string> text;
+     in property <bool> focused;
+     callback clicked();
+-    property <bool> lit: root.focused || touch.pressed;
+-    border-radius: 6px;
+-    background: root.lit ? Theme.primary.with-alpha(0.38) : Theme.text.with-alpha(0.10);
+-    border-width: root.lit ? 2px : 1px;
+-    border-color: root.lit ? Theme.primary : Theme.text.with-alpha(0.28);
++    TileFace {
++        lit: root.focused;
++        pressed: touch.pressed;
++    }
+     Text {
+         text: root.text;
+         color: Theme.text;
+@@ -114,30 +115,21 @@ export component CompactSetupPage inherits Rectangle {
+     // Nothing under the page takes a touch.
+     TouchArea {}
+ 
+-    if SetupState.can-back: Rectangle {
++    if SetupState.can-back: CompactBack {
+         x: 0px;
+         y: 0px;
+-        width: 48px;
+         height: root.head-h;
+-        Image {
+-            width: 22px;
+-            height: 22px;
+-            source: @image-url("icons/ArrowBackIosOutlined.svg");
+-            colorize: back-touch.pressed ? Theme.primary : Theme.text;
+-        }
+-        back-touch := TouchArea {
+-            clicked => { SetupState.back(); }
+-        }
++        clicked => { SetupState.back(); }
+     }
+     Text {
+-        x: SetupState.can-back ? 48px : root.pad;
++        x: SetupState.can-back ? root.pad + 20px : root.pad;
+         y: 0px;
+         width: root.width - self.x - 92px;
+         height: root.head-h;
+         text: SetupState.title;
+         color: Theme.text;
+-        font-size: 19px;
+-        font-weight: 500;
++        font-size: 16px;
++        font-weight: 600;
+         vertical-alignment: center;
+         overflow: elide;
+     }
+diff --git a/native/crates/livi-ui/ui/side_bar.slint b/native/crates/livi-ui/ui/side_bar.slint
+deleted file mode 100644
+index c351f74b..00000000
+--- a/native/crates/livi-ui/ui/side_bar.slint
++++ /dev/null
+@@ -1,74 +0,0 @@
+-// SPDX-FileCopyrightText: 2026 Thomas Hack
+-// SPDX-License-Identifier: GPL-3.0-or-later
+-// Additional terms: see NOTICE
+-
+-// OpenP2000 (fork only): the column on the right of a small panel
+-// (Ui.compact), in place of the top bar: height is what 400x240 has least of.
+-// The clock, the phone and the way Home; long lists put their up and down
+-// buttons between them (settings/view.slint, `SideButton`).
+-
+-import { Theme } from "theme.slint";
+-import { PhoneState } from "nav.slint";
+-
+-export component SideButton inherits Rectangle {
+-    in property <image> icon;
+-    in property <bool> enabled: true;
+-    callback clicked();
+-    width: 48px;
+-    height: 44px;
+-    border-radius: 7px;
+-    border-width: 1px;
+-    border-color: touch.pressed ? Theme.primary : Theme.text.with-alpha(0.22);
+-    background: touch.pressed ? Theme.primary.with-alpha(0.55) : Theme.text.with-alpha(0.10);
+-    opacity: root.enabled ? 1 : 0.35;
+-    Image {
+-        width: 26px;
+-        height: 26px;
+-        source: root.icon;
+-        colorize: Theme.text;
+-    }
+-    touch := TouchArea {
+-        enabled: root.enabled;
+-        clicked => { root.clicked(); }
+-    }
+-}
+-
+-export component SideBar inherits Rectangle {
+-    in property <string> clock;
+-    in property <PhoneState> phone;
+-    in property <bool> home-shown;
+-    callback home();
+-    Text {
+-        y: 8px;
+-        height: 22px;
+-        width: parent.width;
+-        text: root.clock;
+-        color: Theme.text;
+-        font-size: 17px;
+-        font-weight: 700;
+-        horizontal-alignment: center;
+-        vertical-alignment: center;
+-    }
+-    if root.phone != PhoneState.none: Image {
+-        x: 7px;
+-        y: 38px;
+-        width: 20px;
+-        height: 20px;
+-        source: @image-url("icons/SmartphoneOutlined.svg");
+-        colorize: root.phone == PhoneState.streaming ? #4cd964 : Theme.text;
+-    }
+-    if root.phone != PhoneState.none: Image {
+-        x: 29px;
+-        y: 38px;
+-        width: 20px;
+-        height: 20px;
+-        source: @image-url("icons/BluetoothOutlined.svg");
+-        colorize: Theme.text;
+-    }
+-    if root.home-shown: SideButton {
+-        x: 4px;
+-        y: parent.height - self.height - 6px;
+-        icon: @image-url("icons/HomeOutlined.svg");
+-        clicked => { root.home(); }
+-    }
+-}
+diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
+index dec19a47..d7678430 100644
+--- a/native/crates/livi-ui/ui/theme.slint
++++ b/native/crates/livi-ui/ui/theme.slint
+@@ -3,6 +3,8 @@
+ // Additional terms: see NOTICE
+ 
+ export global Theme {
++    // OpenP2000 (fork only): a platform with a font of its own names it here.
++    in property <string> font: "Roboto";
+     in property <bool> dark: true;
+     in property <color> primary-override: transparent;
+     in property <color> highlight-override: transparent;
+@@ -18,8 +20,10 @@ export global Theme {
+     out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #ff922f : #ae441d);
+     out property <color> divider: dark ? #a7abb24a : #0000001f;
+     in property <bool> motion: true;
+-    out property <color> selection-edge: primary;
+-    out property <brush> selection: @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
++    // The small panel: the row under the knob is flat dark grey, as a button
++    // that is off (tile.slint), without an edge.
++    out property <color> selection-edge: Ui.compact ? transparent : primary;
++    out property <brush> selection: Ui.compact ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
+     out property <brush> panel: dark ? #151517 : #ffffff;
+     out property <brush> backdrop: background;
+     out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
+@@ -39,8 +43,16 @@ export global Art {
+     in property <image> ridge: @image-url("assets/ridge.png");
+     in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
+     in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
+-    // The phones' tiles on the small panel. A platform that has the logos sets
+-    // them and clears the tint; these are plain icons.
++    // The picture on the small panel's Home, 400x186; none: the emblem.
++    in property <image> home;
++    // The phones on the small panel. A platform that has the logos sets
++    // them and clears the tint; these are plain icons. `-bar`: at bar-icon's
++    // size, as the software renderer scales pictures without smoothing.
++    out property <length> bar-icon: 28px;
++    in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
++    in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
++    // They are line icons, in the text's colour, instead of the logos.
++    in property <bool> bar-lines;
+     in property <image> carplay: @image-url("icons/PlayCircleOutlined.svg");
+     in property <color> carplay-tint: #4cd964;
+     in property <image> android-auto: @image-url("icons/NavigationOutlined.svg");
+@@ -51,6 +63,28 @@ export global Art {
+     in property <image> preview-emblem: @image-url("assets/emblem.svg");
+ }
+ 
++// OpenP2000 (fork only): the icons of the pages themselves, for a platform with
++// a set of its own (the settings rows' come from the platform anyway).
++export global Icons {
++    in property <image> back: @image-url("icons/ArrowBackIosOutlined.svg");
++    in property <image> forward: @image-url("icons/ArrowForwardIosOutlined.svg");
++    in property <image> up: @image-url("icons/ExpandLess.svg");
++    in property <image> down: @image-url("icons/ExpandMore.svg");
++    in property <image> home: @image-url("icons/HomeOutlined.svg");
++    in property <image> settings: @image-url("icons/SettingsOutlined.svg");
++    in property <image> check: @image-url("icons/Check.svg");
++    in property <image> phone: @image-url("icons/SmartphoneOutlined.svg");
++    // The top row's: phone, hands-free link, USB stick.
++    in property <image> link-phone: @image-url("icons/SmartphoneOutlined.svg");
++    in property <image> bluetooth: @image-url("icons/BluetoothOutlined.svg");
++    in property <image> usb: @image-url("icons/Usb.svg");
++    in property <image> music: @image-url("icons/MusicNoteOutlined.svg");
++    in property <image> previous: @image-url("icons/SkipPrevious.svg");
++    in property <image> play: @image-url("icons/PlayArrow.svg");
++    in property <image> pause: @image-url("icons/Pause.svg");
++    in property <image> next: @image-url("icons/SkipNext.svg");
++}
++
+ export global Ui {
+     in property <length> width: 1280px;
+     in property <length> height: 720px;
+@@ -62,8 +96,12 @@ export global Ui {
+     out property <length> nav-width: xs-icons ? 56px : 88px;
+     out property <length> nav-pad: 7px;
+     // OpenP2000 (fork only): a small panel (the Porsche PCM 3.0's 400x240). It has
+-    // layouts of its own: tiles in two rows on Home, and a column on the right
+-    // (side_bar.slint) in place of the top bar.
++    // layouts of its own: a picture and a bar on Home, and a top row with
++    // the way back, the title, the clock and Home (top_bar.slint).
+     out property <bool> compact: width < 600px && height < 320px;
+-    out property <length> side-bar: 56px;
++    // Of these pages: the content's distance from the left and right edge, the
++    // top row's height, and what Home takes of it at the right.
++    out property <length> margin: 12px;
++    out property <length> top-row: 36px;
++    out property <length> top-right: 40px;
+ }
+diff --git a/native/crates/livi-ui/ui/tile.slint b/native/crates/livi-ui/ui/tile.slint
+new file mode 100644
+index 00000000..dc778061
+--- /dev/null
++++ b/native/crates/livi-ui/ui/tile.slint
+@@ -0,0 +1,27 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++// OpenP2000 (fork only): the face of every button and switch on a small panel
++// (Ui.compact), after Porsche's newer PCM: a flat dark grey tile with square
++// corners; what is on, touched or under the knob is lighter, with a red line
++// along its bottom. It fills the element it is put in, under its content.
++
++import { Theme } from "theme.slint";
++
++export component TileFace inherits Rectangle {
++    in property <bool> lit;
++    in property <bool> pressed;
++    // For a tile that is also on or off: the knob is on it.
++    in property <bool> outlined;
++    background: root.pressed ? Theme.text.with-alpha(0.5)
++        : root.lit ? @linear-gradient(180deg, Theme.text.with-alpha(0.42), Theme.text.with-alpha(0.28))
++        : Theme.text.with-alpha(0.12);
++    border-width: root.outlined ? 1px : 0px;
++    border-color: Theme.text.with-alpha(0.8);
++    if root.lit || root.pressed: Rectangle {
++        y: parent.height - 2px;
++        height: 2px;
++        background: Theme.primary;
++    }
++}
+diff --git a/native/crates/livi-ui/ui/top_bar.slint b/native/crates/livi-ui/ui/top_bar.slint
+new file mode 100644
+index 00000000..80bb029b
+--- /dev/null
++++ b/native/crates/livi-ui/ui/top_bar.slint
+@@ -0,0 +1,148 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++// OpenP2000 (fork only): the top row of a small panel's pages (Ui.compact):
++// Back and the title on the left (each page draws its own, `CompactHeader`),
++// the clock in the middle, Home on the right (`TopBar`; on Home itself the
++// connections instead, and nothing on the left). What is seen of Back
++// and Home ends at the content's margin, Ui.margin; what takes the touch
++// reaches the panel's edge.
++
++import { Icons, Theme, Ui } from "theme.slint";
++
++// What is connected. As on the unit's original system the symbols are always
++// there, and lit while it is so: a phone in CarPlay or Android Auto, a phone's
++// hands-free link, a USB stick with music.
++export global Links {
++    in property <bool> phone;
++    in property <bool> bluetooth;
++    in property <bool> usb;
++}
++
++// 24 wide, in the icons' own units; Home's glyph is 4 to 20 of them.
++component Glyph inherits Image {
++    in property <bool> lit;
++    width: 24px;
++    height: self.width;
++    colorize: self.lit ? Theme.primary : Theme.text;
++}
++
++export component CompactBack inherits Rectangle {
++    in property <bool> focused;
++    callback clicked();
++    width: Ui.margin + 34px;
++    height: Ui.top-row;
++    // As high as the capitals of the title beside it (16 pixels), drawn for
++    // this size: 45 degrees, so every row of pixels has the same share of it.
++    Image {
++        x: Ui.margin;
++        width: 8px;
++        height: 12px;
++        source: @image-url("icons/TitleBack.svg");
++        // White with the knob on it too: no item of the page is marked then.
++        colorize: touch.pressed ? Theme.primary : Theme.text;
++    }
++    touch := TouchArea {
++        clicked => { root.clicked(); }
++    }
++}
++
++export component CompactHeader inherits Rectangle {
++    in property <string> title;
++    in property <bool> can-back: true;
++    in property <bool> back-focused;
++    callback back();
++    height: Ui.top-row;
++    if root.can-back: CompactBack {
++        x: 0px;
++        focused: root.back-focused;
++        clicked => { root.back(); }
++    }
++    Text {
++        x: root.can-back ? Ui.margin + 18px : Ui.margin;
++        // Up to the clock.
++        width: root.width / 2 - 26px - self.x;
++        height: parent.height;
++        // A title too long for one line gets two smaller ones.
++        property <bool> long: self.text.character-count * 7.6px > self.width;
++        text: root.title;
++        color: Theme.text;
++        font-size: self.long ? 13px : 16px;
++        wrap: self.long ? word-wrap : no-wrap;
++        font-weight: 600;
++        vertical-alignment: center;
++        overflow: elide;
++    }
++}
++
++export component TopButton inherits Rectangle {
++    in property <image> icon;
++    in property <bool> enabled: true;
++    callback clicked();
++    width: 36px;
++    height: Ui.top-row;
++    opacity: root.enabled ? 1 : 0.35;
++    Glyph {
++        source: root.icon;
++        lit: touch.pressed;
++    }
++    touch := TouchArea {
++        enabled: root.enabled;
++        clicked => { root.clicked(); }
++    }
++}
++
++component Link inherits Image {
++    in property <bool> on;
++    width: 18px;
++    height: 18px;
++    colorize: self.on ? Theme.text : Theme.text.with-alpha(0.28);
++}
++
++export component TopBar inherits Rectangle {
++    in property <string> clock;
++    // On Home the connections, on the other pages the button.
++    in property <bool> on-home;
++    callback home();
++    property <length> links-x: root.width - 68px;
++    height: Ui.top-row;
++    Text {
++        width: 52px;
++        x: (parent.width - self.width) / 2;
++        height: parent.height;
++        text: root.clock;
++        color: Theme.text;
++        font-size: 16px;
++        font-weight: 600;
++        horizontal-alignment: center;
++        vertical-alignment: center;
++    }
++    if root.on-home: Link {
++        x: root.links-x;
++        source: Icons.link-phone;
++        on: Links.phone;
++    }
++    if root.on-home: Link {
++        x: root.links-x + 21px;
++        source: Icons.bluetooth;
++        on: Links.bluetooth;
++    }
++    if root.on-home: Link {
++        x: root.links-x + 42px;
++        source: Icons.usb;
++        on: Links.usb;
++    }
++    if !root.on-home: Rectangle {
++        x: parent.width - self.width;
++        width: Ui.margin + 24px;
++        Glyph {
++            x: parent.width - Ui.margin - self.width * 20 / 24;
++            source: Icons.home;
++            lit: touch.pressed;
++        }
++        touch := TouchArea {
++            clicked => { root.home(); }
++        }
++    }
++}

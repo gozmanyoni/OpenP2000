@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Tue, 22 Dec 2026 08:43:09 +0100
+Subject: [PATCH 514/531] Reverse view without parking sensors by default
+
+The PCM 3.0's MCU reads no parking sensors but reports "nothing near"
+while reversing, which looked like a free path. Radar lines are ignored,
+the car with its sensor zones is not shown and the camera area has the
+whole width. --parking-sensors brings them back.
+
+Tested: unit tests, --check at 400x240 and 1280x480, the MCU simulation
+with the interface, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui/examples/openp2000/reverse.rs     | 27 +++++++++++-
+ .../livi-ui/examples/openp2000_simulator.md   |  9 +++-
+ .../livi-ui/examples/openp2000_simulator.rs   | 43 ++++++++++++++++++-
+ native/crates/livi-ui/ui/reverse.slint        | 10 +++--
+ 4 files changed, 81 insertions(+), 8 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000/reverse.rs b/native/crates/livi-ui/examples/openp2000/reverse.rs
+index a492a774..fe94733a 100644
+--- a/native/crates/livi-ui/examples/openp2000/reverse.rs
++++ b/native/crates/livi-ui/examples/openp2000/reverse.rs
+@@ -217,6 +217,10 @@ pub struct Config {
+     /// The MCU's steering `side` that means the wheel is turned left
+     /// (default 0, seen on the unit).
+     pub left_side: u8,
++    /// The car's parking sensors are drawn. Off by default: the PCM 3.0's MCU
++    /// reads none and reports zeros or leftovers, which would look like a
++    /// free path. Off, radar lines are ignored.
++    pub sensors: bool,
+     /// The radar bytes' meaning.
+     pub radar: RadarMap,
+     /// The camera area is left transparent, for an analogue camera shown on
+@@ -229,6 +233,7 @@ impl Default for Config {
+     fn default() -> Self {
+         Self {
+             left_side: 0,
++            sensors: false,
+             radar: RadarMap::default(),
+             see_through: false,
+         }
+@@ -397,7 +402,8 @@ impl Reverse {
+                 let step = i32::from(step.min(STEER_STEPS));
+                 self.steer = if side == self.cfg.left_side { step } else { -step };
+             }
+-            Signal::Radar(raw) => self.raw = raw,
++            Signal::Radar(raw) if self.cfg.sensors => self.raw = raw,
++            Signal::Radar(_) => {}
+         }
+     }
+ 
+@@ -436,6 +442,9 @@ impl Reverse {
+             out.guides = Some(guides(self.steer));
+             self.told_steer = Some(self.steer);
+         }
++        if !self.cfg.sensors {
++            return out;
++        }
+         let zones = self.cfg.radar.zones(&self.raw);
+         if self.told_levels != Some(zones.levels()) {
+             out.zones = Some(zone_shapes(&zones.levels()));
+@@ -968,8 +977,22 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn only_changes_are_passed_on_and_nothing_while_off() {
++    fn without_sensors_radar_lines_change_nothing() {
+         let mut r = Reverse::default();
++        r.heard(Signal::Radar([0, 0, 0, 0, 0, 1, 0, 0]));
++        r.heard(Signal::Reverse(true));
++        let on = r.changes();
++        assert_eq!((on.shown, on.guides), (Some(true), Some(guides(0))));
++        assert!(on.zones.is_none() && on.obstacles.is_none());
++        r.heard(Signal::Radar([2, 2, 2, 2, 2, 2, 2, 2]));
++        assert!(r.changes().is_empty());
++        r.heard(Signal::Steering { side: 0, step: 3 });
++        assert_eq!(r.changes(), Changes { guides: Some(guides(3)), ..Changes::default() });
++    }
++
++    #[test]
++    fn only_changes_are_passed_on_and_nothing_while_off() {
++        let mut r = Reverse::new(Config { sensors: true, ..Config::default() });
+         assert!(r.changes().is_empty());
+         // Off: steering and sensors are kept, the UI is not touched.
+         r.heard(Signal::Steering { side: 0, step: 4 });
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index 21ef6d3a..ec4bf96f 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -382,6 +382,10 @@ right with the parking-sensor zones as curved bands round both bumpers.
+   arc), so the obstacle shows against the lines; nothing is drawn over the
+   camera area while the rear zones are all 0.
+ 
++The sensors are drawn only with `--parking-sensors`. By default (PCM 3.0,
++whose MCU reads no parking sensors) `radar` lines are ignored, the car and
++its zones are not shown and the camera area has the whole width.
++
+ The same lines work in `--interactive` mode (simulator injection) and in
+ `--core` mode (from the listener's FIFO).
+ 
+@@ -403,6 +407,8 @@ Flags (defaults in brackets); the unproven ones are marked:
+ 
+ - `--steering-left-side 0|1`: the MCU side that means the wheel is turned
+   left [0, seen].
++- `--parking-sensors`: draw the car with the sensor zones and the rear
++  obstacles [off]; the `--radar-` flags matter only with it.
+ - `--radar-rear-first`: the first four radar bytes are the rear zones
+   [front first, seen]; `--radar-front-first` states the default.
+ - `--radar-order A,B,C,D`: the zone of each byte of a group, 0 outer-left,
+@@ -418,7 +424,8 @@ Flags (defaults in brackets); the unproven ones are marked:
+ - `--reverse-see-through`: the camera area is transparent (a hole to the
+   video layer, for an analogue camera shown there later) [opaque black].
+ 
+-`--check` covers it: off, the lines draw nothing; on, the view covers the
++`--check` covers it. Without sensors: radar lines draw nothing, steering
++still does (`reverse-no-sensors*.png`). With them: off, the lines draw nothing; on, the view covers the
+ page with no obstacle drawn; a close rear obstacle lights the inner rear
+ zones red and draws two bars; steering changes the path and the frame, a
+ repeat draws nothing; front values light only front zones and draw no
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 7919431b..e0849546 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -2525,6 +2525,7 @@ fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
+ fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
+     let state = ui.global::<ReverseState>();
+     state.set_see_through(cfg.see_through);
++    state.set_sensors(cfg.sensors);
+     state.set_view_width(reverse::VIEW_W as f32);
+     state.set_view_height(reverse::VIEW_H as f32);
+     state.set_panel_view_width(reverse::PANEL_W as f32);
+@@ -3555,6 +3556,36 @@ fn reverse_auto_checks(
+     Ok(())
+ }
+ 
++/// Without parking sensors (the default, PCM 3.0): in reverse, radar lines
++/// draw nothing, whatever they carry; the guidelines still follow the wheel.
++fn no_sensor_checks(
++    ui: &AppWindow,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++    home: &Value,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let mut rev = reverse::Reverse::new(reverse::Config::default());
++    let mut hear = |line: Value| -> bool {
++        rev.heard(reverse::signal(&line).expect("a reversing signal"));
++        apply_reverse(ui, &mut rev)
++    };
++    let state = || ui.global::<ReverseState>();
++    assert!(!state().get_sensors(), "no sensor drawing by default");
++    assert!(hear(json!({"signal":"reverse","on":true})));
++    let on = capture("reverse-no-sensors")?;
++    assert_ne!(on["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
++    for d in [[0; 8], [0, 0, 0, 0, 6, 6, 0, 255], [2; 8]] {
++        assert!(!hear(json!({"signal":"radar","d":d})), "a radar line draws nothing");
++    }
++    assert!(state().get_zones().iter().chain(state().get_obstacles().iter()).all(|s| s.path.commands.is_empty()));
++    assert_eq!(capture("reverse-no-sensors-radar")?["frame_fingerprint"], on["frame_fingerprint"]);
++    assert!(hear(json!({"signal":"steering","side":0,"step":10})));
++    assert_ne!(capture("reverse-no-sensors-left")?["frame_fingerprint"], on["frame_fingerprint"]);
++    assert!(hear(json!({"signal":"steering","side":0,"step":0})));
++    assert!(hear(json!({"signal":"reverse","on":false})));
++    assert_eq!(capture("reverse-no-sensors-off")?["frame_fingerprint"], home["frame_fingerprint"]);
++    Ok(())
++}
++
+ /// From the home page: listener lines for reverse, steering and radar. While
+ /// reverse is off they change nothing; on, the view covers the page, the
+ /// guidelines follow the steering step, the sensor levels light the zone
+@@ -3563,10 +3594,11 @@ fn reverse_auto_checks(
+ /// exactly as before.
+ fn reverse_checks(
+     ui: &AppWindow,
++    cfg: reverse::Config,
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+     home: &Value,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+-    let mut rev = reverse::Reverse::new(reverse::Config::default());
++    let mut rev = reverse::Reverse::new(cfg);
+     let mut hear = |line: Value| -> bool {
+         let signal = reverse::signal(&line).expect("a reversing signal");
+         rev.heard(signal);
+@@ -4871,7 +4903,11 @@ fn check(
+     phones_checks(ui, c, &mut capture)?;
+     media_checks::run(ui, c, &mut capture)?;
+     tap(ui, "Home")?;
+-    reverse_checks(ui, &mut capture, &last)?;
++    no_sensor_checks(ui, &mut capture, &last)?;
++    let with_sensors = reverse::Config { sensors: true, ..reverse::Config::default() };
++    setup_reverse(ui, &with_sensors);
++    reverse_checks(ui, with_sensors, &mut capture, &last)?;
++    setup_reverse(ui, &reverse::Config::default());
+     reverse_auto_checks(ui, c, &mut capture, &last)?;
+     tap(ui, "Home")?;
+     setup_checks(ui, c, &mut capture, &last)?;
+@@ -5265,6 +5301,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                     _ => return Err("--steering-left-side needs 0 or 1".into()),
+                 }
+             }
++            // Draw the car's parking sensors (default: not, the PCM 3.0's MCU
++            // reads none and its radar lines are ignored).
++            "--parking-sensors" => reverse_cfg.sensors = true,
+             // The first four radar bytes are the front zones (the default,
+             // seen on the unit); --radar-rear-first for the other way.
+             "--radar-front-first" => reverse_cfg.radar.front_first = true,
+diff --git a/native/crates/livi-ui/ui/reverse.slint b/native/crates/livi-ui/ui/reverse.slint
+index abd56b24..7d553de9 100644
+--- a/native/crates/livi-ui/ui/reverse.slint
++++ b/native/crates/livi-ui/ui/reverse.slint
+@@ -5,7 +5,8 @@
+ // The reverse view, in the manner of a parking display of the 2000s: the
+ // camera area with parking guidelines and the rear obstacles drawn on the
+ // ground on the left; on the right the car from above, with the parking
+-// sensor zones as curved bands round the front and rear bumpers. Shown over
++// sensor zones as curved bands round the front and rear bumpers (only with
++// `ReverseState.sensors`; without, the camera area is all there is). Shown over
+ // everything while reverse is engaged. No animations and no timers: it is
+ // redrawn only when one of these properties changes, and it does not exist
+ // while hidden. All the geometry except the car's drawing is computed by the
+@@ -37,6 +38,9 @@ export global ReverseState {
+     // The camera area is left transparent for a camera picture on a video
+     // layer under the UI; otherwise it is opaque black.
+     in property <bool> see-through;
++    // The car has parking sensors the MCU reads: the sensor panel is shown.
++    // Without, the camera area has the whole width.
++    in property <bool> sensors;
+     // Guideline pieces in the camera view box.
+     in property <ReversePath> red;
+     in property <ReversePath> yellow;
+@@ -88,7 +92,7 @@ export component ReverseView inherits Rectangle {
+     property <length> panel-shift: (root.panel-full - root.panel-width) / 2;
+     // Scale from the P2000's 480-pixel height.
+     property <length> u: root.height / 480;
+-    property <length> panel-width: Ui.compact ? 140px : root.panel-full;
++    property <length> panel-width: !ReverseState.sensors ? 0px : Ui.compact ? 140px : root.panel-full;
+ 
+     // The view takes every touch: nothing under it reacts while reversing.
+     TouchArea { }
+@@ -144,7 +148,7 @@ export component ReverseView inherits Rectangle {
+         }
+     }
+ 
+-    panel := Rectangle {
++    if ReverseState.sensors: Rectangle {
+         x: root.width - root.panel-width;
+         y: 0px;
+         width: root.panel-width;

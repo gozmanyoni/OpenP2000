@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Thu, 24 Dec 2026 10:49:28 +0100
+Subject: [PATCH] The small panel's Now Playing is called Media again
+
+With 0.8.0 the page also has USB drives, radio and AirPlay (owner). The bar on
+Home and the title of the phone's player say so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/livi-ui/examples/openp2000_simulator.md | 2 +-
+ native/crates/livi-ui/ui/home_compact.slint           | 2 +-
+ native/crates/livi-ui/ui/media.slint                  | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index f01d1324..a08532db 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -168,7 +168,7 @@ up, and from the main Settings page to Home, the same way as the Back key.
+ 
+ Below 600x320 (`Ui.compact`) the UI has layouts of its own; 1280x480 is not
+ touched by them. Home (`ui/home_compact.slint`) is a picture over a bar:
+-Android Auto, CarPlay, Now Playing (the Media page) and Settings. The knob walks
++Android Auto, CarPlay, Media and Settings. The knob walks
+ through them. Back on a page they opened leads Home. Android
+ Auto opens the projection page under its own name; no phone support is implied.
+ Both have plain icons unless the build finds their logos in `ui/assets/local/`
+diff --git a/native/crates/livi-ui/ui/home_compact.slint b/native/crates/livi-ui/ui/home_compact.slint
+index b6b5333b..2cc99781 100644
+--- a/native/crates/livi-ui/ui/home_compact.slint
++++ b/native/crates/livi-ui/ui/home_compact.slint
+@@ -48,7 +48,7 @@ component BarItem inherits Rectangle {
+         height: 17px;
+         text: root.tile == HomeTile.carplay ? "CarPlay"
+             : root.tile == HomeTile.android-auto ? "Android Auto"
+-            : root.tile == HomeTile.media ? "Now Playing"
++            : root.tile == HomeTile.media ? "Media"
+             : "Settings";
+         font-size: 14px;
+         font-weight: 600;
+diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
+index 95ca1053..bcb375c6 100644
+--- a/native/crates/livi-ui/ui/media.slint
++++ b/native/crates/livi-ui/ui/media.slint
+@@ -571,7 +571,7 @@ export component MediaPage inherits Rectangle {
+     if root.phone-heading && !DabState.picking && Ui.compact: CompactHeader {
+         x: 0px;
+         y: 0px;
+-        title: "Now Playing";
++        title: "Media";
+         back-focused: Focus.main(0);
+         back => { root.back(); }
+     }

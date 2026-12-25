@@ -1,0 +1,563 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:00:35 +1100
+Subject: [PATCH 538/538] Car profiles: cic and pcm30
+
+What differs between cars and is no setting hangs on a profile, from
+OPENP2000_CAR or the root image's /etc/openp2000/car-profile. cic is the
+default: 1280x480, 60 pictures/s, the knob, parking sensors, LIVI's button
+name, no touch: touch lines are ignored and there is no calibration.
+pcm30
+has the values of 0510, 0514, 0519 and 0524.
+
+Wireless Android Auto is on for every car; Settings has the switch.
+
+Tested: unit tests; --check at 1280x480 with cic and 400x240 with pcm30.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ native/crates/livi-core-proto/src/car.rs      | 94 +++++++++++++++++++
+ native/crates/livi-core-proto/src/config.rs   | 73 +++++++++++---
+ native/crates/livi-core-proto/src/lib.rs      |  1 +
+ .../crates/livi-core/src/files/config_file.rs | 14 +--
+ .../livi-core/src/projection/carplay.rs       | 48 ++++++++--
+ .../livi-ui/examples/openp2000/reverse.rs     |  2 +-
+ .../livi-ui/examples/openp2000_simulator.md   | 11 ++-
+ .../livi-ui/examples/openp2000_simulator.rs   | 52 ++++++++--
+ .../livi-ui/examples/openp2000_window.rs      |  2 +
+ 9 files changed, 256 insertions(+), 41 deletions(-)
+ create mode 100644 native/crates/livi-core-proto/src/car.rs
+
+diff --git a/native/crates/livi-core-proto/src/car.rs b/native/crates/livi-core-proto/src/car.rs
+new file mode 100644
+index 00000000..0f50a6b2
+--- /dev/null
++++ b/native/crates/livi-core-proto/src/car.rs
+@@ -0,0 +1,94 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! OpenP2000: the car the unit is in. What differs between cars and is not a setting (whether
++//! there is a touch panel, whether the MCU reads parking sensors, the panel's size) hangs on it.
++//!
++//! The name comes from `OPENP2000_CAR`, else from the root image's `/etc/openp2000/car-profile`
++//! (one word). Without a known name it is the BMW with CIC.
++
++use std::sync::OnceLock;
++
++pub const ENV: &str = "OPENP2000_CAR";
++/// As core sees the root image, and as the UI does, which runs outside of it.
++pub const FILES: [&str; 2] = [
++    "/etc/openp2000/car-profile",
++    "/newroot/etc/openp2000/car-profile",
++];
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Car {
++    /// BMW with CIC: 1280x480, the iDrive knob, no touch panel.
++    #[default]
++    Cic,
++    /// Porsche with PCM 3.0: 400x240, a touch panel and a knob.
++    Pcm30,
++}
++
++static CURRENT: OnceLock<Car> = OnceLock::new();
++
++impl Car {
++    pub fn parse(name: &str) -> Option<Self> {
++        match name.trim() {
++            "cic" => Some(Self::Cic),
++            "pcm30" => Some(Self::Pcm30),
++            _ => None,
++        }
++    }
++
++    /// The MCU sends touches. Without it they are ignored and there is no calibration.
++    pub fn touch(self) -> bool {
++        self == Self::Pcm30
++    }
++
++    /// The MCU reads parking sensors. The PCM 3.0's reads none but reports "nothing near".
++    pub fn parking_sensors(self) -> bool {
++        self == Self::Cic
++    }
++}
++
++/// The car, read once.
++pub fn current() -> Car {
++    *CURRENT.get_or_init(|| {
++        let env = std::env::var(ENV).ok();
++        let file = || FILES.iter().find_map(|f| std::fs::read_to_string(f).ok());
++        named(env.or_else(file))
++    })
++}
++
++/// Another car than the unit's, before the first `current` (a program's option).
++pub fn choose(car: Car) {
++    let _ = CURRENT.set(car);
++}
++
++fn named(name: Option<String>) -> Car {
++    let Some(name) = name else {
++        return Car::default();
++    };
++    Car::parse(&name).unwrap_or_else(|| {
++        eprintln!("[car] unknown car profile, using cic");
++        Car::default()
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_a_known_name_changes_the_car() {
++        assert_eq!(named(None), Car::Cic);
++        assert_eq!(named(Some("cic\n".into())), Car::Cic);
++        assert_eq!(named(Some(" pcm30\n".into())), Car::Pcm30);
++        for bad in ["", "PCM30", "pcm31", "cic pcm30"] {
++            assert_eq!(named(Some(bad.into())), Car::Cic, "{bad:?}");
++        }
++    }
++
++    #[test]
++    fn the_cic_has_parking_sensors_and_no_touch() {
++        assert!(!Car::Cic.touch() && Car::Cic.parking_sensors());
++        assert!(Car::Pcm30.touch() && !Car::Pcm30.parking_sensors());
++    }
++}
+diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
+index 41da896b..99d1c4e3 100644
+--- a/native/crates/livi-core-proto/src/config.rs
++++ b/native/crates/livi-core-proto/src/config.rs
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
++use crate::car::Car;
+ use serde::{Deserialize, Serialize};
+ use serde_repr::{Deserialize_repr, Serialize_repr};
+ 
+@@ -921,23 +922,42 @@ pub fn defaults() -> Config {
+     }
+ }
+ 
++/// The P2000's defaults in the car it is in (`car::current`).
+ pub fn p2000_defaults() -> Config {
++    p2000_defaults_for(crate::car::current())
++}
++
++pub fn p2000_defaults_for(car: Car) -> Config {
+     let mut c = defaults();
+     c.dashboard = PerScreen {
+         main: false,
+         cluster: false,
+         aux: false,
+     };
++    c.car_play_hls_video = false;
++    c.projection_video_codec = VideoCodecPolicy::H264;
++    c.car_play_home_on_show = false;
++    // Every car; Settings has the switch.
++    c.wireless_aa_enabled = true;
++    match car {
++        Car::Cic => {
++            c.projection_width = 1280;
++            c.projection_height = 480;
++            c.car_play_primary_input = PrimaryInput::Knob;
++            c.bind_knob_wheel();
++        }
++        Car::Pcm30 => pcm30(&mut c),
++    }
++    c
++}
++
++fn pcm30(c: &mut Config) {
+     // Twice the PCM 3.0's 400x240 panel; the video layer halves it. Android Auto has no
+     // smaller picture.
+     c.projection_width = 800;
+     c.projection_height = 480;
+     // One Cortex-A5 core for the whole unit.
+     c.projection_fps = 30;
+-    c.wireless_aa_enabled = true;
+-    c.car_play_hls_video = false;
+-    c.projection_video_codec = VideoCodecPolicy::H264;
+-    c.car_play_home_on_show = false;
+     // The PCM 3.0's panel is 1.80:1 with 400x240 pixels, so they are 8 % wider than tall. The
+     // area is the one 200 dpi and square pixels gave (102 x 61), so icons and text keep their size.
+     c.projection_width_mm = 106;
+@@ -950,7 +970,6 @@ pub fn p2000_defaults() -> Config {
+     let [left, right] = KNOB_WHEEL_CODES;
+     c.bindings.knob_left = left.into();
+     c.bindings.knob_right = right.into();
+-    c
+ }
+ 
+ /// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
+@@ -1148,8 +1167,30 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_p2000_profile_changes_only_its_own_keys() {
+-        let (stock, p) = (defaults(), p2000_defaults());
++    fn the_cic_keeps_its_screen_knob_and_picture_rate() {
++        let (stock, p) = (defaults(), p2000_defaults_for(Car::Cic));
++        assert_eq!((p.projection_width, p.projection_height), (1280, 480));
++        assert_eq!((p.projection_width_mm, p.projection_height_mm), (0, 0));
++        assert_eq!((p.projection_fps, stock.projection_fps), (60, 60));
++        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
++        assert_eq!(p.oem_name, stock.oem_name);
++        assert!(p.wireless_aa_enabled && p.wireless_cp_enabled == stock.wireless_cp_enabled);
++        let mut same = p.clone();
++        same.dashboard = stock.dashboard;
++        same.projection_height = stock.projection_height;
++        same.wireless_aa_enabled = stock.wireless_aa_enabled;
++        same.car_play_hls_video = true;
++        same.projection_video_codec = VideoCodecPolicy::Auto;
++        same.car_play_primary_input = PrimaryInput::Touch;
++        same.car_play_home_on_show = true;
++        same.bindings.knob_left = String::new();
++        same.bindings.knob_right = String::new();
++        assert_eq!(same, stock);
++    }
++
++    #[test]
++    fn the_pcm30_profile_changes_only_its_own_keys() {
++        let (stock, p) = (defaults(), p2000_defaults_for(Car::Pcm30));
+         assert_eq!(p.dashboard, PerScreen::default());
+         assert_eq!((p.projection_width, p.projection_height), (800, 480));
+         assert_eq!(p.projection_fps, 30);
+@@ -1179,14 +1220,16 @@ mod tests {
+ 
+     #[test]
+     fn the_p2000_profile_puts_rotation_on_the_carplay_wheel() {
+-        let p = p2000_defaults();
+-        assert_eq!(
+-            [
+-                p.bindings.knob_left.as_str(),
+-                p.bindings.knob_right.as_str()
+-            ],
+-            KNOB_WHEEL_CODES
+-        );
++        for car in [Car::Cic, Car::Pcm30] {
++            let p = p2000_defaults_for(car);
++            assert_eq!(
++                [
++                    p.bindings.knob_left.as_str(),
++                    p.bindings.knob_right.as_str()
++                ],
++                KNOB_WHEEL_CODES
++            );
++        }
+         let stock = defaults();
+         assert!(stock.bindings.knob_left.is_empty() && stock.bindings.knob_right.is_empty());
+ 
+diff --git a/native/crates/livi-core-proto/src/lib.rs b/native/crates/livi-core-proto/src/lib.rs
+index b2051e16..4e7bb294 100644
+--- a/native/crates/livi-core-proto/src/lib.rs
++++ b/native/crates/livi-core-proto/src/lib.rs
+@@ -4,6 +4,7 @@
+ 
+ pub mod aa_events;
+ pub mod apply;
++pub mod car;
+ pub mod config;
+ pub mod features;
+ pub mod frame;
+diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
+index 337bdb63..9273e8b7 100644
+--- a/native/crates/livi-core/src/files/config_file.rs
++++ b/native/crates/livi-core/src/files/config_file.rs
+@@ -745,14 +745,14 @@ pub mod tests {
+         assert_eq!(fresh, p2000_defaults(), "the panel does not override it");
+         assert_ne!(fresh, defaults());
+ 
+-        let knob = TempDir::new();
+-        fs::create_dir_all(knob.0.join("LIVI")).unwrap();
+-        let file = json!({ "carPlayPrimaryInput": "knob", "projectionHeight": 720 });
+-        fs::write(knob.0.join("LIVI/config.json"), file.to_string()).unwrap();
+-        let config = file_in(&knob).load_with(&HostFacts::default(), true);
+-        assert_eq!(config.car_play_primary_input, PrimaryInput::Knob);
++        let touch = TempDir::new();
++        fs::create_dir_all(touch.0.join("LIVI")).unwrap();
++        let file = json!({ "carPlayPrimaryInput": "touch", "projectionHeight": 720 });
++        fs::write(touch.0.join("LIVI/config.json"), file.to_string()).unwrap();
++        let config = file_in(&touch).load_with(&HostFacts::default(), true);
++        assert_eq!(config.car_play_primary_input, PrimaryInput::Touch);
+         assert_eq!(config.projection_height, 720);
+-        assert_eq!(config.projection_width, 800);
++        assert_eq!(config.projection_width, 1280);
+         assert_eq!(config.projection_video_codec, VideoCodecPolicy::H264);
+ 
+         let plain = TempDir::new();
+diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
+index c3e736bc..7385348e 100644
+--- a/native/crates/livi-core/src/projection/carplay.rs
++++ b/native/crates/livi-core/src/projection/carplay.rs
+@@ -902,7 +902,8 @@ impl ConfigSource {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use livi_core_proto::config::defaults;
++    use livi_core_proto::car::Car;
++    use livi_core_proto::config::{defaults, p2000_defaults_for};
+     use livi_core_proto::theme::livi_theme;
+ 
+     use super::*;
+@@ -960,15 +961,26 @@ mod tests {
+     /// interface's own pictures (config `carplayIcon*`) replace it.
+     #[test]
+     fn the_default_icons_are_rgba_pngs_of_their_size_and_own_ones_win() {
+-        let sc = stack_config(&defaults(), &panels(), None, true, &addresses(), &livi_theme());
++        let sc = stack_config(
++            &defaults(),
++            &panels(),
++            None,
++            true,
++            &addresses(),
++            &livi_theme(),
++        );
+         let sizes: Vec<_> = sc.info.icons.iter().map(|i| i.width_pixels).collect();
+         assert_eq!(sizes, [120, 180, 256]);
+         for icon in &sc.info.icons {
+             let png = &icon.png;
+             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+             assert_eq!(&png[12..16], b"IHDR");
+-            let side = |at: usize| u64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+-            assert_eq!((side(16), side(20)), (icon.width_pixels, icon.height_pixels));
++            let side =
++                |at: usize| u64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
++            assert_eq!(
++                (side(16), side(20)),
++                (icon.width_pixels, icon.height_pixels)
++            );
+             assert_eq!((png[24], png[25]), (8, 6), "8-bit RGBA");
+             assert!(png.len() < 24 * 1024, "{}", png.len());
+         }
+@@ -1285,8 +1297,28 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_p2000_profile_advertises_one_touch_h264_display() {
+-        let cfg = livi_core_proto::config::p2000_defaults();
++    fn the_cic_profile_advertises_one_knob_driven_display_at_60() {
++        let cfg = p2000_defaults_for(Car::Cic);
++        let sc = stack_config(
++            &cfg,
++            &HashMap::new(),
++            None,
++            false,
++            &addresses(),
++            &livi_theme(),
++        );
++        assert!(sc.info.cluster.is_none());
++        assert_eq!(sc.info.main.primary_input_device, Some(3));
++        assert_eq!(sc.info.main.fps, Some(60));
++        assert_eq!(
++            (sc.info.main.width_pixels, sc.info.main.height_pixels),
++            (1280, 480)
++        );
++    }
++
++    #[test]
++    fn the_pcm30_profile_advertises_one_touch_h264_display() {
++        let cfg = p2000_defaults_for(Car::Pcm30);
+         assert!(!cluster_displayed(&cfg));
+         let sc = stack_config(
+             &cfg,
+@@ -1321,8 +1353,8 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn both_phones_get_the_shape_of_the_p2000_profile() {
+-        let mut cfg = livi_core_proto::config::p2000_defaults();
++    fn both_phones_get_the_shape_of_the_pcm30_profile() {
++        let mut cfg = p2000_defaults_for(Car::Pcm30);
+         let aa = |cfg: &Config| {
+             let aa = aa_config(cfg, &HashMap::new(), None, Codecs::default(), &addresses());
+             (aa.pixel_aspect_ratio_e4, aa.video_dpi)
+diff --git a/native/crates/livi-ui/examples/openp2000/reverse.rs b/native/crates/livi-ui/examples/openp2000/reverse.rs
+index fe94733a..bf1536df 100644
+--- a/native/crates/livi-ui/examples/openp2000/reverse.rs
++++ b/native/crates/livi-ui/examples/openp2000/reverse.rs
+@@ -217,7 +217,7 @@ pub struct Config {
+     /// The MCU's steering `side` that means the wheel is turned left
+     /// (default 0, seen on the unit).
+     pub left_side: u8,
+-    /// The car's parking sensors are drawn. Off by default: the PCM 3.0's MCU
++    /// The car's parking sensors are drawn. The PCM 3.0's MCU
+     /// reads none and reports zeros or leftovers, which would look like a
+     /// free path. Off, radar lines are ignored.
+     pub sensors: bool,
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index a08532db..ace2db3a 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -400,9 +400,9 @@ right with the parking-sensor zones as curved bands round both bumpers.
+   arc), so the obstacle shows against the lines; nothing is drawn over the
+   camera area while the rear zones are all 0.
+ 
+-The sensors are drawn only with `--parking-sensors`. By default (PCM 3.0,
+-whose MCU reads no parking sensors) `radar` lines are ignored, the car and
+-its zones are not shown and the camera area has the whole width.
++The sensors are drawn where the car's profile has them (`--car cic`, the default) or with
++`--parking-sensors`. Otherwise (PCM 3.0, whose MCU reads none) `radar` lines are ignored, the car
++and its zones are not shown and the camera area has the whole width.
+ 
+ The same lines work in `--interactive` mode (simulator injection) and in
+ `--core` mode (from the listener's FIFO).
+@@ -425,6 +425,11 @@ Flags (defaults in brackets); the unproven ones are marked:
+ 
+ - `--steering-left-side 0|1`: the MCU side that means the wheel is turned
+   left [0, seen].
++- `--car cic|pcm30`: the car's profile, in place of `OPENP2000_CAR` and
++  `/etc/openp2000/car-profile` (`livi_core_proto::car`). `cic`, the default,
++  has no touch panel and draws its parking sensors; `pcm30` has touch with a
++  calibration and no sensors. Run `--check` at 1280x480 with `cic` and at
++  400x240 with `pcm30`.
+ - `--parking-sensors`: draw the car with the sensor zones and the rear
+   obstacles [off]; the `--radar-` flags matter only with it.
+ - `--radar-rear-first`: the first four radar bytes are the rear zones
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 6bb6ef41..23088b65 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -15,6 +15,7 @@ use std::time::Duration;
+ use livi_ui_model::i18n::Strings;
+ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+ use livi_ui_model::settings::profile::{self, Profile};
++use livi_core_proto::car::{self, Car};
+ use livi_core_proto::input::{Input, Phase, Point};
+ use livi_core_proto::message::{Action, MediaControl};
+ use livi_core_proto::state::Screen as CoreScreen;
+@@ -2761,6 +2762,10 @@ fn hear_touch(
+     covered: bool,
+     now: std::time::Instant,
+ ) -> bool {
++    // A car without a touch panel (CIC): whatever the MCU sends is no finger.
++    if !car::current().touch() {
++        return false;
++    }
+     touch.watch(signal, now);
+     if c.borrow().calibration.is_none() {
+         return dispatch_touch(ui, touch.heard(signal, covered));
+@@ -3454,6 +3459,28 @@ fn phone_touch_checks(
+     Ok(())
+ }
+ 
++/// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
++/// calibration and Settings > System has no page for it.
++fn no_touch_checks(ui: &AppWindow, c: &Rc<RefCell<Controller>>) {
++    use touch::Signal::{Down, Up};
++    let now = std::time::Instant::now();
++    let size = (ui.global::<Ui>().get_width() as u32, ui.global::<Ui>().get_height() as u32);
++    let mut touch = touch::Touch::new(None, size);
++    let page = ui.get_page();
++    for part in 0..=8u16 {
++        let at = Down { x: part * 8128, y: 32512 };
++        assert!(!hear_touch(ui, c, &mut touch, at, false, now), "a touch was heard");
++        assert!(!hear_touch(ui, c, &mut touch, Up, false, now));
++    }
++    hear_touch(ui, c, &mut touch, Down { x: 32512, y: 32512 }, false, now);
++    follow_calibration(ui, c, &mut touch, false, now + touch::HOLD * 2);
++    assert!(c.borrow().calibration.is_none(), "a calibration without a touch panel");
++    assert!(c.borrow().phone_touch.is_none());
++    assert_eq!(ui.get_page(), page);
++    assert!(!touch_panel::available());
++    assert!(c.borrow().settings().find(&["system", touch_panel::ROUTE]).is_none());
++}
++
+ /// The calibration's file in the output directory, none yet.
+ fn calibration_test_files(output: &Path) -> std::io::Result<()> {
+     let dir = output.join("touch-test");
+@@ -3776,7 +3803,7 @@ fn reverse_auto_checks(
+     Ok(())
+ }
+ 
+-/// Without parking sensors (the default, PCM 3.0): in reverse, radar lines
++/// Without parking sensors (PCM 3.0): in reverse, radar lines
+ /// draw nothing, whatever they carry; the guidelines still follow the wheel.
+ fn no_sensor_checks(
+     ui: &AppWindow,
+@@ -3789,7 +3816,9 @@ fn no_sensor_checks(
+         apply_reverse(ui, &mut rev)
+     };
+     let state = || ui.global::<ReverseState>();
+-    assert!(!state().get_sensors(), "no sensor drawing by default");
++    assert_eq!(state().get_sensors(), car::current().parking_sensors(), "the car's sensors");
++    setup_reverse(ui, &reverse::Config::default());
++    assert!(!state().get_sensors());
+     assert!(hear(json!({"signal":"reverse","on":true})));
+     let on = capture("reverse-no-sensors")?;
+     assert_ne!(on["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
+@@ -5223,6 +5252,9 @@ fn check(
+     ui.invoke_page_chosen(Page::Home);
+     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
+     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
++    if !car::current().touch() {
++        no_touch_checks(ui, c);
++    }
+     if compact {
+         compact_checks(ui, c, &mut capture)?;
+         calibration_checks(ui, c, &mut capture)?;
+@@ -5631,9 +5663,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                     _ => return Err("--steering-left-side needs 0 or 1".into()),
+                 }
+             }
+-            // Draw the car's parking sensors (default: not, the PCM 3.0's MCU
+-            // reads none and its radar lines are ignored).
++            // Draw the car's parking sensors also where the car's profile has none
++            // (PCM 3.0: its MCU reads none and its radar lines are ignored).
+             "--parking-sensors" => reverse_cfg.sensors = true,
++            // The car's profile (`livi_core_proto::car`) in place of the unit's.
++            "--car" => {
++                let name = args.next().ok_or("--car needs a name")?;
++                car::choose(Car::parse(&name).ok_or("--car needs cic or pcm30")?);
++            }
+             // The first four radar bytes are the front zones (the default,
+             // seen on the unit); --radar-rear-first for the other way.
+             "--radar-front-first" => reverse_cfg.radar.front_first = true,
+@@ -5702,7 +5739,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
++                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--car cic|pcm30] [--parking-sensors] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
+                 );
+                 return Ok(());
+             }
+@@ -5712,6 +5749,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     if width < 320 || height < 200 || width > 1920 || height > 1200 {
+         return Err("dimensions outside supported320x200 through1920x1200".into());
+     }
++    reverse_cfg.sensors |= car::current().parking_sensors();
+     trace::mark("args parsed");
+     prefetch_baked_art();
+     std::fs::create_dir_all(&output)?;
+@@ -5778,8 +5816,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let size = ui.global::<Ui>();
+     size.set_width(width as f32);
+     size.set_height(height as f32);
+-    // The small panel's touch comes from the MCU and wants a calibration.
+-    touch_panel::set_available(size.get_compact());
++    // A car's touch panel is read by the MCU and wants a calibration.
++    touch_panel::set_available(car::current().touch());
+     tyres::set_available(size.get_compact() && logos::HOME_SUMMER.is_some() && logos::HOME_WINTER.is_some());
+     if size.get_compact() {
+         set_logos(&ui);
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+index def50188..d209eb53 100644
+--- a/native/crates/livi-ui/examples/openp2000_window.rs
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -213,6 +213,8 @@ fn start(
+     let mut child = Command::new(simulator)
+         .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
+         .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
++        // The small panel is the PCM 3.0's, the wide one the CIC's.
++        .args(["--car", if size.0 < 600 { "pcm30" } else { "cic" }])
+         .arg("--raw-framebuffer")
+         .arg(dir.join("fb"))
+         .arg("--output")

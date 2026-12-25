@@ -12,7 +12,9 @@
  * FIFO carries car signals: {"signal":"headlight","on":true} with every status
  * frame, and on change only {"signal":"reverse","on":true} (13/13 bit 1),
  * {"signal":"steering","side":0,"step":0..20} (16/11) and
- * {"signal":"radar","d":[8 raw bytes]} (16/10). Codes are two
+ * {"signal":"radar","d":[8 raw bytes]} (16/10), and, from cars with a
+ * touchscreen, {"signal":"touch","pressed":true,"x":0..65535,"y":0..65535} and
+ * {"signal":"touch","pressed":false} (13/20, raw coordinates). Codes are two
  * hex digits. The FIFO is opened for each key without blocking, so keys
  * pressed while nothing reads it are dropped. The car signals are not: the
  * last known state (headlight, steering, radar, reverse) is written again
@@ -483,6 +485,30 @@ static void sync_reader(double t, double t0)
 	close(fd);
 }
 
+/* 13/20: state, x, y (big-endian 16 bit). The MCU sends coordinates for
+ * states below 3 and zeros from 3 (released) on, so a release carries none.
+ * State 0 is the MCU's all-zero announcement, not a touch. Written on change
+ * only. Raw: the PCM 3.x MCU scales 8-bit panel values by 255, so the reader
+ * has to calibrate (docs/vendor-system/MCU.md). Not yet seen on a unit. */
+static void forward_touch(const uint8_t *p)
+{
+	static int last_down, last_x = -1, last_y = -1;
+	char line[80];
+	int n, down = p[0] < 3, x = p[1] << 8 | p[2], y = p[3] << 8 | p[4];
+
+	if (!p[0] || (down == last_down && (!down || (x == last_x && y == last_y))))
+		return;
+	last_down = down;
+	last_x = x;
+	last_y = y;
+	if (down)
+		n = snprintf(line, sizeof line,
+			     "{\"signal\":\"touch\",\"pressed\":true,\"x\":%d,\"y\":%d}\n", x, y);
+	else
+		n = snprintf(line, sizeof line, "{\"signal\":\"touch\",\"pressed\":false}\n");
+	forward_line(line, n);
+}
+
 static void decode(const uint8_t *f, unsigned len)
 {
 	unsigned grp = f[2], cmd = f[3], n = f[4], i;
@@ -516,8 +542,15 @@ static void decode(const uint8_t *f, unsigned len)
 		if (n >= 3)
 			forward_steering(p);
 	}
-	else if (grp == 0x16 && cmd == 0x04)
+	else if (grp == 0x13 && cmd == 0x20 && n >= 5) {
+		printf("  touch state=%u x=%u y=%u", p[0], p[1] << 8 | p[2], p[3] << 8 | p[4]);
+		forward_touch(p);
+	}
+	else if (grp == 0x16 && cmd == 0x04) {
 		printf("  profile select");
+		if (n >= 2)
+			printf(" %u", p[0] << 8 | p[1]);
+	}
 	else if (grp == 0x13 && cmd == 0x30)
 		printf("  end of announcements");
 }

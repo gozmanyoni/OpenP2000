@@ -193,7 +193,7 @@ WW_SIG_RE=${WW_SIG_RE:-'failed to download firmware|failed to leave ips state|ma
 
 ww_actions=0 ww_usb=0 ww_step=0 ww_gave_up= ww_last= ww_livi_done= ww_retry_at=0 ww_net_before=0
 ww_netwait_at= ww_unstuck= ww_pers= ww_before=0 ww_sess_done=
-ww_sig_seen= ww_sig_why= ww_nact=0 ww_act_at=0 ww_gave_at=0 ww_rx_last=0 ww_rx_up=0 ww_bt_n= ww_bt_at= ww_bt_sta=0 ww_bt_ses=0 ww_sta_prev=0 ww_ses_prev=0 ww_self= ww_core_size= ww_cp=0 ww_cs=0
+ww_sig_seen= ww_sig_why= ww_nact=0 ww_act_at=0 ww_gave_at=0 ww_rx_last=0 ww_rx_up=0 ww_bt_n= ww_bt_rxp= ww_bt_at= ww_bt_sta=0 ww_bt_ses=0 ww_sta_prev=0 ww_ses_prev=0 ww_self= ww_core_size= ww_cp=0 ww_cs=0
 ww_k_fresh= ww_k_rx=0 ww_k_ts=0 ww_k_sig= ww_sig_noted= ww_sig_nlog=0 ww_boot_bad_at= ww_cst=0 ww_cst_at= ww_cst_prev=0 ww_bt_cst=0 ww_clock_done= ww_sig_cur= ww_sig_rxp= ww_sig_n=0
 
 ww_up() { wv_u=; read -r wv_u _ 2>/dev/null < /proc/uptime; echo "${wv_u%%.*}"; }
@@ -453,10 +453,19 @@ ww_core_counts() {
 	ww_cp=${1:-0} ww_cs=${2:-0} ww_cst=${3:-0} ww_cst_at=${4:-}
 }
 ww_sta_count() { wv_c=$(grep -c 'AP-STA-CONNECTED' "$WW_LOGS/hostapd.log" 2>/dev/null); echo "${wv_c:-0}"; }
-# an Apple device on any USB port (a phone in wired CarPlay does not join the Wi-Fi)
+# a station that joined and has not left
+ww_sta_on() {
+	wv_c=$(grep -c 'AP-STA-DISCONNECTED' "$WW_LOGS/hostapd.log" 2>/dev/null)
+	[ "$(ww_sta_count)" -gt "${wv_c:-0}" ]
+}
+# an Apple device, or an Android phone in accessory mode (Android Auto), on any USB port: a
+# phone with a wired session does not join the Wi-Fi. Sets ww_wired.
 ww_wired_phone() {
 	for wv_v in "$WW_SYS"/bus/usb/devices/*/idVendor; do
-		[ "$(ww_read "$wv_v")" = 05ac ] && return 0
+		case "$(ww_read "$wv_v"):$(ww_read "${wv_v%idVendor}idProduct")" in
+		05ac:*) ww_wired="an Apple device"; return 0 ;;
+		18d1:2d0[0-5]) ww_wired="an Android phone"; return 0 ;;
+		esac
 	done
 	return 1
 }
@@ -478,12 +487,15 @@ ww_radio_check() {
 	wv_s=$ww_sta_prev wv_e=$ww_ses_prev
 	ww_sta_prev=$(ww_sta_count) ww_ses_prev=$ww_cs
 	if [ "$ww_cp" != "${ww_bt_n:-0}" ]; then
-		ww_bt_n=$ww_cp ww_bt_at=$(ww_up) ww_bt_sta=$wv_s ww_bt_ses=$wv_e ww_bt_cst=$ww_cst_prev
+		ww_bt_n=$ww_cp ww_bt_rxp= ww_bt_at=$(ww_up) ww_bt_sta=$wv_s ww_bt_ses=$wv_e ww_bt_cst=$ww_cst_prev
 		ww_cst_prev=$ww_cst
 		return 0
 	fi
 	ww_cst_prev=$ww_cst
 	[ -n "$ww_bt_at" ] || return 0
+	# a station that was there before the Bluetooth connection and still sends: the radio hears
+	# (2026-12-23: an Android phone on the access point, no Android Auto yet, no ARP entry)
+	[ -n "$ww_bt_rxp" ] || ww_bt_rxp=$(ww_rxp)
 	wv_now=$(ww_up) wv_st=
 	if [ "$ww_cst" != "$ww_bt_cst" ]; then
 		# CarPlayStartSession went over Bluetooth: the phone has the Wi-Fi's
@@ -494,10 +506,15 @@ ww_radio_check() {
 	if [ -n "$wv_st" ] && [ $((wv_now - wv_st)) -ge "$WW_DEAF_START_S" ]; then :
 	elif [ $((wv_now - ww_bt_at)) -ge "$WW_DEAF_S" ]; then wv_st=
 	else return 0; fi
-	wv_at=$ww_bt_at; ww_bt_at=
+	wv_at=$ww_bt_at wv_rx=$ww_bt_rxp; ww_bt_at= ww_bt_rxp=
 	[ "$ww_sta_prev" = "$ww_bt_sta" ] && [ "$ww_cs" = "$ww_bt_ses" ] && ! ww_sta_arp || return 0
 	if ww_wired_phone; then
-		ww_log "a phone connected over Bluetooth at $wv_at s and none joined the access point, but an Apple device is on USB (wired): no step"
+		ww_log "a phone connected over Bluetooth at $wv_at s and none joined the access point, but $ww_wired is on USB (wired): no step"
+		return 0
+	fi
+	wv_p=$(ww_rxp)
+	if ww_sta_on && [ -n "$wv_p" ] && [ -n "$wv_rx" ] && [ "$wv_p" != "$wv_rx" ]; then
+		ww_log "a phone connected over Bluetooth at $wv_at s without a session, but a station is on the access point and is heard: no step"
 		return 0
 	fi
 	if [ -n "$wv_st" ]; then

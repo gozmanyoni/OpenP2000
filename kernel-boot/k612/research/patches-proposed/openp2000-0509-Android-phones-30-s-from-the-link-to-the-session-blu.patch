@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Tue, 22 Dec 2026 00:02:28 +0100
+Subject: [PATCH 509/531] Android phones: 30 s from the link to the session,
+ bluetoothd left alone
+
+The reconnect loop dropped a link without a session after 10 s and stopped
+paging the phone after repeated drops. Android Auto first opens its setup
+channel and joins the access point, so it gets 30 s. LIVI_BT_EXTERNAL=1: the
+image runs bluetoothd with the right plugins and class, the helper neither
+checks nor restarts it.
+
+Tested: unit tests; the switch itself is only built.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-helper-stack/src/bluetoothd.rs       | 10 +++
+ .../crates/livi-helper-stack/src/reconnect.rs | 73 ++++++++++++++++++-
+ 2 files changed, 79 insertions(+), 4 deletions(-)
+
+diff --git a/native/crates/livi-helper-stack/src/bluetoothd.rs b/native/crates/livi-helper-stack/src/bluetoothd.rs
+index 5b7251b1..851b79f2 100644
+--- a/native/crates/livi-helper-stack/src/bluetoothd.rs
++++ b/native/crates/livi-helper-stack/src/bluetoothd.rs
+@@ -227,7 +227,17 @@ mod linux {
+         changed
+     }
+ 
++    /// OpenP2000: `LIVI_BT_EXTERNAL=1`: the image starts bluetoothd itself, with both
++    /// plugins off and the class set. Nothing is checked or restarted here (without
++    /// systemd a changed file only cost the wait below, at every start).
++    fn external(var: Option<std::ffi::OsString>) -> bool {
++        var.is_some_and(|v| v == "1")
++    }
++
+     pub fn setup(wireless: Wireless) {
++        if external(std::env::var_os("LIVI_BT_EXTERNAL")) {
++            return;
++        }
+         let dropin_was_ours = Path::new(DROPIN_CFG).exists();
+         let plugins = wireless.disabled_plugins();
+         let mut changed = write_noplugin_dropin(&plugins);
+diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
+index d6fef76e..533685b4 100644
+--- a/native/crates/livi-helper-stack/src/reconnect.rs
++++ b/native/crates/livi-helper-stack/src/reconnect.rs
+@@ -35,6 +35,19 @@ fn slow_wait(failed: u32) -> Duration {
+         .min(SLOWEST_INTERVAL)
+ }
+ const STALE: Duration = Duration::from_secs(10);
++/// The same for Android Auto: after the hands-free link the phone opens the setup channel,
++/// joins the access point and connects there before there is a session. (OpenP2000.)
++const STALE_ANDROID: Duration = Duration::from_secs(30);
++const HFP_AG_UUID: &str = "0000111f-0000-1000-8000-00805f9b34fb";
++
++/// How long a link may stay without a session; `wake` is the profile the phone is paged with.
++fn stale_after(wake: Option<&str>) -> Duration {
++    if wake == Some(HFP_AG_UUID) {
++        STALE_ANDROID
++    } else {
++        STALE
++    }
++}
+ 
+ /// Failed pages in a row that are retried one interval apart; after them the wait doubles
+ /// from `FIRST_SLOW` up to `SLOW_INTERVAL`. (OpenP2000.)
+@@ -230,7 +243,12 @@ fn last_first(var: Option<String>) -> bool {
+ const FIRST_PAGES: u32 = 2;
+ 
+ /// Which target to look at: the preferred one while it has pages left, else round-robin.
+-fn pick(targets: &[(String, Option<String>)], preferred: Option<&str>, first_left: u32, turn: usize) -> usize {
++fn pick(
++    targets: &[(String, Option<String>)],
++    preferred: Option<&str>,
++    first_left: u32,
++    turn: usize,
++) -> usize {
+     if first_left > 0
+         && let Some(i) = preferred.and_then(|p| targets.iter().position(|(m, _)| m == p))
+     {
+@@ -604,7 +622,11 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
+         let (mac, wake) = &targets[i];
+         let is_first = last_first && first_left > 0 && first_for.as_deref() == Some(mac.as_str());
+         // After the preferred phone's own pages the round-robin goes on with the next device.
+-        turn = if is_first { i + 1 } else { turn.wrapping_add(1) };
++        turn = if is_first {
++            i + 1
++        } else {
++            turn.wrapping_add(1)
++        };
+         let wake = wake.as_deref();
+ 
+         if state.link_active(mac) || radio.served(mac, wake) {
+@@ -649,7 +671,7 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
+                 // link that brings no session is a strike (an iPhone that forgot the unit
+                 // takes the link and refuses iAP2, 2026-12-21).
+                 let since = *stale_since.entry(mac.clone()).or_insert_with(Instant::now);
+-                if since.elapsed() >= STALE {
++                if since.elapsed() >= stale_after(wake) {
+                     stale_since.remove(mac);
+                     println!("[bt] {mac} connected but no session, disconnecting");
+                     radio.disconnect(mac).await;
+@@ -1473,6 +1495,45 @@ mod tests {
+         state
+     }
+ 
++    /// A phone whose link is up and brings no session; notes when it is dropped first.
++    struct Waiting {
++        start: Instant,
++        dropped: Mutex<Option<Duration>>,
++    }
++
++    impl Paging for Arc<Waiting> {
++        fn ready(&self) -> bool {
++            true
++        }
++        fn alive(&self) -> bool {
++            self.dropped.lock().unwrap().is_none() && self.start.elapsed().as_secs() < 100
++        }
++        async fn page(&self, _mac: &str, _wake: Option<&str>) -> Option<bool> {
++            None
++        }
++        async fn link(&self, _mac: &str) -> Link {
++            Link::Up
++        }
++        async fn disconnect(&self, _mac: &str) {
++            *self.dropped.lock().unwrap() = Some(self.start.elapsed());
++        }
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn an_android_phone_gets_longer_from_the_link_to_the_session() {
++        for (wake, from, to) in [(None, 10, 13), (Some(HFP_AG_UUID), 30, 33)] {
++            let radio = Arc::new(Waiting {
++                start: Instant::now(),
++                dropped: Mutex::default(),
++            });
++            let state = Arc::new(HelperState::default());
++            state.set_reconnect_targets(vec![("AA".into(), wake.map(str::to_string))]);
++            run(radio.clone(), state).await;
++            let after = radio.dropped.lock().unwrap().expect("dropped").as_secs();
++            assert!((from..=to).contains(&after), "{wake:?}: {after} s");
++        }
++    }
++
+     #[tokio::test(start_paused = true)]
+     async fn a_phone_without_the_key_is_not_paged_again_and_its_bond_goes() {
+         let radio = refusing(Some(Refusal::KeyMissing), 300);
+@@ -1539,7 +1600,11 @@ mod tests {
+             }
+         });
+         run(radio.clone(), one()).await;
+-        assert_eq!(radio.paged.load(Ordering::SeqCst), 2, "paged again after the pairing");
++        assert_eq!(
++            radio.paged.load(Ordering::SeqCst),
++            2,
++            "paged again after the pairing"
++        );
+     }
+ 
+     #[test]

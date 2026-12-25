@@ -35,6 +35,9 @@ CONFS=${HOSTAPD_CONFS:-"/carry/hostapd.conf /tmp/hostapd-essential.conf"}
 #   CP_HAND=lhd|rhd            driving side; the phone puts a side dock on the driver's side
 #                              (the default only: ui-settings.conf's hand= line wins)
 #   CP_INPUT=knob|touch        the car's main input, told to the phone (carPlayPrimaryInput)
+# The picture's size and rate and whether wireless Android Auto is on without a kept value are
+# not written here: they are livi-core's (p2000_defaults), the first two by the car's profile in
+# the root image (/etc/openp2000/car-profile); wireless Android Auto is on for every car.
 CP_DOCK=${CP_DOCK:-side}
 CP_HAND=${CP_HAND:-lhd}
 case "$CP_HAND" in lhd) hand=0 ;; rhd) hand=1 ;; *) echo "carplay-config: CP_HAND must be lhd or rhd" >&2; exit 2 ;; esac
@@ -53,15 +56,17 @@ four() {
 	a=$2 b=$3 c=$4 d=$5
 }
 # ui_settings: the JSON lines ('  "key": value,') for the valid lines of $UI_SETTINGS, in the
-# fixed order below; nothing without the file. Only these nine keys and only these values
+# fixed order below; nothing without the file. Only these eleven keys and only these values
 # (the same list as the UI's settings/kept.rs):
-#   autoConn, autoSwitchOnReverse, airplayEnabled        true | false (AirPlay: off without the line)
+#   autoConn, wirelessAaEnabled, wirelessCpEnabled,
+#   autoSwitchOnReverse, airplayEnabled                  true | false (AirPlay: off without the line)
 #   appearanceMode                                        auto | day | night
 #   audioVolume navVolume voiceAssistantVolume callVolume 0 to 1, at most two decimals
 #   hand                                                  0 (left-hand drive) | 1 (right-hand)
 # hand is the one key this script also writes itself (from CP_HAND): it is not a JSON line but
 # a first line "hand=0" or "hand=1", which the caller takes off and puts in its own place, so
-# that config.json never has the key twice.
+# that config.json never has the key twice. wirelessCpEnabled (true without a kept value) is
+# passed the same way, as the line after it.
 # Any other key, a value outside that, a line without '=', a file that is not a regular file
 # or is longer than 1024 bytes is ignored with a note (stderr and $UI_SETTINGS_LOG) and is
 # never an error: a damaged file costs the kept settings, not CarPlay. The last valid line of
@@ -81,13 +86,13 @@ ui_settings() (
 	size=$(wc -c < "$UI_SETTINGS" 2> /dev/null | tr -d ' ')
 	case "$size" in '' | *[!0-9]*) note "the size of $UI_SETTINGS is unknown: ignored"; exit 0 ;; esac
 	[ "$size" -le 1024 ] || { note "$UI_SETTINGS has $size bytes (more than 1024): ignored"; exit 0; }
-	autoConn= appearanceMode= audioVolume= navVolume= voiceAssistantVolume= callVolume= hand= autoSwitchOnReverse= airplayEnabled=
+	autoConn= appearanceMode= audioVolume= navVolume= voiceAssistantVolume= callVolume= hand= wirelessAaEnabled= wirelessCpEnabled= autoSwitchOnReverse= airplayEnabled=
 	while IFS= read -r line || [ -n "$line" ]; do
 		case "$line" in '' | '#'*) continue ;; esac
 		case "$line" in *=*) ;; *) note "a line without = ignored"; continue ;; esac
 		k=${line%%=*} v=${line#*=}
 		case "$k" in
-		autoConn | autoSwitchOnReverse | airplayEnabled)
+		autoConn | wirelessAaEnabled | wirelessCpEnabled | autoSwitchOnReverse | airplayEnabled)
 			case "$v" in true | false) ;; *) note "$k: not true or false, ignored"; continue ;; esac ;;
 		appearanceMode)
 			case "$v" in auto | day | night) ;; *) note "$k: not auto, day or night, ignored"; continue ;; esac ;;
@@ -107,20 +112,24 @@ ui_settings() (
 		voiceAssistantVolume) voiceAssistantVolume=$v ;;
 		callVolume) callVolume=$v ;;
 		hand) hand=$v ;;
+		wirelessAaEnabled) wirelessAaEnabled=$v ;;
+		wirelessCpEnabled) wirelessCpEnabled=$v ;;
 		autoSwitchOnReverse) autoSwitchOnReverse=$v ;;
 		airplayEnabled) airplayEnabled=$v ;;
 		esac
 	done < "$UI_SETTINGS"
 	[ -z "$hand" ] || printf 'hand=%s\n' "$hand"
+	[ -z "$wirelessCpEnabled" ] || printf 'wirelessCpEnabled=%s\n' "$wirelessCpEnabled"
 	[ -z "$autoConn" ] || printf '  "autoConn": %s,\n' "$autoConn"
 	[ -z "$appearanceMode" ] || printf '  "appearanceMode": "%s",\n' "$appearanceMode"
 	[ -z "$audioVolume" ] || printf '  "audioVolume": %s,\n' "$audioVolume"
 	[ -z "$navVolume" ] || printf '  "navVolume": %s,\n' "$navVolume"
 	[ -z "$voiceAssistantVolume" ] || printf '  "voiceAssistantVolume": %s,\n' "$voiceAssistantVolume"
 	[ -z "$callVolume" ] || printf '  "callVolume": %s,\n' "$callVolume"
+	[ -z "$wirelessAaEnabled" ] || printf '  "wirelessAaEnabled": %s,\n' "$wirelessAaEnabled"
 	[ -z "$autoSwitchOnReverse" ] || printf '  "autoSwitchOnReverse": %s,\n' "$autoSwitchOnReverse"
 	[ -z "$airplayEnabled" ] || printf '  "airplayEnabled": %s,\n' "$airplayEnabled"
-	note "applied:${autoConn:+ autoConn=$autoConn}${appearanceMode:+ appearanceMode=$appearanceMode}${audioVolume:+ audioVolume=$audioVolume}${navVolume:+ navVolume=$navVolume}${voiceAssistantVolume:+ voiceAssistantVolume=$voiceAssistantVolume}${callVolume:+ callVolume=$callVolume}${hand:+ hand=$hand}${autoSwitchOnReverse:+ autoSwitchOnReverse=$autoSwitchOnReverse}${airplayEnabled:+ airplayEnabled=$airplayEnabled}"
+	note "applied:${autoConn:+ autoConn=$autoConn}${appearanceMode:+ appearanceMode=$appearanceMode}${audioVolume:+ audioVolume=$audioVolume}${navVolume:+ navVolume=$navVolume}${voiceAssistantVolume:+ voiceAssistantVolume=$voiceAssistantVolume}${callVolume:+ callVolume=$callVolume}${hand:+ hand=$hand}${wirelessAaEnabled:+ wirelessAaEnabled=$wirelessAaEnabled}${wirelessCpEnabled:+ wirelessCpEnabled=$wirelessCpEnabled}${autoSwitchOnReverse:+ autoSwitchOnReverse=$autoSwitchOnReverse}${airplayEnabled:+ airplayEnabled=$airplayEnabled}"
 	exit 0
 )
 # carplay_button: the JSON lines for the phone's button back to the car, from the files the web
@@ -213,12 +222,16 @@ ap_json=
 [ -n "$cc" ] && ap_json="$ap_json  \"country\": \"$cc\",
 "
 # the kept settings (command substitution drops the last newline; an empty result adds nothing);
-# a first line hand=0|1 is the driving side, which takes CP_HAND's place
+# a first line hand=0|1 is the driving side, which takes CP_HAND's place; a line
+# wirelessCpEnabled=true|false after it is wireless CarPlay, on without it
 NL='
 '
 ui_json=$(ui_settings) || ui_json=
 first=${ui_json%%"$NL"*}
 case "$first" in hand=0 | hand=1) hand=${first#hand=} ui_json=${ui_json#"$first"} ui_json=${ui_json#"$NL"} ;; esac
+wireless_cp=true
+first=${ui_json%%"$NL"*}
+case "$first" in wirelessCpEnabled=true | wirelessCpEnabled=false) wireless_cp=${first#*=} ui_json=${ui_json#"$first"} ui_json=${ui_json#"$NL"} ;; esac
 [ -z "$ui_json" ] || ui_json="$ui_json
 "
 # the button back to the car (same form)
@@ -226,10 +239,9 @@ button_json=$(carplay_button) || button_json=
 [ -z "$button_json" ] || button_json="$button_json
 "
 {
-	cat <<'EOT'
+	cat <<EOT
 {
-  "wirelessCpEnabled": true,
-  "wirelessAaEnabled": false,
+  "wirelessCpEnabled": $wireless_cp,
   "wifiInterface": "wlan0",
 EOT
 	printf '  "wifiPassword": "'
@@ -240,7 +252,6 @@ EOT
   "carPlayMfiPowerGpio": -1,
   "btAdapter": "hci0",
   "carName": "OpenP2000",
-  "projectionFps": 60,
 EOT
 	printf '%s' "$ap_json"
 	cat <<EOT

@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 23 Dec 2026 13:03:24 +0100
+Subject: [PATCH 519/531] Phones are told the car's own make and model
+
+LIVI_CAR_MAKE and LIVI_CAR_MODEL replace "LIVI" and "Universal" as the
+vehicle's make and model in Android Auto's service discovery, in CarPlay's
+/info and Bonjour record and in the accessory identification. Without them
+nothing changes. The head unit's own make and model stay LIVI's. The P2000
+profile names CarPlay's button back to the car "Porsche PCM"; a name set in
+the web interface still wins.
+
+Tested: unit tests of the crates touched on a Mac, livi-helper-stack's in
+the P2000 root under qemu.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-aa-stack/src/discovery.rs  |  9 ++--
+ native/crates/livi-core-proto/src/config.rs   |  4 ++
+ native/crates/livi-core-proto/src/lib.rs      |  1 +
+ native/crates/livi-core-proto/src/vehicle.rs  | 41 +++++++++++++++++++
+ native/crates/livi-cp/src/info.rs             | 10 ++++-
+ .../crates/livi-helper-stack/src/bonjour.rs   |  2 +-
+ native/crates/livi-helper-stack/src/ident.rs  |  4 +-
+ 7 files changed, 62 insertions(+), 9 deletions(-)
+ create mode 100644 native/crates/livi-core-proto/src/vehicle.rs
+
+diff --git a/native/crates/livi-aa-stack/src/discovery.rs b/native/crates/livi-aa-stack/src/discovery.rs
+index 5eb06573..9c475636 100644
+--- a/native/crates/livi-aa-stack/src/discovery.rs
++++ b/native/crates/livi-aa-stack/src/discovery.rs
+@@ -439,8 +439,9 @@ pub fn build(cfg: &AaConfig) -> Discovery {
+         });
+     }
+ 
+-    let make = || Some("LIVI".to_string());
+-    let model = || Some("Universal".to_string());
++    let hu_make = || Some("LIVI".to_string());
++    let make = || Some(livi_core_proto::vehicle::make());
++    let model = || Some(livi_core_proto::vehicle::model("Universal"));
+     let year = || Some("2026".to_string());
+     let vehicle = || Some("livi-001".to_string());
+     let hu_model = || Some("LIVI Head Unit".to_string());
+@@ -454,7 +455,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
+         model_year: year(),
+         vehicle_id: vehicle(),
+         driver_position: Some(i32::from(cfg.driver_position)),
+-        head_unit_make: make(),
++        head_unit_make: hu_make(),
+         head_unit_model: hu_model(),
+         head_unit_software_build: build_no(),
+         head_unit_software_version: version(),
+@@ -467,7 +468,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
+             model: model(),
+             model_year: year(),
+             vehicle_id: vehicle(),
+-            head_unit_make: make(),
++            head_unit_make: hu_make(),
+             head_unit_model: hu_model(),
+             head_unit_software_build: build_no(),
+             head_unit_software_version: version(),
+diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
+index caf2ce49..baf00b90 100644
+--- a/native/crates/livi-core-proto/src/config.rs
++++ b/native/crates/livi-core-proto/src/config.rs
+@@ -928,6 +928,8 @@ pub fn p2000_defaults() -> Config {
+     c.car_play_hls_video = false;
+     c.projection_video_codec = VideoCodecPolicy::H264;
+     c.car_play_home_on_show = false;
++    // The button in CarPlay that leads back to the car; the web interface can change it.
++    c.oem_name = "Porsche PCM".into();
+     // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
+     // CarPlay wheel.
+     c.car_play_primary_input = PrimaryInput::Touch;
+@@ -1142,6 +1144,7 @@ mod tests {
+         assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
+         assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
+         assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
++        assert_eq!(p.oem_name, "Porsche PCM");
+         let mut same = p.clone();
+         same.dashboard = stock.dashboard;
+         same.projection_width = stock.projection_width;
+@@ -1151,6 +1154,7 @@ mod tests {
+         same.car_play_hls_video = true;
+         same.projection_video_codec = VideoCodecPolicy::Auto;
+         same.car_play_home_on_show = true;
++        same.oem_name = stock.oem_name.clone();
+         same.bindings.knob_left = String::new();
+         same.bindings.knob_right = String::new();
+         assert_eq!(same, stock);
+diff --git a/native/crates/livi-core-proto/src/lib.rs b/native/crates/livi-core-proto/src/lib.rs
+index f9cc752e..b2051e16 100644
+--- a/native/crates/livi-core-proto/src/lib.rs
++++ b/native/crates/livi-core-proto/src/lib.rs
+@@ -23,6 +23,7 @@ pub mod telemetry;
+ #[cfg(test)]
+ mod telemetry_doc;
+ pub mod theme;
++pub mod vehicle;
+ 
+ pub const PROTOCOL: u32 = 11;
+ 
+diff --git a/native/crates/livi-core-proto/src/vehicle.rs b/native/crates/livi-core-proto/src/vehicle.rs
+new file mode 100644
+index 00000000..83a1e8c8
+--- /dev/null
++++ b/native/crates/livi-core-proto/src/vehicle.rs
+@@ -0,0 +1,41 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! OpenP2000: the car's make and model as the phones are told, from
++//! `LIVI_CAR_MAKE` and `LIVI_CAR_MODEL`. Without them LIVI's own names stay.
++//! The helper inherits both from core.
++
++const MAX: usize = 32;
++
++pub fn make() -> String {
++    named(std::env::var("LIVI_CAR_MAKE").ok(), "LIVI")
++}
++
++pub fn model(default: &str) -> String {
++    named(std::env::var("LIVI_CAR_MODEL").ok(), default)
++}
++
++fn named(value: Option<String>, default: &str) -> String {
++    let v = value.unwrap_or_default();
++    match v.trim() {
++        "" => default.to_owned(),
++        v if v.len() > MAX || v.chars().any(char::is_control) => default.to_owned(),
++        v => v.to_owned(),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_usable_name_wins_and_anything_else_leaves_the_default() {
++        let named = |v: &str| named(Some(v.to_owned()), "LIVI");
++        assert_eq!(named(" 911 Carrera 4S "), "911 Carrera 4S");
++        assert_eq!(named("  "), "LIVI");
++        assert_eq!(named("a\nb"), "LIVI");
++        assert_eq!(named(&"x".repeat(MAX + 1)), "LIVI");
++        assert_eq!(super::named(None, "Universal"), "Universal");
++    }
++}
+diff --git a/native/crates/livi-cp/src/info.rs b/native/crates/livi-cp/src/info.rs
+index 520515fa..f14df36e 100644
+--- a/native/crates/livi-cp/src/info.rs
++++ b/native/crates/livi-cp/src/info.rs
+@@ -370,8 +370,14 @@ pub fn build(cfg: &InfoConfig) -> Value {
+         ),
+         ("features".to_string(), Value::Int(features)),
+         ("statusFlags".to_string(), Value::Int(4)),
+-        ("model".to_string(), Value::String("LIVI".into())),
+-        ("manufacturer".to_string(), Value::String("LIVI".into())),
++        (
++            "model".to_string(),
++            Value::String(livi_core_proto::vehicle::model("LIVI")),
++        ),
++        (
++            "manufacturer".to_string(),
++            Value::String(livi_core_proto::vehicle::make()),
++        ),
+         ("deviceID".to_string(), Value::String(cfg.device_id.clone())),
+         (
+             "bluetoothIDs".to_string(),
+diff --git a/native/crates/livi-helper-stack/src/bonjour.rs b/native/crates/livi-helper-stack/src/bonjour.rs
+index b3963aad..c0db89ce 100644
+--- a/native/crates/livi-helper-stack/src/bonjour.rs
++++ b/native/crates/livi-helper-stack/src/bonjour.rs
+@@ -74,7 +74,7 @@ pub fn txt_records(device_id: &str, source_version: &str, pk: &str, pi: &str) ->
+         format!("deviceid={device_id}"),
+         format!("features={}", features::txt(CARPLAY_FEATURES)),
+         "flags=0x4".to_string(),
+-        "model=LIVI".to_string(),
++        format!("model={}", livi_core_proto::vehicle::model("LIVI")),
+         format!("srcvers={source_version}"),
+         "protovers=1.1".to_string(),
+     ];
+diff --git a/native/crates/livi-helper-stack/src/ident.rs b/native/crates/livi-helper-stack/src/ident.rs
+index 54a1f3d5..0a1b786b 100644
+--- a/native/crates/livi-helper-stack/src/ident.rs
++++ b/native/crates/livi-helper-stack/src/ident.rs
+@@ -79,8 +79,8 @@ pub fn build_identification(
+     }
+     IdentificationInformation {
+         name: id.name.clone(),
+-        model_identifier: "LIVI".into(),
+-        manufacturer: "LIVI".into(),
++        model_identifier: livi_core_proto::vehicle::model("LIVI"),
++        manufacturer: livi_core_proto::vehicle::make(),
+         serial_number: "0123456".into(),
+         firmware_version: "1.0.0".into(),
+         hardware_version: "1.0".into(),

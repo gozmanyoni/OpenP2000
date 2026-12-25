@@ -6,6 +6,10 @@ as one hundred and thirty-three topic commits on upstream LIVI `6f08c8c8` (2026-
 `git format-patch --zero-commit --no-signature 6f08c8c8` from the fork branch `openp2000/fix2` (`openp2000/rc` plus patches 0105 to 0116; 0117 from `openp2000/revcam1`, 0118 to 0125 from `p2000/calltest2`, 0126 to 0133 from `openp2000/media-sources-073`, see below); do not edit
 them by hand.
 
+`openp2000-0501` to `0536` are Thomas Hack's commits for the Porsche PCM 3.0, unchanged from his fork
+<https://github.com/ThomasHack/OpenP2000> (2026-12-24). `0537` to `0539` are this repository's own;
+`0538` puts the PCM 3.0's values behind a car profile. New patches continue from 0540.
+
 ```bash
 git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 6f08c8c8
 git am /path/to/patches-proposed/openp2000-*.patch
@@ -146,6 +150,47 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0131 | Settings > Media with the AirPlay switch, kept across a power-off |
 | 0132 | The Media page's sources: USB drives, DAB+ radio, AirPlay and video |
 | 0133 | Link order of the UI made again |
+| 0501 | The P2000 UI builds on a Mac without GStreamer |
+| 0502 | The UI takes the MCU listener's touch lines; `openp2000_window` shows it in a window |
+| 0503 | Layouts for 400x240 |
+| 0504 | Phones at 400x240: icon buttons, one wide Forget all |
+| 0505 | Touch calibration |
+| 0506 | The car settings are hidden when the image has no default file |
+| 0507 | `openp2000_window --mcu`: the simulated MCU in between |
+| 0508 | A phone picture larger than the panel is scaled down by the video layer, with the scaler of 0126 |
+| 0509 | Android phones get 30 s from the Bluetooth link to the session; `LIVI_BT_EXTERNAL=1`: the helper leaves bluetoothd alone |
+| 0510 | P2000 defaults for the PCM 3.0 (since 0538 only with the profile `pcm30`): 800x480 at 30 pictures/s, touch, wireless Android Auto on |
+| 0511 | Settings: Wireless Android Auto, kept across a power-off |
+| 0512 | Touches on the phone's picture go to the phone |
+| 0513 | The desktop UI builds again (three fields of 0504 were missing there) |
+| 0514 | The reverse view draws no parking sensors unless `--parking-sensors` is given |
+| 0515 | An open touch calibration is hidden while reversing, so it does not cover the camera's picture |
+| 0516 | Hands-free is offered to phones, so a newly paired Android phone finds a service and stays connected |
+| 0517 | Restart System asks and restarts core and its helper, instead of an empty page |
+| 0518 | A wired Android Auto session ends when the phone's data stops, and the phone connects again |
+| 0519 | Phones are told the car's own make and model (`LIVI_CAR_MAKE`, `LIVI_CAR_MODEL`); CarPlay's button is "Porsche PCM" |
+| 0520 | Android phones are told the hotspot's own address, not LIVI's 10.10.0.1 |
+| 0521 | Android Auto's sound (and files) through `pulsesink`: three plain PCM outputs through `pipewiresink` stopped the audio graph |
+| 0522 | A phone on Bluetooth alone is listed in Settings > Phones |
+| 0523 | Restart System restarts the unit (`/bin/p2000-restart`), as does "Restart now" in Settings > Media; a reachable phone is "Connected" (music from a stick is upstream's, 0126 to 0132) |
+| 0524 | Both phones are told the panel's real shape (`projectionWidthMm`, `projectionHeightMm`: 106 x 59 mm): CarPlay the size, Android Auto the pixel aspect 1.078 |
+| 0525 | The UI is told which phone's Bluetooth link is up (`bluetooth` in `DeviceView`), for the symbol on Home. Needs 0526 to show |
+| 0526 | The small panel in the look of the newer PCM: bar at the bottom of Home, slim top row, flat tiles; new names; the switch Wireless CarPlay, kept across a power-off |
+| 0527 | Settings > Car > Tyres: Summer or Winter chooses the owner's picture on Home; kept in `tyres.conf`. The row is there only when the build has both pictures |
+| 0528 | Small panel: icon and texts centred on the pages without a phone, the "Connecting" spinner as one line, the red line on previous, play and next, red circles in the equalizer. The desktop window shows equalizer, pairing request and "Connecting" card |
+| 0529 | CarPlay's button back to the car takes a picture from `ui/assets/local/` (not in the repository) where the build has all three sizes, else the ring |
+| 0530 | Settings > Audio > Overall volume (11/58 through `openp2000-dsp --volume`) and Settings > Car > Camera format (`revcam.conf`, from the next start); touches on a slider's page work |
+| 0531 | The Media page's sources, player and video controls at 400x240 |
+| 0532 | "Now Playing" on the small panel is called "Media" again |
+| 0533 | The small panel's font weights come from `ui/assets/theme.conf`, overridden by a build's own `ui/assets/local/theme.conf`; a font of one's own is every `.ttf` there; Home's bar has white icons where there are no logos |
+| 0534 | Thinner row arrows on the small panel, and a link as the icon of Settings > Connections |
+| 0535 | A generic car on the small panel's Home, on summer or winter tyres, where the build has no pictures of its own |
+| 0536 | Touch on the small panel: options of a choice, a number's minus and plus, shuffle and repeat that show whether they are on, a page of its own for CarPlay's tile while Android Auto runs (and the other way round), the title as Back |
+| 0537 | A phone's picture with empty bands (Android Auto's 1280x720 on 1280x480) is cut to the screen's shape instead of scaled down |
+| 0538 | Car profiles `cic` (default: no touch, the values before 0510, 0514, 0519 and 0524) and `pcm30`, from `OPENP2000_CAR` or the root image's `/etc/openp2000/car-profile`; wireless Android Auto is on for both |
+| 0539 | The wide Home's first tile and its page are called "Phone", and "CarPlay" or "Android Auto" while one runs |
+
+On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 
 Patches 0001 through 0016 correspond to the fork branch `openp2000/main-pr` (2026-12-16): the branches named above with the author address of 0009 and 0010 set to the GitHub noreply address; same tree (`c5396452`).
 

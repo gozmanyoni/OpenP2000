@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Thomas Hack
+# p2000-restart (NAND-ROOT install kernel, /bin/p2000-restart): Settings > System > Restart
+# System. The UI starts it. What the root changed goes to the flash state, everything is
+# written out, then the SoC restarts through its watchdog (src/ark-restart).
+# PID 1 is a shell script, so BusyBox's reboot needs -f. If the restart does not happen, the
+# kernel says "Reboot failed -- System halted": then the unit needs its power taken away.
+# A stick with an `update` file for the boot loader acts as at any other start.
+sleep "${RESTART_SHOW_S:-1}"	# the UI's "Restarting..." is drawn first
+p2000-state flash-sync-once > /dev/null 2>&1
+echo "p2000-612: restart asked for on the screen" > "${RESTART_KMSG:-/dev/kmsg}" 2> /dev/null
+sync
+reboot -f

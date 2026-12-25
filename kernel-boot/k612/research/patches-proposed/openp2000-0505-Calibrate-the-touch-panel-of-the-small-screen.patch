@@ -1,0 +1,1642 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Mon, 21 Dec 2026 17:26:05 +0100
+Subject: [PATCH 505/531] Calibrate the touch panel of the small screen
+
+The PCM 3.0's MCU sends 8 bits per axis, and where the panel's edges lie
+is not known. Four crosses, read from the raw values, give the matrix; a
+fifth has to be hit with it within 15 s, else the old one stays. Touches
+that do not lie as the crosses do are refused.
+
+It opens at the start while none is saved, with a finger resting anywhere
+for 10 s, from Settings > System > Touch, and with
+OPENP2000_TOUCH_CALIBRATE=1. The matrix is kept in a file of its own
+(touch.conf): settings::kept holds core's configuration only. Panels of
+600x320 and more have neither the page nor the crosses.
+
+The desktop window can shift, mirror and swap its panel (--panel) and keep
+its settings for the next start (--state).
+
+Tested: unit tests, --check at 400x240 and 1280x480 (frames unchanged),
+the running program with a shifted and mirrored panel over a restart, and
+by hand in the window, on a Mac.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui-model/src/settings/custom/mod.rs  |   1 +
+ .../crates/livi-ui-model/src/settings/mod.rs  |   1 +
+ .../crates/livi-ui-model/src/settings/node.rs |   3 +
+ .../src/settings/schemas/system.rs            |   6 +
+ .../livi-ui-model/src/settings/touch_panel.rs | 328 ++++++++++++++++++
+ .../livi-ui/examples/openp2000/calibrate.rs   | 212 +++++++++++
+ .../livi-ui/examples/openp2000/touch.rs       | 183 ++++++++--
+ .../livi-ui/examples/openp2000_simulator.md   |  27 +-
+ .../livi-ui/examples/openp2000_simulator.rs   | 325 ++++++++++++++++-
+ .../livi-ui/examples/openp2000_window.rs      |  66 +++-
+ .../crates/livi-ui/src/settings_ui/render.rs  |   1 +
+ .../crates/livi-ui/ui/touch_calibration.slint |  42 ++-
+ 12 files changed, 1140 insertions(+), 55 deletions(-)
+ create mode 100644 native/crates/livi-ui-model/src/settings/touch_panel.rs
+ create mode 100644 native/crates/livi-ui/examples/openp2000/calibrate.rs
+
+diff --git a/native/crates/livi-ui-model/src/settings/custom/mod.rs b/native/crates/livi-ui-model/src/settings/custom/mod.rs
+index ce1b33f3..1cfd53c6 100644
+--- a/native/crates/livi-ui-model/src/settings/custom/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/custom/mod.rs
+@@ -64,6 +64,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
+         CustomPage::SshAccess => crate::settings::ssh_access::rows(),
+         CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
+         CustomPage::FirstSetup => crate::settings::first_setup::rows(),
++        CustomPage::TouchPanel => crate::settings::touch_panel::rows(),
+         _ => return None,
+     })
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
+index 8e671316..e538f439 100644
+--- a/native/crates/livi-ui-model/src/settings/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/mod.rs
+@@ -16,6 +16,7 @@ pub mod schemas;
+ pub mod sources;
+ pub mod ssh_access;
+ pub mod sysinfo;
++pub mod touch_panel;
+ pub mod value;
+ pub mod view;
+ pub mod web_setting;
+diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
+index 443e0606..a19500ce 100644
+--- a/native/crates/livi-ui-model/src/settings/node.rs
++++ b/native/crates/livi-ui-model/src/settings/node.rs
+@@ -145,6 +145,9 @@ pub enum CustomPage {
+     /// OpenP2000 (fork only): Settings > System > Setup on the P2000, the
+     /// Wi-Fi country and "Run again" (`settings::first_setup`).
+     FirstSetup,
++    /// OpenP2000 (fork only): Settings > System > Touch, the calibration of the
++    /// panel behind the MCU (`settings::touch_panel`).
++    TouchPanel,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/system.rs b/native/crates/livi-ui-model/src/settings/schemas/system.rs
+index 7103f895..45cf9c84 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/system.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/system.rs
+@@ -86,5 +86,11 @@ pub fn schema() -> Node {
+     {
+         children.push(setup);
+     }
++    // OpenP2000 (fork only): the touch panel's calibration, where there is one.
++    if let (Some(touch), Kind::Route { children, .. }) =
++        (crate::settings::touch_panel::node(), &mut page.kind)
++    {
++        children.push(touch);
++    }
+     page
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/touch_panel.rs b/native/crates/livi-ui-model/src/settings/touch_panel.rs
+new file mode 100644
+index 00000000..1c634d64
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/touch_panel.rs
+@@ -0,0 +1,328 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++//
++// OpenP2000 (fork only): the calibration of a touch panel behind the MCU (the
++// PCM 3.0) and its Settings page. The four crosses themselves are the P2000
++// UI's, examples/openp2000/calibrate.rs.
++//
++//   /var/lib/openp2000/touch.conf   `matrix=a,b,c,d,e,f` once calibrated, or
++//                                   `matrix=default` after a Reset; kept in
++//                                   the NAND state (NAND_STATE_COPY). Without
++//                                   it the calibration opens at the start.
++//
++// Not one of `settings::kept`'s lines: those are core's own configuration,
++// which the boot script copies into config.json. Core never sees this one.
++//
++// Settings > System > Touch has "Calibrate" and "Reset": changes that `take`
++// hands to the UI, never to core.
++//
++// The file's path can be moved: OPENP2000_TOUCH_FILE. OPENP2000_TOUCH_CALIBRATE=1
++// opens the calibration at the start in any case (the boot stick's
++// `touch-calibrate`), 0 never.
++
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use serde_json::{Value, json};
++
++use super::custom::touch::{TARGETS, solve};
++use crate::settings::custom::info;
++use crate::settings::node::{CustomPage, Kind, Label, Node};
++use crate::settings::view::{Change, Row, RowKind};
++
++pub const FILE: &str = "/newroot/var/lib/openp2000/touch.conf";
++pub const FILE_ENV: &str = "OPENP2000_TOUCH_FILE";
++pub const CALIBRATE_ENV: &str = "OPENP2000_TOUCH_CALIBRATE";
++/// The config object of the page's buttons (never sent to core).
++pub const CONFIG_KEY: &str = "openp2000Touch";
++pub const ROUTE: &str = "touchPanel";
++/// How far a touch may lie from its cross once the matrix is applied, as a
++/// fraction of the screen. One touch that is off by d leaves d/4 at each of
++/// the four, so this refuses a touch about a tenth of the screen off.
++pub const MAX_ERROR: f64 = 0.025;
++/// By how much the matrix may shrink or stretch the panel's area.
++pub const AREA: std::ops::RangeInclusive<f64> = 0.25..=4.0;
++/// A file longer than this is not ours.
++const MAX_BYTES: usize = 1024;
++
++static AVAILABLE: AtomicBool = AtomicBool::new(false);
++
++/// Said once by the UI at its start: whether this unit has a touch panel to
++/// calibrate, and so the page. Never set on the desktop.
++pub fn set_available(on: bool) {
++    AVAILABLE.store(on, Ordering::Relaxed);
++}
++
++pub fn available() -> bool {
++    AVAILABLE.load(Ordering::Relaxed)
++}
++
++/// What the file says.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Saved {
++    /// No file, or nothing valid in it.
++    Nothing,
++    /// Reset: the panel as it is.
++    Default,
++    Matrix([f64; 6]),
++}
++
++impl Saved {
++    pub fn matrix(self) -> Option<[f64; 6]> {
++        match self {
++            Self::Matrix(m) => Some(m),
++            _ => None,
++        }
++    }
++}
++
++pub fn file_path() -> PathBuf {
++    std::env::var_os(FILE_ENV)
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(FILE), PathBuf::from)
++}
++
++/// `a,b,c,d,e,f`: screen x = a*x + b*y + c and y = d*x + e*y + f, all as
++/// fractions (0 to 1) of the raw range and of the screen.
++pub fn parse_matrix(text: &str) -> Option<[f64; 6]> {
++    let values: Vec<f64> = text
++        .split(',')
++        .map(|v| v.trim().parse().ok().filter(|v: &f64| v.is_finite()))
++        .collect::<Option<_>>()?;
++    values.try_into().ok()
++}
++
++/// Whether a matrix can be a panel's: neither squashed flat nor blown up.
++/// A damaged file must not leave a unit that cannot be touched.
++pub fn plausible(m: &[f64; 6]) -> bool {
++    m.iter().all(|v| v.is_finite()) && AREA.contains(&(m[0] * m[4] - m[1] * m[3]).abs())
++}
++
++pub fn parse(text: &str) -> Saved {
++    if text.len() > MAX_BYTES {
++        return Saved::Nothing;
++    }
++    let mut saved = Saved::Nothing;
++    for line in text.lines() {
++        let Some(value) = line.trim_end_matches('\r').strip_prefix("matrix=") else {
++            continue;
++        };
++        if value == "default" {
++            saved = Saved::Default;
++        } else if let Some(m) = parse_matrix(value).filter(plausible) {
++            saved = Saved::Matrix(m);
++        }
++    }
++    saved
++}
++
++pub fn render(saved: Saved) -> String {
++    let value = match saved {
++        Saved::Matrix(m) => m.map(|v| format!("{v:.6}")).join(","),
++        _ => "default".into(),
++    };
++    format!(
++        "# The touch panel's calibration, written by the OpenP2000 UI.\n\
++         # Settings > System > Touch does it again; without this file it opens at the start.\n\
++         matrix={value}\n"
++    )
++}
++
++pub fn load() -> Saved {
++    load_from(&file_path())
++}
++
++fn load_from(path: &Path) -> Saved {
++    std::fs::read_to_string(path).map_or(Saved::Nothing, |t| parse(&t))
++}
++
++pub fn save(saved: Saved) -> std::io::Result<()> {
++    livi_base::fs::write_atomic(&file_path(), render(saved), livi_base::fs::SHARED)
++}
++
++/// Whether the calibration opens at this start.
++pub fn due_at_start() -> bool {
++    due(available(), std::env::var(CALIBRATE_ENV).ok().as_deref(), load())
++}
++
++fn due(available: bool, asked: Option<&str>, saved: Saved) -> bool {
++    available
++        && match asked {
++            Some("1") => true,
++            Some("0") => false,
++            _ => saved == Saved::Nothing,
++        }
++}
++
++/// The matrix for the raw points touched at `TARGETS`; `None` where they do
++/// not lie as the crosses do.
++pub fn calibrate(touched: &[(f64, f64)]) -> Option<[f64; 6]> {
++    let m = solve(touched).filter(plausible)?;
++    let near = touched.iter().zip(&TARGETS).all(|(&at, &target)| off(&m, at, target) <= MAX_ERROR);
++    near.then_some(m)
++}
++
++/// How far the raw point `at` lands from `target` (the larger axis).
++pub fn off(m: &[f64; 6], (u, v): (f64, f64), (x, y): (f64, f64)) -> f64 {
++    let dx = m[0] * u + m[1] * v + m[2] - x;
++    let dy = m[3] * u + m[4] * v + m[5] - y;
++    dx.abs().max(dy.abs())
++}
++
++/// The page, for the System section; `None` where there is no panel.
++pub fn node() -> Option<Node> {
++    // (not in this crate's own tests: the tree they compare is LIVI's)
++    (!cfg!(test) && available()).then(page)
++}
++
++pub fn page() -> Node {
++    Node::route(
++        ROUTE,
++        Label::plain("Touch"),
++        vec![Node::new(
++            Kind::Custom(CustomPage::TouchPanel),
++            Label::plain("Touch"),
++            "",
++        )],
++    )
++    .icon("touch")
++}
++
++/// The page's rows (`custom::rows` for `CustomPage::TouchPanel`).
++pub fn rows() -> Vec<Row> {
++    rows_for(load())
++}
++
++fn rows_for(saved: Saved) -> Vec<Row> {
++    let button = |label: &str, button: &str, ask: &str, enabled| Row {
++        kind: RowKind::Button,
++        label: label.into(),
++        button: button.into(),
++        outlined: true,
++        enabled,
++        change: Some(Change::Config(json!({ CONFIG_KEY: { ask: true } }))),
++        ..Row::default()
++    };
++    let calibrated = saved.matrix().is_some();
++    vec![
++        info("Calibrated".into(), None, if calibrated { "Yes" } else { "No" }.into()),
++        button("Touch the crosses", "Calibrate", "calibrate", true),
++        button("Panel as delivered", "Reset", "reset", calibrated),
++    ]
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Ask {
++    Calibrate,
++    Reset,
++}
++
++/// Takes the page's changes out of `changes` (they are not core's), and says
++/// what was asked for.
++pub fn take(changes: Vec<Change>) -> (Vec<Change>, Option<Ask>) {
++    let mut ask = None;
++    let rest = changes
++        .into_iter()
++        .filter(|change| {
++            let Change::Config(patch) = change else {
++                return true;
++            };
++            let Some(ours) = patch.get(CONFIG_KEY) else {
++                return true;
++            };
++            let on = |key: &str| ours.get(key).and_then(Value::as_bool) == Some(true);
++            if on("calibrate") {
++                ask = Some(Ask::Calibrate);
++            } else if on("reset") {
++                ask = Some(Ask::Reset);
++            }
++            false
++        })
++        .collect();
++    (rest, ask)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const TURNED: [f64; 6] = [-1.1, 0.0, 1.05, 0.0, 0.9, 0.04];
++
++    #[test]
++    fn the_file_says_what_was_saved() {
++        for saved in [Saved::Default, Saved::Matrix(TURNED)] {
++            assert_eq!(parse(&render(saved)), saved);
++        }
++        assert_eq!(parse("matrix=default\r\n"), Saved::Default);
++        assert_eq!(parse("matrix=1,0,0,0,1,0\nmatrix=1,0\n"), Saved::Matrix([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
++        for bad in [
++            "",
++            "# matrix=default\n",
++            "matrix=\n",
++            "matrix=1,0,0,0,1\n",
++            "matrix=1,0,NaN,0,1,0\n",
++            // every touch on one line, or a screen's width per step
++            "matrix=1,0,0,1,0,0\n",
++            "matrix=9,0,0,0,9,0\n",
++        ] {
++            assert_eq!(parse(bad), Saved::Nothing, "{bad:?}");
++        }
++        assert_eq!(parse(&"matrix=default\n".repeat(100)), Saved::Nothing, "too long: not ours");
++    }
++
++    #[test]
++    fn it_opens_at_the_start_until_it_is_saved_or_when_asked() {
++        let matrix = Saved::Matrix(TURNED);
++        assert!(due(true, None, Saved::Nothing));
++        assert!(due(true, Some(""), Saved::Nothing), "an empty variable asks nothing");
++        assert!(!due(true, None, Saved::Default) && !due(true, None, matrix));
++        assert!(due(true, Some("1"), matrix), "the stick's file");
++        assert!(!due(true, Some("0"), Saved::Nothing));
++        assert!(!due(false, Some("1"), Saved::Nothing), "no panel, no calibration");
++    }
++
++    #[test]
++    fn any_panel_is_put_right_and_a_wrong_touch_is_refused() {
++        // Turned, mirrored, shifted, axes swapped: raw values for a screen point.
++        let panels: [fn(f64, f64) -> (f64, f64); 4] = [
++            |x, y| (x, y),
++            |x, y| (0.95 - x * 0.85, y * 0.8 + 0.12),
++            |x, y| (1.0 - x, 1.0 - y),
++            |x, y| (y * 0.9 + 0.05, x * 0.9 + 0.02),
++        ];
++        for (n, panel) in panels.iter().enumerate() {
++            // The MCU's 8 bits per axis.
++            let raw = |x, y| {
++                let (u, v) = panel(x, y);
++                ((u * 255.0).round() / 255.0, (v * 255.0).round() / 255.0)
++            };
++            let mut touched: Vec<_> = TARGETS.iter().map(|&(x, y)| raw(x, y)).collect();
++            let m = calibrate(&touched).unwrap_or_else(|| panic!("panel {n}"));
++            for (x, y) in [(0.0, 0.0), (0.5, 0.5), (1.0, 0.3), (0.2, 1.0)] {
++                assert!(off(&m, raw(x, y), (x, y)) < 0.01, "panel {n} at {x},{y}");
++            }
++            touched[2].0 -= 0.2;
++            assert_eq!(calibrate(&touched), None, "panel {n}: one touch beside its cross");
++        }
++        assert_eq!(calibrate(&[(0.5, 0.5); 4]), None);
++        assert_eq!(calibrate(&TARGETS[..3]), None);
++        let close = TARGETS.map(|(x, y)| (0.5 + x * 0.1, 0.5 + y * 0.1));
++        assert_eq!(calibrate(&close), None, "all in one place");
++        let crossed = [TARGETS[0], TARGETS[2], TARGETS[1], TARGETS[3]];
++        assert_eq!(calibrate(&crossed), None, "in the wrong order");
++    }
++
++    #[test]
++    fn the_buttons_are_taken_and_never_reach_core() {
++        let rows = rows_for(Saved::Matrix(TURNED));
++        let other = Change::Config(json!({ "darkMode": true }));
++        for (row, ask) in rows[1..].iter().zip([Ask::Calibrate, Ask::Reset]) {
++            assert!(row.enabled);
++            let (rest, got) = take(vec![other.clone(), row.change.clone().unwrap()]);
++            assert_eq!((rest, got), (vec![other.clone()], Some(ask)));
++        }
++        assert!(!rows_for(Saved::Default)[2].enabled, "nothing to reset");
++        assert_eq!(take(vec![other.clone()]), (vec![other], None));
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000/calibrate.rs b/native/crates/livi-ui/examples/openp2000/calibrate.rs
+new file mode 100644
+index 00000000..1aa00cb9
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000/calibrate.rs
+@@ -0,0 +1,212 @@
++// SPDX-FileCopyrightText: 2026 Thomas Hack
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The touch panel's calibration on the screen: four crosses, then a fifth to
++//! prove the result (`ui/touch_calibration.slint`).
++//!
++//! It works on the panel's raw values (`touch::Touch::raw`), so it does not
++//! matter how wrong the matrix in use is. That one stays in use until the
++//! fifth cross has been hit with the new one: a bad calibration, or one left
++//! alone, changes nothing.
++
++use std::time::{Duration, Instant};
++
++use livi_ui_model::settings::custom::touch::TARGETS;
++use livi_ui_model::settings::touch_panel::{calibrate, off};
++
++/// Closed after this long without a touch.
++pub const IDLE: Duration = Duration::from_secs(30);
++/// How long there is to hit the fifth cross.
++pub const CONFIRM: Duration = Duration::from_secs(15);
++/// The fifth cross: off both axes, so that a turned result misses it.
++pub const CHECK: (f64, f64) = (0.75, 0.25);
++/// How close to it is a hit (a fraction of each axis).
++const HIT: f64 = 0.1;
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Step {
++    Nothing,
++    /// Something else is to be shown.
++    Changed,
++    /// The new matrix, proven: to be used and kept.
++    Done([f64; 6]),
++}
++
++#[derive(Debug)]
++pub struct Calibration {
++    /// The raw points touched so far, one per cross.
++    touched: Vec<(f64, f64)>,
++    /// The matrix to prove, once all four are touched.
++    new: Option<[f64; 6]>,
++    /// The raw values of the finger on the glass.
++    finger: Vec<(f64, f64)>,
++    until: Instant,
++    /// The last try was refused, or the fifth cross missed.
++    again: bool,
++}
++
++/// What the screen shows.
++#[derive(Debug, PartialEq)]
++pub struct View {
++    pub target: (f64, f64),
++    pub title: &'static str,
++    pub hint: String,
++}
++
++impl Calibration {
++    pub fn new(now: Instant) -> Self {
++        Self {
++            touched: Vec::new(),
++            new: None,
++            finger: Vec::new(),
++            until: now + IDLE,
++            again: false,
++        }
++    }
++
++    /// A finger on the glass (raw fractions), or lifted.
++    pub fn heard(&mut self, finger: Option<(f64, f64)>, now: Instant) -> Step {
++        if let Some(at) = finger {
++            self.finger.push(at);
++            if self.new.is_none() {
++                self.until = now + IDLE;
++            }
++            return Step::Nothing;
++        }
++        let Some(at) = median(&std::mem::take(&mut self.finger)) else {
++            return Step::Nothing;
++        };
++        if let Some(m) = self.new {
++            if off(&m, at, CHECK) <= HIT {
++                return Step::Done(m);
++            }
++            self.again = true;
++            return Step::Changed;
++        }
++        self.touched.push(at);
++        if self.touched.len() == TARGETS.len() {
++            self.new = calibrate(&self.touched);
++            self.again = self.new.is_none();
++            self.touched.clear();
++            if self.new.is_some() {
++                self.until = now + CONFIRM;
++            }
++        }
++        Step::Changed
++    }
++
++    /// The time left; zero: to be closed.
++    pub fn left(&self, now: Instant) -> Duration {
++        self.until.saturating_duration_since(now)
++    }
++
++    pub fn view(&self) -> View {
++        if self.new.is_some() {
++            return View {
++                target: CHECK,
++                title: if self.again { "Missed. Touch it again" } else { "Touch this cross to finish" },
++                hint: "The old calibration returns after 15 seconds".into(),
++            };
++        }
++        let n = self.touched.len();
++        View {
++            target: TARGETS[n.min(TARGETS.len() - 1)],
++            title: if self.again && n == 0 {
++                "That did not fit. Once more"
++            } else {
++                "Touch the middle of the cross"
++            },
++            hint: format!("{} of {} · Back cancels", n + 1, TARGETS.len()),
++        }
++    }
++}
++
++/// Each axis' middle value: a stray one while the finger lands or lifts does
++/// not count.
++fn median(points: &[(f64, f64)]) -> Option<(f64, f64)> {
++    let middle = |axis: fn(&(f64, f64)) -> f64| {
++        let mut values: Vec<f64> = points.iter().map(axis).collect();
++        values.sort_by(f64::total_cmp);
++        values.get(values.len() / 2).copied()
++    };
++    Some((middle(|p| p.0)?, middle(|p| p.1)?))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Mirrored and shifted.
++    fn panel((x, y): (f64, f64)) -> (f64, f64) {
++        (0.95 - x * 0.85, y * 0.8 + 0.12)
++    }
++
++    fn tap(c: &mut Calibration, at: (f64, f64), now: Instant) -> Step {
++        assert_eq!(c.heard(Some(panel(at)), now), Step::Nothing);
++        c.heard(None, now)
++    }
++
++    #[test]
++    fn four_crosses_and_a_fifth_give_the_matrix() {
++        let now = Instant::now();
++        let mut c = Calibration::new(now);
++        for (n, target) in TARGETS.into_iter().enumerate() {
++            assert_eq!(c.view().target, target);
++            assert!(c.view().hint.starts_with(&format!("{} of 4", n + 1)));
++            assert_eq!(tap(&mut c, target, now), Step::Changed);
++        }
++        assert_eq!(c.view().target, CHECK);
++        let Step::Done(m) = tap(&mut c, CHECK, now) else {
++            panic!("{c:?}")
++        };
++        assert!(off(&m, panel((0.3, 0.8)), (0.3, 0.8)) < 1e-6);
++    }
++
++    #[test]
++    fn a_wrong_touch_starts_it_again() {
++        let now = Instant::now();
++        let mut c = Calibration::new(now);
++        for target in [TARGETS[0], TARGETS[1], (0.5, 0.5), TARGETS[3]] {
++            tap(&mut c, target, now);
++        }
++        assert_eq!((c.view().target, c.view().title), (TARGETS[0], "That did not fit. Once more"));
++        for target in TARGETS {
++            tap(&mut c, target, now);
++        }
++        assert_eq!(c.view().target, CHECK);
++    }
++
++    #[test]
++    fn a_miss_may_be_repeated_but_the_time_runs() {
++        let now = Instant::now();
++        let mut c = Calibration::new(now);
++        for target in TARGETS {
++            tap(&mut c, target, now);
++        }
++        let later = now + CONFIRM - Duration::from_secs(1);
++        assert_eq!(tap(&mut c, (0.25, 0.75), later), Step::Changed);
++        assert_eq!(c.view().title, "Missed. Touch it again");
++        assert_eq!(c.left(later), Duration::from_secs(1), "a miss gives no more time");
++        assert_eq!(c.left(now + CONFIRM), Duration::ZERO);
++    }
++
++    #[test]
++    fn it_closes_when_nobody_touches_it() {
++        let now = Instant::now();
++        let mut c = Calibration::new(now);
++        assert_eq!(c.left(now), IDLE);
++        let later = now + IDLE - Duration::from_secs(1);
++        tap(&mut c, TARGETS[0], later);
++        assert_eq!(c.left(later), IDLE, "each touch gives the time again");
++        assert_eq!(c.left(later + IDLE), Duration::ZERO);
++    }
++
++    #[test]
++    fn stray_values_do_not_count() {
++        assert_eq!(median(&[(0.0, 1.0), (0.4, 0.5), (0.41, 0.5), (0.4, 0.51), (1.0, 0.0)]), Some((0.4, 0.5)));
++        assert_eq!(median(&[]), None);
++        let mut c = Calibration::new(Instant::now());
++        assert_eq!(c.heard(None, Instant::now()), Step::Nothing, "a lift without a touch");
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000/touch.rs b/native/crates/livi-ui/examples/openp2000/touch.rs
+index 62f25bea..b79d4810 100644
+--- a/native/crates/livi-ui/examples/openp2000/touch.rs
++++ b/native/crates/livi-ui/examples/openp2000/touch.rs
+@@ -11,8 +11,13 @@
+ //!
+ //! NOT PROVEN: found by static analysis of the MCU firmware, not yet seen on
+ //! a unit. Which way the axes run and how far a finger reaches on the glass is
+-//! left to the matrix (`--touch-matrix`), in the form LIVI's own touch
+-//! calibration computes (`settings::custom::touch::solve`).
++//! left to the matrix: the saved calibration (`calibrate`,
++//! `settings::touch_panel`), else `--touch-matrix`.
++//!
++//! A finger held still for `HOLD` anywhere opens the calibration: the way in
++//! when nothing on the screen can be hit any more.
++
++use std::time::{Duration, Instant};
+ 
+ use livi_core_proto::config::TOUCH_IDENTITY;
+ use serde_json::Value;
+@@ -44,39 +49,115 @@ pub fn signal(line: &Value) -> Option<Signal> {
+     })
+ }
+ 
+-/// `a,b,c,d,e,f`: screen x = a*x + b*y + c and y = d*x + e*y + f, all as
+-/// fractions (0 to 1) of the raw range and of the screen.
+-pub fn parse_matrix(text: &str) -> Option<[f64; 6]> {
+-    let values: Vec<f64> = text
+-        .split(',')
+-        .map(|v| v.trim().parse().ok().filter(|v: &f64| v.is_finite()))
+-        .collect::<Option<_>>()?;
+-    values.try_into().ok()
++/// How long a finger has to rest to open the calibration.
++pub const HOLD: Duration = Duration::from_secs(10);
++/// How far it may move meanwhile (a fraction of the raw range).
++const REST: f64 = 0.06;
++
++/// A raw value as a fraction of the raw range.
++fn fraction(x: u16, y: u16) -> (f64, f64) {
++    (f64::from(x) / RAW_MAX, f64::from(y) / RAW_MAX)
+ }
+ 
+ /// Follows one finger and says what the UI's window is to be told.
+ #[derive(Debug)]
+ pub struct Touch {
+     matrix: [f64; 6],
++    /// Without a saved calibration, and after a Reset.
++    default: [f64; 6],
+     size: (f32, f32),
+     /// Where the finger is, while the UI has its press.
+     at: Option<LogicalPosition>,
+     /// A press the UI was not given: nothing until the finger is lifted.
+     ignored: bool,
++    /// A finger is on the glass, whoever is told of it.
++    pressed: bool,
++    /// The finger on the glass is the calibration's (`raw`).
++    raw: bool,
++    /// Since when it has rested, and where.
++    rest: Option<(Instant, (f64, f64))>,
+ }
+ 
+ impl Touch {
+     pub fn new(matrix: Option<[f64; 6]>, (width, height): (u32, u32)) -> Self {
++        let default = matrix.unwrap_or(TOUCH_IDENTITY);
+         Self {
+-            matrix: matrix.unwrap_or(TOUCH_IDENTITY),
++            matrix: default,
++            default,
+             size: (width as f32, height as f32),
+             at: None,
+             ignored: false,
++            pressed: false,
++            raw: false,
++            rest: None,
++        }
++    }
++
++    /// The calibration to use; `None`: the default.
++    pub fn set_matrix(&mut self, matrix: Option<[f64; 6]>) {
++        self.matrix = matrix.unwrap_or(self.default);
++    }
++
++    /// Follows a resting finger; for every line, before `heard` or `raw`.
++    pub fn watch(&mut self, signal: Signal, now: Instant) {
++        let Signal::Down { x, y } = signal else {
++            self.pressed = false;
++            self.rest = None;
++            return;
++        };
++        let at = fraction(x, y);
++        let moved = |from: (f64, f64)| (at.0 - from.0).abs().max((at.1 - from.1).abs()) > REST;
++        // Only from its landing on: once it has opened the calibration, or
++        // the calibration has it, it does not count again until it is lifted.
++        if !self.pressed || self.rest.is_some_and(|(_, from)| moved(from)) {
++            self.rest = Some((now, at));
++        }
++        self.pressed = true;
++    }
++
++    /// The time until a resting finger opens the calibration.
++    pub fn hold_left(&self, now: Instant) -> Option<Duration> {
++        self.rest.map(|(since, _)| (since + HOLD).saturating_duration_since(now))
++    }
++
++    /// Whether the finger has rested long enough; true once per touch.
++    pub fn held(&mut self, now: Instant) -> bool {
++        let held = self.hold_left(now) == Some(Duration::ZERO);
++        if held {
++            self.rest = None;
++        }
++        held
++    }
++
++    /// Takes the finger away from the UI without a click; what is left of
++    /// this touch is for nobody.
++    pub fn cancel(&mut self) -> Vec<WindowEvent> {
++        if self.at.take().is_none() {
++            return Vec::new();
++        }
++        self.ignored = true;
++        vec![WindowEvent::PointerExited]
++    }
++
++    /// The finger for the calibration, without the matrix: where it is, or
++    /// `Some(None)` when it is lifted; `None` for a touch that is not for it.
++    pub fn raw(&mut self, signal: Signal, covered: bool) -> Option<Option<(f64, f64)>> {
++        self.rest = None;
++        match signal {
++            Signal::Down { x, y } => {
++                self.ignored |= covered && !self.raw;
++                self.raw = !self.ignored;
++                self.raw.then(|| Some(fraction(x, y)))
++            }
++            Signal::Up => {
++                self.ignored = false;
++                std::mem::take(&mut self.raw).then_some(None)
++            }
+         }
+     }
+ 
+     fn position(&self, x: u16, y: u16) -> LogicalPosition {
+-        let (x, y) = (f64::from(x) / RAW_MAX, f64::from(y) / RAW_MAX);
++        let (x, y) = fraction(x, y);
+         let [a, b, c, d, e, f] = self.matrix;
+         // Inside the last pixel: an edge touch still hits what is there.
+         let place = |v: f64, size: f32| (v as f32 * size).clamp(0.0, size - 1.0);
+@@ -98,7 +179,9 @@ impl Touch {
+                     self.at = Some(position);
+                     return vec![WindowEvent::PointerMoved { position }];
+                 }
+-                self.ignored |= covered;
++                // (the calibration closed with the finger still down: nothing
++                // under it gets that touch)
++                self.ignored |= covered || self.raw;
+                 if self.ignored {
+                     return Vec::new();
+                 }
+@@ -107,6 +190,7 @@ impl Touch {
+             }
+             Signal::Up => {
+                 self.ignored = false;
++                self.raw = false;
+                 match self.at.take() {
+                     // A lifted finger points at nothing: no hover stays behind.
+                     Some(position) => vec![
+@@ -191,18 +275,67 @@ mod tests {
+ 
+     #[test]
+     fn a_matrix_turns_the_axes() {
+-        assert_eq!(parse_matrix("1,0,0,0,1,0"), Some(TOUCH_IDENTITY));
+-        for bad in ["", "1,0,0,0,1", "1,0,0,0,1,0,0", "1,0,x,0,1,0", "1,0,NaN,0,1,0"] {
+-            assert_eq!(parse_matrix(bad), None, "{bad}");
+-        }
++        let pressed = |t: &mut Touch| {
++            let events = t.heard(down(MAX, MAX), false);
++            t.heard(Signal::Up, false);
++            match events[..] {
++                [WindowEvent::PointerPressed { position, .. }] => (position.x, position.y),
++                _ => panic!("{events:?}"),
++            }
++        };
+         // Both axes the other way round.
+-        let mut t = Touch::new(parse_matrix("-1,0,1,0,-1,1"), (400, 240));
+-        assert_eq!(
+-            t.heard(down(MAX, MAX), false),
+-            [WindowEvent::PointerPressed {
+-                position: LogicalPosition::new(0.0, 0.0),
+-                button: PointerEventButton::Left
+-            }]
+-        );
++        let mut t = Touch::new(Some([-1.0, 0.0, 1.0, 0.0, -1.0, 1.0]), (400, 240));
++        assert_eq!(pressed(&mut t), (0.0, 0.0));
++        // A saved calibration instead, and the default again.
++        t.set_matrix(Some([1.0, 0.0, 0.0, 0.0, -1.0, 1.0]));
++        assert_eq!(pressed(&mut t), (399.0, 0.0));
++        t.set_matrix(None);
++        assert_eq!(pressed(&mut t), (0.0, 0.0));
++    }
++
++    #[test]
++    fn a_resting_finger_counts_once_and_a_moving_one_never() {
++        let start = Instant::now();
++        let at = |s: u64| start + Duration::from_secs(s);
++        let mut t = pcm30();
++        assert_eq!(t.hold_left(start), None);
++        t.watch(down(20000, 20000), start);
++        // The panel's last bit flickers.
++        t.watch(down(20255, 19745), at(5));
++        assert_eq!(t.hold_left(at(6)), Some(Duration::from_secs(4)));
++        assert!(!t.held(at(9)) && t.held(at(10)));
++        t.watch(down(20000, 20000), at(11));
++        assert!(!t.held(at(40)), "not again before it is lifted");
++        t.watch(Signal::Up, at(40));
++        // A list drawn along: the time starts anew with every bit of the way.
++        for s in 0..30 {
++            t.watch(down(1000 + s * 2000, 20000), at(50 + u64::from(s) * 3));
++            assert!(!t.held(at(50 + u64::from(s) * 3)));
++        }
++        t.watch(Signal::Up, at(150));
++        assert!(!t.held(at(200)));
++    }
++
++    #[test]
++    fn the_calibration_gets_the_finger_raw_and_the_page_nothing_of_it() {
++        let mut t = Touch::new(Some([0.0; 6]), (400, 240));
++        // The finger that opened it: taken from the page, not a cross.
++        t.heard(down(1, 1), false);
++        assert_eq!(t.cancel(), [WindowEvent::PointerExited]);
++        assert!(t.cancel().is_empty());
++        assert_eq!(t.raw(down(1, 1), false), None);
++        assert_eq!(t.raw(Signal::Up, false), None);
++        // The next one, whatever the matrix.
++        assert_eq!(t.raw(down(MAX, 0), false), Some(Some((1.0, 0.0))));
++        // Reverse begins: it still ends here.
++        assert_eq!(t.raw(down(MAX, 0), true), Some(Some((1.0, 0.0))));
++        assert_eq!(t.raw(Signal::Up, true), Some(None));
++        assert_eq!(t.raw(down(1, 1), true), None, "under the reverse view");
++        assert_eq!(t.raw(Signal::Up, false), None);
++        // Closed with the finger down: the page under it gets no press.
++        t.raw(down(1, 1), false);
++        assert!(t.heard(down(1, 1), false).is_empty());
++        assert!(t.heard(Signal::Up, false).is_empty());
++        assert_eq!(t.heard(down(1, 1), false).len(), 1);
+     }
+ }
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index c28c0b6e..9d056a61 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -60,6 +60,28 @@ the default leaves them as they are. The line format comes from static analysis
+ of the PCM 3.x MCU firmware and has not been seen on a unit. Touches are not
+ passed to a phone session yet.
+ 
++### Calibration (small panel only)
++
++Four crosses, then a fifth to prove the result (`openp2000/calibrate.rs`,
++`ui/touch_calibration.slint`). They read the raw values, so it does not matter
++how wrong the matrix in use is; that one stays until the fifth cross is hit
++with the new one. Refused, from the first cross again: touches that do not lie
++as the crosses do. Closed without a change: 15 s without a hit on the fifth
++cross, 30 s without a touch, Back or Home.
++
++It opens
++
++- at the start (`--core`) while none is saved, over the first-start setup,
++- with a finger resting anywhere for 10 s (not under the reverse view),
++- with Settings > System > Touch > Calibrate,
++- at the start with `OPENP2000_TOUCH_CALIBRATE=1`, which the unit's autostart
++  sets for a file `touch-calibrate` on the stick; `0` never opens it at the
++  start.
++
++The matrix is kept in `/var/lib/openp2000/touch.conf` (`OPENP2000_TOUCH_FILE`,
++`livi-ui-model/src/settings/touch_panel.rs`) and goes before `--touch-matrix`.
++Reset on the same page saves `matrix=default`.
++
+ ## In a window
+ 
+ `openp2000_window` runs this program as the unit does, shows its framebuffer
+@@ -73,7 +95,10 @@ cargo run --manifest-path native/Cargo.toml -p livi-ui \
+ ```
+ 
+ It opens at 400x240 (PCM 3.0), drawn twice as large; `--width`, `--height` and
+-`--scale` change that, `--setup` shows the first-start setup. Keys: arrows,
++`--scale` change that, `--setup` shows the first-start setup.
++`--panel shifted,mirrored,swapped` (one or more) makes the touch panel wrong,
++`--state DIR` keeps the settings and the calibration for the next start; with
++one of these the calibration opens at the start as on the unit. Keys: arrows,
+ Enter, Escape (Back), H (Home), R (reverse gear on and off).
+ 
+ ## Home screen
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 74959459..73ea758c 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -17,7 +17,7 @@ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+ use livi_ui_model::settings::profile::{self, Profile};
+ use livi_core_proto::message::{Action, MediaControl};
+ use livi_ui_model::settings::{
+-    dsp_eq, first_setup, raw_schema, schema, ssh_access, web_setting, wifi_country,
++    dsp_eq, first_setup, raw_schema, schema, ssh_access, touch_panel, web_setting, wifi_country,
+ };
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+@@ -58,6 +58,9 @@ mod reverse;
+ // The listener's touch lines as pointer events.
+ #[path = "openp2000/touch.rs"]
+ mod touch;
++// The touch panel's calibration.
++#[path = "openp2000/calibrate.rs"]
++mod calibrate;
+ // The first-start setup (welcome, Wi-Fi country, clock) over the UI.
+ #[path = "openp2000/setup.rs"]
+ mod setup;
+@@ -891,6 +894,12 @@ struct Controller {
+     phone_actions: Vec<Action>,
+     /// The Media page's sources (`media`, `media_ui`).
+     media: media_ui::Shown,
++    /// The touch panel's calibration while it is open, what a button on
++    /// Settings > System > Touch asked for, and a matrix the loop is to give
++    /// its `Touch` (`Some(None)`: the default).
++    calibration: Option<calibrate::Calibration>,
++    touch_ask: Option<touch_panel::Ask>,
++    touch_matrix: Option<Option<[f64; 6]>>,
+ }
+ 
+ impl Controller {
+@@ -928,6 +937,9 @@ impl Controller {
+             forget_focus: 0,
+             phone_actions: Vec::new(),
+             media: media_ui::Shown::default(),
++            calibration: None,
++            touch_ask: None,
++            touch_matrix: None,
+             held: HashSet::new(),
+             pressed: 0,
+             released: 0,
+@@ -968,6 +980,9 @@ impl Controller {
+         // Settings > System > Setup's "Run again": this UI's, never core's.
+         let (changes, again) = first_setup::take(changes);
+         self.setup_again |= again;
++        // Settings > System > Touch: likewise.
++        let (changes, ask) = touch_panel::take(changes);
++        self.touch_ask = ask.or(self.touch_ask);
+         // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
+         livi_ui_model::settings::kept::observe(&changes);
+         for change in changes {
+@@ -1568,6 +1583,11 @@ impl Controller {
+         if std::mem::take(&mut self.setup_again) {
+             return self.start_setup(ui, true);
+         }
++        match self.touch_ask.take() {
++            Some(touch_panel::Ask::Calibrate) => return self.start_calibration(ui, std::time::Instant::now()),
++            Some(touch_panel::Ask::Reset) => self.keep_calibration(touch_panel::Saved::Default),
++            None => {}
++        }
+         self.settings_screen(ui);
+         let f = ui.global::<Focus>();
+         let last = (self.target_count(ui) - 1).max(0);
+@@ -1901,6 +1921,69 @@ impl Controller {
+         self.show_setup(ui);
+     }
+ 
++    /// Opens the touch panel's calibration over the page shown. The phone's
++    /// picture is left first: its keys would go to the phone.
++    fn start_calibration(&mut self, ui: &AppWindow, now: std::time::Instant) {
++        if ui.get_page() == Page::Projection {
++            self.home(ui);
++        }
++        println!("[ui] touch: calibration open");
++        self.calibration = Some(calibrate::Calibration::new(now));
++        self.show_calibration(ui);
++    }
++
++    fn show_calibration(&self, ui: &AppWindow) {
++        let s = ui.global::<TouchCalibrationState>();
++        if let Some(c) = &self.calibration {
++            let view = c.view();
++            s.set_target_x(view.target.0 as f32);
++            s.set_target_y(view.target.1 as f32);
++            s.set_title(view.title.into());
++            s.set_hint(view.hint.as_str().into());
++        }
++        s.set_active(self.calibration.is_some());
++    }
++
++    /// Closed; without a new matrix the one in use stays.
++    fn close_calibration(&mut self, ui: &AppWindow) {
++        self.calibration = None;
++        self.show_calibration(ui);
++        self.redraw_settings(ui);
++    }
++
++    /// Used from now on (`touch_matrix`), and from the file at the next start.
++    fn keep_calibration(&mut self, saved: touch_panel::Saved) {
++        self.touch_matrix = Some(saved.matrix());
++        match touch_panel::save(saved) {
++            Ok(()) => println!("[ui] touch: {saved:?} saved"),
++            Err(e) => eprintln!("openp2000-ui: the touch calibration was not saved: {e}"),
++        }
++    }
++
++    /// The panel's raw finger for the calibration; whether the screen changed.
++    fn calibration_heard(&mut self, ui: &AppWindow, finger: Option<(f64, f64)>, now: std::time::Instant) -> bool {
++        let Some(c) = &mut self.calibration else {
++            return false;
++        };
++        match c.heard(finger, now) {
++            calibrate::Step::Nothing => return false,
++            calibrate::Step::Changed => self.show_calibration(ui),
++            calibrate::Step::Done(m) => {
++                self.keep_calibration(touch_panel::Saved::Matrix(m));
++                self.close_calibration(ui);
++            }
++        }
++        true
++    }
++
++    /// Its time has run out: closed, nothing changed.
++    fn calibration_tick(&mut self, ui: &AppWindow, now: std::time::Instant) {
++        if self.calibration.as_ref().is_some_and(|c| c.left(now).is_zero()) {
++            println!("[ui] touch: calibration given up, nothing changed");
++            self.close_calibration(ui);
++        }
++    }
++
+     fn setup_key(&mut self, ui: &AppWindow, key: setup::Key) {
+         if let Some(flow) = &mut self.setup {
+             let outcome = flow.key(key);
+@@ -2060,6 +2143,13 @@ impl Controller {
+         }
+         self.pressed += 1;
+         let repeat = !self.held.insert(code.into());
++        if self.calibration.is_some() {
++            // The crosses take the keys: Back and Home close them.
++            if !repeat && matches!(code, "Escape" | "Home") {
++                self.close_calibration(ui);
++            }
++            return true;
++        }
+         if self.pairing.is_some() && ui.get_page() == Page::Interaction {
+             // A pairing request takes the knob until it is answered or gone.
+             if ui.global::<ReverseState>().get_shown() || (repeat && code == "Enter") {
+@@ -2437,6 +2527,53 @@ fn dispatch_touch(ui: &AppWindow, events: Vec<WindowEvent>) -> bool {
+     }
+     any
+ }
++
++/// A touch line: for the calibration while it is open, else for the page.
++/// Whether the screen may have changed.
++fn hear_touch(
++    ui: &AppWindow,
++    c: &RefCell<Controller>,
++    touch: &mut touch::Touch,
++    signal: touch::Signal,
++    covered: bool,
++    now: std::time::Instant,
++) -> bool {
++    touch.watch(signal, now);
++    if c.borrow().calibration.is_none() {
++        return dispatch_touch(ui, touch.heard(signal, covered));
++    }
++    let taken = dispatch_touch(ui, touch.cancel());
++    let finger = touch.raw(signal, covered);
++    finger.is_some_and(|f| c.borrow_mut().calibration_heard(ui, f, now)) || taken
++}
++
++/// After every message: a finger that has rested long enough opens the
++/// calibration, an open one runs out, and a new matrix goes into use.
++fn follow_calibration(
++    ui: &AppWindow,
++    c: &RefCell<Controller>,
++    touch: &mut touch::Touch,
++    covered: bool,
++    now: std::time::Instant,
++) {
++    if touch.held(now) && !covered && touch_panel::available() && c.borrow().calibration.is_none() {
++        dispatch_touch(ui, touch.cancel());
++        c.borrow_mut().start_calibration(ui, now);
++    }
++    let mut c = c.borrow_mut();
++    c.calibration_tick(ui, now);
++    if let Some(matrix) = c.touch_matrix.take() {
++        touch.set_matrix(matrix);
++    }
++}
++
++/// When `follow_calibration` has something to do next, if at all.
++fn calibration_wait(c: &Controller, touch: &touch::Touch, now: std::time::Instant) -> Option<Duration> {
++    let open = c.calibration.as_ref().map(|c| c.left(now));
++    let hold = touch.hold_left(now).filter(|_| touch_panel::available());
++    open.into_iter().chain(hold).min()
++}
++
+ fn tap(ui: &AppWindow, name: &str) -> Result<(), String> {
+     dispatch(ui, name, true)?;
+     dispatch(ui, name, false)?;
+@@ -2458,7 +2595,8 @@ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+         "projection":if ui.get_simulator_replay_active(){"simulator_replay"}else{"not_connected"},
+         "replay_label":ui.get_simulator_replay_label().as_str(),
+         "reverse":ui.global::<ReverseState>().get_shown(),
+-        "setup":c.setup_state(),"setup_shown":ui.global::<SetupState>().get_shown(),"clock":ui.get_clock().as_str(),
++        "setup":c.setup_state(),"setup_shown":ui.global::<SetupState>().get_shown(),
++        "touch_calibration":ui.global::<TouchCalibrationState>().get_active(),"clock":ui.get_clock().as_str(),
+         "renderer":"Slint software","hardware_decode_qualified":false})
+ }
+ 
+@@ -2997,6 +3135,141 @@ fn compact_checks(
+     Ok(())
+ }
+ 
++/// The calibration's file in the output directory, none yet.
++fn calibration_test_files(output: &Path) -> std::io::Result<()> {
++    let dir = output.join("touch-test");
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(&dir)?;
++    // SAFETY: before any other thread exists (called from main, before the UI is built).
++    unsafe { std::env::set_var(touch_panel::FILE_ENV, dir.join("touch.conf")) };
++    Ok(())
++}
++
++/// The calibration on a panel that is mirrored and shifted: opened by a
++/// resting finger where nothing can be hit; left alone, cancelled or not
++/// proven it changes nothing; done, a touch opens the tile it is on, also
++/// after a restart; Reset. From and back to Home.
++fn calibration_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    use livi_ui_model::settings::custom::touch::TARGETS;
++    let start = std::time::Instant::now();
++    let at = |s: u64| start + Duration::from_secs(s);
++    let size = (ui.global::<Ui>().get_width() as u32, ui.global::<Ui>().get_height() as u32);
++    let mut touch = touch::Touch::new(None, size);
++    let panel = |(x, y): (f64, f64)| {
++        let step = |v: f64| (v * 255.0).round() as u16 * 255;
++        touch::Signal::Down { x: step(0.95 - x * 0.85), y: step(y * 0.8 + 0.12) }
++    };
++    let press = |touch: &mut touch::Touch, target: (f64, f64), s: u64| {
++        hear_touch(ui, c, touch, panel(target), false, at(s));
++        hear_touch(ui, c, touch, touch::Signal::Up, false, at(s));
++        follow_calibration(ui, c, touch, false, at(s));
++        settle(ui);
++    };
++    let open = || ui.global::<TouchCalibrationState>().get_active();
++    let settings_tile = (0.5, 0.75);
++    assert_eq!(home_tile(ui, 4), Some(HomeTile::Settings));
++
++    tap(ui, "Home")?;
++    let home = capture("touch-home")?["frame_fingerprint"].clone();
++    assert_eq!(touch_panel::load(), touch_panel::Saved::Nothing);
++    press(&mut touch, (0.17, 0.25), 0);
++    assert_eq!(ui.get_page(), Page::Media, "CarPlay touched, the tile on the other side opens");
++    tap(ui, "Home")?;
++
++    // A finger rests on a tile: the calibration, and no click on the tile.
++    let hold = |touch: &mut touch::Touch, s: u64| {
++        hear_touch(ui, c, touch, panel(settings_tile), false, at(s));
++        assert_eq!(calibration_wait(&c.borrow(), touch, at(s)), Some(touch::HOLD));
++        follow_calibration(ui, c, touch, false, at(s + 9));
++        assert!(!open());
++        follow_calibration(ui, c, touch, false, at(s + 10));
++        assert!(open());
++        hear_touch(ui, c, touch, touch::Signal::Up, false, at(s + 11));
++        settle(ui);
++        assert_eq!(ui.get_page(), Page::Home, "no click from the resting finger");
++    };
++    hold(&mut touch, 0);
++    capture("touch-cross-1")?;
++    // Left alone.
++    follow_calibration(ui, c, &mut touch, false, at(10 + 29));
++    assert!(open());
++    follow_calibration(ui, c, &mut touch, false, at(10 + 30));
++    assert!(!open());
++    assert_eq!(capture("touch-home")?["frame_fingerprint"], home);
++
++    // Back closes it, other keys do nothing.
++    hold(&mut touch, 100);
++    tap(ui, "Right")?;
++    tap(ui, "Enter")?;
++    assert!(open() && ui.get_page() == Page::Home);
++    tap(ui, "Escape")?;
++    assert!(!open());
++
++    // A cross missed: refused, from the first cross again. Then right, but
++    // not proven in time.
++    hold(&mut touch, 200);
++    for target in [TARGETS[0], TARGETS[1], (0.5, 0.5), TARGETS[3]] {
++        press(&mut touch, target, 211);
++    }
++    capture("touch-refused")?;
++    for target in TARGETS {
++        press(&mut touch, target, 212);
++    }
++    capture("touch-prove")?;
++    press(&mut touch, (0.2, 0.8), 213);
++    capture("touch-missed")?;
++    follow_calibration(ui, c, &mut touch, false, at(212 + 15));
++    assert!(!open());
++    assert_eq!(touch_panel::load(), touch_panel::Saved::Nothing, "nothing saved by any of these");
++
++    // Done: from now on a touch is where the finger is.
++    hold(&mut touch, 300);
++    for target in TARGETS.into_iter().chain([calibrate::CHECK]) {
++        press(&mut touch, target, 311);
++    }
++    assert!(!open());
++    assert_eq!(capture("touch-home")?["frame_fingerprint"], home);
++    let lands = |touch: &mut touch::Touch| -> Result<(), String> {
++        for (at, tile) in [((0.17, 0.25), HomeTile::Carplay), ((0.83, 0.25), HomeTile::Media), (settings_tile, HomeTile::Settings)] {
++            press(touch, at, 320);
++            assert_eq!(ui.get_page(), tile_page(tile));
++            tap(ui, "Home")?;
++        }
++        Ok(())
++    };
++    lands(&mut touch)?;
++    // The next start.
++    let mut again = touch::Touch::new(None, size);
++    again.set_matrix(touch_panel::load().matrix());
++    lands(&mut again)?;
++
++    // Settings > System > Touch, where this system has the page.
++    let at_page = c.borrow().settings().find(&["system", touch_panel::ROUTE]).ok_or("no Touch page")?;
++    let mut page = |name: &str| -> Result<(), Box<dyn std::error::Error>> {
++        c.borrow_mut().open_page(ui, Page::Settings);
++        c.borrow_mut().route.clone_from(&at_page);
++        c.borrow_mut().settings_screen(ui);
++        capture(name).map(|_| ())
++    };
++    page("settings-touch")?;
++    c.borrow_mut().press(ui, 1);
++    assert!(open(), "Calibrate");
++    tap(ui, "Escape")?;
++    assert!(!open() && ui.get_page() == Page::Settings, "back on the page");
++    c.borrow_mut().press(ui, 2);
++    assert_eq!(touch_panel::load(), touch_panel::Saved::Default);
++    assert!(!touch_panel::due_at_start(), "a Reset does not ask at every start");
++    assert_eq!(c.borrow().touch_matrix, Some(None));
++    c.borrow_mut().touch_matrix = None;
++    page("settings-touch-reset")?;
++    tap(ui, "Home")?;
++    Ok(())
++}
++
+ /// Down `n` times then Enter.
+ fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
+     for _ in 0..n {
+@@ -4491,6 +4764,7 @@ fn check(
+     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
+     if compact {
+         compact_checks(ui, c, &mut capture)?;
++        calibration_checks(ui, c, &mut capture)?;
+     }
+     artwork_checks(ui, c, &mut capture)?;
+     pairing_checks(ui, c, &mut capture)?;
+@@ -4916,11 +5190,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                 reverse_cfg.radar.step_cm = cm.max(1);
+             }
+             // Touch: raw fractions to screen fractions (`openp2000/touch.rs`;
+-            // default: as they are).
++            // default: as they are) as long as no calibration is saved.
+             "--touch-matrix" => {
+                 let text = args.next().ok_or("--touch-matrix needs a,b,c,d,e,f")?;
+                 touch_matrix = Some(
+-                    touch::parse_matrix(&text)
++                    touch_panel::parse_matrix(&text)
+                         .ok_or("--touch-matrix needs six numbers, e.g. 1,0,0,0,1,0")?,
+                 );
+             }
+@@ -5035,6 +5309,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let size = ui.global::<Ui>();
+     size.set_width(width as f32);
+     size.set_height(height as f32);
++    // The small panel's touch comes from the MCU and wants a calibration.
++    touch_panel::set_available(size.get_compact());
+     if size.get_compact() {
+         set_logos(&ui);
+         theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
+@@ -5072,6 +5348,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         ssh_access_test_files(&output)?;
+         info_test_files(&output)?;
+         setup_test_files(&output)?;
++        calibration_test_files(&output)?;
++    }
++    if touch_panel::available() {
++        touch.set_matrix(touch_panel::load().matrix());
+     }
+     let controller = Rc::new(RefCell::new(Controller::new()));
+     trace::mark("Controller::new (settings schema)");
+@@ -5200,6 +5480,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     if !checking {
+         controller.borrow_mut().setup_at_start(&ui);
+     }
++    // Over the setup: that one wants to be touched too.
++    if with_core && touch_panel::due_at_start() {
++        controller.borrow_mut().start_calibration(&ui, std::time::Instant::now());
++    }
+     trace::mark("controller.home");
+     ui.show()?;
+     trace::mark("show");
+@@ -5318,8 +5602,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                     dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
+                 }
+                 if let Some(signal) = touch::signal(&command) {
+-                    dispatch_touch(&ui, touch.heard(signal, reversing.on()));
++                    hear_touch(&ui, &controller, &mut touch, signal, reversing.on(), std::time::Instant::now());
+                 }
++                follow_calibration(&ui, &controller, &mut touch, reversing.on(), std::time::Instant::now());
+                 // The listener's reversing lines, as `--core` takes them;
+                 // the automatic switch as the settings pages now have it.
+                 if let Some(signal) = reverse::signal(&command) {
+@@ -5568,14 +5853,17 @@ fn run_with_core(
+                 }
+             }
+             // Reversing with a camera driver: its flag every POLL_MS; a
+-            // frame only when it changed (or for the clock's next minute).
++            // frame only when it changed (or for the clock's next minute, or
++            // what the touch calibration waits for).
+             None if reversing.on() && camera.enabled() => {
+-                let minute = clock::until_next_minute(clock::now_ms());
++                let tick = calibration_wait(&controller.borrow(), &touch, waited_from)
++                    .into_iter()
++                    .fold(clock::until_next_minute(clock::now_ms()), Duration::min);
+                 let poll = Duration::from_millis(reverse::Camera::POLL_MS);
+-                match rx.recv_timeout(minute.min(poll)) {
++                match rx.recv_timeout(tick.min(poll)) {
+                     Ok(msg) => msg,
+                     Err(RecvTimeoutError::Timeout) => {
+-                        if minute > poll && !camera.update(true) {
++                        if tick > poll && !camera.update(true) {
+                             continue;
+                         }
+                         frame_log::reason("camera");
+@@ -5584,11 +5872,14 @@ fn run_with_core(
+                     Err(RecvTimeoutError::Disconnected) => break,
+                 }
+             }
+-            // Otherwise until the clock's next minute at the latest, or until
+-            // the controls over a film go.
++            // Otherwise until the clock's next minute at the latest, until the
++            // controls over a film go, or what the touch calibration waits for.
+             None => match rx.recv_timeout({
+-                let minute = clock::until_next_minute(clock::now_ms());
+-                controller.borrow().media_wait().map_or(minute, |t| t.min(minute))
++                let controller = controller.borrow();
++                calibration_wait(&controller, &touch, waited_from)
++                    .into_iter()
++                    .chain(controller.media_wait())
++                    .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
+             }) {
+                 Ok(msg) => msg,
+                 Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
+@@ -5703,7 +5994,7 @@ fn run_with_core(
+                     continue;
+                 }
+                 if let Some(signal) = touch::signal(&event) {
+-                    if !dispatch_touch(ui, touch.heard(signal, reversing.on())) {
++                    if !hear_touch(ui, controller, &mut touch, signal, reversing.on(), std::time::Instant::now()) {
+                         continue;
+                     }
+                 } else if let Some(signal) = reverse::signal(&event) {
+@@ -5736,8 +6027,9 @@ fn run_with_core(
+                     if pressed && name == "Back" {
+                         connecting.dismiss();
+                     }
+-                    let projection =
+-                        ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming;
++                    let projection = ui.get_page() == Page::Projection
++                        && ui.get_phone() == PhoneState::Streaming
++                        && controller.borrow().calibration.is_none();
+                     let route = match &client {
+                         Some(c) => {
+                             let mirror = c.mirror();
+@@ -5797,6 +6089,7 @@ fn run_with_core(
+             controller.borrow_mut().media_covered(ui);
+         }
+         controller.borrow_mut().media_tick(ui);
++        follow_calibration(ui, controller, &mut touch, reversing.on(), std::time::Instant::now());
+         // The phone's time, once it has set the clock (a new minute, or an
+         // offset from core's state).
+         controller.borrow_mut().tick_clock(ui);
+diff --git a/native/crates/livi-ui/examples/openp2000_window.rs b/native/crates/livi-ui/examples/openp2000_window.rs
+index ae532f0c..98155cc6 100644
+--- a/native/crates/livi-ui/examples/openp2000_window.rs
++++ b/native/crates/livi-ui/examples/openp2000_window.rs
+@@ -18,7 +18,10 @@
+ //! ```
+ //!
+ //! Options: `--width N --height N` (default 400x240, the PCM 3.0's panel),
+-//! `--scale N` (default 2), `--setup` (show the first-start setup).
++//! `--scale N` (default 2), `--setup` (show the first-start setup),
++//! `--panel shifted,mirrored,swapped` (one or more: a touch panel that is off,
++//! for the calibration), `--state DIR` (keep the settings and the calibration
++//! there for the next start; without it they are gone with the window).
+ //! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off).
+ 
+ use std::cell::RefCell;
+@@ -101,6 +104,34 @@ fn raw(fraction: f32) -> u32 {
+     (fraction.clamp(0.0, 1.0) * 255.0).round() as u32 * 255
+ }
+ 
++/// What is wrong with the simulated panel, in the order given.
++#[derive(Clone, Copy)]
++enum Fault {
++    Shifted,
++    Mirrored,
++    Swapped,
++}
++
++fn faults(text: &str) -> Option<Vec<Fault>> {
++    text.split(',')
++        .map(|name| match name {
++            "shifted" => Some(Fault::Shifted),
++            "mirrored" => Some(Fault::Mirrored),
++            "swapped" => Some(Fault::Swapped),
++            _ => None,
++        })
++        .collect()
++}
++
++/// Where such a panel feels a finger (fractions of the glass).
++fn felt(faults: &[Fault], at: (f32, f32)) -> (f32, f32) {
++    faults.iter().fold(at, |(x, y), fault| match fault {
++        Fault::Shifted => (x * 0.85 + 0.1, y * 0.8 + 0.05),
++        Fault::Mirrored => (1.0 - x, y),
++        Fault::Swapped => (y, x),
++    })
++}
++
+ fn key_name(text: &str) -> Option<&'static str> {
+     let is = |key: Key| text == SharedString::from(key).as_str();
+     Some(match text {
+@@ -125,13 +156,17 @@ fn picture(bgra: &[u8], width: u32, height: u32) -> Image {
+     Image::from_rgba8(buffer)
+ }
+ 
+-fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Error>> {
++/// `kept`: where the settings stay (`--state`). `calibrate`: the calibration
++/// opens as on the unit, when none is saved; otherwise only when asked for.
++fn start(size: (u32, u32), setup: bool, calibrate: bool, kept: Option<&Path>) -> Result<Unit, Box<dyn std::error::Error>> {
+     let simulator = std::env::current_exe()?.with_file_name("openp2000_simulator");
+     if !simulator.is_file() {
+         return Err(format!("{} is not built", simulator.display()).into());
+     }
+     let dir = std::env::temp_dir().join(format!("openp2000-window-{}", std::process::id()));
+     std::fs::create_dir(&dir)?;
++    let state = kept.unwrap_or(&dir);
++    std::fs::create_dir_all(state)?;
+     let mut child = Command::new(simulator)
+         .args(["--width", &size.0.to_string(), "--height", &size.1.to_string()])
+         .args(["--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input"])
+@@ -143,8 +178,10 @@ fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Erro
+         .env("LIVI_CORE_SOCKET", dir.join("no-core.sock"))
+         .env("OPENP2000_PROFILE", "p2000")
+         .env("OPENP2000_SETUP", if setup { "1" } else { "0" })
+-        .env("OPENP2000_SETUP_FILE", dir.join("setup.conf"))
+-        .env("OPENP2000_UI_SETTINGS_FILE", dir.join("ui-settings.conf"))
++        .env("OPENP2000_SETUP_FILE", state.join("setup.conf"))
++        .env("OPENP2000_UI_SETTINGS_FILE", state.join("ui-settings.conf"))
++        .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
++        .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
+         .stdin(Stdio::piped())
+         .stdout(Stdio::null())
+         .spawn()?;
+@@ -159,6 +196,7 @@ fn start(size: (u32, u32), setup: bool) -> Result<Unit, Box<dyn std::error::Erro
+ 
+ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let (mut width, mut height, mut scale, mut setup) = (400u32, 240u32, 2u32, false);
++    let (mut panel_faults, mut kept) = (Vec::new(), None::<PathBuf>);
+     let mut args = std::env::args().skip(1);
+     while let Some(arg) = args.next() {
+         let mut number = || -> Result<u32, Box<dyn std::error::Error>> {
+@@ -169,10 +207,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--height" => height = number()?,
+             "--scale" => scale = number()?.clamp(1, 4),
+             "--setup" => setup = true,
++            "--panel" => {
++                panel_faults = args
++                    .next()
++                    .as_deref()
++                    .and_then(faults)
++                    .ok_or("--panel needs shifted, mirrored or swapped, or several with commas")?;
++            }
++            "--state" => kept = Some(std::path::absolute(args.next().ok_or("--state needs a directory")?)?),
+             _ => return Err(format!("unknown argument {arg}").into()),
+         }
+     }
+-    let unit = Rc::new(RefCell::new(start((width, height), setup)?));
++    let unit = Rc::new(RefCell::new(start(
++        (width, height),
++        setup,
++        setup || !panel_faults.is_empty() || kept.is_some(),
++        kept.as_deref(),
++    )?));
+     let framebuffer = unit.borrow().dir.join("fb");
+     let panel = Panel::new()?;
+     panel.set_panel_width((width * scale) as f32);
+@@ -181,7 +232,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let u = unit.clone();
+     let finger = RefCell::new(None);
+     panel.on_touch(move |down, x, y| {
+-        let now = down.then(|| (raw(x), raw(y)));
++        let now = down.then(|| {
++            let (x, y) = felt(&panel_faults, (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
++            (raw(x), raw(y))
++        });
+         // As the listener: a line for a change only.
+         if finger.replace(now) == now {
+             return;
+diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
+index adf47bc8..7f778098 100644
+--- a/native/crates/livi-ui/src/settings_ui/render.rs
++++ b/native/crates/livi-ui/src/settings_ui/render.rs
+@@ -170,6 +170,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
+         CustomPage::SshAccess => "SSH access",
+         CustomPage::WifiPassword => "Wi-Fi password",
+         CustomPage::FirstSetup => "Setup",
++        CustomPage::TouchPanel => "Touch",
+     }
+ }
+ 
+diff --git a/native/crates/livi-ui/ui/touch_calibration.slint b/native/crates/livi-ui/ui/touch_calibration.slint
+index 1cc375d5..91e5ef15 100644
+--- a/native/crates/livi-ui/ui/touch_calibration.slint
++++ b/native/crates/livi-ui/ui/touch_calibration.slint
+@@ -9,6 +9,10 @@ export global TouchCalibrationState {
+     in property <float> target-x;
+     in property <float> target-y;
+     in property <image> close-icon;
++    // OpenP2000: words in the middle instead of the close button, which a
++    // panel that is still wrong could not hit (Back closes it there).
++    in property <string> title;
++    in property <string> hint;
+     callback tap(float, float);
+     callback cancel();
+ }
+@@ -16,7 +20,9 @@ export global TouchCalibrationState {
+ export component TouchCalibration inherits Rectangle {
+     property <length> cx: root.width * TouchCalibrationState.target-x;
+     property <length> cy: root.height * TouchCalibrationState.target-y;
+-    property <length> arm: 28px;
++    property <bool> worded: TouchCalibrationState.title != "";
++    property <length> arm: root.worded ? 20px : 28px;
++    property <length> ring: root.worded ? 20px : 28px;
+ 
+     background: Theme.background;
+ 
+@@ -45,16 +51,38 @@ export component TouchCalibration inherits Rectangle {
+     }
+ 
+     Rectangle {
+-        x: root.cx - 14px;
+-        y: root.cy - 14px;
+-        width: 28px;
+-        height: 28px;
+-        border-radius: 14px;
++        x: root.cx - root.ring / 2;
++        y: root.cy - root.ring / 2;
++        width: root.ring;
++        height: root.ring;
++        border-radius: root.ring / 2;
+         border-width: 2px;
+         border-color: Theme.primary;
+     }
+ 
+-    Rectangle {
++    if root.worded: VerticalLayout {
++        x: root.width * 0.05;
++        y: (root.height - self.height) / 2;
++        width: root.width * 0.9;
++        height: self.preferred-height;
++        spacing: 6px;
++        Text {
++            text: TouchCalibrationState.title;
++            color: Theme.text;
++            font-size: 20px;
++            horizontal-alignment: center;
++            wrap: word-wrap;
++        }
++        Text {
++            text: TouchCalibrationState.hint;
++            color: Theme.text.with-alpha(0.7);
++            font-size: 15px;
++            horizontal-alignment: center;
++            wrap: word-wrap;
++        }
++    }
++
++    if !root.worded: Rectangle {
+         x: (root.width - self.width) / 2;
+         y: (root.height - self.height) / 2;
+         width: 56px;

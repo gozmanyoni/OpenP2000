@@ -59,6 +59,8 @@ CORE_LOG=$ROOT/tmp/livi-core.log
 AUDIO_AFTER_LIVI=80 AUDIO_CAP=200 MEDIA_PAGING=30 MEDIA_CAP=120
 SETTINGS=/mnt/p2000-openmmi.conf
 FIFO=/run/p2000-keys
+# on the stick: the UI opens the touch panel's calibration (the way in when touch is unusable)
+TOUCH_FLAG=/mnt/touch-calibrate
 # the timing record (empty: $ROOT/run/p2000-boot-times) and its link outside the root
 TIMES=
 TIMES_LINK=/run/p2000-boot-times
@@ -158,6 +160,8 @@ ui_start() {
 	[ -x "$UI_BIN" ] || return 1
 	mkdir -p /tmp/openp2000-ui
 	[ -p "$FIFO" ] || mkfifo -m 600 "$FIFO" 2>/dev/null || [ -p "$FIFO" ] || return 1
+	touch_calibrate=
+	[ ! -e "$TOUCH_FLAG" ] || touch_calibrate=1
 	# normal priority (no renice: at nice +5 the splash stayed longer on one core)
 	(cd /tmp/openp2000-ui && LIVI_CORE_SOCKET=$ROOT/run/user/0/livi/core.sock \
 		OPENP2000_CAR_SETTINGS_FILE=$ROOT/var/lib/openp2000/car-settings.conf \
@@ -165,6 +169,8 @@ ui_start() {
 		OPENP2000_DSP_FILE=$ROOT/var/lib/openp2000/dsp-eq.conf \
 		OPENP2000_DSP_ENABLE=$ROOT/etc/openp2000/dsp-eq.enable \
 		OPENP2000_UI_SETTINGS_FILE=$ROOT/var/lib/openp2000/ui-settings.conf \
+		OPENP2000_TOUCH_FILE=$ROOT/var/lib/openp2000/touch.conf \
+		OPENP2000_TOUCH_CALIBRATE=$touch_calibrate \
 		exec "$UI_BIN" --width 1280 --height 480 \
 		--output /tmp/openp2000-ui/out --framebuffer /dev/fb0 --core <> "$FIFO" > /tmp/openp2000-ui/log 2>&1 &)
 }
