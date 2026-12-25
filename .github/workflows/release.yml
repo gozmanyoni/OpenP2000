@@ -133,6 +133,7 @@ jobs:
             release/cache/kernel-out
             release/cache/root1-out
             release/cache/ffslim-out
+            release/cache/tools-out
           key: release-built-${{ steps.keys.outputs.built }}
           restore-keys: release-built-
       # `docker save` archives of the build images, keyed by their Dockerfiles (the fork's comes
@@ -146,6 +147,8 @@ jobs:
       - name: Build the release
         env:
           RELEASE_IMAGE_CACHE: ${{ github.workspace }}/release/image-cache
+          RELEASE_CACHE: ${{ github.workspace }}/release/cache
+          RELEASE_CACHE_KEEP: 1
           RELEASE_REUSE: ${{ inputs.fresh && '0' || '1' }}
         run: sh release/build-release.sh
       - name: Build records
@@ -199,6 +202,7 @@ jobs:
           full=$version${stage:+-$stage}
           grep -q "^OpenP2000 $full\$" out/BUILDINFO || { echo "::error::out/BUILDINFO is not version $full"; exit 1; }
           grep -q "^commit  *$GITHUB_SHA " out/BUILDINFO || { echo "::error::out/BUILDINFO is not commit $GITHUB_SHA"; exit 1; }
+          ! grep -q '^DEV BUILD' out/BUILDINFO || { echo "::error::out/ is a dev build"; exit 1; }
           (cd out && sha256sum -c SHA256SUMS)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "stage=$stage" >> "$GITHUB_OUTPUT"

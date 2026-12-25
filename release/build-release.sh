@@ -34,10 +34,24 @@
 # registry (the committed unit-made one when it matches the root, else one made in the build: GST_REGISTRY below), wired CarPlay on (release/check-wired.sh). The gates make-stick.sh runs for install-root run on the result
 # (release/check-payload.py) and any failure stops the build.
 #
+# A quick image for trying UI work, never a release:
+#
+#   sh release/build-release.sh --dev-ui                 HEAD's patch series
+#   sh release/build-release.sh --dev-ui --livi DIR      the LIVI checkout DIR as it is now,
+#                                                        uncommitted changes included
+#
+# writes release/out-dev/ (work in release/work-dev/). Two things differ from a release build: the
+# compiler output of the last --dev-ui run is kept, so only what changed is compiled, and the LIVI
+# binaries are added to the first Debian root (release/add-bins.sh) instead of installing Debian a
+# second time. All checks and gates run. The version ends in "-dev" (About page, root image), and
+# BUILDINFO's second line starts with "DEV BUILD"; CI refuses to build or publish one.
+#
 # Environment (all optional):
-#   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out,
-#        release/cache). The cache keeps downloads (archives, the Rust toolchain and crates,
-#        the LIVI upstream commit) and three build outputs, each under a key of everything that
+#   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out, and
+#        .local/release-cache in the main checkout, which all worktrees of a clone share; CI sets
+#        release/cache). RELEASE_CACHE_KEEP=<n>: entries kept per output (default 4, oldest use
+#        goes first). The cache keeps downloads (archives, the Rust toolchain and crates,
+#        the LIVI upstream commit) and finished build outputs, each under a key of everything that
 #        goes into it and reused while that key is the same and the files still have the hashes
 #        recorded when they were stored:
 #          kernel-out  the kernels and their modules. Key: every file under kernel-boot/k612 and
@@ -48,13 +62,16 @@
 #                      a package list to compare with. Key: rootfs/, the Debian snapshot and base,
 #                      and the built files that go into it. The root that ships is always built.
 #          ffslim-out  the slim FFmpeg. Key: ffmpeg-slim/build.sh and the root's Debian snapshot.
+#          tools-out   Dropbear and the call echo canceller, by the SHA-256 the repository pins.
 #        BUILDINFO says which were reused, and from which build. Everything else (LIVI, the
-#        shipped roots, Dropbear, the web interface) is built on every run.
-#   RELEASE_REUSE=0  reuse nothing that was built before: no kernel, first root or slim FFmpeg from
-#        the cache and no saved build image. Downloads (hash-checked) and Docker's own layer cache
+#        shipped roots, the web interface) is built on every run.
+#   RELEASE_REUSE=0  reuse nothing that was built before: none of these outputs and no saved build
+#        image. Downloads (hash-checked) and Docker's own layer cache
 #        are still used. The new outputs replace the cached ones.
-#   RELEASE_KERNEL_REUSE=0, RELEASE_ROOT1_REUSE=0, RELEASE_FFSLIM_REUSE=0, RELEASE_IMAGES_REUSE=0
-#        the same for one of them.
+#   RELEASE_KERNEL_REUSE=0, RELEASE_ROOT1_REUSE=0, RELEASE_FFSLIM_REUSE=0, RELEASE_TOOLS_REUSE=0,
+#        RELEASE_IMAGES_REUSE=0  the same for one of them.
+#   RELEASE_WAIT=1  when another build runs, wait for it (default: stop with a message). One build
+#        at a time per user: they share image tags, the cache and Docker's memory.
 #   RELEASE_IMAGE_CACHE=<dir>  keep `docker save` archives of the build images there, keyed by
 #        their Dockerfile, and load them instead of building (CI uses this; off by default).
 #   GST_REGISTRY=auto|image|<file>  which GStreamer plugin registry the NAND root carries (default: auto).
@@ -77,9 +94,21 @@ REPO=$(cd "$HERE/.." && git rev-parse --show-toplevel)
 . "$HERE/cache-keys.sh"	# sha, the keys and the cache of build outputs
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
 SHORT=$(git -C "$REPO" rev-parse --short=8 HEAD)
-WORK=${RELEASE_WORK:-$REPO/release/work}
-OUT=${RELEASE_OUT:-$REPO/release/out}
-CACHE=${RELEASE_CACHE:-$REPO/release/cache}
+DEV= LIVI_DIR=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--dev-ui) DEV=1 ;;
+	--livi) [ $# -ge 2 ] && [ -d "$2" ] || { echo "build-release: --livi needs the directory of a LIVI checkout" >&2; exit 2; }
+		LIVI_DIR=$(cd "$2" && pwd); shift ;;
+	*) echo "usage: sh release/build-release.sh [--dev-ui [--livi DIR]]" >&2; exit 2 ;;
+	esac
+	shift
+done
+[ -z "$LIVI_DIR" ] || [ -n "$DEV" ] || { echo "build-release: --livi is only for --dev-ui: a release is built from the committed patch series" >&2; exit 2; }
+[ -z "$DEV" ] || [ -z "${GITHUB_ACTIONS:-}" ] || { echo "build-release: --dev-ui does not run on CI: its image is never published" >&2; exit 2; }
+WORK=${RELEASE_WORK:-$REPO/release/work${DEV:+-dev}}
+OUT=${RELEASE_OUT:-$REPO/release/out${DEV:+-dev}}
+CACHE=${RELEASE_CACHE:-$(default_cache "$REPO")}
 GSTREG=${GST_REGISTRY:-auto}
 IMGCACHE=${RELEASE_IMAGE_CACHE:-}
 SOURCE_URL=https://github.com/gozmanyoni/OpenP2000
@@ -89,7 +118,7 @@ LIVI_URL=https://github.com/f-io/LIVI
 LIVI_COMMIT=6f08c8c82634d3ec661b164df91d191c984267bf
 RUST_TOOLCHAIN=beta-2026-10-18
 RUSTC_COMMIT=fd8e211ae301c84a86d13cf52a6d3ce08c589e2e
-VOLP=openp2000-release	# docker volumes of this build (removed at the start and the end)
+VOLP=openp2000-build	# docker volumes of this build (removed at the start and the end); not the name older versions of this script delete
 # a small pinned image to remove files that containers wrote as root (Linux)
 CLEANIMG=debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
@@ -142,11 +171,12 @@ VERSION=$(git -C "$REPO" show "$COMMIT:VERSION" | tr -d ' \r\n')
 STAGE=$(git -C "$REPO" show "$COMMIT:release/STAGE" 2>/dev/null | tr -d ' \r\n' || true)
 printf '%s' "$VERSION" | grep -qx '[0-9]*\.[0-9]*\.[0-9]*' || die "VERSION is not X.Y.Z: $VERSION"
 printf '%s' "$STAGE" | grep -qx '[a-z0-9.]*' || die "release/STAGE is not [a-z0-9.]*: $STAGE"
-FULL=$VERSION${STAGE:+-$STAGE}
+FULL=$VERSION${STAGE:+-$STAGE}${DEV:+-dev}
 EPOCH=$(git -C "$REPO" log -1 --format=%ct "$COMMIT")
 DATE=$(git -C "$REPO" log -1 --format=%cs "$COMMIT")
 
-echo "OpenP2000 $FULL release build of $COMMIT ($DATE)"
+build_lock "${RELEASE_LOCK:-/tmp/openp2000-build-$(id -u).lock}" "$REPO" || exit 1
+echo "OpenP2000 $FULL $([ -n "$DEV" ] && echo "DEV build (not a release)" || echo "release build") of $COMMIT ($DATE)"
 # A fresh start: work and output directories, this build's volumes. Containers write as root;
 # on Linux a plain rm may not remove their files, so a container finishes the job.
 for d in "$WORK" "$OUT"; do
@@ -155,6 +185,8 @@ for d in "$WORK" "$OUT"; do
 	[ ! -e "$d" ] || die "cannot remove $d"
 done
 mkdir -p "$WORK/logs" "$OUT" "$CACHE/dl" "$CACHE/livi-build/cargo" "$CACHE/livi-build/rustup"
+CACHE=$(cd "$CACHE" && pwd)
+NOTE="$([ -n "$DEV" ] && echo "dev" || echo "release") build of $SHORT ($FULL)"	# built-by of what this build stores
 : > "$WORK/times.txt"
 cleanup_volumes() { for v in k419-src k612-src k612-install-scratch; do docker volume rm -f "$VOLP-$v" >/dev/null 2>&1 || true; done; }
 cleanup_volumes
@@ -170,6 +202,8 @@ K=$S/kernel-boot/k612
 B=$S/kernel-boot/build/k612
 # LIVI upstream at the pinned commit (one commit, kept in the cache), then the fork's patches,
 # applied with a fixed committer so that the fork commit is the same on every build.
+DEVSRC=$CACHE/dev-ui/src
+if [ -z "$LIVI_DIR" ]; then
 LC=$CACHE/livi-upstream.git
 [ -d "$LC" ] || git init -q --bare "$LC"
 git -C "$LC" cat-file -e "$LIVI_COMMIT^{commit}" 2>/dev/null ||
@@ -184,6 +218,22 @@ run livi-am env GIT_COMMITTER_NAME="OpenP2000 release build" GIT_COMMITTER_EMAIL
 FORK=$(git -C "$L" rev-parse HEAD)
 npatch=$(ls "$K"/research/patches-proposed/openp2000-0*.patch | wc -l | tr -d ' ')
 [ "$(git -C "$L" rev-list --count "$LIVI_COMMIT..HEAD")" = "$npatch" ] || die "git am did not apply all $npatch patches"
+else
+	npatch=0
+	git init -q "$DEVSRC"
+	FORK=$(snapshot_checkout "$LIVI_DIR" "$DEVSRC") || die "cannot read the LIVI checkout"
+	LIVI_HEAD=$(git -C "$LIVI_DIR" rev-parse HEAD) LIVI_DIRTY=$(git -C "$LIVI_DIR" status --porcelain | wc -l | tr -d ' ')
+	echo "   LIVI: a local checkout at $LIVI_HEAD with $LIVI_DIRTY uncommitted files, snapshot $FORK"
+fi
+if [ -n "$DEV" ]; then
+	# Compiled from a checkout that stays: Git writes only the files that changed, and Cargo goes by
+	# their times.
+	git init -q "$DEVSRC"
+	[ -n "$LIVI_DIR" ] || git -C "$DEVSRC" fetch -q --update-shallow "$L" HEAD
+	git -C "$DEVSRC" -c advice.detachedHead=false checkout -q -f --detach "$FORK"
+	git -C "$DEVSRC" clean -ffdxq
+	L=$DEVSRC
+fi
 # Downloads the build scripts would otherwise make themselves, into the cache (hash-checked).
 DB=$S/ssh/build/sources
 mkdir -p "$DB" "$CACHE/ssh" "$CACHE/aec" "$CACHE/ffslim"
@@ -273,11 +323,11 @@ else
 	run kernel-spike sh "$KS/kernel-boot/k612/build.sh"
 	check_spike "$KB"
 	[ -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src:ro -v "$CACHE":/c p2000-k419:0.3 cp "/src/linux-$KV.tar.xz" /c/
-	for f in "$CACHE"/linux-*.tar.xz; do [ "$f" = "$CACHE/linux-$KV.tar.xz" ] || rm -f "$f"; done
+	touch "$CACHE/linux-$KV.tar.xz"; prune "$CACHE_KEEP" "$CACHE"/linux-*.tar.xz
 	cp "$KB/dl/"* "$CACHE/dl/"
 	run kernel-install env $KSET sh "$KS/kernel-boot/k612/install/build.sh"
 	grep -qx VERIFIED "$KB/install/verify.txt" && grep -qx VERIFIED "$KB/install/nand/verify.txt" || die "install kernels not VERIFIED"
-	cache_store "$CACHE/kernel-out" "$KKEY" "$KB" "release build of $SHORT ($FULL)" $KERNEL_FILES || die "cannot store the kernel in $CACHE/kernel-out"
+	cache_store "$CACHE/kernel-out" "$KKEY" "$KB" "$NOTE" $KERNEL_FILES || die "cannot store the kernel in $CACHE/kernel-out"
 fi
 # New or reused, the later steps get the same files from the same place, and the checks run on them.
 cache_load "$CACHE/kernel-out/$KKEY" "$B" $KERNEL_FILES || die "cannot copy the kernel from $CACHE/kernel-out/$KKEY"
@@ -290,40 +340,48 @@ echo "   zImage-install-nand-mcutx $(size "$KERNEL") bytes $(sha "$KERNEL"), ker
 
 # ---------------------------------------------------------------------------- tools for the root
 step dropbear "Dropbear 2026.94 + owner patch (static ARM, musl)"
-run dropbear env DROPBEAR_IMAGE_READY=1 sh "$S/ssh/build-dropbear.sh"
-run dropbear-owner env DROPBEAR_TOOLCHAIN_ID=any sh "$S/ssh/owner/build.sh"
+# Dropbear and the echo canceller are pinned by hash in the repository: a cached file with that hash
+# IS the pinned file. tool_load PIN FILE; tool_store PIN FILE
+tool_load() { reuse_on TOOLS && [ -f "$CACHE/tools-out/$1" ] && [ "$(sha "$CACHE/tools-out/$1")" = "$1" ] && mkdir -p "$(dirname "$2")" && cp -p "$CACHE/tools-out/$1" "$2" && touch "$CACHE/tools-out/$1"; }
+tool_store() {
+	[ "$(sha "$2")" = "$1" ] || return 0	# not the pinned file: the step that checks the pin stops the build
+	mkdir -p "$CACHE/tools-out" && cp -p "$2" "$CACHE/tools-out/tmp.$$" && mv "$CACHE/tools-out/tmp.$$" "$CACHE/tools-out/$1" && prune $((2 * CACHE_KEEP)) "$CACHE/tools-out"/*
+}
 DROPBEAR=$S/ssh/owner/build/dropbear
+DROPBEAR_PIN=$(pin "$K/rootfs-nand/build.sh" DROPBEAR_SHA256)
+if tool_load "$DROPBEAR_PIN" "$DROPBEAR"; then echo "   from the cache (pinned SHA-256)"; else
+	run dropbear env DROPBEAR_IMAGE_READY=1 sh "$S/ssh/build-dropbear.sh"
+	run dropbear-owner env DROPBEAR_TOOLCHAIN_ID=any sh "$S/ssh/owner/build.sh"
+	tool_store "$DROPBEAR_PIN" "$DROPBEAR"
+fi
 echo "   dropbear (owner) $(sha "$DROPBEAR")"
 step webui "web interface and test signal (static ARM, musl)"
 run webui sh "$K/webui/build-armv7.sh"
 step aec "call echo canceller SPA plugin"
-run aec env AEC3_ARCHIVES="$CACHE/aec" AEC3_SPA_IMAGE_READY=1 sh "$S/audio/aec3-spa/build.sh"
 AEC=$S/audio/aec3-spa/build/libspa-aec-p2000.so
 AEC_PIN=$(pin "$K/rootfs/build.sh" AEC_PLUGIN_SHA256)
+if tool_load "$AEC_PIN" "$AEC"; then echo "   from the cache (pinned SHA-256)"; else
+	run aec env AEC3_ARCHIVES="$CACHE/aec" AEC3_SPA_IMAGE_READY=1 sh "$S/audio/aec3-spa/build.sh"
+	tool_store "$AEC_PIN" "$AEC"
+fi
 [ "$(sha "$AEC")" = "$AEC_PIN" ] || die "libspa-aec-p2000.so is $(sha "$AEC"), rootfs/build.sh pins $AEC_PIN"
 echo "   libspa-aec-p2000.so $(sha "$AEC") = pinned"
 step ffmpeg-slim "FFmpeg AAC decoders + gst-libav (armhf, under emulation)"
 # Reused from the cache when its inputs are the same: ffmpeg-slim/build.sh (versions, source
 # hashes, flags, base image), the Debian snapshot it takes from rootfs/build.sh, and the two
-# variables it reads. The tar is checked against the hash recorded when it was built.
+# variables it reads.
 FFKEY=$( { cat "$FFS"; pin "$K/rootfs/build.sh" DEBIAN_SNAPSHOT; echo "ROOTFS_BASE=${ROOTFS_BASE:-} AUDIO_DECODERS=${AUDIO_DECODERS:-}"; } | sha_in | cut -c1-16)
 FFC=$CACHE/ffslim-out/$FFKEY
 FFO=$B/ffmpeg-slim
-FFFILES="ffmpeg-slim.tar ffmpeg-slim.tar.sha256 MANIFEST.txt SOURCES.sha256 configure-license.txt ffmpeg-config.h"
 FFREUSED=
-if reuse_on FFSLIM && [ -f "$FFC/ffmpeg-slim.tar" ] && [ -f "$FFC/ffmpeg-slim.tar.sha256" ] &&
-	[ "$(sha "$FFC/ffmpeg-slim.tar")" = "$(cut -c1-64 "$FFC/ffmpeg-slim.tar.sha256")" ]; then
-	mkdir -p "$FFO"
-	for f in $FFFILES; do cp "$FFC/$f" "$FFO/" 2>/dev/null || true; done
+if reuse_on FFSLIM && cache_ok "$FFC" $FFSLIM_FILES; then
 	FFREUSED=$(cat "$FFC/built-by" 2>/dev/null || echo "an earlier build")
 	echo "   reused from the cache (key $FFKEY, built by $FFREUSED)"
 else
 	run ffmpeg-slim env FFSLIM_DL="$CACHE/ffslim" sh "$FFS"
-	rm -rf "$CACHE/ffslim-out" 2>/dev/null || docker run --rm -v "$CACHE":/c "$CLEANIMG" rm -rf /c/ffslim-out
-	mkdir -p "$FFC"
-	for f in $FFFILES; do cp "$FFO/$f" "$FFC/" 2>/dev/null || true; done
-	echo "release build of $SHORT ($FULL)" > "$FFC/built-by"
+	cache_store "$CACHE/ffslim-out" "$FFKEY" "$FFO" "$NOTE" $FFSLIM_FILES || die "cannot store the slim FFmpeg in $CACHE/ffslim-out"
 fi
+cache_load "$FFC" "$FFO" $FFSLIM_FILES || die "cannot copy the slim FFmpeg from $FFC"
 [ -f "$FFO/ffmpeg-slim.tar" ] || die "no ffmpeg-slim.tar"
 
 # ---------------------------------------------------------------------------- Debian root, LIVI, root again
@@ -340,16 +398,31 @@ if reuse_on ROOT1 && cache_ok "$CACHE/root1-out/$R1KEY" $ROOT1_FILES; then
 	echo "   reused from the cache (key $R1KEY, built by $R1REUSED)"
 else
 	run root-pass1 env $R1ENV OPENP2000_BINS="$WORK/no-bins" sh "$K/rootfs/build.sh"
-	cache_store "$CACHE/root1-out" "$R1KEY" "$B/rootfs" "release build of $SHORT ($FULL)" $ROOT1_FILES || die "cannot store the first root in $CACHE/root1-out"
+	cache_store "$CACHE/root1-out" "$R1KEY" "$B/rootfs" "$NOTE" $ROOT1_FILES || die "cannot store the first root in $CACHE/root1-out"
 	rm -f "$B/rootfs/p2000-root.sqsh" "$B/rootfs/packages.txt"
 fi
 cache_load "$CACHE/root1-out/$R1KEY" "$WORK/root-pass1" $ROOT1_FILES || die "cannot copy the first root from $CACHE/root1-out/$R1KEY"
 
 step livi "LIVI fork $FORK: populate toolchain and crates (online), then ui and app (offline)"
 LB=$CACHE/livi-build
-for d in target artifacts stickroot sysroot; do
-	rm -rf "${LB:?}/$d" 2>/dev/null || docker run --rm -v "$LB":/b "$CLEANIMG" rm -rf "/b/$d"
-done
+if [ -z "$DEV" ]; then
+	for d in target artifacts stickroot sysroot; do
+		rm -rf "${LB:?}/$d" 2>/dev/null || docker run --rm -v "$LB":/b "$CLEANIMG" rm -rf "/b/$d"
+	done
+else
+	# A build directory of its own, kept between --dev-ui runs (a release build never sees it), with
+	# its own copy of the crates and the toolchain (on APFS a clone that takes no space).
+	DEVB=$CACHE/dev-ui/build
+	mkdir -p "$DEVB"
+	for d in cargo rustup; do
+		[ -d "$DEVB/$d" ] || { rm -rf "$DEVB/tmp.$d"; cp -Rc "$LB/$d" "$DEVB/tmp.$d" 2>/dev/null || { rm -rf "$DEVB/tmp.$d"; cp -R "$LB/$d" "$DEVB/tmp.$d"; }; mv "$DEVB/tmp.$d" "$DEVB/$d"; }
+	done
+	LB=$DEVB
+	[ "${RELEASE_REUSE:-1}" != 0 ] || rm -rf "$LB/target"
+fi
+POPKEY="$RUST_TOOLCHAIN $RUSTC_COMMIT $(sha "$L/native/Cargo.lock")"
+if [ -n "$DEV" ] && [ "$(cat "$LB/populated" 2>/dev/null)" = "$POPKEY" ]; then echo "   toolchain and crates: as in the last --dev-ui build"; else
+rm -f "$LB/populated"
 run livi-populate docker run --rm -v "$L":/src -v "$LB/cargo":/cargo -v "$LB/rustup":/rustup \
 	-e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e TC="$RUST_TOOLCHAIN" -e RC="$RUSTC_COMMIT" -w /src mrlivi-builder:0.1 sh -ec '
 	# rustup itself: the sha256-checked 1.29.2 of the image, never a self-update
@@ -361,12 +434,15 @@ run livi-populate docker run --rm -v "$L":/src -v "$LB/cargo":/cargo -v "$LB/rus
 	rustc +"$TC" -vV | grep -qx "commit-hash: $RC" || { echo "rustc $TC is not commit $RC" >&2; exit 1; }
 	cargo +"$TC" fetch --locked --manifest-path native/Cargo.toml'
 grep 'release:\|commit-hash' "$WORK/logs/livi-populate.log" | sed 's/^/   /'
+echo "$POPKEY" > "$LB/populated"
+fi
 # The fork build mounts $repo/firmware/extracted/... (vendor firmware, only for its `video`
 # mode, never used here): point it at an empty directory outside the repository.
 STUB=$WORK/p2000-repo-stub
+LIVISHORT=$SHORT; [ -z "$LIVI_DIR" ] || LIVISHORT=$(printf %.8s "$FORK")
 mkdir -p "$STUB/firmware/extracted/rootfs/1659688843/rootfs"
 export OPENP2000_SOURCE="$L" OPENP2000_P2000_REPO="$STUB" OPENP2000_BUILD="$LB" OPENP2000_VERSION="$FULL" \
-	OPENP2000_BUILD_SHA="$SHORT" OPENP2000_BUILD_DATE="$DATE" OPENP2000_SOURCE_URL="$SOURCE_URL"
+	OPENP2000_BUILD_SHA="$LIVISHORT" OPENP2000_BUILD_DATE="$DATE" OPENP2000_SOURCE_URL="$SOURCE_URL"
 run livi-ui sh "$L/platform/p2000/build.sh" ui
 run livi-app env OPENP2000_STICK_ROOT="$WORK/root-pass1/p2000-root.sqsh" sh "$L/platform/p2000/build.sh" app
 LA=$WORK/livi-artifacts
@@ -384,8 +460,15 @@ cp "$LB/artifacts/openp2000-ui-armv7" "$LA/openp2000-ui-armv7"
 strings "$LA/openp2000-ui-armv7" | grep -qx "$FULL" || strings "$LA/openp2000-ui-armv7" | grep -q "$FULL" || die "the UI binary does not hold the version $FULL"
 [ ! -f "$LB/sysroot/STUBS" ] || echo "   (app sysroot: $(cat "$LB/sysroot/STUBS"))"
 
-step root-pass2 "Debian root with the LIVI binaries"
-run root-pass2 env $ROOTENV OPENP2000_BINS="$LA/openp2000-app" sh "$K/rootfs/build.sh"
+if [ -z "$DEV" ]; then
+	step root-pass2 "Debian root with the LIVI binaries"
+	run root-pass2 env $ROOTENV OPENP2000_BINS="$LA/openp2000-app" sh "$K/rootfs/build.sh"
+else
+	step dev-root "the first Debian root plus the LIVI binaries (no second Debian install)"
+	mkdir -p "$B/rootfs"
+	run dev-root sh "$S/release/add-bins.sh" "$WORK/root-pass1/p2000-root.sqsh" "$LA" "$EPOCH" "$B/rootfs"
+	cp "$WORK/root-pass1/packages.txt" "$WORK/root-pass1/packages-source.txt" "$WORK/root-pass1/debian-snapshot.txt" "$B/rootfs/"
+fi
 ROOT=$B/rootfs/p2000-root.sqsh
 cmp -s "$B/rootfs/packages.txt" "$WORK/root-pass1/packages.txt" || die "the two root builds installed different packages"
 echo "   stick root $(size "$ROOT") bytes $(sha "$ROOT")"
@@ -429,6 +512,12 @@ from_cache() { if [ -n "$1" ]; then echo "reused from the cache, built by $1"; e
 fw() { echo "$(sha "$B/dl/$1")  $1"; }
 {
 	echo "OpenP2000 $FULL"
+	if [ -n "$DEV" ]; then
+		echo "DEV BUILD, NOT A RELEASE: made with --dev-ui for trying UI work. Do not publish or pass on."
+		echo "Its root is the first Debian root plus the LIVI binaries (release/add-bins.sh); the LIVI binaries"
+		echo "were compiled on top of an earlier dev build's compiler output."
+		[ -z "$LIVI_DIR" ] || echo "UI SOURCE: a local LIVI checkout, not this repository's patch series: commit $LIVI_HEAD plus $LIVI_DIRTY uncommitted files."
+	fi
 	echo "Built, not confirmed on the car: this exact image has not been run on a unit unless the release notes say so."
 	echo
 	echo "version             $FULL (VERSION $VERSION, release/STAGE ${STAGE:-empty})"
@@ -442,12 +531,17 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo
 	echo "[LIVI]"
 	echo "upstream            $LIVI_URL $LIVI_COMMIT"
+	if [ -n "$LIVI_DIR" ]; then
+	echo "fork commit         $FORK (snapshot of a local checkout at $LIVI_HEAD with $LIVI_DIRTY uncommitted files;"
+	echo "                    the source is in openp2000-livi-$FULL-src.tar.gz)"
+	else
 	echo "fork commit         $FORK (git am of $npatch patches kernel-boot/k612/research/patches-proposed/openp2000-0*.patch,"
 	echo "                    committer 'OpenP2000 release build', committer date = author date)"
 	for p in "$K"/research/patches-proposed/openp2000-0*.patch; do echo "  $(sha "$p")  $(basename "$p")"; done
+	fi
 	echo "rust toolchain      $RUST_TOOLCHAIN, rustc commit $RUSTC_COMMIT; rustup 1.29.2 (sha256 in docker_build/Dockerfile.livi-base);"
 	echo "                    crates: the fork's native/Cargo.lock ($(sha "$L/native/Cargo.lock"))"
-	echo "About page          OPENP2000_VERSION=$FULL OPENP2000_BUILD_SHA=$SHORT OPENP2000_BUILD_DATE=$DATE"
+	echo "About page          OPENP2000_VERSION=$FULL OPENP2000_BUILD_SHA=$LIVISHORT OPENP2000_BUILD_DATE=$DATE"
 	echo "                    OPENP2000_SOURCE_URL=$SOURCE_URL"
 	echo
 	echo "[pinned inputs]"
@@ -503,6 +597,7 @@ echo
 cat "$OUT/SHA256SUMS"
 echo
 cat "$WORK/times.txt"
-echo "OpenP2000 $FULL: release/out/ ($PEBS of 688 PEBs; built, not confirmed on the car)"
+[ -z "$DEV" ] || echo "DEV BUILD, NOT A RELEASE"
+echo "OpenP2000 $FULL: $OUT ($PEBS of 688 PEBs; built, not confirmed on the car)"
 exit 0
 }

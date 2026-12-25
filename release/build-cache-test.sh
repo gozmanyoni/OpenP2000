@@ -8,7 +8,7 @@
 set -eu
 R=$(cd "$(dirname "$0")/.." && pwd)
 . "$R/release/cache-keys.sh"
-unset RELEASE_REUSE RELEASE_KERNEL_REUSE RELEASE_ROOT1_REUSE RELEASE_FFSLIM_REUSE RELEASE_IMAGES_REUSE $ROOT1_VARS 2>/dev/null || true
+unset RELEASE_REUSE RELEASE_TOOLS_REUSE RELEASE_WAIT RELEASE_CACHE RELEASE_CACHE_KEEP GITHUB_ACTIONS RELEASE_KERNEL_REUSE RELEASE_ROOT1_REUSE RELEASE_FFSLIM_REUSE RELEASE_IMAGES_REUSE $ROOT1_VARS 2>/dev/null || true
 T=$(mktemp -d "${TMPDIR:-/tmp}/build-cache.XXXXXX"); trap 'rm -rf "$T"' EXIT
 fail=0
 ok() { echo "ok   $1"; }
@@ -104,7 +104,14 @@ no "a corrupted file is not reused" cache_ok "$C/key1" a sub/b
 cp "$T/from/a" "$C/key1/a"; rm "$C/key1/sub/b"
 no "a missing file is not reused" cache_ok "$C/key1" a sub/b
 cache_store "$C" key2 "$T/from" "build 2" a sub/b
-is "storing a new entry removes the old one" [ "$(ls "$C")" = key2 ]
+is "entries of several keys stay side by side" [ "$(ls "$C" | tr '\n' ' ')" = "key1 key2 " ]
+mkdir "$C/tmp.999"; touch -t 202001010000 "$C/key1"
+(CACHE_KEEP=1; cache_store "$C" key2 "$T/from" "build 2" a sub/b)
+is "over the limit the one not used for longest goes, and leftovers of a broken build" [ "$(ls "$C")" = key2 ]
+cache_store "$C" key4 "$T/from" "build 4" a sub/b; touch -t 202001010000 "$C/key2"; touch -t 202101010000 "$C/key4"
+cache_ok "$C/key2" a sub/b
+(CACHE_KEEP=2; cache_store "$C" key5 "$T/from" "build 5" a sub/b)
+is "using an entry keeps it" [ "$(ls "$C" | tr '\n' ' ')" = "key2 key5 " ]
 rm "$C/key2/SHA256SUMS"
 no "an entry without recorded hashes is not reused" cache_ok "$C/key2" a sub/b
 no "storing fails when an output is missing" cache_store "$C" key3 "$T/from" "build 3" a nothing
@@ -114,15 +121,65 @@ no "and leaves no entry" cache_ok "$C/key3" a
 is "reuse is on by default" reuse_on KERNEL
 no "RELEASE_KERNEL_REUSE=0 turns the kernel's off" sh -c ". '$R/release/cache-keys.sh'; RELEASE_KERNEL_REUSE=0 reuse_on KERNEL"
 is "and only the kernel's" sh -c ". '$R/release/cache-keys.sh'; RELEASE_KERNEL_REUSE=0; reuse_on ROOT1"
-for w in KERNEL ROOT1 FFSLIM IMAGES; do
+for w in KERNEL ROOT1 FFSLIM TOOLS IMAGES; do
 	no "RELEASE_REUSE=0 turns $w off" sh -c ". '$R/release/cache-keys.sh'; RELEASE_REUSE=0; reuse_on $w"
 	is "build-release.sh asks before it reuses $w" grep -q "reuse_on $w\( \|\$\|;\)" "$R/release/build-release.sh"
 done
 B=$R/release/build-release.sh
 is "the BASE and VERIFIED checks follow the copy from the cache" sh -c "sed -n '/^cache_load .*kernel-out/,/^KERNEL=/p' '$B' | grep -q '^check_spike' && sed -n '/^cache_load .*kernel-out/,/^KERNEL=/p' '$B' | grep -q 'nand/verify.txt.* die'"
 
+# one cache for all worktrees
+g worktree add -q --detach "$T/wt with space" HEAD
+real=$(cd "$G" && pwd -P); mkdir -p "$G/.local"
+is "a clone's cache is in its .local/" [ "$(cd "$(dirname "$(default_cache "$G")")" && pwd -P)/release-cache" = "$real/.local/release-cache" ]
+is "its worktrees use the same one" [ "$(cd "$(dirname "$(default_cache "$T/wt with space")")/.." && pwd -P)" = "$real" ]
+is "git ignores it" sh -c "cd '$G' && git check-ignore -q .local/release-cache/x"
+
+# one build at a time
+L=$T/lock
+hold() { sh -c '. "$1/release/cache-keys.sh"; build_lock "$2" first-checkout || exit 1; echo held > "$2.held"; while [ -f "$2.held" ]; do sleep 0.1; done' sh "$R" "$L" & }
+take() { sh -c '. "$1/release/cache-keys.sh"; build_lock "$2" second-checkout' sh "$R" "$L"; }
+hold; while [ ! -f "$L.held" ]; do sleep 0.1; done
+out=$(take 2>&1) && rc=0 || rc=$?
+is "a second build stops" [ "$rc" != 0 ]
+is "and names the first one's checkout" sh -c "printf '%s' '$out' | grep -q 'first-checkout'"
+(sleep 1; rm "$L.held") &
+is "RELEASE_WAIT=1 waits for it" env RELEASE_WAIT=1 sh -c '. "$1/release/cache-keys.sh"; build_lock "$2" second-checkout' sh "$R" "$L"
+wait
+is "the lock is free again when the build has ended" take
+hold; h=$!; while [ ! -f "$L.held" ]; do sleep 0.1; done
+kill -9 $h; wait $h 2>/dev/null || true; rm -f "$L.held"; sleep 0.3
+is "also when it was killed" take
+
+# --dev-ui
+br() { env RELEASE_WORK="$T/w" RELEASE_OUT="$T/o" RELEASE_CACHE="$T/ca" "$@"; }
+no "--dev-ui is refused on CI" br GITHUB_ACTIONS=true sh "$B" --dev-ui
+no "--livi without --dev-ui is refused" br sh "$B" --livi "$G"
+no "--livi without a directory is refused" br sh "$B" --dev-ui --livi "$T/nothing"
+no "an unknown argument is refused" br sh "$B" --fast
+is "and none of them started" [ ! -e "$T/w" ]
+is "a dev build has its own version and output directory" sh -c "grep -q '^FULL=.*DEV:+-dev}\$' '$B' && grep -q '^OUT=.*DEV:+-dev}}\$' '$B'"
+is "CI does not publish a dev build" grep -q "! grep -q '^DEV BUILD' out/BUILDINFO" "$R/.github/workflows/release.yml"
+is "BUILDINFO of a dev build says so" grep -q '^		echo "DEV BUILD, NOT A RELEASE' "$B"
+# the snapshot of a checkout with uncommitted work
+D=$T/livi; mkdir "$D" "$T/store"; git init -q "$D"; git init -q "$T/store"
+d() { git -C "$D" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+echo ign > "$D/.gitignore"; echo 1 > "$D/one"; echo 2 > "$D/two"; d add -A; d commit -q -m x
+s1=$(snapshot_checkout "$D" "$T/store")
+is "a snapshot of a clean checkout holds its files" [ "$(git -C "$T/store" rev-parse "$s1^{tree}")" = "$(d rev-parse 'HEAD^{tree}')" ]
+is "equal files give the same snapshot" [ "$(snapshot_checkout "$D" "$T/store")" = "$s1" ]
+echo changed > "$D/one"; rm "$D/two"; echo new > "$D/three"; echo x > "$D/ign"
+st=$(d status --porcelain; cksum < "$D/.git/index")
+s2=$(snapshot_checkout "$D" "$T/store")
+is "changed, deleted and new files are in it, ignored ones are not" \
+	[ "$(git -C "$T/store" ls-tree --name-only "$s2" | tr '\n' ' ')$(git -C "$T/store" show "$s2:one")" = ".gitignore one three changed" ]
+is "the checkout itself is not touched" [ "$(d status --porcelain; cksum < "$D/.git/index")" = "$st" ]
+
 # CI's cache keys
-ck() { mkdir -p "$G/release"; cp "$R/release/cache-keys.sh" "$R/release/ci-cache-keys.sh" "$G/release/"; sh "$G/release/ci-cache-keys.sh"; }
+# (with the scripts as they are here, committed or not)
+cp "$R/release/cache-keys.sh" "$R/release/ci-cache-keys.sh" "$R/release/build-release.sh" "$G/release/"
+g add -A -f release; g commit -q --allow-empty -m scripts; FIRST=$(g rev-parse HEAD)
+ck() { sh "$G/release/ci-cache-keys.sh"; }
 c0=$(ck)
 is "ci-cache-keys.sh gives three keys" [ "$(printf '%s\n' "$c0" | grep -cE '^(downloads|built|images)=[0-9a-f]{64}$')" = 3 ]
 f=$(cd "$G" && grep -LE '^diff --git a/(native/([^ ]*/)?Cargo\.|platform/p2000/Dockerfile)' $X/research/patches-proposed/openp2000-00[1-9]*.patch | grep -v 'openp2000-0011-' | head -n 1)
