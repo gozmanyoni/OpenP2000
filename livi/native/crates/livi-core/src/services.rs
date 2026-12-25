@@ -145,7 +145,7 @@ pub struct Early {
     helper: Option<HelperSupervisor>,
     identity: livi_cp::identity::Identity,
     accessory: String,
-    airplay: Option<TcpListener>,
+    airplay: Option<livi_netstack::Listener>,
     receiver: Option<crate::projection::airplay::Receiver>,
     codecs: watch::Receiver<Option<Option<livi_output_proto::Probe>>>,
     helper_restart: Arc<Notify>,
@@ -1340,7 +1340,9 @@ mod tests {
             now_playing: Default::default(),
             audio: None,
             video_playback: None,
-            telemetry: Default::default(),
+            signals: Default::default(),
+            gnss: Default::default(),
+            api_token: None,
             navigation: Default::default(),
             system: Default::default(),
             devices: Default::default(),
@@ -1357,11 +1359,17 @@ mod tests {
             mfi: Default::default(),
             config: defaults(),
         });
-        let early = Early::start(
-            Some(Helper::Process(dir.0.join("no-such-helper"))),
-            &dir.0,
-            &hub,
-        );
+        let res = Resources {
+            helper: Some(Helper::Process(dir.0.join("no-such-helper"))),
+            output: None,
+            compositor: None,
+            gstreamer: None,
+            templates: None,
+            ui: None,
+            installer: None,
+        };
+        let paths = Paths::within(&dir.0, dir.0.clone());
+        let early = Early::start(&res, &paths, &dir.0, &hub);
         assert!(dir.0.join("cp/identity.json").exists());
         assert!(!early.accessory.is_empty());
         let again = livi_cp::identity::load_or_create(&dir.0.join("cp/identity.json"));

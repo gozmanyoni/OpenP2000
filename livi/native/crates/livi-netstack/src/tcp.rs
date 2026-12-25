@@ -151,6 +151,47 @@ impl Stream {
     }
 }
 
+/// OpenP2000: a [`Stream`] registered with no runtime, on its way to another one.
+pub enum Loose {
+    Tcp(std::net::TcpStream),
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    Link {
+        io: std::os::unix::net::UnixStream,
+        peer: SocketAddr,
+        local: SocketAddr,
+    },
+}
+
+impl Stream {
+    /// OpenP2000: takes the connection off the runtime it was made on.
+    pub fn loosen(self) -> io::Result<Loose> {
+        Ok(match self {
+            Stream::Tcp(s) => Loose::Tcp(s.into_std()?),
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            Stream::Link { io, peer, local } => Loose::Link {
+                io: io.into_std()?,
+                peer,
+                local,
+            },
+        })
+    }
+}
+
+impl Loose {
+    /// Registers the connection with the runtime this is called on.
+    pub fn register(self) -> io::Result<Stream> {
+        Ok(match self {
+            Loose::Tcp(s) => Stream::Tcp(TcpStream::from_std(s)?),
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            Loose::Link { io, peer, local } => Stream::Link {
+                io: UnixStream::from_std(io)?,
+                peer,
+                local,
+            },
+        })
+    }
+}
+
 pub enum ReadHalf {
     Tcp(tcp::OwnedReadHalf),
     #[cfg(any(target_os = "android", target_os = "linux"))]

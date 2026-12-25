@@ -189,7 +189,6 @@ component PhonePlayer inherits Rectangle {
             if root.show-spectrum: Spectrum {
                 width: parent.width * 0.92;
                 height: parent.height * 0.84;
-                bands: root.bands;
             }
             TouchArea {
                 clicked => {
@@ -279,7 +278,6 @@ component PhonePlayer inherits Rectangle {
             if root.show-spectrum: Spectrum {
                 width: parent.width;
                 height: parent.height;
-                bands: root.bands;
             }
             TouchArea {
                 clicked => {

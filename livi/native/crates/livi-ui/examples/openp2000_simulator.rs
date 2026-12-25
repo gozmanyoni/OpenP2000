@@ -2496,7 +2496,7 @@ impl Controller {
             editing: f.get_editing(),
             projection: ui.get_page() == Page::Projection,
             streaming: false,
-            telemetry: false,
+            dashboard: false,
             settings_depth: self.route.len(),
             // Upstream leaves a page when the knob turns back past its first row;
             // the P2000 keeps its stops (Back is the way out).
@@ -2508,7 +2508,7 @@ impl Controller {
         match outcome {
             Outcome::EnterMain => self.enter_main(ui),
             Outcome::ToNav => self.back(ui),
-            Outcome::MainStep(d) => {
+            Outcome::MainStep(d) | Outcome::RowStep(d) => {
                 let count = self.target_count(ui);
                 if count > 0 {
                     let to = (f.get_main_index() + d).clamp(0, count - 1);

@@ -471,7 +471,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             icon: icon("PlayCircleOutlined"),
         },
         TabData {
-            page: Page::Telemetry,
+            page: Page::Dashboard,
             icon: icon("SpeedOutlined"),
         },
         TabData {
@@ -485,7 +485,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "media" | "dab" => Page::Media,
         "settings" => Page::Settings,
         "projection" => Page::Projection,
-        "telemetry" => Page::Telemetry,
+        "dashboard" | "telemetry" => Page::Dashboard,
         "camera" => Page::Camera,
         _ => return Err(format!("unknown preview page: {page}").into()),
     });

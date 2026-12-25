@@ -593,7 +593,7 @@ mod tests {
         let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
         assert!(follows_change(&keys(&["interaction"])));
         assert!(follows_change(&keys(&["telemetry", "interaction"])));
-        assert!(!follows_change(&keys(&["telemetry"])));
+        assert!(!follows_change(&keys(&["signals"])));
     }
 
     #[test]

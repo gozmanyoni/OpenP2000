@@ -283,6 +283,11 @@ struct Api {
     volume: Option<f64>,
     mirror: Mirror,
     warned: HashSet<String>,
+    /// OpenP2000: whether anybody can read the signals from outside (see `wanted`).
+    served: bool,
+    /// OpenP2000: while the run loop handles a batch of pushes, what they changed so far: one
+    /// publish at its end.
+    held: Option<Snapshot>,
 }
 
 impl Api {
@@ -296,6 +301,8 @@ impl Api {
             volume: None,
             mirror: Mirror::default(),
             warned: HashSet::new(),
+            served: true,
+            held: None,
         };
         api.seed(&cfg, saved);
         api
@@ -324,10 +331,28 @@ impl Api {
         }
     }
 
-    async fn publish(&self, changed: &Snapshot) {
+    async fn publish(&mut self, changed: &Snapshot) {
+        if let Some(held) = &mut self.held {
+            held.extend(changed.clone());
+            return;
+        }
+        self.publish_now(changed);
+    }
+
+    fn publish_now(&self, changed: &Snapshot) {
         let snap = self.snap.clone();
         self.core.hub.update(|s| s.signals = snap);
-        self.board.apply(changed, Timestamp::now());
+        if self.served {
+            self.board.apply(changed, Timestamp::now());
+        }
+    }
+
+    fn end_batch(&mut self) {
+        if let Some(changed) = self.held.take()
+            && !changed.is_empty()
+        {
+            self.publish_now(&changed);
+        }
     }
 
     fn warn(&mut self, refused: &[vss::Refused]) {
@@ -385,6 +410,10 @@ impl Api {
             self.connectors_from(inlets).await;
         }
         self.display_from(&changed).await;
+        // OpenP2000: the config (a clone of all of it) is read only for a push that needs it
+        if !MAX_POWER.iter().any(|(path, _)| changed.contains_key(*path)) {
+            return changed;
+        }
         let cfg = self.core.hub.config();
         for (path, key) in MAX_POWER {
             let now = if key == MAX_POWER[0].1 {
@@ -461,6 +490,10 @@ impl Api {
     }
 
     async fn night_modes_from(&self, patch: &Value) {
+        let named = |path: &str| patch.get(path).is_some();
+        if !named(HMI_NIGHT) && !NIGHT_MODES.iter().any(|path| named(path)) {
+            return;
+        }
         let flag = |path: &str| {
             patch
                 .get(path)
@@ -508,6 +541,10 @@ impl Api {
     }
 
     async fn reflect(&mut self) {
+        // OpenP2000: what LIVI itself reports is read over the API alone
+        if !self.served {
+            return;
+        }
         let now = {
             let state = self.core.hub.watch();
             let state = state.borrow();
@@ -626,6 +663,10 @@ impl Api {
     }
 
     async fn display_from(&self, changed: &Snapshot) {
+        let shown = |(path, _): &(&str, &str)| changed.contains_key(*path);
+        if !changed.contains_key(BRIGHTNESS) && !DISPLAY.iter().any(shown) {
+            return;
+        }
         let cfg = self.core.hub.config();
         let mut patch = Map::new();
         let brightness = changed.num(BRIGHTNESS).map(|pct| pct / 100.0);
@@ -756,10 +797,54 @@ async fn viss_server(core: &Arc<Core>, dir: &Path, board: Board) -> Option<viss:
     Some(inputs)
 }
 
-pub async fn run(core: Arc<Core>, mut from: Sources, saved: Saved, dir: std::path::PathBuf) {
+/// OpenP2000: `LIVI_API=1`/`0`: the VISS server (port 6443, its own certificate and keys) and the
+/// signals LIVI reports on it, worked out anew on every State change. Off on the P2000: nothing
+/// there reads them, and the unit opens no port for them.
+pub fn wanted(var: Option<String>) -> bool {
+    crate::switch(var, !cfg!(feature = "p2000"))
+}
+
+/// OpenP2000: at most this many queued pushes join one publish.
+const BATCH: usize = 64;
+
+/// OpenP2000: `first`, then the pushes already queued, with one publish at the end (each push
+/// published the whole snapshot; at the session start that took 1.1-1.2 s per push on the car).
+async fn batch(api: &mut Api, first: &Value, queued: &mut mpsc::UnboundedReceiver<Value>) {
+    api.held = Some(Snapshot::new());
+    api.push(first).await;
+    for _ in 1..BATCH {
+        let Ok(next) = queued.try_recv() else {
+            break;
+        };
+        api.push(&next).await;
+    }
+    api.end_batch();
+}
+
+pub async fn run(core: Arc<Core>, from: Sources, saved: Saved, dir: std::path::PathBuf) {
+    let served = wanted(std::env::var("LIVI_API").ok());
+    if !served {
+        println!("[core] vehicle API not started (LIVI_API=1 starts it)");
+    }
+    serve(core, from, saved, dir, served).await;
+}
+
+async fn serve(
+    core: Arc<Core>,
+    mut from: Sources,
+    saved: Saved,
+    dir: std::path::PathBuf,
+    served: bool,
+) {
     let board = Board::default();
     let mut api = Api::new(core.clone(), board.clone(), &saved);
-    let (mut wishes, mut feeds) = match viss_server(&core, &dir, board).await {
+    api.served = served;
+    let inputs = if served {
+        viss_server(&core, &dir, board).await
+    } else {
+        None
+    };
+    let (mut wishes, mut feeds) = match inputs {
         Some(inputs) => (inputs.wishes, inputs.feeds),
         None => (mpsc::unbounded_channel().1, mpsc::unbounded_channel().1),
     };
@@ -773,12 +858,8 @@ pub async fn run(core: Arc<Core>, mut from: Sources, saved: Saved, dir: std::pat
         tokio::select! {
             Some(patch) = wishes.recv() => api.wish(&patch).await,
             Some(patch) = from.phone.recv() => api.wish(&patch).await,
-            Some(patch) = from.inside.recv() => {
-                api.push(&patch).await;
-            }
-            Some(patch) = feeds.recv() => {
-                api.push(&patch).await;
-            }
+            Some(patch) = from.inside.recv() => batch(&mut api, &patch, &mut from.inside).await,
+            Some(patch) = feeds.recv() => batch(&mut api, &patch, &mut feeds).await,
             Some(patch) = from.outside.recv() => {
                 let (patch, refused) = foreign(&patch, core.hub.config().gps_enabled);
                 api.warn(&refused);
@@ -1025,6 +1106,32 @@ pub(crate) mod tests {
             ));
         }
         assert!(asks.commands.try_recv().is_err());
+    }
+
+    /// OpenP2000: the queued pushes are taken in order and published once; with nobody to read
+    /// them over the API, LIVI's own signals are not worked out.
+    #[tokio::test]
+    async fn queued_pushes_are_published_once_in_order() {
+        let dir = TempDir::new();
+        let core = core(&dir, defaults());
+        let mut t = api(&core, &Saved::default());
+        t.served = false;
+        let mut seen = core.hub.watch();
+        seen.borrow_and_update();
+        t.reflect().await;
+        assert!(!seen.has_changed().unwrap());
+
+        let (tx, mut queued) = mpsc::unbounded_channel();
+        for speed in 11..20 {
+            tx.send(json!({ p::Speed: speed })).unwrap();
+        }
+        batch(&mut t, &json!({ p::Speed: 10 }), &mut queued).await;
+        assert!(queued.try_recv().is_err());
+        assert!(t.held.is_none());
+        assert_eq!(seen.borrow_and_update().signals[p::Speed], 19);
+
+        batch(&mut t, &json!({ p::Speed: 19 }), &mut queued).await;
+        assert!(!seen.has_changed().unwrap(), "nothing new, no publish");
     }
 
     #[test]

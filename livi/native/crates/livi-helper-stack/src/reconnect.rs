@@ -365,7 +365,7 @@ pub trait Paging {
 
     /// The phone has a pairing request waiting for the user, or is in the grace after one
     /// (`pairing::PAIR_GRACE`): it is neither paged nor dropped meanwhile. (OpenP2000.)
-    fn pairing(&self, _mac: &str) -> bool {
+    fn in_grace(&self, _mac: &str) -> bool {
         false
     }
 
@@ -641,7 +641,7 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool) 
             strikes.remove(mac);
             continue;
         }
-        if radio.pairing(mac) {
+        if radio.in_grace(mac) {
             stale_since.remove(mac);
             // OpenP2000: a phone that pairs again starts afresh: no backoff, no strikes, and
             // one given up on (key missing) is paged again once its grace is over.
@@ -786,7 +786,7 @@ pub struct Bluez {
     pub conn: Connection,
     pub adapter: String,
     pub ap_iface: String,
-    /// The agent's open pairing requests (`Paging::pairing`). (OpenP2000.)
+    /// The agent's open pairing requests (`Paging::in_grace`). (OpenP2000.)
     pub pairing: crate::pairing::Pairing,
     /// Refusals read from page answers, by phone, until the loop takes them. (OpenP2000.)
     pub refusals: Refusals,
@@ -930,7 +930,7 @@ impl Paging for Bluez {
         }
     }
 
-    fn pairing(&self, mac: &str) -> bool {
+    fn in_grace(&self, mac: &str) -> bool {
         self.pairing.protected(mac)
     }
 
@@ -1095,7 +1095,6 @@ mod tests {
 
     use super::*;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
     #[test]
     fn a_phone_that_keeps_failing_is_paged_less_and_less_often() {
@@ -1132,7 +1131,7 @@ mod tests {
         async fn disconnect(&self, _mac: &str) {
             self.dropped.fetch_add(1, Ordering::SeqCst);
         }
-        fn pairing(&self, _mac: &str) -> bool {
+        fn in_grace(&self, _mac: &str) -> bool {
             self.pairing
         }
     }
@@ -1163,8 +1162,8 @@ mod tests {
             async fn disconnect(&self, mac: &str) {
                 self.0.disconnect(mac).await
             }
-            fn pairing(&self, mac: &str) -> bool {
-                self.0.pairing(mac)
+            fn in_grace(&self, mac: &str) -> bool {
+                self.0.in_grace(mac)
             }
         }
         run(Shared(fake.clone()), state).await;
@@ -1412,7 +1411,7 @@ mod tests {
         async fn disconnect(&self, _mac: &str) {
             self.dropped.fetch_add(1, Ordering::SeqCst);
         }
-        fn pairing(&self, mac: &str) -> bool {
+        fn in_grace(&self, mac: &str) -> bool {
             self.pairing.protected(mac)
         }
         fn pairing_any(&self, has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
@@ -1523,7 +1522,7 @@ mod tests {
             *self.last.lock().unwrap() = self.why;
             Some(false)
         }
-        fn pairing(&self, _mac: &str) -> bool {
+        fn in_grace(&self, _mac: &str) -> bool {
             *self.pairing.lock().unwrap()
         }
         fn refused(&self, _mac: &str) -> Option<Refusal> {

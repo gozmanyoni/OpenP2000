@@ -1087,7 +1087,7 @@ impl Notices {
 /// the caller's runtime). The socket was accepted on the caller's runtime; it moves to the lane
 /// as a plain socket and is registered there.
 fn run_stack<M: Media>(
-    sock: TcpStream,
+    sock: Stream,
     ctx: Arc<StackCtx<M>>,
     cmds: mpsc::UnboundedReceiver<StackCmd>,
     events: mpsc::UnboundedSender<StackEvent>,
@@ -1096,7 +1096,7 @@ fn run_stack<M: Media>(
         tokio::spawn(stack::run(sock, ctx, cmds, events));
         return;
     }
-    let plain = match sock.into_std() {
+    let plain = match sock.loosen() {
         Ok(plain) => plain,
         Err(e) => {
             eprintln!("[CpManager] control connection not moved to its thread: {e}");
@@ -1104,7 +1104,7 @@ fn run_stack<M: Media>(
         }
     };
     livi_base::lane::spawn(livi_base::lane::CP, async move {
-        match TcpStream::from_std(plain) {
+        match plain.register() {
             Ok(sock) => stack::run(sock, ctx, cmds, events).await,
             Err(e) => eprintln!("[CpManager] control connection lost on its thread: {e}"),
         }

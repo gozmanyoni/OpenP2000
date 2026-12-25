@@ -35,14 +35,15 @@ pub fn settings_state(state: &Value) -> Value {
     Value::Object(out)
 }
 
-/// A change of these top-level keys can change a settings page. Telemetry is
-/// left out: it changes many times a second while driving and only feeds
-/// pages this UI does not draw; it is read whenever a page is opened.
+/// A change of these top-level keys can change a settings page. The vehicle's
+/// signals and the position are left out: they change many times a second
+/// while driving and only feed pages this UI does not draw; they are read
+/// whenever a page is opened.
 pub fn redraws_settings(keys: &BTreeSet<String>) -> bool {
     keys.contains("")
         || STATE_READ
             .iter()
-            .any(|key| *key != "telemetry" && keys.contains(*key))
+            .any(|key| !["signals", "gnss"].contains(key) && keys.contains(*key))
 }
 
 /// The action core gets for one change made on a settings page, as the
@@ -140,7 +141,7 @@ mod tests {
             "sessions": {"active": "carplay", "position": 1, "total": 1},
             "config": {"bindings": {}, "darkMode": true},
             "system": {},
-            "telemetry": {"nightMode": true},
+            "signals": {"Vehicle.Speed": 50},
             "nowPlaying": {"title": "Song", "artist": "Band", "playing": true, "elapsedMs": 5.0},
             "devices": [
                 {"id": "aa", "name": "iPhone", "protocol": "carplay", "lastTransport": "wifi",
@@ -156,7 +157,7 @@ mod tests {
         let s = settings_state(&core_state());
         assert_eq!(s["devices"], core_state()["devices"]);
         assert_eq!(s["config"]["darkMode"], true);
-        assert_eq!(s["telemetry"]["nightMode"], true);
+        assert_eq!(s["signals"]["Vehicle.Speed"], 50);
         // What they do not read is not copied.
         assert!(s.get("front").is_none() && s.get("nowPlaying").is_none());
         // No core state at all is an empty object, not null.
@@ -220,11 +221,11 @@ mod tests {
             redraws_settings(&keys(&[""])),
             "the whole state was replaced"
         );
-        assert!(!redraws_settings(&keys(&["telemetry"])));
+        assert!(!redraws_settings(&keys(&["signals"])));
         assert!(!redraws_settings(&keys(&[
             "front",
             "nowPlaying",
-            "telemetry"
+            "gnss"
         ])));
     }
 

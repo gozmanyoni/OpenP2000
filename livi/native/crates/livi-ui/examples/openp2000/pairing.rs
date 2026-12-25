@@ -39,6 +39,8 @@ pub fn asked(state: &Value) -> Option<Interaction> {
     serde_json::from_value::<Option<Interaction>>(state.get(KEY)?.clone())
         .ok()
         .flatten()
+        // The phone's web page alone asks for a restart, and the P2000 does not serve it.
+        .filter(|ask| matches!(ask, Interaction::Pairing { .. }))
 }
 
 /// Whether a change of core's state (its changed top-level keys) can open
@@ -67,10 +69,13 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn new(ask: &Interaction) -> Self {
-        let Interaction::Pairing { id, .. } = ask;
+        let id = match ask {
+            Interaction::Pairing { id, .. } => *id,
+            Interaction::Restart { .. } => 0,
+        };
         Self {
-            id: *id,
-            view: view(&Ask::Pairing(ask.clone()), &Strings::new("en")),
+            id,
+            view: view(&Ask::Request(ask.clone()), &Strings::new("en")),
             focus: 0,
         }
     }

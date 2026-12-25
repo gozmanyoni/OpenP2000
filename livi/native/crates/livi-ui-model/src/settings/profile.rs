@@ -68,9 +68,9 @@ pub const DROP: &[&str] = &[
     "audio:audioInputDevice",
     "audio:huVolumeLinkSystem",
     // Fixed radios.
-    "general/connections:btAdapter",
     "general/connections/wifi",
-    "general/connections:pairingEnabled",
+    // The vehicle API is not served on the unit (core's LIVI_API).
+    "general/connections/api",
     "general/gps",
     // No CD drive or line input; the radio's stations and scan are on the Media page, and gain and
     // correction are an RTL-SDR's, which the unit is too slow for; the clock is the car's (LIVI 6f08c8c8).
@@ -103,6 +103,9 @@ pub const DROP: &[&str] = &[
     "audio:systemSoundsVolume",
     "appearance:darkMode",
     "appearance:overlayMessages",
+    // No keyboard for addresses worth the name, and no KUKSA databroker (LIVI 11).
+    "car/destinations",
+    "car:kuksaUri",
     // The unit is updated and switched off by other means.
     "system/softwareUpdate",
     "system/poweroff",
@@ -724,7 +727,7 @@ mod tests {
             .filter(|(a, _)| a.starts_with("general/keyBindings:"))
             .map(|(a, _)| a)
             .collect();
-        assert_eq!(bindings.len(), 37, "39 bindings less the two cluster ones");
+        assert_eq!(bindings.len(), 39, "41 bindings less the two cluster ones");
         let sections: Vec<_> = page.children().iter().filter_map(Node::route_key).collect();
         assert_eq!(sections, ["general", "car", "audio", "video", "appearance", "system"]);
     }
