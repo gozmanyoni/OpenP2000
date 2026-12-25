@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 09:15:10 +1100
-Subject: [PATCH 025/116] OpenP2000: core logs how long the media host's
+Subject: [PATCH 025/175] OpenP2000: core logs how long the media host's
  answers took
 
 The phone's screen SETUP waits for the media host's receiver port
@@ -22,7 +22,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 98 insertions(+), 1 deletion(-)
 
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index 50d8f615..97eac7eb 100644
+index 8faea547..a7814a84 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};

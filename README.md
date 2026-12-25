@@ -131,7 +131,7 @@ never run on a unit.
 | USB songs and videos, DAB+ with a USB stick, AirPlay (0.8.0) | Built: the build that has them works well on the car, but no source is confirmed there on its own |
 | Web interface at `http://openp2000.local` (plain http) | Confirmed on the car |
 | 5 GHz Wi-Fi access point on the mainline `rtw88` driver | Confirmed on the car (20 MHz; 80 MHz not yet) |
-| UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car |
+| UI and CarPlay on upstream LIVI 11.0.0 (0.9.1) | A test image worked well on the car; its new parts were not each tried |
 | Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
 | Android Auto; touch input (PCM 3.0 profile only) | Built, not confirmed on my car |

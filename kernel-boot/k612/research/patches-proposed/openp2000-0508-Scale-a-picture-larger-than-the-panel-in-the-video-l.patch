@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Tue, 22 Dec 2026 00:02:28 +0100
-Subject: [PATCH 508/531] Scale a picture larger than the panel in the video
+Subject: [PATCH 141/175] Scale a picture larger than the panel in the video
  layer
 
 The PCM 3.0's panel is 400x240 and Android Auto's smallest picture is

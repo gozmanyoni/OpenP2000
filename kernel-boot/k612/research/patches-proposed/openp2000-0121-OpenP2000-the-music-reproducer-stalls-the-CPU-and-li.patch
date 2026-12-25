@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:32:30 +1100
-Subject: [PATCH 121/125] OpenP2000: the music reproducer stalls the CPU and
+Subject: [PATCH 121/175] OpenP2000: the music reproducer stalls the CPU and
  lists its threads
 
 REPRO_STALL=prio:ms:every_ms takes the CPU at SCHED_FIFO prio in bursts,
@@ -15,7 +15,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 123 insertions(+)
 
 diff --git a/native/crates/livi-audio/examples/music_repro.rs b/native/crates/livi-audio/examples/music_repro.rs
-index 48f5984..4b97c35 100644
+index 48f5984f..4b97c354 100644
 --- a/native/crates/livi-audio/examples/music_repro.rs
 +++ b/native/crates/livi-audio/examples/music_repro.rs
 @@ -20,6 +20,15 @@

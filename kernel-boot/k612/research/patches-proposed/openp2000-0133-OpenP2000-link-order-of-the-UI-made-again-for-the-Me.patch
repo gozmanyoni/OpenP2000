@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:05:22 +1100
-Subject: [PATCH 133/133] OpenP2000: link order of the UI made again for the
+Subject: [PATCH 133/175] OpenP2000: link order of the UI made again for the
  Media page
 
 The new pages changed the names of the generated interface code: 1082 of the 1619 functions were still found. Now 1627 of 1630.

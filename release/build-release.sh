@@ -115,7 +115,7 @@ SOURCE_URL=https://github.com/gozmanyoni/OpenP2000
 # The LIVI upstream commit the patch series applies to (patches-proposed/README.md) and the
 # Rust toolchain the fork's platform/p2000/build.sh names (rustc commit of that dated beta).
 LIVI_URL=https://github.com/f-io/LIVI
-LIVI_COMMIT=6f08c8c82634d3ec661b164df91d191c984267bf
+LIVI_COMMIT=85a9bd239d69932633ae9004ebf92ff8921cb479
 RUST_TOOLCHAIN=beta-2026-10-18
 RUSTC_COMMIT=fd8e211ae301c84a86d13cf52a6d3ce08c589e2e
 VOLP=openp2000-build	# docker volumes of this build (removed at the start and the end); not the name older versions of this script delete

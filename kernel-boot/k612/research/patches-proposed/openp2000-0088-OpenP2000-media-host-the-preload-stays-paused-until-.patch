@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 09:19:50 +1100
-Subject: [PATCH 088/116] OpenP2000 media host: the preload stays paused until
+Subject: [PATCH 088/175] OpenP2000 media host: the preload stays paused until
  the output is built
 
 The output thread held the preload only while the start settled and then
@@ -138,10 +138,10 @@ index 33df58e3..8af339b0 100644
      fn the_cap_ends_the_wait_whatever_the_queue_does() {
          player!(FIRST, QUEUED, PROBE);
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index e68369ca..6dcc7203 100644
+index 83c37a28..ae4bffaf 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -227,10 +227,11 @@ impl Outside for Gst {
+@@ -222,10 +222,11 @@ impl Outside for Gst {
          // OpenP2000: while a video's start is in progress, the media output's build waits for it
          // and the preload with it (`audio_gate::defer_for_settle`); the ask's release of the AAC
          // decoder then comes with the build.
@@ -157,7 +157,7 @@ index e68369ca..6dcc7203 100644
          if !realtime && cfg.codec == livi_audio::stream::Codec::AacLc {
              // OpenP2000: the preload loads the AAC decoder now, even while a video starts.
              crate::preload::aac_asked();
-@@ -241,7 +242,8 @@ impl Outside for Gst {
+@@ -236,7 +237,8 @@ impl Outside for Gst {
              // media output that fails is tried again (`audio_gate`).
              crate::audio_gate::defer_for_video(&pipeline.label, realtime);
              crate::audio_gate::defer_for_settle(&pipeline.label, realtime);

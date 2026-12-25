@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 18:08:03 +1100
-Subject: [PATCH 042/116] OpenP2000: start watchdog gives up the link later and
+Subject: [PATCH 042/175] OpenP2000: start watchdog gives up the link later and
  more carefully
 
 The second window (before the iAP2 link is given up) is 60 s, set with
@@ -20,10 +20,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  4 files changed, 241 insertions(+), 69 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/livi_sock.rs b/native/crates/livi-helper-stack/src/livi_sock.rs
-index 7f7050b1..535e48b3 100644
+index 1a5b64e1..cf99c98e 100644
 --- a/native/crates/livi-helper-stack/src/livi_sock.rs
 +++ b/native/crates/livi-helper-stack/src/livi_sock.rs
-@@ -343,9 +343,14 @@ pub fn run_bluetooth<A>(
+@@ -351,9 +351,14 @@ pub fn run_bluetooth<A>(
          state.link_up(&peer);
          // OpenP2000: when the guard returns the accessory is dropped, which closes the iAP2
          // link; the reconnect loop then handles what is left of the Bluetooth connection.
@@ -457,10 +457,10 @@ index 2e4ed3a2..9f492498 100644
      }
  }
 diff --git a/native/crates/livi-helper-stack/src/state.rs b/native/crates/livi-helper-stack/src/state.rs
-index 95d5dd87..a0073a01 100644
+index 03a4fdd5..18938510 100644
 --- a/native/crates/livi-helper-stack/src/state.rs
 +++ b/native/crates/livi-helper-stack/src/state.rs
-@@ -24,6 +24,8 @@ pub struct HelperState {
+@@ -25,6 +25,8 @@ pub struct HelperState {
      // OpenP2000: counts the wireless tunnels ever opened (the start watchdog's signal).
      tunnels: AtomicU64,
      tunnel_opened: Notify,
@@ -469,7 +469,7 @@ index 95d5dd87..a0073a01 100644
  }
  
  struct Wired {
-@@ -157,6 +159,17 @@ impl HelperState {
+@@ -183,6 +185,17 @@ impl HelperState {
          self.tunnel_opened.notified()
      }
  
@@ -488,10 +488,10 @@ index 95d5dd87..a0073a01 100644
          !bt_mac.is_empty()
              && self
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index 57ffd79f..5aaf6d98 100644
+index 4329495d..c809b7eb 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
-@@ -226,6 +226,11 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -231,6 +231,11 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
  
      let hfp = livi_helper_stack::hfp::Hfp::default();
      hfp.set_events(b.aa_events.clone());

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 10:00:35 +1100
-Subject: [PATCH 538/538] Car profiles: cic and pcm30
+Subject: [PATCH 170/175] Car profiles: cic and pcm30
 
 What differs between cars and is no setting hangs on a profile, from
 OPENP2000_CAR or the root image's /etc/openp2000/car-profile. cic is the
@@ -131,7 +131,7 @@ index 00000000..0f50a6b2
 +    }
 +}
 diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
-index 41da896b..99d1c4e3 100644
+index 847c3574..094adc43 100644
 --- a/native/crates/livi-core-proto/src/config.rs
 +++ b/native/crates/livi-core-proto/src/config.rs
 @@ -2,6 +2,7 @@
@@ -142,7 +142,7 @@ index 41da896b..99d1c4e3 100644
  use serde::{Deserialize, Serialize};
  use serde_repr::{Deserialize_repr, Serialize_repr};
  
-@@ -921,23 +922,42 @@ pub fn defaults() -> Config {
+@@ -1005,23 +1006,42 @@ pub fn defaults() -> Config {
      }
  }
  
@@ -189,7 +189,7 @@ index 41da896b..99d1c4e3 100644
      // The PCM 3.0's panel is 1.80:1 with 400x240 pixels, so they are 8 % wider than tall. The
      // area is the one 200 dpi and square pixels gave (102 x 61), so icons and text keep their size.
      c.projection_width_mm = 106;
-@@ -950,7 +970,6 @@ pub fn p2000_defaults() -> Config {
+@@ -1034,7 +1054,6 @@ pub fn p2000_defaults() -> Config {
      let [left, right] = KNOB_WHEEL_CODES;
      c.bindings.knob_left = left.into();
      c.bindings.knob_right = right.into();
@@ -197,7 +197,7 @@ index 41da896b..99d1c4e3 100644
  }
  
  /// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
-@@ -1148,8 +1167,30 @@ mod tests {
+@@ -1265,8 +1284,30 @@ mod tests {
      }
  
      #[test]
@@ -230,7 +230,7 @@ index 41da896b..99d1c4e3 100644
          assert_eq!(p.dashboard, PerScreen::default());
          assert_eq!((p.projection_width, p.projection_height), (800, 480));
          assert_eq!(p.projection_fps, 30);
-@@ -1179,14 +1220,16 @@ mod tests {
+@@ -1296,14 +1337,16 @@ mod tests {
  
      #[test]
      fn the_p2000_profile_puts_rotation_on_the_carplay_wheel() {
@@ -256,22 +256,22 @@ index 41da896b..99d1c4e3 100644
          assert!(stock.bindings.knob_left.is_empty() && stock.bindings.knob_right.is_empty());
  
 diff --git a/native/crates/livi-core-proto/src/lib.rs b/native/crates/livi-core-proto/src/lib.rs
-index b2051e16..4e7bb294 100644
+index 8be77ea9..3d8edf70 100644
 --- a/native/crates/livi-core-proto/src/lib.rs
 +++ b/native/crates/livi-core-proto/src/lib.rs
-@@ -4,6 +4,7 @@
- 
- pub mod aa_events;
+@@ -6,6 +6,7 @@ pub mod aa_events;
+ #[cfg(test)]
+ mod api_doc;
  pub mod apply;
 +pub mod car;
  pub mod config;
  pub mod features;
  pub mod frame;
 diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
-index 337bdb63..9273e8b7 100644
+index 963803d1..7617e3bd 100644
 --- a/native/crates/livi-core/src/files/config_file.rs
 +++ b/native/crates/livi-core/src/files/config_file.rs
-@@ -745,14 +745,14 @@ pub mod tests {
+@@ -746,14 +746,14 @@ pub mod tests {
          assert_eq!(fresh, p2000_defaults(), "the panel does not override it");
          assert_ne!(fresh, defaults());
  
@@ -294,10 +294,10 @@ index 337bdb63..9273e8b7 100644
  
          let plain = TempDir::new();
 diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
-index c3e736bc..7385348e 100644
+index 27932de7..59e05c52 100644
 --- a/native/crates/livi-core/src/projection/carplay.rs
 +++ b/native/crates/livi-core/src/projection/carplay.rs
-@@ -902,7 +902,8 @@ impl ConfigSource {
+@@ -905,7 +905,8 @@ impl ConfigSource {
  
  #[cfg(test)]
  mod tests {
@@ -307,7 +307,7 @@ index c3e736bc..7385348e 100644
      use livi_core_proto::theme::livi_theme;
  
      use super::*;
-@@ -960,15 +961,26 @@ mod tests {
+@@ -963,15 +964,26 @@ mod tests {
      /// interface's own pictures (config `carplayIcon*`) replace it.
      #[test]
      fn the_default_icons_are_rgba_pngs_of_their_size_and_own_ones_win() {
@@ -337,7 +337,7 @@ index c3e736bc..7385348e 100644
              assert_eq!((png[24], png[25]), (8, 6), "8-bit RGBA");
              assert!(png.len() < 24 * 1024, "{}", png.len());
          }
-@@ -1285,8 +1297,28 @@ mod tests {
+@@ -1290,8 +1302,28 @@ mod tests {
      }
  
      #[test]
@@ -368,7 +368,7 @@ index c3e736bc..7385348e 100644
          assert!(!cluster_displayed(&cfg));
          let sc = stack_config(
              &cfg,
-@@ -1321,8 +1353,8 @@ mod tests {
+@@ -1326,8 +1358,8 @@ mod tests {
      }
  
      #[test]

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Mon, 21 Dec 2026 17:54:36 +0100
-Subject: [PATCH 506/531] Hide the car settings when the image has no default
+Subject: [PATCH 139/175] Hide the car settings when the image has no default
  file
 
 A change on the page sends all six values to the MCU, and without

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 20:39:08 +1100
-Subject: [PATCH 053/116] OpenP2000: a media audio stream is answered at once
+Subject: [PATCH 053/175] OpenP2000: a media audio stream is answered at once
  and holds 4 s
 
 On the car (run15) the phone asked for the media audio stream during the
@@ -32,7 +32,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  4 files changed, 345 insertions(+), 25 deletions(-)
 
 diff --git a/native/crates/livi-output/src/audio.rs b/native/crates/livi-output/src/audio.rs
-index fac09dad..3636b13a 100644
+index 43d5278d..0154b33a 100644
 --- a/native/crates/livi-output/src/audio.rs
 +++ b/native/crates/livi-output/src/audio.rs
 @@ -10,6 +10,17 @@ fn start_wait() -> std::time::Duration {
@@ -67,10 +67,10 @@ index fac09dad..3636b13a 100644
              return;
          }
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 6f9e5621..aae1c3dd 100644
+index ab4dc632..246b00b2 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -194,9 +194,15 @@ impl Outside for Gst {
+@@ -189,9 +189,15 @@ impl Outside for Gst {
              && !cfg.paced
              && cfg.codec == livi_audio::stream::Codec::AacLc;
          // OpenP2000: built and started off the command loop (see `late`); the loop binds the

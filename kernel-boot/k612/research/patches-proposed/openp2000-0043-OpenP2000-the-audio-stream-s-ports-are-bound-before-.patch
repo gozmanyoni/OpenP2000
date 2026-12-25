@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 19:40:09 +1100
-Subject: [PATCH 043/116] OpenP2000: the audio stream's ports are bound before
+Subject: [PATCH 043/175] OpenP2000: the audio stream's ports are bound before
  its output is waited for
 
 The media host answers OP_AUDIO_OPEN with the stream's two UDP ports and
@@ -31,7 +31,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  5 files changed, 164 insertions(+), 22 deletions(-)
 
 diff --git a/native/crates/livi-output/src/audio.rs b/native/crates/livi-output/src/audio.rs
-index cd3e5578..2db28087 100644
+index 00078e27..7080654b 100644
 --- a/native/crates/livi-output/src/audio.rs
 +++ b/native/crates/livi-output/src/audio.rs
 @@ -5,6 +5,11 @@
@@ -82,10 +82,10 @@ index cd3e5578..2db28087 100644
                  a.cfg.device = before;
                  continue;
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 8fde4458..24cebeb3 100644
+index 6bc653bb..98d81b56 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -193,12 +193,10 @@ impl Outside for Gst {
+@@ -188,12 +188,10 @@ impl Outside for Gst {
          let prewarm = cfg.realtime != Some(true)
              && !cfg.paced
              && cfg.codec == livi_audio::stream::Codec::AacLc;
@@ -255,7 +255,7 @@ index b8e77e1b..a9d55200 100644
      fn the_wait_is_configurable() {
          assert_eq!(start_wait(None), START_WAIT);
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 98e90a7c..049b5b9f 100644
+index 4502da33..04bf3741 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -53,6 +53,11 @@ pub trait Speaker: Send + Sync + 'static {

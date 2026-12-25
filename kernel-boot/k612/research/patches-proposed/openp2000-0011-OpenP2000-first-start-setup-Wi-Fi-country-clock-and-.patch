@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 21:31:02 +1100
-Subject: [PATCH 011/116] OpenP2000: first-start setup (Wi-Fi country, clock)
+Subject: [PATCH 011/175] OpenP2000: first-start setup (Wi-Fi country, clock)
  and the phone's time on the clock
 
 At a start the P2000 UI shows a short setup until it has been finished
@@ -57,10 +57,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 native/crates/livi-ui/ui/setup.slint
 
 diff --git a/native/crates/livi-ui-model/src/settings/custom/mod.rs b/native/crates/livi-ui-model/src/settings/custom/mod.rs
-index ce3d457d..ce1b33f3 100644
+index 615a3c7d..e6b60e33 100644
 --- a/native/crates/livi-ui-model/src/settings/custom/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/custom/mod.rs
-@@ -63,6 +63,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
+@@ -72,6 +72,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
          CustomPage::EqProfiles => eq::profiles(state, t),
          CustomPage::SshAccess => crate::settings::ssh_access::rows(),
          CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
@@ -292,7 +292,7 @@ index 00000000..96a64235
 +    }
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
-index b9c23430..8e671316 100644
+index c54a8ebe..b01fc093 100644
 --- a/native/crates/livi-ui-model/src/settings/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/mod.rs
 @@ -8,6 +8,7 @@ pub mod color;
@@ -312,10 +312,10 @@ index b9c23430..8e671316 100644
  use node::{Label, Node};
  
 diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
-index db82ff46..443e0606 100644
+index 84fa8af8..465385d2 100644
 --- a/native/crates/livi-ui-model/src/settings/node.rs
 +++ b/native/crates/livi-ui-model/src/settings/node.rs
-@@ -142,6 +142,9 @@ pub enum CustomPage {
+@@ -152,6 +152,9 @@ pub enum CustomPage {
      /// OpenP2000 (fork only): the Wi-Fi network and its password on
      /// Settings > System > Web interface, shown on request (`settings::web_setting`).
      WifiPassword,
@@ -2159,11 +2159,11 @@ index 8637ea0f..8e0c0f47 100644
      fn linux_framebuffer_uapi_layouts_follow_target_word_size() {
          assert_eq!(std::mem::size_of::<FbBitfield>(), 12);
 diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
-index b01f5c8b..adf47bc8 100644
+index 61f46b6a..ee6dc3d4 100644
 --- a/native/crates/livi-ui/src/settings_ui/render.rs
 +++ b/native/crates/livi-ui/src/settings_ui/render.rs
-@@ -169,6 +169,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
-         CustomPage::WifiLinkInfo => "Wi-Fi link",
+@@ -166,6 +166,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
+         CustomPage::Ethernet => "Ethernet",
          CustomPage::SshAccess => "SSH access",
          CustomPage::WifiPassword => "Wi-Fi password",
 +        CustomPage::FirstSetup => "Setup",
@@ -2171,21 +2171,21 @@ index b01f5c8b..adf47bc8 100644
  }
  
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 26acd7ee..9eb4463a 100644
+index b7547f81..76f4138f 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
-@@ -21,8 +21,9 @@ import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint
+@@ -22,8 +22,9 @@ import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint
  import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
  import { HomePage, HomeTile } from "home.slint";
  import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
 +import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
  
--export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
-+export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
+-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
++export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
  
  export component AppWindow inherits Window {
      in property <string> product-name: "OpenP2000";
-@@ -374,6 +375,15 @@ export component AppWindow inherits Window {
+@@ -373,6 +374,15 @@ export component AppWindow inherits Window {
          }
      }
  

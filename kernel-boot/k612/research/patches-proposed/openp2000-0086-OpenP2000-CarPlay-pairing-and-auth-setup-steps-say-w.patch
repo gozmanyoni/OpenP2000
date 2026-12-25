@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 21:18:36 +1100
-Subject: [PATCH 086/116] OpenP2000: CarPlay pairing and auth-setup steps say
+Subject: [PATCH 086/175] OpenP2000: CarPlay pairing and auth-setup steps say
  what they took
 
 The phone's MFi authentication over the Wi-Fi tunnel took 5-6 s on the
@@ -109,7 +109,7 @@ index 0650d519..6499332b 100644
      fn a_site_is_named_by_its_crate_file_and_line() {
          assert_eq!(
 diff --git a/native/crates/livi-cp/src/stack/control.rs b/native/crates/livi-cp/src/stack/control.rs
-index 5f631510..fefcb104 100644
+index 3cddaca0..807e8837 100644
 --- a/native/crates/livi-cp/src/stack/control.rs
 +++ b/native/crates/livi-cp/src/stack/control.rs
 @@ -81,9 +81,14 @@ impl<M: Media> Conn<M> {
@@ -169,7 +169,7 @@ index 5f631510..fefcb104 100644
                  Ok(Some(body)) => Response {
                      headers: vec![("Content-Type".into(), OCTET.into())],
                      body,
-@@ -285,3 +303,47 @@ mod setup_sent_tests {
+@@ -287,3 +305,47 @@ mod setup_sent_tests {
          assert!(up == "?" || up.parse::<f64>().is_ok(), "{up}");
      }
  }

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 001/116] OpenP2000: P2000 platform (ARK video layer, key
+Subject: [PATCH 001/175] OpenP2000: P2000 platform (ARK video layer, key
  bridge, build)
 
 The P2000 crates (openp2000-arkfb, openp2000-ark-video, openp2000-keys), the
@@ -178,10 +178,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 platform/p2000/verify_video.py
 
 diff --git a/native/Cargo.lock b/native/Cargo.lock
-index 38a16645..9a0ce6d7 100644
+index 08732ce7..8a8678ad 100644
 --- a/native/Cargo.lock
 +++ b/native/Cargo.lock
-@@ -4559,6 +4559,7 @@ dependencies = [
+@@ -4614,6 +4614,7 @@ dependencies = [
   "livi-base",
   "livi-core-proto",
   "livi-output-proto",
@@ -189,7 +189,7 @@ index 38a16645..9a0ce6d7 100644
   "tokio",
  ]
  
-@@ -4656,6 +4657,7 @@ dependencies = [
+@@ -4723,6 +4724,7 @@ dependencies = [
   "fontique",
   "i-slint-backend-android-activity",
   "i-slint-backend-linuxkms",
@@ -197,7 +197,7 @@ index 38a16645..9a0ce6d7 100644
   "image",
   "libc 1.0.0-alpha.5",
   "livi-cfg",
-@@ -4702,6 +4704,7 @@ dependencies = [
+@@ -4769,6 +4771,7 @@ dependencies = [
   "livi-cfg",
   "livi-output-proto",
   "livi-video",
@@ -205,7 +205,7 @@ index 38a16645..9a0ce6d7 100644
  ]
  
  [[package]]
-@@ -5703,6 +5706,31 @@ version = "0.3.1"
+@@ -5771,6 +5774,31 @@ version = "0.3.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
  
@@ -238,12 +238,12 @@ index 38a16645..9a0ce6d7 100644
  name = "openssl"
  version = "0.10.82"
 diff --git a/native/Cargo.toml b/native/Cargo.toml
-index 2019ceb5..34e27b3a 100644
+index 286a4a5e..32cb3054 100644
 --- a/native/Cargo.toml
 +++ b/native/Cargo.toml
 @@ -13,8 +13,8 @@ parley_engine = { path = "vendor/parley_engine" }
  [workspace.package]
- version = "10.7.0"
+ version = "11.0.0"
  edition = "2024"
 -description = "LIVI - Linux In-Vehicle Infotainment"
 -homepage = "https://f-io.dev"
@@ -260,7 +260,7 @@ index 2019ceb5..34e27b3a 100644
  base64 = "0.23.1"
  flate2 = "1.1.11"
  futures-util = "0.3.34"
-@@ -116,7 +117,8 @@ opt-level = 3
+@@ -130,7 +131,8 @@ opt-level = 3
  
  [profile.embedded]
  inherits = "release"
@@ -271,10 +271,10 @@ index 2019ceb5..34e27b3a 100644
  strip = true
  panic = "abort"
 diff --git a/native/crates/livi-output/Cargo.toml b/native/crates/livi-output/Cargo.toml
-index fadb0c69..3be13f17 100644
+index a6314e83..f3abc18f 100644
 --- a/native/crates/livi-output/Cargo.toml
 +++ b/native/crates/livi-output/Cargo.toml
-@@ -29,6 +29,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
+@@ -30,6 +30,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
    "NSString",
  ] }
  
@@ -286,11 +286,11 @@ index fadb0c69..3be13f17 100644
  livi-cfg.workspace = true
  
 diff --git a/native/crates/livi-video-player/Cargo.toml b/native/crates/livi-video-player/Cargo.toml
-index d074ab77..c1d862c0 100644
+index da835b5c..aad950a8 100644
 --- a/native/crates/livi-video-player/Cargo.toml
 +++ b/native/crates/livi-video-player/Cargo.toml
 @@ -23,8 +23,18 @@ gstreamer-video = { workspace = true, features = ["v1_24"] }
- drm = "0.14.1"
+ drm = "0.15.0"
  libc.workspace = true
  
 +# P2000: LIVI_GST_SINK=arkfb shows decoded dmabufs on the ARK LCD video layer.
@@ -977,7 +977,7 @@ index 00000000..33f293dc
 +    }
 +}
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 0389700c..e49eb6b7 100644
+index 457276f6..6dfce326 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -989,7 +989,7 @@ index 0389700c..e49eb6b7 100644
  mod camera;
  #[cfg(in_process)]
  mod in_process_view;
-@@ -305,6 +307,8 @@ struct Decoding {
+@@ -318,6 +320,8 @@ struct Decoding {
      pipeline: gst::Pipeline,
      appsrc: Option<gst_app::AppSrc>,
      glshader: Option<gst::Element>,
@@ -998,7 +998,7 @@ index 0389700c..e49eb6b7 100644
  }
  
  impl Decoding {
-@@ -486,6 +490,13 @@ impl Player {
+@@ -499,6 +503,13 @@ impl Player {
              return;
          };
          self.view.remove();
@@ -1012,7 +1012,7 @@ index 0389700c..e49eb6b7 100644
          if livi_output_proto::video_decoders() == 0 {
              d.close();
              return;
-@@ -510,6 +521,8 @@ impl Player {
+@@ -523,6 +534,8 @@ impl Player {
              appsrc: pipeline
                  .by_name("src")
                  .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
@@ -1021,7 +1021,7 @@ index 0389700c..e49eb6b7 100644
              glshader: pipeline.by_name("cal"),
              pipeline,
          };
-@@ -553,7 +566,7 @@ impl Player {
+@@ -566,7 +579,7 @@ impl Player {
                  } else {
                      ""
                  },
@@ -1030,7 +1030,7 @@ index 0389700c..e49eb6b7 100644
              )
          };
  
-@@ -733,6 +746,14 @@ impl Drop for Player {
+@@ -746,6 +759,14 @@ impl Drop for Player {
      }
  }
  

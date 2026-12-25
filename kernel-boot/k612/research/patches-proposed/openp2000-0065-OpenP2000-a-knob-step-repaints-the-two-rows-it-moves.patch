@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 11:43:13 +1100
-Subject: [PATCH 065/116] OpenP2000: a knob step repaints the two rows it moves
+Subject: [PATCH 065/175] OpenP2000: a knob step repaints the two rows it moves
  between
 
 Every row of a settings list binds its focus to the one focus index, and a

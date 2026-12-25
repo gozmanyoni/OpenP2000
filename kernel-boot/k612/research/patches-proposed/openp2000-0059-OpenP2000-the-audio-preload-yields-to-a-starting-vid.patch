@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 08:26:29 +1100
-Subject: [PATCH 059/116] OpenP2000: the audio preload yields to a starting
+Subject: [PATCH 059/175] OpenP2000: the audio preload yields to a starting
  video
 
 On the car (2026-12-19, run16) the audio half of the plugin preload ran
@@ -367,7 +367,7 @@ index ccca8461..ef860653 100644
      fn the_switches() {
          assert_eq!(build_tries(None), BUILD_TRIES);
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 371d0561..caea3d66 100644
+index ce37a783..71129b3d 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -87,11 +87,22 @@ impl Outside for Gst {
@@ -394,7 +394,7 @@ index 371d0561..caea3d66 100644
              })
              .is_err()
          {
-@@ -205,6 +216,10 @@ impl Outside for Gst {
+@@ -200,6 +211,10 @@ impl Outside for Gst {
              crate::late::Hold::media_from_env()
          };
          let realtime = cfg.realtime == Some(true);
@@ -406,7 +406,7 @@ index 371d0561..caea3d66 100644
              // OpenP2000: on this thread, not the command loop: a media output is not built
              // while a video stream starts, no output before the audio server is up, and a
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 8ea1eac2..61fec254 100644
+index 4d7d6330..9dbdfcf3 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -99,7 +99,8 @@ pub fn registry_summary() -> String {

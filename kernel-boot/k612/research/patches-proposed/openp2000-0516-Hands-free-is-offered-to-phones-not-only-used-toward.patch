@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 12:25:28 +0100
-Subject: [PATCH 516/531] Hands-free is offered to phones, not only used
+Subject: [PATCH 149/175] Hands-free is offered to phones, not only used
  towards them
 
 Registered as "client", BlueZ publishes no hands-free record and does not
@@ -19,10 +19,10 @@ Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
  1 file changed, 22 insertions(+), 8 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index 7c221491..1c4386d0 100644
+index d71e5734..28b0afe5 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -783,6 +783,19 @@ impl HfpProfile {
+@@ -830,6 +830,19 @@ impl HfpProfile {
      fn release(&self) {}
  }
  
@@ -42,7 +42,7 @@ index 7c221491..1c4386d0 100644
  pub async fn start_hfp(
      conn: &Connection,
      adapter: &str,
-@@ -797,14 +810,7 @@ pub async fn start_hfp(
+@@ -844,14 +857,7 @@ pub async fn start_hfp(
              },
          )
          .await?;
@@ -58,7 +58,7 @@ index 7c221491..1c4386d0 100644
          Ok(()) => println!("[hfp] HF profile registered"),
          Err(e) => println!("[hfp] HF profile held by the audio daemon ({e})"),
      }
-@@ -1223,6 +1229,14 @@ mod tests {
+@@ -1299,6 +1305,14 @@ mod tests {
          );
      }
  

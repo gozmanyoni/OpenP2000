@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 12:49:55 +1100
-Subject: [PATCH 068/116] OpenP2000: the catch-up asks on a real backlog only
+Subject: [PATCH 068/175] OpenP2000: the catch-up asks on a real backlog only
  and gives up in time
 
 On the car (2026-12-19, run18) the catch-up asked on a still screen at
@@ -496,10 +496,10 @@ index c5fe9867..0f07fcc2 100644
      }
  }
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 6d347086..8e3bbf41 100644
+index 05ca16fb..128cac56 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -535,11 +535,12 @@ pub struct Player {
+@@ -548,11 +548,12 @@ pub struct Player {
      /// The sender gives the next keyframe only with the next format.
      held: Mutex<Vec<Vec<u8>>>,
      /// OpenP2000: skipping the start's backlog at a fresh keyframe (`catch_up`).
@@ -514,7 +514,7 @@ index 6d347086..8e3bbf41 100644
  }
  
  struct Decoding {
-@@ -659,9 +660,11 @@ impl Player {
+@@ -672,9 +673,11 @@ impl Player {
              view: WindowView::new(),
              spare: Spare::default(),
              held: Mutex::new(Vec::new()),
@@ -528,7 +528,7 @@ index 6d347086..8e3bbf41 100644
          };
          if !player.acquire()? {
              eprintln!(
-@@ -972,17 +975,33 @@ impl Player {
+@@ -985,17 +988,33 @@ impl Player {
              }
              _ => return,
          }
@@ -566,7 +566,7 @@ index 6d347086..8e3bbf41 100644
                      ))
                  );
              }
-@@ -1000,9 +1019,10 @@ impl Player {
+@@ -1013,9 +1032,10 @@ impl Player {
                  eprintln!(
                      "{}",
                      stamped(&format!(
@@ -579,7 +579,7 @@ index 6d347086..8e3bbf41 100644
                      ))
                  );
              }
-@@ -1011,8 +1031,8 @@ impl Player {
+@@ -1024,8 +1044,8 @@ impl Player {
  
      /// OpenP2000: after a picture was fed: asks for a keyframe when the backlog persists.
      fn watch_backlog(&self, d: &Decoding) {
@@ -589,7 +589,7 @@ index 6d347086..8e3bbf41 100644
          let mut last = locked(catch_up::last_ask());
          match locked(&self.catch_up).observe(now, decoded > 0, queued, late, *last) {
              catch_up::Verdict::Nothing => {}
-@@ -1022,26 +1042,55 @@ impl Player {
+@@ -1035,26 +1055,55 @@ impl Player {
                  eprintln!(
                      "{}",
                      stamped(&format!(
@@ -649,7 +649,7 @@ index 6d347086..8e3bbf41 100644
      /// OpenP2000: whether a keyframe was asked for since the last call (the host passes it to
      /// core, which asks the phone).
      pub fn take_keyframe_wanted(&self) -> bool {
-@@ -1227,11 +1276,16 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
+@@ -1240,11 +1289,16 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
  }
  
  /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.

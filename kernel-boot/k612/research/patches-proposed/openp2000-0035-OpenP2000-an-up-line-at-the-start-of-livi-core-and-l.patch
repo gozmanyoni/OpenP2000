@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 16:56:00 +1100
-Subject: [PATCH 035/116] OpenP2000: an up line at the start of livi-core and
+Subject: [PATCH 035/175] OpenP2000: an up line at the start of livi-core and
  livi-helperd
 
 "[core] up (uptime N, pid P)" and "[helperd] up (uptime N, pid P)", like the
@@ -16,10 +16,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 21 insertions(+)
 
 diff --git a/native/crates/livi-core/src/app.rs b/native/crates/livi-core/src/app.rs
-index 049eec73..9c8e6432 100644
+index 753065ca..0fb12905 100644
 --- a/native/crates/livi-core/src/app.rs
 +++ b/native/crates/livi-core/src/app.rs
-@@ -12,7 +12,22 @@ use crate::{Exit, Instance, Paths, Resources, log_file, power, telemetry_cli};
+@@ -12,7 +12,22 @@ use crate::{Exit, Instance, Paths, Resources, api_cli, log_file, power};
  use livi_core_proto::LIFELINE_ENV;
  use tokio::sync::Notify;
  
@@ -43,10 +43,10 @@ index 049eec73..9c8e6432 100644
      match args.first().map(String::as_str) {
          None => {}
 diff --git a/native/crates/livi-helperd/src/lib.rs b/native/crates/livi-helperd/src/lib.rs
-index 0e79a867..3f236e52 100644
+index a35d6301..65a85317 100644
 --- a/native/crates/livi-helperd/src/lib.rs
 +++ b/native/crates/livi-helperd/src/lib.rs
-@@ -145,6 +145,12 @@ pub fn main() -> ExitCode {
+@@ -163,6 +163,12 @@ pub fn main() -> ExitCode {
          if std::env::args().any(|a| a == "--wifi-ap") {
              return linux_main::run_wifi_ap();
          }
@@ -57,5 +57,5 @@ index 0e79a867..3f236e52 100644
 +            .unwrap_or_else(|| "?".into());
 +        println!("[helperd] up (uptime {uptime}, pid {})", std::process::id());
          leave_with_core();
-         run(linux_main::host())
-     }
+         let _gateway = linux_main::share_over_link();
+         linux_main::serve_web();

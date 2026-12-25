@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 20:42:08 +1100
-Subject: [PATCH 054/116] OpenP2000: a media audio output waits for the video's
+Subject: [PATCH 054/175] OpenP2000: a media audio output waits for the video's
  first picture
 
 On the car (run15) the first AAC output was built (1.4 s) and started
@@ -496,10 +496,10 @@ index 00000000..e2510934
 +    }
 +}
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index aae1c3dd..7a735a9f 100644
+index 246b00b2..97bb4a8c 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -202,21 +202,32 @@ impl Outside for Gst {
+@@ -197,21 +197,32 @@ impl Outside for Gst {
          } else {
              crate::late::Hold::media_from_env()
          };
@@ -547,7 +547,7 @@ index aae1c3dd..7a735a9f 100644
                  prewarm_after_first_media(pipeline.device.clone());
              }
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 049b5b9f..a76c7cfb 100644
+index 04bf3741..6524a674 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -23,6 +23,7 @@ use livi_video::nal::CpCodec;

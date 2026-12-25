@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 19:03:06 +0100
-Subject: [PATCH 526/531] The small panel in the look of the newer PCM; a
+Subject: [PATCH 158/175] The small panel in the look of the newer PCM; a
  switch for wireless CarPlay
 
 Only below 600x320; larger screens keep their look.
@@ -66,10 +66,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 native/crates/livi-ui/ui/top_bar.slint
 
 diff --git a/native/crates/livi-ui-model/src/icons.rs b/native/crates/livi-ui-model/src/icons.rs
-index f8aa3d03..aad318b1 100644
+index 77a30d0f..9c7e83eb 100644
 --- a/native/crates/livi-ui-model/src/icons.rs
 +++ b/native/crates/livi-ui-model/src/icons.rs
-@@ -144,6 +144,13 @@ const SETTINGS: &[(&str, &str)] = &[
+@@ -162,6 +162,13 @@ const SETTINGS: &[(&str, &str)] = &[
      ("debugLogging", "BugReportOutlined"),
      ("restart", "RestartAltOutlined"),
      ("poweroff", "PowerSettingsNewOutlined"),
@@ -1309,7 +1309,7 @@ index cd0b88f4..772e280e 100644
      )?));
      let framebuffer = unit.borrow().dir.join("fb");
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 762c2c3c..330ce12d 100644
+index 25d766b5..cdc5632f 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
 @@ -6,7 +6,7 @@ import "fonts/Roboto-300.ttf";
@@ -1321,19 +1321,19 @@ index 762c2c3c..330ce12d 100644
  import { Amber } from "amber.slint";
  import { Focus, FocusZone } from "focus.slint";
  import { Page, PhoneState, TabData } from "nav.slint";
-@@ -26,9 +26,9 @@ import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
+@@ -27,9 +27,9 @@ import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
  import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
  import { CompactHome } from "home_compact.slint";
  import { CompactSetupPage } from "setup_compact.slint";
 -import { SideBar } from "side_bar.slint";
 +import { Links, TopBar } from "top_bar.slint";
  
--export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
-+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
+-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
++export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
  
  export component AppWindow inherits Window {
      in property <string> product-name: "OpenP2000";
-@@ -51,8 +51,7 @@ export component AppWindow inherits Window {
+@@ -52,8 +52,7 @@ export component AppWindow inherits Window {
      in-out property <Page> page: Page.home;
      // The home tiles in screen order; the knob's focus index is a position here.
      in property <[HomeTile]> home-tiles: Ui.compact ? [
@@ -1376,7 +1376,7 @@ index 762c2c3c..330ce12d 100644
          height: root.height - root.chrome-height;
          page-area := Rectangle {
              horizontal-stretch: 1;
-@@ -393,9 +384,7 @@ export component AppWindow inherits Window {
+@@ -392,9 +383,7 @@ export component AppWindow inherits Window {
                  back => { root.media-back(); }
              }
              if root.page == Page.settings: SettingsView {
@@ -1387,7 +1387,7 @@ index 762c2c3c..330ce12d 100644
                  height: parent.height;
              }
              if root.page == Page.interaction: InteractionPage {
-@@ -413,14 +402,13 @@ export component AppWindow inherits Window {
+@@ -412,14 +401,13 @@ export component AppWindow inherits Window {
          }
      }
  
@@ -1407,7 +1407,7 @@ index 762c2c3c..330ce12d 100644
          home => {
              root.page = Page.home;
              root.page-chosen(Page.home);
-@@ -485,7 +473,7 @@ export component SecondaryWindow inherits Window {
+@@ -484,7 +472,7 @@ export component SecondaryWindow inherits Window {
      in property <string> window-title;
      title: root.window-title;
      in property <string> empty-label: "No content on this screen";
@@ -1631,7 +1631,7 @@ index 47c591c2..0fd82f96 100644
                          x: 0;
                          width: parent.width * InteractionState.progress;
 diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
-index 08884713..95ca1053 100644
+index edc76938..2691e7fc 100644
 --- a/native/crates/livi-ui/ui/media.slint
 +++ b/native/crates/livi-ui/ui/media.slint
 @@ -2,7 +2,9 @@
@@ -1653,9 +1653,9 @@ index 08884713..95ca1053 100644
 +                border-radius: Ui.compact ? 0px : root.bar-height / 1.6;
                  clip: true;
                  background: Theme.track;
--                drop-shadow-blur: root.focused ? 8px : 0;
-+                drop-shadow-blur: root.focused && !Ui.compact ? 8px : 0;
-                 drop-shadow-color: Theme.highlight.with-alpha(0.35);
+-                drop-shadow-blur: 8px;
++                drop-shadow-blur: Ui.compact ? 0 : 8px;
+                 drop-shadow-color: root.focused ? Theme.highlight.with-alpha(0.35) : transparent;
                  Rectangle {
                      x: 0;
 @@ -63,7 +65,15 @@ export component Progress inherits Rectangle {
@@ -1684,7 +1684,7 @@ index 08884713..95ca1053 100644
                  width: root.knob-w;
                  height: root.knob-h;
                  y: (parent.height - self.height) / 2;
-@@ -253,7 +263,7 @@ component PhonePlayer inherits Rectangle {
+@@ -252,7 +262,7 @@ component PhonePlayer inherits Rectangle {
      property <bool> compact-phone: Ui.compact && !root.art-stop && !root.extras && !root.has-placeholder;
      if root.compact-phone: Rectangle {
          Rectangle {
@@ -1693,7 +1693,7 @@ index 08884713..95ca1053 100644
              y: 46px;
              width: 94px;
              height: 94px;
-@@ -263,8 +273,8 @@ component PhonePlayer inherits Rectangle {
+@@ -262,8 +272,8 @@ component PhonePlayer inherits Rectangle {
              if !root.show-spectrum: Image {
                  width: parent.width * (root.has-artwork ? 1 : 0.5);
                  height: self.width;
@@ -1704,7 +1704,7 @@ index 08884713..95ca1053 100644
                  image-fit: contain;
              }
              if root.show-spectrum: Spectrum {
-@@ -282,7 +292,7 @@ component PhonePlayer inherits Rectangle {
+@@ -281,7 +291,7 @@ component PhonePlayer inherits Rectangle {
          Text {
              x: 120px;
              y: 50px;
@@ -1713,7 +1713,7 @@ index 08884713..95ca1053 100644
              height: 30px;
              text: root.track-title == "" ? "No media playing" : root.track-title;
              color: Theme.text;
-@@ -294,7 +304,7 @@ component PhonePlayer inherits Rectangle {
+@@ -293,7 +303,7 @@ component PhonePlayer inherits Rectangle {
          Text {
              x: 120px;
              y: 82px;
@@ -1722,7 +1722,7 @@ index 08884713..95ca1053 100644
              height: 24px;
              text: root.artist;
              color: Theme.text;
-@@ -305,7 +315,7 @@ component PhonePlayer inherits Rectangle {
+@@ -304,7 +314,7 @@ component PhonePlayer inherits Rectangle {
          Text {
              x: 120px;
              y: 108px;
@@ -1731,7 +1731,7 @@ index 08884713..95ca1053 100644
              height: 22px;
              text: root.album;
              color: Theme.text-secondary;
-@@ -326,9 +336,9 @@ component PhonePlayer inherits Rectangle {
+@@ -325,9 +335,9 @@ component PhonePlayer inherits Rectangle {
              next => { root.next(); }
          }
          Progress {
@@ -1743,7 +1743,7 @@ index 08884713..95ca1053 100644
              height: 26px;
              focused: root.can-seek && Focus.main(root.off + 3);
              progress: root.progress;
-@@ -558,13 +568,20 @@ export component MediaPage inherits Rectangle {
+@@ -553,13 +563,20 @@ export component MediaPage inherits Rectangle {
          spectrum-changed(on) => { root.spectrum-changed(on); }
      }
      property <bool> phone-heading: root.can-back && !DabState.can-pick && DabState.view == MediaSource.phone;
@@ -1767,7 +1767,7 @@ index 08884713..95ca1053 100644
              height: self.width;
              source: @image-url("icons/ArrowBackIosOutlined.svg");
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
-index 9c1b0e13..9bd3d29a 100644
+index cf9813ae..4049d47f 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
 +++ b/native/crates/livi-ui/ui/media_parts.slint
 @@ -2,7 +2,8 @@
@@ -1798,7 +1798,7 @@ index 9c1b0e13..9bd3d29a 100644
              border-radius: root.size * 0.13;
              border-width: 2px;
              border-color: root.focused || root.down || root.hover ? Theme.selection-edge : transparent;
-@@ -208,24 +213,24 @@ export component Transport inherits Rectangle {
+@@ -223,24 +228,24 @@ export component Transport inherits Rectangle {
              focused: Focus.main(root.main);
              flash: Press.prev;
              size: root.size;
@@ -1830,7 +1830,7 @@ index 9c1b0e13..9bd3d29a 100644
          }
          if root.extras: VerticalLayout {
 diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
-index d81821df..12d97247 100644
+index 2ab2489c..7bc814b5 100644
 --- a/native/crates/livi-ui/ui/overlays.slint
 +++ b/native/crates/livi-ui/ui/overlays.slint
 @@ -2,7 +2,7 @@
@@ -1842,7 +1842,7 @@ index d81821df..12d97247 100644
  
  export global OverlayState {
      in property <bool> level-shown;
-@@ -135,14 +135,20 @@ export component ConnectOverlay inherits Rectangle {
+@@ -136,14 +136,20 @@ export component ConnectOverlay inherits Rectangle {
      height: min(Ui.height * 0.72, 388px * Ui.nbt-scale);
      opacity: OverlayState.connect-alpha;
      background: @linear-gradient(160deg, #232224, #0c0b0b);
@@ -2116,7 +2116,7 @@ index 793db5cc..ae2c5528 100644
              font-weight: parent.on ? 700 : 500;
              horizontal-alignment: center;
 diff --git a/native/crates/livi-ui/ui/settings/fields.slint b/native/crates/livi-ui/ui/settings/fields.slint
-index 97560534..a4e1c62a 100644
+index 4dd85bdf..ba8ea682 100644
 --- a/native/crates/livi-ui/ui/settings/fields.slint
 +++ b/native/crates/livi-ui/ui/settings/fields.slint
 @@ -3,7 +3,7 @@
@@ -2319,7 +2319,7 @@ index 69f0bbc4..d6939761 100644
          vertical-alignment: center;
          horizontal-alignment: right;
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index f7567ee9..efd28541 100644
+index 7078f38c..af063165 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
 @@ -3,7 +3,7 @@
@@ -2349,7 +2349,7 @@ index f7567ee9..efd28541 100644
      // OpenP2000 (fork only): a card in place of the rows (Phones without a phone).
      in property <string> empty-title;
      in property <string> empty-text;
-@@ -186,7 +188,9 @@ export component SettingsView inherits Rectangle {
+@@ -187,7 +189,9 @@ export component SettingsView inherits Rectangle {
      }
  
      property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
@@ -2360,7 +2360,7 @@ index f7567ee9..efd28541 100644
      property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
      property <bool> keyboard-shown: Keyboard.available && root.typing;
      property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
-@@ -222,8 +226,8 @@ export component SettingsView inherits Rectangle {
+@@ -223,8 +227,8 @@ export component SettingsView inherits Rectangle {
  
      VerticalLayout {
          padding-left: Metrics.pad-x;
@@ -2371,7 +2371,7 @@ index f7567ee9..efd28541 100644
          padding-bottom: Metrics.pad-bottom;
  
          flick := Flickable {
-@@ -232,7 +236,7 @@ export component SettingsView inherits Rectangle {
+@@ -233,7 +237,7 @@ export component SettingsView inherits Rectangle {
              content-height: body.preferred-height;
              body := VerticalLayout {
                  width: parent.width;
@@ -2380,7 +2380,7 @@ index f7567ee9..efd28541 100644
                      title: SettingsState.title;
                      can-back: SettingsState.can-back;
                      show-apply: SettingsState.show-apply;
-@@ -242,19 +246,21 @@ export component SettingsView inherits Rectangle {
+@@ -243,19 +247,21 @@ export component SettingsView inherits Rectangle {
                      back => { SettingsState.back(); }
                      apply => { SettingsState.apply(); }
                  }
@@ -2409,7 +2409,7 @@ index f7567ee9..efd28541 100644
                              tint: Theme.text;
                              title: SettingsState.empty-title;
                              text: SettingsState.empty-text;
-@@ -346,7 +352,7 @@ export component SettingsView inherits Rectangle {
+@@ -347,7 +353,7 @@ export component SettingsView inherits Rectangle {
                                  }
                              }
                              if r.kind == RowKind.progress: Rectangle {
@@ -2418,7 +2418,7 @@ index f7567ee9..efd28541 100644
                                  Rectangle {
                                      x: 0;
                                      width: parent.width * r.level;
-@@ -369,6 +375,7 @@ export component SettingsView inherits Rectangle {
+@@ -370,6 +376,7 @@ export component SettingsView inherits Rectangle {
                                  height: parent.height;
                                  data: r;
                                  on-paper: true;
@@ -2426,7 +2426,7 @@ index f7567ee9..efd28541 100644
                                  focused: r.tool-offset != 0 && r.focus-at >= 0 && parent.rel == 0;
                                  capture => { SettingsState.capture(i); }
                                  focus-tool: r.tool-offset >= 0 && r.focus-at >= 0 && parent.rel >= r.tool-offset && parent.rel - r.tool-offset < r.tools.length ? parent.rel - r.tool-offset : -1;
-@@ -455,7 +462,7 @@ export component SettingsView inherits Rectangle {
+@@ -457,7 +464,7 @@ export component SettingsView inherits Rectangle {
                      }
                      if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
                          // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
@@ -2435,7 +2435,7 @@ index f7567ee9..efd28541 100644
                          base: SettingsState.focus-base;
                          gains: SettingsState.eq-gains;
                          texts: SettingsState.eq-texts;
-@@ -478,21 +485,30 @@ export component SettingsView inherits Rectangle {
+@@ -480,21 +487,30 @@ export component SettingsView inherits Rectangle {
          if root.keyboard-shown: KeyboardPanel {}
      }
  

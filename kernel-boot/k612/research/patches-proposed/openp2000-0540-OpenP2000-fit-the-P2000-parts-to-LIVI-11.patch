@@ -1,0 +1,655 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:03:10 +1100
+Subject: [PATCH 172/175] OpenP2000: fit the P2000 parts to LIVI 11
+
+Upstream 11 replaced the telemetry server with a vehicle API (VISS, TLS,
+port 6443), the status and media files with resume.json, and the knob's
+up/down with RowStep.
+
+- LIVI_API=1/0: the API and the signals LIVI reports on it; default off
+  in the p2000 profile, so the unit opens no port and does not work the
+  signals out on every State change. Queued pushes still join one publish.
+- A phone's connection moves to the CarPlay lane also when it comes from
+  the userspace network stack (livi-netstack Loose).
+- The reconnect loop asks both BlueZ (not paired yet) and our prompt and
+  grace (in_grace).
+- UI: RowStep turns the knob; the vehicle API, KUKSA and destination rows
+  are not shown; a vehicle signal does not redraw a settings page.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ native/crates/livi-core/src/services.rs       |  22 ++-
+ native/crates/livi-core/src/vehicle/api.rs    | 127 ++++++++++++++++--
+ native/crates/livi-cp/src/manager.rs          |   6 +-
+ .../crates/livi-helper-stack/src/reconnect.rs |  19 ++-
+ native/crates/livi-netstack/src/tcp.rs        |  41 ++++++
+ .../livi-ui-model/src/settings/profile.rs     |   9 +-
+ .../livi-ui/examples/openp2000/core_link.rs   |   2 +-
+ .../livi-ui/examples/openp2000/core_state.rs  |  17 +--
+ .../livi-ui/examples/openp2000/pairing.rs     |  11 +-
+ .../livi-ui/examples/openp2000_preview.rs     |   4 +-
+ .../livi-ui/examples/openp2000_simulator.rs   |   4 +-
+ native/crates/livi-ui/ui/media.slint          |   2 -
+ 12 files changed, 213 insertions(+), 51 deletions(-)
+
+diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
+index b1fbb54c..f2af6d53 100644
+--- a/native/crates/livi-core/src/services.rs
++++ b/native/crates/livi-core/src/services.rs
+@@ -145,7 +145,7 @@ pub struct Early {
+     helper: Option<HelperSupervisor>,
+     identity: livi_cp::identity::Identity,
+     accessory: String,
+-    airplay: Option<TcpListener>,
++    airplay: Option<livi_netstack::Listener>,
+     receiver: Option<crate::projection::airplay::Receiver>,
+     codecs: watch::Receiver<Option<Option<livi_output_proto::Probe>>>,
+     helper_restart: Arc<Notify>,
+@@ -1340,7 +1340,9 @@ mod tests {
+             now_playing: Default::default(),
+             audio: None,
+             video_playback: None,
+-            telemetry: Default::default(),
++            signals: Default::default(),
++            gnss: Default::default(),
++            api_token: None,
+             navigation: Default::default(),
+             system: Default::default(),
+             devices: Default::default(),
+@@ -1357,11 +1359,17 @@ mod tests {
+             mfi: Default::default(),
+             config: defaults(),
+         });
+-        let early = Early::start(
+-            Some(Helper::Process(dir.0.join("no-such-helper"))),
+-            &dir.0,
+-            &hub,
+-        );
++        let res = Resources {
++            helper: Some(Helper::Process(dir.0.join("no-such-helper"))),
++            output: None,
++            compositor: None,
++            gstreamer: None,
++            templates: None,
++            ui: None,
++            installer: None,
++        };
++        let paths = Paths::within(&dir.0, dir.0.clone());
++        let early = Early::start(&res, &paths, &dir.0, &hub);
+         assert!(dir.0.join("cp/identity.json").exists());
+         assert!(!early.accessory.is_empty());
+         let again = livi_cp::identity::load_or_create(&dir.0.join("cp/identity.json"));
+diff --git a/native/crates/livi-core/src/vehicle/api.rs b/native/crates/livi-core/src/vehicle/api.rs
+index 3e8af6d5..d85c5cad 100644
+--- a/native/crates/livi-core/src/vehicle/api.rs
++++ b/native/crates/livi-core/src/vehicle/api.rs
+@@ -283,6 +283,11 @@ struct Api {
+     volume: Option<f64>,
+     mirror: Mirror,
+     warned: HashSet<String>,
++    /// OpenP2000: whether anybody can read the signals from outside (see `wanted`).
++    served: bool,
++    /// OpenP2000: while the run loop handles a batch of pushes, what they changed so far: one
++    /// publish at its end.
++    held: Option<Snapshot>,
+ }
+ 
+ impl Api {
+@@ -296,6 +301,8 @@ impl Api {
+             volume: None,
+             mirror: Mirror::default(),
+             warned: HashSet::new(),
++            served: true,
++            held: None,
+         };
+         api.seed(&cfg, saved);
+         api
+@@ -324,10 +331,28 @@ impl Api {
+         }
+     }
+ 
+-    async fn publish(&self, changed: &Snapshot) {
++    async fn publish(&mut self, changed: &Snapshot) {
++        if let Some(held) = &mut self.held {
++            held.extend(changed.clone());
++            return;
++        }
++        self.publish_now(changed);
++    }
++
++    fn publish_now(&self, changed: &Snapshot) {
+         let snap = self.snap.clone();
+         self.core.hub.update(|s| s.signals = snap);
+-        self.board.apply(changed, Timestamp::now());
++        if self.served {
++            self.board.apply(changed, Timestamp::now());
++        }
++    }
++
++    fn end_batch(&mut self) {
++        if let Some(changed) = self.held.take()
++            && !changed.is_empty()
++        {
++            self.publish_now(&changed);
++        }
+     }
+ 
+     fn warn(&mut self, refused: &[vss::Refused]) {
+@@ -385,6 +410,10 @@ impl Api {
+             self.connectors_from(inlets).await;
+         }
+         self.display_from(&changed).await;
++        // OpenP2000: the config (a clone of all of it) is read only for a push that needs it
++        if !MAX_POWER.iter().any(|(path, _)| changed.contains_key(*path)) {
++            return changed;
++        }
+         let cfg = self.core.hub.config();
+         for (path, key) in MAX_POWER {
+             let now = if key == MAX_POWER[0].1 {
+@@ -461,6 +490,10 @@ impl Api {
+     }
+ 
+     async fn night_modes_from(&self, patch: &Value) {
++        let named = |path: &str| patch.get(path).is_some();
++        if !named(HMI_NIGHT) && !NIGHT_MODES.iter().any(|path| named(path)) {
++            return;
++        }
+         let flag = |path: &str| {
+             patch
+                 .get(path)
+@@ -508,6 +541,10 @@ impl Api {
+     }
+ 
+     async fn reflect(&mut self) {
++        // OpenP2000: what LIVI itself reports is read over the API alone
++        if !self.served {
++            return;
++        }
+         let now = {
+             let state = self.core.hub.watch();
+             let state = state.borrow();
+@@ -626,6 +663,10 @@ impl Api {
+     }
+ 
+     async fn display_from(&self, changed: &Snapshot) {
++        let shown = |(path, _): &(&str, &str)| changed.contains_key(*path);
++        if !changed.contains_key(BRIGHTNESS) && !DISPLAY.iter().any(shown) {
++            return;
++        }
+         let cfg = self.core.hub.config();
+         let mut patch = Map::new();
+         let brightness = changed.num(BRIGHTNESS).map(|pct| pct / 100.0);
+@@ -756,10 +797,54 @@ async fn viss_server(core: &Arc<Core>, dir: &Path, board: Board) -> Option<viss:
+     Some(inputs)
+ }
+ 
+-pub async fn run(core: Arc<Core>, mut from: Sources, saved: Saved, dir: std::path::PathBuf) {
++/// OpenP2000: `LIVI_API=1`/`0`: the VISS server (port 6443, its own certificate and keys) and the
++/// signals LIVI reports on it, worked out anew on every State change. Off on the P2000: nothing
++/// there reads them, and the unit opens no port for them.
++pub fn wanted(var: Option<String>) -> bool {
++    crate::switch(var, !cfg!(feature = "p2000"))
++}
++
++/// OpenP2000: at most this many queued pushes join one publish.
++const BATCH: usize = 64;
++
++/// OpenP2000: `first`, then the pushes already queued, with one publish at the end (each push
++/// published the whole snapshot; at the session start that took 1.1-1.2 s per push on the car).
++async fn batch(api: &mut Api, first: &Value, queued: &mut mpsc::UnboundedReceiver<Value>) {
++    api.held = Some(Snapshot::new());
++    api.push(first).await;
++    for _ in 1..BATCH {
++        let Ok(next) = queued.try_recv() else {
++            break;
++        };
++        api.push(&next).await;
++    }
++    api.end_batch();
++}
++
++pub async fn run(core: Arc<Core>, from: Sources, saved: Saved, dir: std::path::PathBuf) {
++    let served = wanted(std::env::var("LIVI_API").ok());
++    if !served {
++        println!("[core] vehicle API not started (LIVI_API=1 starts it)");
++    }
++    serve(core, from, saved, dir, served).await;
++}
++
++async fn serve(
++    core: Arc<Core>,
++    mut from: Sources,
++    saved: Saved,
++    dir: std::path::PathBuf,
++    served: bool,
++) {
+     let board = Board::default();
+     let mut api = Api::new(core.clone(), board.clone(), &saved);
+-    let (mut wishes, mut feeds) = match viss_server(&core, &dir, board).await {
++    api.served = served;
++    let inputs = if served {
++        viss_server(&core, &dir, board).await
++    } else {
++        None
++    };
++    let (mut wishes, mut feeds) = match inputs {
+         Some(inputs) => (inputs.wishes, inputs.feeds),
+         None => (mpsc::unbounded_channel().1, mpsc::unbounded_channel().1),
+     };
+@@ -773,12 +858,8 @@ pub async fn run(core: Arc<Core>, mut from: Sources, saved: Saved, dir: std::pat
+         tokio::select! {
+             Some(patch) = wishes.recv() => api.wish(&patch).await,
+             Some(patch) = from.phone.recv() => api.wish(&patch).await,
+-            Some(patch) = from.inside.recv() => {
+-                api.push(&patch).await;
+-            }
+-            Some(patch) = feeds.recv() => {
+-                api.push(&patch).await;
+-            }
++            Some(patch) = from.inside.recv() => batch(&mut api, &patch, &mut from.inside).await,
++            Some(patch) = feeds.recv() => batch(&mut api, &patch, &mut feeds).await,
+             Some(patch) = from.outside.recv() => {
+                 let (patch, refused) = foreign(&patch, core.hub.config().gps_enabled);
+                 api.warn(&refused);
+@@ -1027,6 +1108,32 @@ pub(crate) mod tests {
+         assert!(asks.commands.try_recv().is_err());
+     }
+ 
++    /// OpenP2000: the queued pushes are taken in order and published once; with nobody to read
++    /// them over the API, LIVI's own signals are not worked out.
++    #[tokio::test]
++    async fn queued_pushes_are_published_once_in_order() {
++        let dir = TempDir::new();
++        let core = core(&dir, defaults());
++        let mut t = api(&core, &Saved::default());
++        t.served = false;
++        let mut seen = core.hub.watch();
++        seen.borrow_and_update();
++        t.reflect().await;
++        assert!(!seen.has_changed().unwrap());
++
++        let (tx, mut queued) = mpsc::unbounded_channel();
++        for speed in 11..20 {
++            tx.send(json!({ p::Speed: speed })).unwrap();
++        }
++        batch(&mut t, &json!({ p::Speed: 10 }), &mut queued).await;
++        assert!(queued.try_recv().is_err());
++        assert!(t.held.is_none());
++        assert_eq!(seen.borrow_and_update().signals[p::Speed], 19);
++
++        batch(&mut t, &json!({ p::Speed: 19 }), &mut queued).await;
++        assert!(!seen.has_changed().unwrap(), "nothing new, no publish");
++    }
++
+     #[test]
+     fn the_app_follows_projection_in_the_page() {
+         assert_eq!(projection_app("/projection/maps"), Some("maps"));
+diff --git a/native/crates/livi-cp/src/manager.rs b/native/crates/livi-cp/src/manager.rs
+index 61d340a2..65467a7f 100644
+--- a/native/crates/livi-cp/src/manager.rs
++++ b/native/crates/livi-cp/src/manager.rs
+@@ -1087,7 +1087,7 @@ impl Notices {
+ /// the caller's runtime). The socket was accepted on the caller's runtime; it moves to the lane
+ /// as a plain socket and is registered there.
+ fn run_stack<M: Media>(
+-    sock: TcpStream,
++    sock: Stream,
+     ctx: Arc<StackCtx<M>>,
+     cmds: mpsc::UnboundedReceiver<StackCmd>,
+     events: mpsc::UnboundedSender<StackEvent>,
+@@ -1096,7 +1096,7 @@ fn run_stack<M: Media>(
+         tokio::spawn(stack::run(sock, ctx, cmds, events));
+         return;
+     }
+-    let plain = match sock.into_std() {
++    let plain = match sock.loosen() {
+         Ok(plain) => plain,
+         Err(e) => {
+             eprintln!("[CpManager] control connection not moved to its thread: {e}");
+@@ -1104,7 +1104,7 @@ fn run_stack<M: Media>(
+         }
+     };
+     livi_base::lane::spawn(livi_base::lane::CP, async move {
+-        match TcpStream::from_std(plain) {
++        match plain.register() {
+             Ok(sock) => stack::run(sock, ctx, cmds, events).await,
+             Err(e) => eprintln!("[CpManager] control connection lost on its thread: {e}"),
+         }
+diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
+index b549783f..164a1eaf 100644
+--- a/native/crates/livi-helper-stack/src/reconnect.rs
++++ b/native/crates/livi-helper-stack/src/reconnect.rs
+@@ -365,7 +365,7 @@ pub trait Paging {
+ 
+     /// The phone has a pairing request waiting for the user, or is in the grace after one
+     /// (`pairing::PAIR_GRACE`): it is neither paged nor dropped meanwhile. (OpenP2000.)
+-    fn pairing(&self, _mac: &str) -> bool {
++    fn in_grace(&self, _mac: &str) -> bool {
+         false
+     }
+ 
+@@ -641,7 +641,7 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
+             strikes.remove(mac);
+             continue;
+         }
+-        if radio.pairing(mac) {
++        if radio.in_grace(mac) {
+             stale_since.remove(mac);
+             // OpenP2000: a phone that pairs again starts afresh: no backoff, no strikes, and
+             // one given up on (key missing) is paged again once its grace is over.
+@@ -786,7 +786,7 @@ pub struct Bluez {
+     pub conn: Connection,
+     pub adapter: String,
+     pub ap_iface: String,
+-    /// The agent's open pairing requests (`Paging::pairing`). (OpenP2000.)
++    /// The agent's open pairing requests (`Paging::in_grace`). (OpenP2000.)
+     pub pairing: crate::pairing::Pairing,
+     /// Refusals read from page answers, by phone, until the loop takes them. (OpenP2000.)
+     pub refusals: Refusals,
+@@ -930,7 +930,7 @@ impl Paging for Bluez {
+         }
+     }
+ 
+-    fn pairing(&self, mac: &str) -> bool {
++    fn in_grace(&self, mac: &str) -> bool {
+         self.pairing.protected(mac)
+     }
+ 
+@@ -1095,7 +1095,6 @@ mod tests {
+ 
+     use super::*;
+     use std::sync::Mutex;
+-    use std::sync::atomic::{AtomicU32, Ordering};
+ 
+     #[test]
+     fn a_phone_that_keeps_failing_is_paged_less_and_less_often() {
+@@ -1132,7 +1131,7 @@ mod tests {
+         async fn disconnect(&self, _mac: &str) {
+             self.dropped.fetch_add(1, Ordering::SeqCst);
+         }
+-        fn pairing(&self, _mac: &str) -> bool {
++        fn in_grace(&self, _mac: &str) -> bool {
+             self.pairing
+         }
+     }
+@@ -1163,8 +1162,8 @@ mod tests {
+             async fn disconnect(&self, mac: &str) {
+                 self.0.disconnect(mac).await
+             }
+-            fn pairing(&self, mac: &str) -> bool {
+-                self.0.pairing(mac)
++            fn in_grace(&self, mac: &str) -> bool {
++                self.0.in_grace(mac)
+             }
+         }
+         run(Shared(fake.clone()), state).await;
+@@ -1412,7 +1411,7 @@ mod tests {
+         async fn disconnect(&self, _mac: &str) {
+             self.dropped.fetch_add(1, Ordering::SeqCst);
+         }
+-        fn pairing(&self, mac: &str) -> bool {
++        fn in_grace(&self, mac: &str) -> bool {
+             self.pairing.protected(mac)
+         }
+         fn pairing_any(&self, has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
+@@ -1523,7 +1522,7 @@ mod tests {
+             *self.last.lock().unwrap() = self.why;
+             Some(false)
+         }
+-        fn pairing(&self, _mac: &str) -> bool {
++        fn in_grace(&self, _mac: &str) -> bool {
+             *self.pairing.lock().unwrap()
+         }
+         fn refused(&self, _mac: &str) -> Option<Refusal> {
+diff --git a/native/crates/livi-netstack/src/tcp.rs b/native/crates/livi-netstack/src/tcp.rs
+index aa83830f..6fb37041 100644
+--- a/native/crates/livi-netstack/src/tcp.rs
++++ b/native/crates/livi-netstack/src/tcp.rs
+@@ -151,6 +151,47 @@ impl Stream {
+     }
+ }
+ 
++/// OpenP2000: a [`Stream`] registered with no runtime, on its way to another one.
++pub enum Loose {
++    Tcp(std::net::TcpStream),
++    #[cfg(any(target_os = "android", target_os = "linux"))]
++    Link {
++        io: std::os::unix::net::UnixStream,
++        peer: SocketAddr,
++        local: SocketAddr,
++    },
++}
++
++impl Stream {
++    /// OpenP2000: takes the connection off the runtime it was made on.
++    pub fn loosen(self) -> io::Result<Loose> {
++        Ok(match self {
++            Stream::Tcp(s) => Loose::Tcp(s.into_std()?),
++            #[cfg(any(target_os = "android", target_os = "linux"))]
++            Stream::Link { io, peer, local } => Loose::Link {
++                io: io.into_std()?,
++                peer,
++                local,
++            },
++        })
++    }
++}
++
++impl Loose {
++    /// Registers the connection with the runtime this is called on.
++    pub fn register(self) -> io::Result<Stream> {
++        Ok(match self {
++            Loose::Tcp(s) => Stream::Tcp(TcpStream::from_std(s)?),
++            #[cfg(any(target_os = "android", target_os = "linux"))]
++            Loose::Link { io, peer, local } => Stream::Link {
++                io: UnixStream::from_std(io)?,
++                peer,
++                local,
++            },
++        })
++    }
++}
++
+ pub enum ReadHalf {
+     Tcp(tcp::OwnedReadHalf),
+     #[cfg(any(target_os = "android", target_os = "linux"))]
+diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
+index f47dfa6d..6be6cfad 100644
+--- a/native/crates/livi-ui-model/src/settings/profile.rs
++++ b/native/crates/livi-ui-model/src/settings/profile.rs
+@@ -68,9 +68,9 @@ pub const DROP: &[&str] = &[
+     "audio:audioInputDevice",
+     "audio:huVolumeLinkSystem",
+     // Fixed radios.
+-    "general/connections:btAdapter",
+     "general/connections/wifi",
+-    "general/connections:pairingEnabled",
++    // The vehicle API is not served on the unit (core's LIVI_API).
++    "general/connections/api",
+     "general/gps",
+     // No CD drive or line input; the radio's stations and scan are on the Media page, and gain and
+     // correction are an RTL-SDR's, which the unit is too slow for; the clock is the car's (LIVI 6f08c8c8).
+@@ -103,6 +103,9 @@ pub const DROP: &[&str] = &[
+     "audio:systemSoundsVolume",
+     "appearance:darkMode",
+     "appearance:overlayMessages",
++    // No keyboard for addresses worth the name, and no KUKSA databroker (LIVI 11).
++    "car/destinations",
++    "car:kuksaUri",
+     // The unit is updated and switched off by other means.
+     "system/softwareUpdate",
+     "system/poweroff",
+@@ -724,7 +727,7 @@ mod tests {
+             .filter(|(a, _)| a.starts_with("general/keyBindings:"))
+             .map(|(a, _)| a)
+             .collect();
+-        assert_eq!(bindings.len(), 37, "39 bindings less the two cluster ones");
++        assert_eq!(bindings.len(), 39, "41 bindings less the two cluster ones");
+         let sections: Vec<_> = page.children().iter().filter_map(Node::route_key).collect();
+         assert_eq!(sections, ["general", "car", "audio", "video", "appearance", "system"]);
+     }
+diff --git a/native/crates/livi-ui/examples/openp2000/core_link.rs b/native/crates/livi-ui/examples/openp2000/core_link.rs
+index bad394e3..737f7ada 100644
+--- a/native/crates/livi-ui/examples/openp2000/core_link.rs
++++ b/native/crates/livi-ui/examples/openp2000/core_link.rs
+@@ -593,7 +593,7 @@ mod tests {
+         let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
+         assert!(follows_change(&keys(&["interaction"])));
+         assert!(follows_change(&keys(&["telemetry", "interaction"])));
+-        assert!(!follows_change(&keys(&["telemetry"])));
++        assert!(!follows_change(&keys(&["signals"])));
+     }
+ 
+     #[test]
+diff --git a/native/crates/livi-ui/examples/openp2000/core_state.rs b/native/crates/livi-ui/examples/openp2000/core_state.rs
+index 7ecad61c..0046e458 100644
+--- a/native/crates/livi-ui/examples/openp2000/core_state.rs
++++ b/native/crates/livi-ui/examples/openp2000/core_state.rs
+@@ -35,14 +35,15 @@ pub fn settings_state(state: &Value) -> Value {
+     Value::Object(out)
+ }
+ 
+-/// A change of these top-level keys can change a settings page. Telemetry is
+-/// left out: it changes many times a second while driving and only feeds
+-/// pages this UI does not draw; it is read whenever a page is opened.
++/// A change of these top-level keys can change a settings page. The vehicle's
++/// signals and the position are left out: they change many times a second
++/// while driving and only feed pages this UI does not draw; they are read
++/// whenever a page is opened.
+ pub fn redraws_settings(keys: &BTreeSet<String>) -> bool {
+     keys.contains("")
+         || STATE_READ
+             .iter()
+-            .any(|key| *key != "telemetry" && keys.contains(*key))
++            .any(|key| !["signals", "gnss"].contains(key) && keys.contains(*key))
+ }
+ 
+ /// The action core gets for one change made on a settings page, as the
+@@ -140,7 +141,7 @@ mod tests {
+             "sessions": {"active": "carplay", "position": 1, "total": 1},
+             "config": {"bindings": {}, "darkMode": true},
+             "system": {},
+-            "telemetry": {"nightMode": true},
++            "signals": {"Vehicle.Speed": 50},
+             "nowPlaying": {"title": "Song", "artist": "Band", "playing": true, "elapsedMs": 5.0},
+             "devices": [
+                 {"id": "aa", "name": "iPhone", "protocol": "carplay", "lastTransport": "wifi",
+@@ -156,7 +157,7 @@ mod tests {
+         let s = settings_state(&core_state());
+         assert_eq!(s["devices"], core_state()["devices"]);
+         assert_eq!(s["config"]["darkMode"], true);
+-        assert_eq!(s["telemetry"]["nightMode"], true);
++        assert_eq!(s["signals"]["Vehicle.Speed"], 50);
+         // What they do not read is not copied.
+         assert!(s.get("front").is_none() && s.get("nowPlaying").is_none());
+         // No core state at all is an empty object, not null.
+@@ -220,11 +221,11 @@ mod tests {
+             redraws_settings(&keys(&[""])),
+             "the whole state was replaced"
+         );
+-        assert!(!redraws_settings(&keys(&["telemetry"])));
++        assert!(!redraws_settings(&keys(&["signals"])));
+         assert!(!redraws_settings(&keys(&[
+             "front",
+             "nowPlaying",
+-            "telemetry"
++            "gnss"
+         ])));
+     }
+ 
+diff --git a/native/crates/livi-ui/examples/openp2000/pairing.rs b/native/crates/livi-ui/examples/openp2000/pairing.rs
+index 0d8378f8..16a2f131 100644
+--- a/native/crates/livi-ui/examples/openp2000/pairing.rs
++++ b/native/crates/livi-ui/examples/openp2000/pairing.rs
+@@ -39,6 +39,8 @@ pub fn asked(state: &Value) -> Option<Interaction> {
+     serde_json::from_value::<Option<Interaction>>(state.get(KEY)?.clone())
+         .ok()
+         .flatten()
++        // The phone's web page alone asks for a restart, and the P2000 does not serve it.
++        .filter(|ask| matches!(ask, Interaction::Pairing { .. }))
+ }
+ 
+ /// Whether a change of core's state (its changed top-level keys) can open
+@@ -67,10 +69,13 @@ pub struct Prompt {
+ 
+ impl Prompt {
+     pub fn new(ask: &Interaction) -> Self {
+-        let Interaction::Pairing { id, .. } = ask;
++        let id = match ask {
++            Interaction::Pairing { id, .. } => *id,
++            Interaction::Restart { .. } => 0,
++        };
+         Self {
+-            id: *id,
+-            view: view(&Ask::Pairing(ask.clone()), &Strings::new("en")),
++            id,
++            view: view(&Ask::Request(ask.clone()), &Strings::new("en")),
+             focus: 0,
+         }
+     }
+diff --git a/native/crates/livi-ui/examples/openp2000_preview.rs b/native/crates/livi-ui/examples/openp2000_preview.rs
+index c7e15fe2..d9abc476 100644
+--- a/native/crates/livi-ui/examples/openp2000_preview.rs
++++ b/native/crates/livi-ui/examples/openp2000_preview.rs
+@@ -471,7 +471,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             icon: icon("PlayCircleOutlined"),
+         },
+         TabData {
+-            page: Page::Telemetry,
++            page: Page::Dashboard,
+             icon: icon("SpeedOutlined"),
+         },
+         TabData {
+@@ -485,7 +485,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         "media" | "dab" => Page::Media,
+         "settings" => Page::Settings,
+         "projection" => Page::Projection,
+-        "telemetry" => Page::Telemetry,
++        "dashboard" | "telemetry" => Page::Dashboard,
+         "camera" => Page::Camera,
+         _ => return Err(format!("unknown preview page: {page}").into()),
+     });
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 77f5f1b3..25823463 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -2496,7 +2496,7 @@ impl Controller {
+             editing: f.get_editing(),
+             projection: ui.get_page() == Page::Projection,
+             streaming: false,
+-            telemetry: false,
++            dashboard: false,
+             settings_depth: self.route.len(),
+             // Upstream leaves a page when the knob turns back past its first row;
+             // the P2000 keeps its stops (Back is the way out).
+@@ -2508,7 +2508,7 @@ impl Controller {
+         match outcome {
+             Outcome::EnterMain => self.enter_main(ui),
+             Outcome::ToNav => self.back(ui),
+-            Outcome::MainStep(d) => {
++            Outcome::MainStep(d) | Outcome::RowStep(d) => {
+                 let count = self.target_count(ui);
+                 if count > 0 {
+                     let to = (f.get_main_index() + d).clamp(0, count - 1);
+diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
+index 60fecea3..ff0536a3 100644
+--- a/native/crates/livi-ui/ui/media.slint
++++ b/native/crates/livi-ui/ui/media.slint
+@@ -189,7 +189,6 @@ component PhonePlayer inherits Rectangle {
+             if root.show-spectrum: Spectrum {
+                 width: parent.width * 0.92;
+                 height: parent.height * 0.84;
+-                bands: root.bands;
+             }
+             TouchArea {
+                 clicked => {
+@@ -279,7 +278,6 @@ component PhonePlayer inherits Rectangle {
+             if root.show-spectrum: Spectrum {
+                 width: parent.width;
+                 height: parent.height;
+-                bands: root.bands;
+             }
+             TouchArea {
+                 clicked => {

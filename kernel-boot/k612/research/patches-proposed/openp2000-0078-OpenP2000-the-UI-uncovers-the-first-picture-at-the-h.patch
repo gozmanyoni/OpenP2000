@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 19:57:20 +1100
-Subject: [PATCH 078/116] OpenP2000: the UI uncovers the first picture at the
+Subject: [PATCH 078/175] OpenP2000: the UI uncovers the first picture at the
  host's mark, not core's word
 
 On the car (speedtest11 run19/run20) the first CarPlay picture was on
@@ -39,7 +39,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-ui/examples/openp2000/picture_mark.rs
 
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index df729998..6c9a9ac7 100644
+index 61a7187a..a482d13d 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -27,6 +27,7 @@ mod audio_gate; // OpenP2000: when a media audio output is built
@@ -142,10 +142,10 @@ index 00000000..bba10144
 +    }
 +}
 diff --git a/native/crates/livi-output/src/process.rs b/native/crates/livi-output/src/process.rs
-index ee374b6d..de7391b3 100644
+index fcdac18b..80e9d2d3 100644
 --- a/native/crates/livi-output/src/process.rs
 +++ b/native/crates/livi-output/src/process.rs
-@@ -89,6 +89,8 @@ pub fn run(sock_path: &str, crash_log: &str) {
+@@ -99,6 +99,8 @@ pub fn run(sock_path: &str, crash_log: &str) {
          std::process::exit(1);
      };
      eprintln!("[output] connected to core (uptime {})", uptime());

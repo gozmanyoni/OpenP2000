@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:55:10 +1100
-Subject: [PATCH 132/133] OpenP2000: the Media page's sources: USB drives, DAB+
+Subject: [PATCH 132/175] OpenP2000: the Media page's sources: USB drives, DAB+
  radio, AirPlay and video
 
 With another source than the phone the Media page is a list of them: folders and now playing of a drive, stations and scan of a DAB+ stick, AirPlay, and a video page over the hardware layer that asks once whether the car is parked. The phone alone stays the page it was. Next and previous on the steering wheel go to what plays in the unit. CarPlay and the reverse view win over a film. An RTL-SDR stick is named as too slow for DAB+, and FM is not offered.
@@ -31,10 +31,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-ui/ui/openp2000_media.slint
 
 diff --git a/native/Cargo.lock b/native/Cargo.lock
-index 771491d0..0a9af902 100644
+index ad3d219e..b340053f 100644
 --- a/native/Cargo.lock
 +++ b/native/Cargo.lock
-@@ -4672,6 +4672,7 @@ dependencies = [
+@@ -4740,6 +4740,7 @@ dependencies = [
   "objc2-app-kit 0.3.2",
   "objc2-foundation 0.3.2",
   "raw-window-handle",
@@ -3667,17 +3667,17 @@ index e1fea940..cf2aa92e 100644
              @image-url("assets/emblem.svg");
      }
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index de86d51d..b5b059bd 100644
+index 6a05ed97..f833960b 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
-@@ -23,8 +23,9 @@ import { InteractionPage, InteractionState, InteractionChoice } from "interactio
+@@ -24,8 +24,9 @@ import { InteractionPage, InteractionState, InteractionChoice } from "interactio
  import { HomePage, HomeTile } from "home.slint";
  import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
  import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
 +import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
  
--export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
-+export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
+-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
++export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
  
  export component AppWindow inherits Window {
      in property <string> product-name: "OpenP2000";

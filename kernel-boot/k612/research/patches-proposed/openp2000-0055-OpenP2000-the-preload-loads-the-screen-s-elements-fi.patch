@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 20:42:54 +1100
-Subject: [PATCH 055/116] OpenP2000: the preload loads the screen's elements
+Subject: [PATCH 055/175] OpenP2000: the preload loads the screen's elements
  first
 
 The media host's preload (on its own thread from the connection to core)
@@ -24,10 +24,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 59 insertions(+)
 
 diff --git a/native/Cargo.lock b/native/Cargo.lock
-index e8a421d9..8d8042da 100644
+index 58951f94..f26f3cbe 100644
 --- a/native/Cargo.lock
 +++ b/native/Cargo.lock
-@@ -4589,6 +4589,7 @@ version = "10.7.0"
+@@ -4655,6 +4655,7 @@ version = "11.0.0"
  dependencies = [
   "glib",
   "glib-unix",
@@ -36,10 +36,10 @@ index e8a421d9..8d8042da 100644
   "livi-audio",
   "livi-cfg",
 diff --git a/native/crates/livi-output/Cargo.toml b/native/crates/livi-output/Cargo.toml
-index 3be13f17..4b9977c2 100644
+index f3abc18f..4cd1e828 100644
 --- a/native/crates/livi-output/Cargo.toml
 +++ b/native/crates/livi-output/Cargo.toml
-@@ -16,6 +16,8 @@ livi-screen-stream.workspace = true
+@@ -17,6 +17,8 @@ livi-screen-stream.workspace = true
  livi-video-player.workspace = true
  realfft = "3.5.1"
  glib.workspace = true
@@ -49,7 +49,7 @@ index 3be13f17..4b9977c2 100644
  libc.workspace = true
  
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 7a735a9f..371d0561 100644
+index 97bb4a8c..ce37a783 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -90,10 +90,12 @@ impl Outside for Gst {
@@ -65,7 +65,7 @@ index 7a735a9f..371d0561 100644
              livi_video_player::prepare();
          }
      }
-@@ -264,6 +266,45 @@ impl Outside for Gst {
+@@ -259,6 +261,45 @@ impl Outside for Gst {
      }
  }
  
@@ -111,7 +111,7 @@ index 7a735a9f..371d0561 100644
  /// With the first media stream of a run, build the low-latency outputs ahead (CarPlay's 24 kHz
  /// Opus speech stream for Siri; with LIVI_AUDIO_PREWARM_OPUS_RATES also others, e.g. 16000 for
  /// calls): on a slow host their start is longer than the head of the first reply. One after the
-@@ -330,3 +371,18 @@ pub fn probe() -> Probe {
+@@ -325,3 +366,18 @@ pub fn probe() -> Probe {
      probe.url = livi_video_player::plays_urls();
      probe
  }

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 21:17:46 +1100
-Subject: [PATCH 084/116] OpenP2000: core leaves a config that only lacks
+Subject: [PATCH 084/175] OpenP2000: core leaves a config that only lacks
  default settings alone, and times its start
 
 The config file is rewritten only when it is missing, restored from the backup,
@@ -19,7 +19,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 168 insertions(+), 4 deletions(-)
 
 diff --git a/native/crates/livi-core/src/app.rs b/native/crates/livi-core/src/app.rs
-index 9c8e6432..0dee7f3a 100644
+index 0fb12905..fc7a9498 100644
 --- a/native/crates/livi-core/src/app.rs
 +++ b/native/crates/livi-core/src/app.rs
 @@ -23,6 +23,7 @@ fn uptime() -> String {
@@ -39,7 +39,7 @@ index 9c8e6432..0dee7f3a 100644
      runtime.shutdown_timeout(Duration::from_secs(2));
      #[cfg(feature = "uart-module")]
 diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
-index 2fb9515c..1789813f 100644
+index 156633b2..0c9da0f7 100644
 --- a/native/crates/livi-core/src/files/config_file.rs
 +++ b/native/crates/livi-core/src/files/config_file.rs
 @@ -136,6 +136,7 @@ impl ConfigFile {
@@ -152,7 +152,7 @@ index 2fb9515c..1789813f 100644
  fn read_json(path: &Path) -> Option<Value> {
      let text = fs::read_to_string(path).ok()?;
      match serde_json::from_str(&text) {
-@@ -508,6 +571,89 @@ pub mod tests {
+@@ -509,6 +572,89 @@ pub mod tests {
          serde_json::from_str(&fs::read_to_string(dir.0.join(rel)).unwrap()).unwrap()
      }
  
@@ -243,12 +243,12 @@ index 2fb9515c..1789813f 100644
      fn a_fresh_install_writes_the_defaults_and_their_mirror() {
          let dir = TempDir::new();
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index 3689e284..f4391530 100644
+index 33bea430..572c9a6c 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -74,6 +74,19 @@ pub use update::{Install, Installer};
- pub use vehicle::telemetry::telemetry_from_host;
- pub use vehicle::telemetry_cli;
+@@ -79,6 +79,19 @@ pub use vehicle::api_cli;
+ #[cfg(all(target_os = "android", feature = "net"))]
+ pub use web::{WebHost, set_web_host};
  
 +/// OpenP2000: the time of the first line of the process, for `startup_step`.
 +static UP: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -266,7 +266,7 @@ index 3689e284..f4391530 100644
  pub enum Exit {
      Quit,
      PowerOff,
-@@ -111,14 +124,17 @@ pub async fn run(
+@@ -116,14 +129,17 @@ pub async fn run(
      let paths = &instance.paths;
      // OpenP2000: reports stalls of this runtime (LIVI_STALL_PROBE=0: off)
      stall_probe::start();

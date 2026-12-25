@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 09:24:48 +1100
-Subject: [PATCH 091/116] OpenP2000: do not start what the P2000 does not use
+Subject: [PATCH 091/175] OpenP2000: do not start what the P2000 does not use
 
 speedtest13: `car_bridge::run` and `cp_radio::run` woke on every State
 change during the session start (comparing and decoding the now-playing
@@ -28,10 +28,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  6 files changed, 65 insertions(+), 4 deletions(-)
 
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index e4e1bee1..fceb66e0 100644
+index 56b9aed5..9bd9b360 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -89,6 +89,15 @@ pub(crate) fn startup_begin() {
+@@ -94,6 +94,15 @@ pub(crate) fn startup_begin() {
      let _ = UP.set(std::time::Instant::now());
  }
  
@@ -47,7 +47,7 @@ index e4e1bee1..fceb66e0 100644
  pub enum Exit {
      Quit,
      PowerOff,
-@@ -209,14 +218,24 @@ pub async fn run(
+@@ -216,7 +225,13 @@ pub async fn run(
          drop(dongle_asks);
      }
      crate::spawn(core.clone().save_on_apply());
@@ -60,21 +60,22 @@ index e4e1bee1..fceb66e0 100644
 +        println!("[core] Wi-Fi band and channel lists not read (LIVI_WIFI_OPTIONS=1 reads them)");
 +    }
      let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
-     crate::spawn(vehicle::telemetry::run(core.clone(), inside_rx, saved));
-     crate::spawn(gnss::run(core.clone(), inside.clone()));
+     let (outside, outside_rx) = tokio::sync::mpsc::unbounded_channel();
+     let (phone, phone_rx) = tokio::sync::mpsc::unbounded_channel();
+@@ -234,7 +249,11 @@ pub async fn run(
      #[cfg(in_process)]
-     crate::spawn(vehicle::telemetry::forward_host(inside.clone()));
+     tokio::spawn(vehicle::api::forward_host(inside.clone()));
      #[cfg(any(target_os = "linux", target_os = "macos"))]
--    crate::spawn(vehicle::car_bridge::run(core.clone(), inside.clone()));
+-    tokio::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
 +    if vehicle::car_bridge::wanted(std::env::var("LIVI_CAR_BRIDGE").ok()) {
-+        crate::spawn(vehicle::car_bridge::run(core.clone(), inside.clone()));
++        crate::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
 +    } else {
 +        println!("[core] car bridge not started (LIVI_CAR_BRIDGE=1 starts it)");
 +    }
-     #[cfg(any(
-         target_os = "linux",
-         target_os = "macos",
-@@ -353,6 +372,23 @@ mod tests {
+     #[cfg(feature = "kuksa")]
+     tokio::spawn(vehicle::kuksa::run(
+         core.clone(),
+@@ -401,6 +420,23 @@ mod tests {
      use super::*;
      use crate::files::config_file::tests::TempDir;
  
@@ -117,10 +118,10 @@ index 7806d6af..7a665210 100644
      let mut state = hub.watch();
      let mut seen: Option<Heard> = None;
 diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
-index de02b77e..551499c5 100644
+index c59ed836..1062fd57 100644
 --- a/native/crates/livi-core/src/services.rs
 +++ b/native/crates/livi-core/src/services.rs
-@@ -559,7 +559,11 @@ impl CarPlay {
+@@ -599,7 +599,11 @@ impl CarPlay {
          });
          let (events_tx, events) = mpsc::unbounded_channel();
          let cp = livi_cp::manager::start(self.listener, ctx, events_tx);
@@ -132,12 +133,12 @@ index de02b77e..551499c5 100644
 +        }
          let wants = *asks.wants.borrow();
          let shared = Shared::new(&self.sockets.shared);
-         crate::spawn(remote_input(shared.clone(), asks.commands_back.clone()));
+         let remote = Remote {
 diff --git a/native/crates/livi-core/src/system/wifi_ap.rs b/native/crates/livi-core/src/system/wifi_ap.rs
-index 0e03cb95..0d445655 100644
+index bdcae51e..6b84b4bc 100644
 --- a/native/crates/livi-core/src/system/wifi_ap.rs
 +++ b/native/crates/livi-core/src/system/wifi_ap.rs
-@@ -267,7 +267,7 @@ fn external(var: Option<String>) -> bool {
+@@ -272,7 +272,7 @@ fn external(var: Option<String>) -> bool {
      var.is_some_and(|v| v.trim() == "1")
  }
  
@@ -165,10 +166,10 @@ index f74d0f6f..87436d9a 100644
      let hub = core.hub.clone();
      let countries = countries().await;
 diff --git a/native/crates/livi-core/src/vehicle/car_bridge.rs b/native/crates/livi-core/src/vehicle/car_bridge.rs
-index cd154933..7a43ec8b 100644
+index 5809cb01..3dd9f556 100644
 --- a/native/crates/livi-core/src/vehicle/car_bridge.rs
 +++ b/native/crates/livi-core/src/vehicle/car_bridge.rs
-@@ -223,6 +223,13 @@ fn callout_device(ioreg: &str) -> Option<String> {
+@@ -206,6 +206,13 @@ fn callout_device(ioreg: &str) -> Option<String> {
      None
  }
  

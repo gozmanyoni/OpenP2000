@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 16:56:00 +1100
-Subject: [PATCH 036/116] OpenP2000: the /info configuration is rebuilt at the
+Subject: [PATCH 036/175] OpenP2000: the /info configuration is rebuilt at the
  control connection
 
 Every /info rebuilt the stack configuration (addresses, access point state,
@@ -21,10 +21,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 57 insertions(+), 2 deletions(-)
 
 diff --git a/native/crates/livi-cp/src/stack.rs b/native/crates/livi-cp/src/stack.rs
-index aeb4b551..1c28b364 100644
+index 6fcde9d7..82db13b6 100644
 --- a/native/crates/livi-cp/src/stack.rs
 +++ b/native/crates/livi-cp/src/stack.rs
-@@ -344,6 +344,9 @@ struct Conn<M: Media> {
+@@ -345,6 +345,9 @@ struct Conn<M: Media> {
      select_closed_notice: bool,
      offered_vehicle_state: bool,
      told_info: Option<InfoConfig>,
@@ -34,7 +34,7 @@ index aeb4b551..1c28b364 100644
      climate_reported: Option<Climate>,
      volume_reported: Option<Vec<(&'static str, f64)>>,
      vehicle_streams: Vec<(Lane, IapTunnel, mpsc::UnboundedSender<Vec<u8>>)>,
-@@ -564,6 +567,14 @@ pub async fn run<M: Media>(
+@@ -565,6 +568,14 @@ pub async fn run<M: Media>(
          .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
      println!("[cpStack] control connection from {peer}");
      let mut started = Some(ctx.media.audio_started());
@@ -49,7 +49,7 @@ index aeb4b551..1c28b364 100644
      let (mut rd, mut wr) = stream.into_split();
      let vehicle_state = {
          let cfg = ctx.config.borrow();
-@@ -613,6 +624,7 @@ pub async fn run<M: Media>(
+@@ -616,6 +627,7 @@ pub async fn run<M: Media>(
          vehicle_state: Some(vehicle_state),
          offered_vehicle_state: false,
          told_info: None,
@@ -58,7 +58,7 @@ index aeb4b551..1c28b364 100644
          notice_ready_at: None,
          notice_ready: false,
 diff --git a/native/crates/livi-cp/src/stack/control.rs b/native/crates/livi-cp/src/stack/control.rs
-index 27ca06bf..628e3c22 100644
+index 9d57a4ea..bea10157 100644
 --- a/native/crates/livi-cp/src/stack/control.rs
 +++ b/native/crates/livi-cp/src/stack/control.rs
 @@ -181,9 +181,15 @@ impl<M: Media> Conn<M> {
@@ -78,7 +78,7 @@ index 27ca06bf..628e3c22 100644
              let cfg = self.ctx.config.borrow().info.clone();
              self.told_info = Some(cfg.clone());
              let mut info = info::build(&cfg);
-@@ -215,6 +221,11 @@ impl<M: Media> Conn<M> {
+@@ -217,6 +223,11 @@ impl<M: Media> Conn<M> {
                  count("audioFormats"),
                  count("audioLatencies")
              );
@@ -91,10 +91,10 @@ index 27ca06bf..628e3c22 100644
          }
          if req.method == "POST" && path.ends_with("/command") {
 diff --git a/native/crates/livi-cp/src/stack/tests.rs b/native/crates/livi-cp/src/stack/tests.rs
-index 462ae554..531bd372 100644
+index c457553b..a803ed7c 100644
 --- a/native/crates/livi-cp/src/stack/tests.rs
 +++ b/native/crates/livi-cp/src/stack/tests.rs
-@@ -239,6 +239,7 @@ struct Rig {
+@@ -241,6 +241,7 @@ struct Rig {
      events: mpsc::UnboundedReceiver<StackEvent>,
      helper_lines: Arc<Mutex<Vec<String>>>,
      secret: [u8; 32],
@@ -102,7 +102,7 @@ index 462ae554..531bd372 100644
  }
  
  impl Rig {
-@@ -276,13 +277,18 @@ impl Rig {
+@@ -278,13 +279,18 @@ impl Rig {
          });
          std::mem::forget(_tx);
          let media = FakeMedia::new();
@@ -122,7 +122,7 @@ index 462ae554..531bd372 100644
              debug: true,
              video_capture: capture.then(|| dir.0.join("video")),
          });
-@@ -308,6 +314,7 @@ impl Rig {
+@@ -310,6 +316,7 @@ impl Rig {
              events,
              helper_lines,
              secret,
@@ -130,7 +130,7 @@ index 462ae554..531bd372 100644
          }
      }
  
-@@ -373,6 +380,31 @@ fn plist_values_read_like_js() {
+@@ -375,6 +382,31 @@ fn plist_values_read_like_js() {
      assert!(!truthy(None));
  }
  

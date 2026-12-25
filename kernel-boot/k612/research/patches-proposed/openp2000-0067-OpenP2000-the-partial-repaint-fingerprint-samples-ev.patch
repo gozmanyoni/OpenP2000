@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 11:43:22 +1100
-Subject: [PATCH 067/116] OpenP2000: the partial-repaint fingerprint samples
+Subject: [PATCH 067/175] OpenP2000: the partial-repaint fingerprint samples
  every eighth pixel
 
 On the display (partial repaint) the frame fingerprint folded every changed

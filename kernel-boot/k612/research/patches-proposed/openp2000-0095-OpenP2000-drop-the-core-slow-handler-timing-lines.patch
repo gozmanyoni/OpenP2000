@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:18:21 +1100
-Subject: [PATCH 095/116] OpenP2000: drop the "[core] slow:" handler timing
+Subject: [PATCH 095/175] OpenP2000: drop the "[core] slow:" handler timing
  lines
 
 Reverts "core names a handler that holds its loop for 200 ms or more"
@@ -14,16 +14,15 @@ telemetry loop keeps its batching).
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
- native/crates/livi-core/src/projection.rs     | 29 ++++---------------
- native/crates/livi-core/src/server.rs         |  8 +----
- .../crates/livi-core/src/vehicle/telemetry.rs |  6 +---
- 3 files changed, 8 insertions(+), 35 deletions(-)
+ native/crates/livi-core/src/projection.rs | 29 +++++------------------
+ native/crates/livi-core/src/server.rs     |  8 +------
+ 2 files changed, 7 insertions(+), 30 deletions(-)
 
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index 86833829..a9cbc1ff 100644
+index 36cdeabc..56b9c985 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -745,11 +745,7 @@ impl Projection {
+@@ -782,11 +782,7 @@ impl Projection {
              self.publish_held = Some(false);
              tokio::select! {
                  ev = events.recv() => match ev {
@@ -36,7 +35,7 @@ index 86833829..a9cbc1ff 100644
                      None => return,
                  },
                  Some(ev) = aa_events.recv() => self.on_aa(ev),
-@@ -767,7 +763,6 @@ impl Projection {
+@@ -804,7 +800,6 @@ impl Projection {
                          return;
                      }
                      let wants = *asks.wants.borrow_and_update();
@@ -44,7 +43,7 @@ index 86833829..a9cbc1ff 100644
                      self.asked(wants);
                  }
                  changed = asks.ap_ready.changed() => {
-@@ -780,9 +775,7 @@ impl Projection {
+@@ -817,9 +812,7 @@ impl Projection {
                          self.devices.page(targets, true);
                      }
                  }
@@ -55,7 +54,7 @@ index 86833829..a9cbc1ff 100644
                      UiCommand::Media(control) => self.media(control),
                      UiCommand::Seek(ms) => self.seek(ms),
                      UiCommand::VideoPlay(playing) => self.to_video(StackCmd::VideoPlay(playing)),
-@@ -815,12 +808,8 @@ impl Projection {
+@@ -852,12 +845,8 @@ impl Projection {
                      UiCommand::OpenApp(target) => self.open_app(&target),
                      UiCommand::PressKey(binding) => self.press_named(&binding),
                      UiCommand::OpenNavigation => self.open_navigation(),
@@ -70,7 +69,7 @@ index 86833829..a9cbc1ff 100644
                  Some(done) = asks.goodbye.recv() => self.goodbye(done),
                  () = until(self.apply_due) => self.apply_idle(),
                  changed = state.changed() => {
-@@ -839,12 +828,7 @@ impl Projection {
+@@ -876,12 +865,7 @@ impl Projection {
                      Err(broadcast::error::RecvError::Lagged(_)) => {}
                      Err(broadcast::error::RecvError::Closed) => created = None,
                  },
@@ -84,7 +83,7 @@ index 86833829..a9cbc1ff 100644
                      Ok(OutputEvent::Started { plane: PLANE_MAIN, sent_ms, read }) => {
                          println!(
                              "[core] main video: first frame at the decoder{}",
-@@ -870,8 +854,7 @@ impl Projection {
+@@ -907,8 +891,7 @@ impl Projection {
                          eprintln!("[core] missed {n} output events");
                      }
                      Err(broadcast::error::RecvError::Closed) => host = None,
@@ -95,10 +94,10 @@ index 86833829..a9cbc1ff 100644
                      Ok(()) => self.keyframe(),
                      Err(broadcast::error::RecvError::Lagged(_)) => {}
 diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
-index 339539fa..7e561661 100644
+index b6a2d492..2d59f89f 100644
 --- a/native/crates/livi-core/src/server.rs
 +++ b/native/crates/livi-core/src/server.rs
-@@ -563,8 +563,6 @@ async fn client(core: Arc<Core>, stream: UnixStream) -> io::Result<()> {
+@@ -664,8 +664,6 @@ async fn client(core: Arc<Core>, stream: UnixStream) -> io::Result<()> {
                  }
                  dec.push(&buf[..n]);
                  while let Some(msg) = dec.next_message::<ToCore>() {
@@ -107,7 +106,7 @@ index 339539fa..7e561661 100644
                      match msg {
                          Ok(ToCore::Resync) => patches = welcome(&core, &mut wr).await?,
                          Ok(ToCore::Action { id, action }) => {
-@@ -597,11 +595,7 @@ async fn client(core: Arc<Core>, stream: UnixStream) -> io::Result<()> {
+@@ -698,11 +696,7 @@ async fn client(core: Arc<Core>, stream: UnixStream) -> io::Result<()> {
                  }
              }
              patch = patches.recv() => match patch {
@@ -120,20 +119,3 @@ index 339539fa..7e561661 100644
                  Err(broadcast::error::RecvError::Lagged(_)) => patches = welcome(&core, &mut wr).await?,
                  Err(broadcast::error::RecvError::Closed) => break,
              },
-diff --git a/native/crates/livi-core/src/vehicle/telemetry.rs b/native/crates/livi-core/src/vehicle/telemetry.rs
-index 812a3fb4..eefe66f4 100644
---- a/native/crates/livi-core/src/vehicle/telemetry.rs
-+++ b/native/crates/livi-core/src/vehicle/telemetry.rs
-@@ -561,11 +561,7 @@ pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, sa
-     let mut state = core.hub.watch();
-     loop {
-         tokio::select! {
--            Some(patch) = pushed.recv() => {
--                // OpenP2000: a push that holds this loop gets a line
--                let _t = crate::stall_probe::Timed::new("telemetry push");
--                batch(&mut t, &patch, &mut pushed, &mut inside).await;
--            }
-+            Some(patch) = pushed.recv() => batch(&mut t, &patch, &mut pushed, &mut inside).await,
-             Some(patch) = inside.recv() => batch(&mut t, &patch, &mut pushed, &mut inside).await,
-             changed = state.changed() => {
-                 if changed.is_err() {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 19:50:43 +1100
-Subject: [PATCH 077/116] OpenP2000: "screen started" says how long each hop to
+Subject: [PATCH 077/175] OpenP2000: "screen started" says how long each hop to
  core took
 
 The host's REPLY_STARTED carries its boot clock in ms (an older core
@@ -28,10 +28,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  6 files changed, 72 insertions(+), 12 deletions(-)
 
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index 727f1dfe..68fe970e 100644
+index 70d6f63c..2788eeda 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -838,12 +838,18 @@ impl Projection {
+@@ -875,12 +875,18 @@ impl Projection {
                          .ok()
                          .map(|e| crate::stall_probe::Timed::of("media host", e));
                      match ev {
@@ -106,7 +106,7 @@ index 31fb37bf..886c71ae 100644
      }
  }
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index 1033a9c2..e3a9ac25 100644
+index 43683667..ec091c94 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -35,6 +35,10 @@ pub enum OutputEvent {
@@ -157,7 +157,7 @@ index a8c73ddb..1031db45 100644
      let (&flags, rest) = rest.split_first()?;
      let (&percent, rest) = rest.split_first()?;
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 1d06e07e..df729998 100644
+index 10c772bc..61a7187a 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -254,7 +254,7 @@ impl<O: Outside> ScreenSink for Feed<O> {

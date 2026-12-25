@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:18:03 +1100
-Subject: [PATCH 094/116] OpenP2000: drop the task poll tracer (plain
+Subject: [PATCH 094/175] OpenP2000: drop the task poll tracer (plain
  tokio::spawn again)
 
 Reverts "core names the spawned task its runtime is busy with"
@@ -23,50 +23,48 @@ picture mark and the preload order are untouched.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
- native/crates/livi-base/src/lane.rs           |   6 +-
- native/crates/livi-base/src/lib.rs            |   2 -
- native/crates/livi-base/src/poll_probe.rs     | 475 ------------------
- native/crates/livi-core/src/audio/spectrum.rs |   2 +-
- .../livi-core/src/audio/system_volume.rs      |   2 +-
- .../src/audio/system_volume/pactl.rs          |   2 +-
- native/crates/livi-core/src/cd/mod.rs         |   2 +-
- native/crates/livi-core/src/devices.rs        |   4 +-
- .../crates/livi-core/src/files/state_files.rs |   8 +-
- native/crates/livi-core/src/gnss.rs           |   4 +-
- native/crates/livi-core/src/helper.rs         |   2 +-
- native/crates/livi-core/src/lib.rs            |  34 +-
- native/crates/livi-core/src/pairing.rs        |   2 +-
- .../livi-core/src/projection/airplay.rs       |   4 +-
- .../livi-core/src/projection/android_auto.rs  |  12 +-
- .../livi-core/src/projection/carplay.rs       |   4 +-
- .../livi-core/src/projection/cluster.rs       |   2 +-
- native/crates/livi-core/src/projection/cp.rs  |   2 +-
- .../crates/livi-core/src/projection/input.rs  |   4 +-
- .../livi-core/src/projection/sessions.rs      |   8 +-
- .../crates/livi-core/src/projection/state.rs  |   2 +-
- native/crates/livi-core/src/server.rs         |  10 +-
- native/crates/livi-core/src/services.rs       |  64 +--
- native/crates/livi-core/src/stall_probe.rs    | 161 +-----
- .../crates/livi-core/src/system/host_setup.rs |   2 +-
- native/crates/livi-core/src/ui.rs             |   2 +-
- native/crates/livi-core/src/update.rs         |   2 +-
- .../livi-core/src/vehicle/cp_telemetry.rs     |   6 +-
- .../crates/livi-core/src/vehicle/telemetry.rs |   6 +-
- native/crates/livi-cp/src/airplay.rs          |   6 +-
- native/crates/livi-cp/src/airplay/buffered.rs |   2 +-
- native/crates/livi-cp/src/airplay/ptp.rs      |   4 +-
- native/crates/livi-cp/src/helper_sock.rs      |   4 +-
- native/crates/livi-cp/src/hls_gateway.rs      |  10 +-
- native/crates/livi-cp/src/iap_tunnel.rs       |   8 +-
- native/crates/livi-cp/src/keep_alive.rs       |   2 +-
- native/crates/livi-cp/src/lib.rs              |  14 -
- native/crates/livi-cp/src/manager.rs          |  21 +-
- native/crates/livi-cp/src/stack/control.rs    |  64 +--
- native/crates/livi-cp/src/stack/video.rs      |   2 +-
- native/crates/livi-cp/src/timing_sync.rs      |   4 +-
- .../crates/livi-cp/src/video_proxy/tunnel.rs  |   4 +-
- 42 files changed, 142 insertions(+), 839 deletions(-)
+ native/crates/livi-base/src/lane.rs           |    6 +-
+ native/crates/livi-base/src/lib.rs            |    2 -
+ native/crates/livi-base/src/poll_probe.rs     |  475 -------
+ native/crates/livi-core/src/audio/spectrum.rs |    2 +-
+ .../livi-core/src/audio/system_volume.rs      |    2 +-
+ native/crates/livi-core/src/cd/mod.rs         |    2 +-
+ native/crates/livi-core/src/devices.rs        |    4 +-
+ native/crates/livi-core/src/gnss.rs           |    4 +-
+ native/crates/livi-core/src/helper.rs         |    2 +-
+ native/crates/livi-core/src/lib.rs            |   20 +-
+ native/crates/livi-core/src/pairing.rs        |    2 +-
+ .../livi-core/src/projection/airplay.rs       |    4 +-
+ .../livi-core/src/projection/android_auto.rs  |   12 +-
+ .../livi-core/src/projection/carplay.rs       |    4 +-
+ .../livi-core/src/projection/cluster.rs       |    2 +-
+ native/crates/livi-core/src/projection/cp.rs  |    2 +-
+ .../crates/livi-core/src/projection/input.rs  |    4 +-
+ .../livi-core/src/projection/sessions.rs      |    8 +-
+ .../crates/livi-core/src/projection/state.rs  |    2 +-
+ native/crates/livi-core/src/server.rs         |   10 +-
+ native/crates/livi-core/src/services.rs       |   56 +-
+ native/crates/livi-core/src/stall_probe.rs    |  161 +--
+ .../crates/livi-core/src/system/host_setup.rs |    2 +-
+ native/crates/livi-core/src/ui.rs             |    2 +-
+ native/crates/livi-core/src/update.rs         |    2 +-
+ .../crates/livi-core/src/vehicle/telemetry.rs | 1181 -----------------
+ native/crates/livi-cp/src/airplay.rs          |    6 +-
+ native/crates/livi-cp/src/airplay/buffered.rs |    2 +-
+ native/crates/livi-cp/src/airplay/ptp.rs      |    4 +-
+ native/crates/livi-cp/src/helper_sock.rs      |    4 +-
+ native/crates/livi-cp/src/hls_gateway.rs      |   10 +-
+ native/crates/livi-cp/src/iap_tunnel.rs       |    8 +-
+ native/crates/livi-cp/src/keep_alive.rs       |    2 +-
+ native/crates/livi-cp/src/lib.rs              |   14 -
+ native/crates/livi-cp/src/manager.rs          |   21 +-
+ native/crates/livi-cp/src/stack/control.rs    |   64 +-
+ native/crates/livi-cp/src/stack/video.rs      |    2 +-
+ native/crates/livi-cp/src/timing_sync.rs      |    4 +-
+ .../crates/livi-cp/src/video_proxy/tunnel.rs  |    4 +-
+ 39 files changed, 120 insertions(+), 1998 deletions(-)
  delete mode 100644 native/crates/livi-base/src/poll_probe.rs
+ delete mode 100644 native/crates/livi-core/src/vehicle/telemetry.rs
 
 diff --git a/native/crates/livi-base/src/lane.rs b/native/crates/livi-base/src/lane.rs
 index 17beca86..1df15f2f 100644
@@ -98,13 +96,13 @@ index 17beca86..1df15f2f 100644
          Some(lane) => lane.spawn(task),
          None => tokio::spawn(task),
 diff --git a/native/crates/livi-base/src/lib.rs b/native/crates/livi-base/src/lib.rs
-index 713080f7..82dfcd17 100644
+index 786ba962..da0a23cf 100644
 --- a/native/crates/livi-base/src/lib.rs
 +++ b/native/crates/livi-base/src/lib.rs
-@@ -12,8 +12,6 @@ pub mod hex;
- pub mod lane;
+@@ -13,8 +13,6 @@ pub mod lane;
  pub mod lfwb;
  pub mod num;
+ pub mod proc;
 -// OpenP2000: which spawned task a runtime worker is polling
 -pub mod poll_probe;
  pub mod run;
@@ -592,10 +590,10 @@ index e6739694..00000000
 -    }
 -}
 diff --git a/native/crates/livi-core/src/audio/spectrum.rs b/native/crates/livi-core/src/audio/spectrum.rs
-index 2dc120ea..aecaaeb9 100644
+index bcd1a00b..e44077c1 100644
 --- a/native/crates/livi-core/src/audio/spectrum.rs
 +++ b/native/crates/livi-core/src/audio/spectrum.rs
-@@ -219,7 +219,7 @@ mod tests {
+@@ -221,7 +221,7 @@ mod tests {
          let gst = Output::new(sock.clone());
          let feed = Feed::new();
          let (_state_tx, state_rx) = watch::channel(state(50));
@@ -605,7 +603,7 @@ index 2dc120ea..aecaaeb9 100644
          let mut first = feed.watch();
          let second = feed.watch();
 diff --git a/native/crates/livi-core/src/audio/system_volume.rs b/native/crates/livi-core/src/audio/system_volume.rs
-index 6a3038ac..f755fd01 100644
+index 5522f13d..56416867 100644
 --- a/native/crates/livi-core/src/audio/system_volume.rs
 +++ b/native/crates/livi-core/src/audio/system_volume.rs
 @@ -102,7 +102,7 @@ mod output {
@@ -617,24 +615,11 @@ index 6a3038ac..f755fd01 100644
              let mut last: Option<f64> = None;
              let mut tick = tokio::time::interval(std::time::Duration::from_millis(200));
              loop {
-diff --git a/native/crates/livi-core/src/audio/system_volume/pactl.rs b/native/crates/livi-core/src/audio/system_volume/pactl.rs
-index ad27965d..fe846b77 100644
---- a/native/crates/livi-core/src/audio/system_volume/pactl.rs
-+++ b/native/crates/livi-core/src/audio/system_volume/pactl.rs
-@@ -83,7 +83,7 @@ impl Drop for Watch {
- }
- 
- pub fn watch(tx: mpsc::UnboundedSender<OutputEvent>) -> Watch {
--    Watch(crate::spawn(async move {
-+    Watch(tokio::spawn(async move {
-         loop {
-             let child = Command::new(PACTL)
-                 .arg("subscribe")
 diff --git a/native/crates/livi-core/src/cd/mod.rs b/native/crates/livi-core/src/cd/mod.rs
-index 95abb051..9d0edd1d 100644
+index b0a43251..896e9535 100644
 --- a/native/crates/livi-core/src/cd/mod.rs
 +++ b/native/crates/livi-core/src/cd/mod.rs
-@@ -541,7 +541,7 @@ fn lookup(
+@@ -542,7 +542,7 @@ fn lookup(
      had: Option<Names>,
      to: mpsc::UnboundedSender<Found>,
  ) -> Option<tokio::task::AbortHandle> {
@@ -644,10 +629,10 @@ index 95abb051..9d0edd1d 100644
              Some(n) => n,
              None => {
 diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
-index d66db127..059d07ea 100644
+index 87fcb685..80aad863 100644
 --- a/native/crates/livi-core/src/devices.rs
 +++ b/native/crates/livi-core/src/devices.rs
-@@ -685,7 +685,7 @@ impl Devices {
+@@ -691,7 +691,7 @@ impl Devices {
          }
          self.sent = Some(targets.clone());
          let helper = self.helper.clone();
@@ -656,7 +641,7 @@ index d66db127..059d07ea 100644
              if let Err(e) = helper.send_reconnect_targets(&targets).await {
                  eprintln!("[devices] paging list not sent: {e}");
              }
-@@ -705,7 +705,7 @@ impl Devices {
+@@ -721,7 +721,7 @@ impl Devices {
  
      pub fn seek(&self, ms: u32, bt_mac: Option<String>) {
          let helper = self.helper.clone();
@@ -665,40 +650,11 @@ index d66db127..059d07ea 100644
              if let Err(e) = helper.seek(ms, bt_mac.as_deref()).await {
                  eprintln!("[devices] seek to {ms} ms not sent: {e}");
              }
-diff --git a/native/crates/livi-core/src/files/state_files.rs b/native/crates/livi-core/src/files/state_files.rs
-index daa0ccce..ae8c32f4 100644
---- a/native/crates/livi-core/src/files/state_files.rs
-+++ b/native/crates/livi-core/src/files/state_files.rs
-@@ -347,7 +347,7 @@ pub fn start(
-     last_source: Option<String>,
- ) {
-     tidy(user_data);
--    crate::spawn(status(
-+    tokio::spawn(status(
-         core.clone(),
-         activity,
-         Writer::new(user_data, &STATUS),
-@@ -360,12 +360,12 @@ pub fn start(
-     ];
-     for (kind, of) in files {
-         let writer = Writer::new(user_data, kind);
--        crate::spawn(follow(core.hub.watch(), writer, telemetry_part, of));
-+        tokio::spawn(follow(core.hub.watch(), writer, telemetry_part, of));
-     }
-     let writer = Writer::new(user_data, &MEDIA);
--    crate::spawn(follow(core.hub.watch(), writer, media_part, media_of));
-+    tokio::spawn(follow(core.hub.watch(), writer, media_part, media_of));
-     let writer = Writer::new(user_data, &NAVIGATION);
--    crate::spawn(follow(core.hub.watch(), writer, navigation_part, navigation_of));
-+    tokio::spawn(follow(core.hub.watch(), writer, navigation_part, navigation_of));
- }
- 
- #[derive(Debug, Default, PartialEq)]
 diff --git a/native/crates/livi-core/src/gnss.rs b/native/crates/livi-core/src/gnss.rs
-index 0e851f46..1d317b0a 100644
+index 19fdb078..9c619425 100644
 --- a/native/crates/livi-core/src/gnss.rs
 +++ b/native/crates/livi-core/src/gnss.rs
-@@ -290,7 +290,7 @@ async fn until(at: Option<Instant>) {
+@@ -354,7 +354,7 @@ async fn until(at: Option<Instant>) {
  async fn carry_out_job(core: &Core, job: Job) {
      match job {
          Job::ApplyTimezone(zone) => {
@@ -707,7 +663,7 @@ index 0e851f46..1d317b0a 100644
          }
          Job::SaveTimezone(zone) => {
              if let Err(e) = core.set_config(&json!({ "timezone": zone })).await {
-@@ -298,7 +298,7 @@ async fn carry_out_job(core: &Core, job: Job) {
+@@ -362,7 +362,7 @@ async fn carry_out_job(core: &Core, job: Job) {
              }
          }
          Job::StepClock(step) => {
@@ -717,10 +673,10 @@ index 0e851f46..1d317b0a 100644
      }
  }
 diff --git a/native/crates/livi-core/src/helper.rs b/native/crates/livi-core/src/helper.rs
-index f61ad127..57cad55b 100644
+index 9a6e7f68..6ddd66a6 100644
 --- a/native/crates/livi-core/src/helper.rs
 +++ b/native/crates/livi-core/src/helper.rs
-@@ -231,7 +231,7 @@ impl HelperSupervisor {
+@@ -232,7 +232,7 @@ impl HelperSupervisor {
          let (stop, stop_rx) = watch::channel(false);
          Self {
              stop,
@@ -730,10 +686,10 @@ index f61ad127..57cad55b 100644
      }
  
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index fceb66e0..239f600a 100644
+index 9bd9b360..ac2591ea 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -41,8 +41,6 @@ mod server;
+@@ -42,8 +42,6 @@ mod server;
  mod services;
  // OpenP2000: runtime stall probe and slow handler lines
  pub(crate) mod stall_probe;
@@ -742,7 +698,7 @@ index fceb66e0..239f600a 100644
  mod system;
  #[cfg(feature = "uart-module")]
  mod uart_module;
-@@ -213,26 +211,26 @@ pub async fn run(
+@@ -220,15 +218,15 @@ pub async fn run(
      });
  
      if dongle::wanted(std::env::var("LIVI_DONGLE").ok()) {
@@ -761,22 +717,7 @@ index fceb66e0..239f600a 100644
      } else {
          println!("[core] Wi-Fi band and channel lists not read (LIVI_WIFI_OPTIONS=1 reads them)");
      }
-     let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
--    crate::spawn(vehicle::telemetry::run(core.clone(), inside_rx, saved));
--    crate::spawn(gnss::run(core.clone(), inside.clone()));
-+    tokio::spawn(vehicle::telemetry::run(core.clone(), inside_rx, saved));
-+    tokio::spawn(gnss::run(core.clone(), inside.clone()));
-     #[cfg(in_process)]
--    crate::spawn(vehicle::telemetry::forward_host(inside.clone()));
-+    tokio::spawn(vehicle::telemetry::forward_host(inside.clone()));
-     #[cfg(any(target_os = "linux", target_os = "macos"))]
-     if vehicle::car_bridge::wanted(std::env::var("LIVI_CAR_BRIDGE").ok()) {
--        crate::spawn(vehicle::car_bridge::run(core.clone(), inside.clone()));
-+        tokio::spawn(vehicle::car_bridge::run(core.clone(), inside.clone()));
-     } else {
-         println!("[core] car bridge not started (LIVI_CAR_BRIDGE=1 starts it)");
-     }
-@@ -242,16 +240,16 @@ pub async fn run(
+@@ -267,16 +265,16 @@ pub async fn run(
          target_os = "ios",
          target_os = "android"
      ))]
@@ -797,19 +738,7 @@ index fceb66e0..239f600a 100644
              core.clone(),
              update_asks,
              res.installer.clone(),
-@@ -262,9 +260,9 @@ pub async fn run(
-     #[cfg(not(feature = "net"))]
-     drop(update_asks);
-     #[cfg(feature = "net")]
--    crate::spawn(fonts::follow(core.clone(), user_data.join("fonts")));
-+    tokio::spawn(fonts::follow(core.clone(), user_data.join("fonts")));
-     files::state_files::start(&core, core.activity(), &user_data, last_source);
--    crate::spawn(audio::audio_devices::follow(
-+    tokio::spawn(audio::audio_devices::follow(
-         core.hub.clone(),
-         res.gstreamer.clone(),
-         core.shared.clone(),
-@@ -292,16 +290,16 @@ pub async fn run(
+@@ -326,7 +324,7 @@ pub async fn run(
              }
              return Ok(Exit::Quit);
          }
@@ -818,9 +747,7 @@ index fceb66e0..239f600a 100644
          if cfg!(target_os = "linux") && system::wifi_ap::wanted(&core.hub.config()) {
              core.ap_ready().send_replace(false);
          }
--        crate::spawn(system::wifi_ap::follow(core.clone(), privileged));
-+        tokio::spawn(system::wifi_ap::follow(core.clone(), privileged));
-     }
+@@ -344,7 +342,7 @@ pub async fn run(
      audio::host_output::prepare(&core.hub).await;
      let (settings, mut patches) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
      let saving = core.clone();
@@ -830,12 +757,12 @@ index fceb66e0..239f600a 100644
              if let Err(e) = saving.set_config(&patch).await {
                  eprintln!("[core] setting from the phone not saved: {e}");
 diff --git a/native/crates/livi-core/src/pairing.rs b/native/crates/livi-core/src/pairing.rs
-index a6acc292..c4cf1bba 100644
+index 3eac858c..8a6dc2e9 100644
 --- a/native/crates/livi-core/src/pairing.rs
 +++ b/native/crates/livi-core/src/pairing.rs
-@@ -27,7 +27,7 @@ pub async fn run(shared: Shared, hub: Arc<Hub>) {
-             }) => {
-                 if !hub.config().pairing_enabled {
+@@ -29,7 +29,7 @@ pub async fn run(shared: Shared, hub: Arc<Hub>) {
+                 let ours = pairs(&hub.watch().borrow().system.bluetooth, &mac);
+                 if !ours && !hub.config().pairing_enabled {
                      println!("[pairing] {mac} asks to pair, pairing is off, declined");
 -                    crate::spawn(answer(shared.clone(), id, false));
 +                    tokio::spawn(answer(shared.clone(), id, false));
@@ -843,7 +770,7 @@ index a6acc292..c4cf1bba 100644
                  }
                  hub.update(|s| {
 diff --git a/native/crates/livi-core/src/projection/airplay.rs b/native/crates/livi-core/src/projection/airplay.rs
-index 91fc7fe4..b42f5761 100644
+index e949239d..a363b503 100644
 --- a/native/crates/livi-core/src/projection/airplay.rs
 +++ b/native/crates/livi-core/src/projection/airplay.rs
 @@ -159,7 +159,7 @@ pub fn start(
@@ -865,7 +792,7 @@ index 91fc7fe4..b42f5761 100644
  
  pub struct Airplay {
 diff --git a/native/crates/livi-core/src/projection/android_auto.rs b/native/crates/livi-core/src/projection/android_auto.rs
-index 43a7bf3d..dc74f2bd 100644
+index 4d8aa548..e097342a 100644
 --- a/native/crates/livi-core/src/projection/android_auto.rs
 +++ b/native/crates/livi-core/src/projection/android_auto.rs
 @@ -203,7 +203,7 @@ impl GstAaMedia {
@@ -918,7 +845,7 @@ index 43a7bf3d..dc74f2bd 100644
                  });
              }
 diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
-index 5b227df2..4d36f65b 100644
+index 294ee4de..e94b3fed 100644
 --- a/native/crates/livi-core/src/projection/carplay.rs
 +++ b/native/crates/livi-core/src/projection/carplay.rs
 @@ -55,7 +55,7 @@ impl GstMedia {
@@ -930,7 +857,7 @@ index 5b227df2..4d36f65b 100644
              loop {
                  match events.recv().await {
                      Ok(OutputEvent::AudioStarted {
-@@ -858,7 +858,7 @@ impl ConfigSource {
+@@ -861,7 +861,7 @@ impl ConfigSource {
          let source = self.clone();
          let mut state = self.state.clone();
          let mut panels = self.panels.clone();
@@ -953,10 +880,10 @@ index 63d08077..47a1b5d2 100644
                  Ok(theme) => {
                      println!("[core] car maker theme {id} fetched");
 diff --git a/native/crates/livi-core/src/projection/cp.rs b/native/crates/livi-core/src/projection/cp.rs
-index 136c117a..2366b61f 100644
+index 2d25713f..6d9bdd13 100644
 --- a/native/crates/livi-core/src/projection/cp.rs
 +++ b/native/crates/livi-core/src/projection/cp.rs
-@@ -174,7 +174,7 @@ impl Projection {
+@@ -176,7 +176,7 @@ impl Projection {
              CpEvent::VideoCodec { .. } => {}
              CpEvent::PhoneUtcOffset { minutes } => {
                  if crate::gnss::timezone::settable() {
@@ -966,10 +893,10 @@ index 136c117a..2366b61f 100644
                      self.hub
                          .update(|s| s.system.utc_offset_minutes = Some(minutes));
 diff --git a/native/crates/livi-core/src/projection/input.rs b/native/crates/livi-core/src/projection/input.rs
-index 65c4e98b..5f904d1f 100644
+index 735999e8..6a590721 100644
 --- a/native/crates/livi-core/src/projection/input.rs
 +++ b/native/crates/livi-core/src/projection/input.rs
-@@ -200,7 +200,7 @@ impl Projection {
+@@ -229,7 +229,7 @@ impl Projection {
          self.cp.stack(id, cmd);
          if key == Key::SelectDown {
              let cp = self.cp.clone();
@@ -978,7 +905,7 @@ index 65c4e98b..5f904d1f 100644
                  tokio::time::sleep(SELECT_RELEASE).await;
                  cp.stack(id, StackCmd::KnobSelect(false));
              });
-@@ -256,7 +256,7 @@ impl Projection {
+@@ -288,7 +288,7 @@ impl Projection {
          self.aa.session(id, SessionCmd::Command(command));
          if key == Key::SelectDown {
              let aa = self.aa.clone();
@@ -988,10 +915,10 @@ index 65c4e98b..5f904d1f 100644
                  aa.session(id, SessionCmd::Command(Command::SelectUp));
              });
 diff --git a/native/crates/livi-core/src/projection/sessions.rs b/native/crates/livi-core/src/projection/sessions.rs
-index d4a7e9c3..5df37c7f 100644
+index 9229b825..02c8eea6 100644
 --- a/native/crates/livi-core/src/projection/sessions.rs
 +++ b/native/crates/livi-core/src/projection/sessions.rs
-@@ -113,7 +113,7 @@ impl Projection {
+@@ -127,7 +127,7 @@ impl Projection {
          let paging_stopped = self.devices.stop_paging();
          let (ended, sessions_ended) = oneshot::channel();
          let aa = self.aa.clone();
@@ -1000,7 +927,7 @@ index d4a7e9c3..5df37c7f 100644
              paging_stopped.await;
              let _ = sessions_ended.await;
              aa.phones_gone().await;
-@@ -294,7 +294,7 @@ impl Projection {
+@@ -312,7 +312,7 @@ impl Projection {
                      .and_then(|e| e.bt_mac().map(str::to_string))
                      .or_else(|| id.contains(':').then(|| id.to_string()));
                  if let Some(mac) = mac {
@@ -1009,7 +936,7 @@ index d4a7e9c3..5df37c7f 100644
                  }
              }
          }
-@@ -319,7 +319,7 @@ impl Projection {
+@@ -337,7 +337,7 @@ impl Projection {
                  self.sessions[i].index
              );
              let (cp, aa) = (self.cp.clone(), self.aa.clone());
@@ -1018,8 +945,8 @@ index d4a7e9c3..5df37c7f 100644
                  tokio::time::sleep(FORGET_GRACE).await;
                  match session {
                      Link::Cp(id) => cp.send(CpCmd::Close { id }),
-@@ -329,7 +329,7 @@ impl Projection {
-             });
+@@ -352,7 +352,7 @@ impl Projection {
+             }
          }
          if let Some(mac) = gone.bt_mac() {
 -            crate::spawn(self.devices.shared.clone().unpair(mac.to_string()));
@@ -1028,7 +955,7 @@ index d4a7e9c3..5df37c7f 100644
          self.publish();
      }
 diff --git a/native/crates/livi-core/src/projection/state.rs b/native/crates/livi-core/src/projection/state.rs
-index 2ef7e2a5..74037851 100644
+index d6c11429..b23f9fde 100644
 --- a/native/crates/livi-core/src/projection/state.rs
 +++ b/native/crates/livi-core/src/projection/state.rs
 @@ -8,7 +8,7 @@ impl Projection {
@@ -1041,10 +968,10 @@ index 2ef7e2a5..74037851 100644
                      println!("[clock] set by hand");
                  }
 diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
-index b6d239ac..339539fa 100644
+index 0f77b6b8..b6a2d492 100644
 --- a/native/crates/livi-core/src/server.rs
 +++ b/native/crates/livi-core/src/server.rs
-@@ -148,7 +148,7 @@ impl Core {
+@@ -168,7 +168,7 @@ impl Core {
          self.hub.update(|s| s.config = next);
          let wanted = self.config_saves.wanted.fetch_add(1, Ordering::SeqCst) + 1;
          let (saves, hub) = (self.config_saves.clone(), self.hub.clone());
@@ -1053,7 +980,7 @@ index b6d239ac..339539fa 100644
              tokio::time::sleep(SAVE_QUIET).await;
              if saves.wanted.load(Ordering::SeqCst) == wanted {
                  saves.write(&hub);
-@@ -458,12 +458,12 @@ impl Core {
+@@ -514,7 +514,7 @@ impl Core {
                  Ok(())
              }
              Action::ConnectDevice { id } => {
@@ -1061,14 +988,17 @@ index b6d239ac..339539fa 100644
 +                tokio::spawn(self.shared.clone().connect_paired(id));
                  Ok(())
              }
+             Action::BtScan => {
+@@ -550,7 +550,7 @@ impl Core {
+             }
              Action::AnswerPairing { id, accept } => {
                  self.hub.update(|s| crate::pairing::close(s, id));
 -                crate::spawn(crate::pairing::answer(self.shared.clone(), id, accept));
 +                tokio::spawn(crate::pairing::answer(self.shared.clone(), id, accept));
                  Ok(())
              }
-             Action::ApplySettings => {
-@@ -487,7 +487,7 @@ pub async fn serve(core: Arc<Core>, listener: UnixListener) {
+             Action::AnswerRestart { accept } => {
+@@ -588,7 +588,7 @@ pub async fn serve(core: Arc<Core>, listener: UnixListener) {
          match listener.accept().await {
              Ok((stream, _)) => {
                  let core = core.clone();
@@ -1077,7 +1007,7 @@ index b6d239ac..339539fa 100644
                      if let Err(e) = client(core, stream).await {
                          println!("[core] client gone: {e}");
                      }
-@@ -746,7 +746,7 @@ mod tests {
+@@ -849,7 +849,7 @@ pub(crate) mod tests {
          let core = Arc::new(Core::new(hub, file, uid, Arc::new(Notify::new()), senders));
          let path = dir.0.join("core.sock");
          let listener = UnixListener::bind(&path).unwrap();
@@ -1087,10 +1017,10 @@ index b6d239ac..339539fa 100644
      }
  
 diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
-index 551499c5..1bf4502b 100644
+index 1062fd57..955d9002 100644
 --- a/native/crates/livi-core/src/services.rs
 +++ b/native/crates/livi-core/src/services.rs
-@@ -55,7 +55,7 @@ struct Watched {
+@@ -59,7 +59,7 @@ struct Watched {
  
  fn watch_compositor(mut child: Child, quit: Arc<Notify>) -> Watched {
      let (stop, stop_rx) = oneshot::channel();
@@ -1099,7 +1029,7 @@ index 551499c5..1bf4502b 100644
          let _lifeline = crate::system::child::hold_lifeline(&mut child);
          tokio::select! {
              status = child.wait() => {
-@@ -283,10 +283,10 @@ impl Services {
+@@ -308,10 +308,10 @@ impl Services {
              _ => None,
          };
          let ctrl = CompositorControl::connect(ctrl_path);
@@ -1113,7 +1043,7 @@ index 551499c5..1bf4502b 100644
          }
          let gst = Output::new(paths.runtime.join("gst.sock"));
          if let Some(launch) = host_launch(&res, user_data, None) {
-@@ -329,14 +329,14 @@ impl Services {
+@@ -354,14 +354,14 @@ impl Services {
              println!("[core] running without a UI");
          }
          let compositor = compositor.map(|child| watch_compositor(child, quit));
@@ -1132,7 +1062,7 @@ index 551499c5..1bf4502b 100644
              hub.clone(),
              gst.clone(),
              livi_media::planes::CameraPlane::new(gst.clone(), ctrl.clone()),
-@@ -344,13 +344,13 @@ impl Services {
+@@ -369,13 +369,13 @@ impl Services {
              settings.clone(),
              host_ready_rx,
          ));
@@ -1150,7 +1080,7 @@ index 551499c5..1bf4502b 100644
              ctrl.fullscreen_changes(),
              hub.clone(),
              settings.clone(),
-@@ -359,7 +359,7 @@ impl Services {
+@@ -384,7 +384,7 @@ impl Services {
          if let Some(radio_asks) = asks.radio.take() {
              asks.router
                  .adapt(crate::media::Kind::Radio, crate::radio::now);
@@ -1159,7 +1089,7 @@ index 551499c5..1bf4502b 100644
                  hub.clone(),
                  gst.clone(),
                  radio_asks,
-@@ -371,16 +371,16 @@ impl Services {
+@@ -396,16 +396,16 @@ impl Services {
          }
          #[cfg(not(all(usb_host, feature = "sdr")))]
          let _ = (asks.radio.take(), resume_radio);
@@ -1179,7 +1109,7 @@ index 551499c5..1bf4502b 100644
                  hub.clone(),
                  gst.clone(),
                  cd_asks,
-@@ -391,7 +391,7 @@ impl Services {
+@@ -416,7 +416,7 @@ impl Services {
              ));
          }
          if let Some(files_asks) = asks.files.take() {
@@ -1188,7 +1118,7 @@ index 551499c5..1bf4502b 100644
                  hub.clone(),
                  gst.clone(),
                  video.clone(),
-@@ -404,7 +404,7 @@ impl Services {
+@@ -429,7 +429,7 @@ impl Services {
          if let Some(line_asks) = asks.line.take() {
              asks.router
                  .adapt(crate::media::Kind::Line, crate::line::now);
@@ -1197,7 +1127,7 @@ index 551499c5..1bf4502b 100644
                  hub.clone(),
                  gst.clone(),
                  line_asks,
-@@ -430,21 +430,21 @@ impl Services {
+@@ -454,21 +454,21 @@ impl Services {
              settings,
              video: video.clone(),
          };
@@ -1220,9 +1150,9 @@ index 551499c5..1bf4502b 100644
 -        crate::spawn(follow_state(
 +        tokio::spawn(follow_state(
              state.clone(),
+             ui_path,
              ctrl,
-             plane.clone(),
-@@ -452,10 +452,10 @@ impl Services {
+@@ -477,10 +477,10 @@ impl Services {
              video,
              clusters.clone(),
          ));
@@ -1237,16 +1167,7 @@ index 551499c5..1bf4502b 100644
  
          Self {
              helper,
-@@ -530,7 +530,7 @@ impl CarPlay {
-         let probing = source.clone();
-         if let Some(probe) = self.probe {
-             let mirror_features = self.mirror_features;
--            crate::spawn(async move {
-+            tokio::spawn(async move {
-                 let Some(codecs) = livi_media::output::probe_codecs(&probe).await else {
-                     return;
-                 };
-@@ -560,14 +560,14 @@ impl CarPlay {
+@@ -600,7 +600,7 @@ impl CarPlay {
          let (events_tx, events) = mpsc::unbounded_channel();
          let cp = livi_cp::manager::start(self.listener, ctx, events_tx);
          if crate::projection::cp_radio::wanted(std::env::var("LIVI_CP_RADIO").ok()) {
@@ -1255,16 +1176,7 @@ index 551499c5..1bf4502b 100644
          } else {
              println!("[core] CarPlay radio view not started (LIVI_CP_RADIO=1 starts it)");
          }
-         let wants = *asks.wants.borrow();
-         let shared = Shared::new(&self.sockets.shared);
--        crate::spawn(remote_input(shared.clone(), asks.commands_back.clone()));
--        crate::spawn(crate::pairing::run(shared.clone(), hub.clone()));
-+        tokio::spawn(remote_input(shared.clone(), asks.commands_back.clone()));
-+        tokio::spawn(crate::pairing::run(shared.clone(), hub.clone()));
-         let devices = Devices::new(
-             &self.user_data.join("devices.json"),
-             HelperSock::new(&self.sockets.carplay),
-@@ -589,7 +589,7 @@ impl CarPlay {
+@@ -636,7 +636,7 @@ impl CarPlay {
          );
          let (phone_io, phone_asks) = mpsc::unbounded_channel();
          let (phone_answers, phone_back) = mpsc::unbounded_channel();
@@ -1273,7 +1185,7 @@ index 551499c5..1bf4502b 100644
              phone_asks,
              aa_media.clone(),
              AaHelperSock::new(&self.sockets.android_auto),
-@@ -618,7 +618,7 @@ impl CarPlay {
+@@ -666,7 +666,7 @@ impl CarPlay {
              wants,
          );
          projection.hear_airplay(self.airplay_events, self.airplay_audio);
@@ -1282,15 +1194,6 @@ index 551499c5..1bf4502b 100644
      }
  }
  
-@@ -1111,7 +1111,7 @@ mod tests {
-         let _ = std::fs::remove_file(&path);
-         let listener = tokio::net::UnixListener::bind(&path).unwrap();
-         let (tx, mut rx) = mpsc::unbounded_channel();
--        crate::spawn(remote_input(Shared::new(&path), tx));
-+        tokio::spawn(remote_input(Shared::new(&path), tx));
-         let (mut sock, _) = listener.accept().await.unwrap();
-         let mut asked = [0u8; 10];
-         sock.read_exact(&mut asked).await.unwrap();
 diff --git a/native/crates/livi-core/src/stall_probe.rs b/native/crates/livi-core/src/stall_probe.rs
 index 64819559..6ee1c11a 100644
 --- a/native/crates/livi-core/src/stall_probe.rs
@@ -1591,7 +1494,7 @@ index 64819559..6ee1c11a 100644
      fn the_system_counts_come_from_proc_stat() {
          let stat = "cpu  1 2 3\nctxt 5\nprocs_running 7\nprocs_blocked 2\n";
 diff --git a/native/crates/livi-core/src/system/host_setup.rs b/native/crates/livi-core/src/system/host_setup.rs
-index 3738c0a3..d6321a0d 100644
+index f2227210..376fd6aa 100644
 --- a/native/crates/livi-core/src/system/host_setup.rs
 +++ b/native/crates/livi-core/src/system/host_setup.rs
 @@ -48,7 +48,7 @@ pub fn prepare() {
@@ -1617,10 +1520,10 @@ index 276a42a3..3f0de240 100644
      }
  
 diff --git a/native/crates/livi-core/src/update.rs b/native/crates/livi-core/src/update.rs
-index 428cf18b..c585033f 100644
+index 1a9e9329..1812e9b0 100644
 --- a/native/crates/livi-core/src/update.rs
 +++ b/native/crates/livi-core/src/update.rs
-@@ -405,7 +405,7 @@ pub async fn run(
+@@ -407,7 +407,7 @@ pub async fn run(
                      let (stop, stopped) = oneshot::channel::<()>();
                      let (client, progress, done, path) =
                          (client.clone(), progress_tx.clone(), done_tx.clone(), target.clone());
@@ -1629,73 +1532,1198 @@ index 428cf18b..c585033f 100644
                          let result = tokio::select! {
                              r = download(client, url, path, progress) => r,
                              _ = stopped => return,
-diff --git a/native/crates/livi-core/src/vehicle/cp_telemetry.rs b/native/crates/livi-core/src/vehicle/cp_telemetry.rs
-index d2f79d3a..4e59db9e 100644
---- a/native/crates/livi-core/src/vehicle/cp_telemetry.rs
-+++ b/native/crates/livi-core/src/vehicle/cp_telemetry.rs
-@@ -126,7 +126,7 @@ impl CpTelemetry {
-             if !status.is_empty() {
-                 let helper = self.helper.clone();
-                 let status = Value::Object(status);
--                crate::spawn(async move { helper.send_vehicle_status(&status).await });
-+                tokio::spawn(async move { helper.send_vehicle_status(&status).await });
-             }
-         }
-         let gauges: Map<String, Value> = GAUGE_KEYS
-@@ -151,7 +151,7 @@ impl CpTelemetry {
-                 accuracy_m: num(gps, "accuracyM"),
-             });
-             let helper = self.helper.clone();
--            crate::spawn(async move { helper.send_location(&nmea).await });
-+            tokio::spawn(async move { helper.send_location(&nmea).await });
-         }
-         if changed(prev, next, NOTIFICATION) {
-             let note = next.get(NOTIFICATION).and_then(Value::as_object);
-@@ -220,7 +220,7 @@ mod tests {
-         let path = dir.0.join("cp-bt.sock");
-         let listener = UnixListener::bind(&path).unwrap();
-         let (tx, rx) = mpsc::unbounded_channel();
--        crate::spawn(async move {
-+        tokio::spawn(async move {
-             while let Ok((stream, _)) = listener.accept().await {
-                 let (rd, mut wr) = stream.into_split();
-                 let mut line = String::new();
 diff --git a/native/crates/livi-core/src/vehicle/telemetry.rs b/native/crates/livi-core/src/vehicle/telemetry.rs
-index 9b666e36..812a3fb4 100644
+deleted file mode 100644
+index 9b666e36..00000000
 --- a/native/crates/livi-core/src/vehicle/telemetry.rs
-+++ b/native/crates/livi-core/src/vehicle/telemetry.rs
-@@ -547,7 +547,7 @@ impl Telemetry {
- 
- pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, saved: Saved) {
-     let (app, io, mut pushed) = socket(core.hub.watch());
++++ /dev/null
+@@ -1,1181 +0,0 @@
+-// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+-// SPDX-License-Identifier: GPL-3.0-or-later
+-// Additional terms: see NOTICE
+-
+-use std::sync::Arc;
+-
+-use axum::http::StatusCode;
+-use livi_base::time::unix_ms;
+-use livi_core_proto::config::{
+-    AppearanceMode, AppearanceSetting, CarType, Config, EvConnectorType, NIGHT_MODE_KEYS,
+-};
+-use livi_core_proto::state::State;
+-use serde_json::{Map, Value, json};
+-use socketioxide::SocketIo;
+-use socketioxide::extract::{Data, SocketRef};
+-use tokio::net::TcpListener;
+-use tokio::sync::{mpsc, watch};
+-use tower_http::cors::CorsLayer;
+-
+-use crate::files::state_files::Saved;
+-use crate::server::Core;
+-
+-pub type Snapshot = Map<String, Value>;
+-
+-pub const PORT: u16 = 4000;
+-const UPDATE: &str = "telemetry:update";
+-const PUSH: &str = "telemetry:push";
+-pub const HTTP_PUSH: &str = "/telemetry";
+-pub const CLIMATE: &str = "climate";
+-pub const NOTIFICATION: &str = "notification";
+-pub const SOURCE: &str = "source";
+-const FROM_OUTSIDE: &str = "external";
+-const FROM_DEFAULTS: &str = "default";
+-const FROM_LAST_RUN: &str = "saved";
+-const RENAMED: [(&str, &str); 1] = [("turn", "turnSignal")];
+-const NESTED: [&str; 8] = [
+-    "gps",
+-    "can",
+-    CLIMATE,
+-    "tirePressure",
+-    "doors",
+-    "seatBelts",
+-    NOTIFICATION,
+-    "telltales",
+-];
+-const VOLUME_STEP: f64 = 0.005;
+-const CALIBRATION: (f64, f64) = (0.5, 1.5);
+-
+-pub fn merge(snap: &mut Snapshot, patch: &Value) -> Option<Snapshot> {
+-    let patch = patch.as_object().filter(|p| !p.is_empty())?;
+-    let mut changed = Snapshot::new();
+-    for (key, incoming) in patch {
+-        let key = match RENAMED.iter().find(|(old, _)| old == key) {
+-            Some((_, new)) if patch.contains_key(*new) => continue,
+-            Some((_, new)) => *new,
+-            None => key.as_str(),
+-        };
+-        let incoming = &with_source(key, incoming);
+-        let merged = match (incoming, snap.get(key)) {
+-            (Value::Object(inc), Some(Value::Object(prev))) if NESTED.contains(&key) => {
+-                let mut block = prev.clone();
+-                block.extend(inc.clone());
+-                Value::Object(block)
+-            }
+-            _ => incoming.clone(),
+-        };
+-        snap.insert(key.to_string(), merged.clone());
+-        changed.insert(key.to_string(), merged);
+-    }
+-    if !patch.contains_key("ts") {
+-        let ts = Value::from(unix_ms() as u64);
+-        snap.insert("ts".into(), ts.clone());
+-        changed.insert("ts".into(), ts);
+-    }
+-    Some(changed)
+-}
+-
+-fn with_source(key: &str, incoming: &Value) -> Value {
+-    match incoming {
+-        Value::Object(block) if key == CLIMATE && !block.contains_key(SOURCE) => {
+-            let mut block = block.clone();
+-            block.insert(SOURCE.into(), FROM_OUTSIDE.into());
+-            Value::Object(block)
+-        }
+-        _ => incoming.clone(),
+-    }
+-}
+-
+-fn valid(lat: f64, lng: f64) -> bool {
+-    lat.is_finite()
+-        && lng.is_finite()
+-        && (-90.0..=90.0).contains(&lat)
+-        && (-180.0..=180.0).contains(&lng)
+-        && !(lat == 0.0 && lng == 0.0)
+-}
+-
+-fn projection_app(path: &str) -> Option<&str> {
+-    let rest = path.trim_start_matches('/').strip_prefix("projection")?;
+-    if rest.is_empty() {
+-        Some(rest)
+-    } else {
+-        rest.strip_prefix('/')
+-    }
+-}
+-
+-fn last_fix(gps: &Map<String, Value>) -> Option<Value> {
+-    let num = |k: &str| gps.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+-    let (lat, lng) = (num("lat")?, num("lng")?);
+-    if !valid(lat, lng) {
+-        return None;
+-    }
+-    let mut fix = json!({ "lat": lat, "lng": lng });
+-    for key in ["alt", "heading", "fixTs"] {
+-        if let Some(v) = gps.get(key).filter(|v| v.is_number()) {
+-            fix[key] = v.clone();
+-        }
+-    }
+-    Some(fix)
+-}
+-
+-pub const NIGHT_MODE: &str = "nightMode";
+-
+-fn night_modes_patch(modes: [bool; 4]) -> Value {
+-    Value::Object(
+-        NIGHT_MODE_KEYS
+-            .iter()
+-            .zip(modes)
+-            .map(|(k, v)| (k.to_string(), v.into()))
+-            .collect(),
+-    )
+-}
+-
+-const APPEARANCE_SETTING: &str = "appearanceSetting";
+-
+-struct Telemetry {
+-    core: Arc<Core>,
+-    io: SocketIo,
+-    snap: Snapshot,
+-    appearance: AppearanceMode,
+-    dark: bool,
+-    volume: Option<f64>,
+-    // OpenP2000: `Some(due)` while the run loop handles a batch of pushes: one publish at its end
+-    held: Option<bool>,
+-}
+-
+-impl Telemetry {
+-    fn new(core: Arc<Core>, io: SocketIo, saved: &Saved) -> Self {
+-        let cfg = core.hub.config();
+-        let mut t = Self {
+-            core,
+-            io,
+-            snap: Snapshot::new(),
+-            appearance: cfg.appearance_mode,
+-            dark: cfg.dark_mode,
+-            volume: None,
+-            held: None,
+-        };
+-        t.seed(&cfg, saved);
+-        t
+-    }
+-
+-    fn seed(&mut self, cfg: &Config, saved: &Saved) {
+-        let mut patch = Snapshot::new();
+-        if let Some(night) = cfg.appearance_mode.night_mode() {
+-            patch.insert(NIGHT_MODE.into(), night.into());
+-        }
+-        if let Some(fix) = saved.gps.as_ref().and_then(last_fix) {
+-            patch.insert("gps".into(), fix);
+-        }
+-        if let Some(vehicle) = &saved.vehicle {
+-            patch.extend(vehicle.clone());
+-        }
+-        if cfg.hu_volume.is_finite() {
+-            let level = cfg.hu_volume.clamp(0.0, 1.0);
+-            patch.insert("volume".into(), level.into());
+-            self.volume = Some(level);
+-        }
+-        let mut climate = livi_cp::vehicle_state::default_climate();
+-        let source = match &saved.climate {
+-            Some(last) => {
+-                climate.extend(last.clone());
+-                FROM_LAST_RUN
+-            }
+-            None => FROM_DEFAULTS,
+-        };
+-        climate.insert(SOURCE.into(), source.into());
+-        patch.insert(CLIMATE.into(), climate.into());
+-        merge(&mut self.snap, &Value::Object(patch));
+-    }
+-
+-    async fn publish(&mut self) {
+-        if let Some(due) = &mut self.held {
+-            *due = true;
+-            return;
+-        }
+-        self.publish_now().await;
+-    }
+-
+-    async fn publish_now(&self) {
+-        let snap = self.snap.clone();
+-        self.core.hub.update(|s| s.telemetry = snap);
+-        let _ = self.io.emit(UPDATE, &self.snap).await;
+-    }
+-
+-    async fn push(&mut self, patch: &Value) {
+-        if let Some(page) = patch.get("path").and_then(Value::as_str)
+-            && let Some(app) = projection_app(page)
+-        {
+-            let _ = self.core.open_page.send(page.to_string());
+-            if !app.is_empty() {
+-                self.core.open_app(app.to_string());
+-            }
+-        }
+-        if let Some(name) = patch.get("key").and_then(Value::as_str) {
+-            self.core.press_key(name.to_string());
+-        }
+-        self.night_modes_from(patch).await;
+-        self.appearance_setting_from(patch).await;
+-        let path = self.snap.get("path").cloned();
+-        let Some(changed) = merge(&mut self.snap, patch) else {
+-            return;
+-        };
+-        self.publish().await;
+-        if let Some(page) = self.snap.get("path").filter(|p| Some(*p) != path.as_ref())
+-            && let Some(page) = page.as_str()
+-            && projection_app(page).is_none()
+-        {
+-            let _ = self.core.open_page.send(page.to_string());
+-        }
+-        if let Some(level) = changed.get("volume").and_then(Value::as_f64) {
+-            self.volume_from(level).await;
+-        }
+-        if let Some(name) = changed.get("eqProfile").and_then(Value::as_str) {
+-            self.eq_profile_from(name).await;
+-        }
+-        if let Some(dark) = changed.get("darkMode").and_then(Value::as_bool) {
+-            self.dark_from(dark).await;
+-        }
+-        if let Some(name) = changed.get("carType").and_then(Value::as_str) {
+-            self.car_type_from(name).await;
+-        }
+-        if let Some(names) = changed.get("evConnectorTypes").and_then(Value::as_array) {
+-            self.connectors_from(names).await;
+-        }
+-        self.display_from(&changed).await;
+-        // OpenP2000: the config (a clone of all of it) is read only for a push that needs it
+-        if !changed.contains_key("evMaxAcPowerKw") && !changed.contains_key("evMaxDcPowerKw") {
+-            return;
+-        }
+-        let cfg = self.core.hub.config();
+-        for (key, now) in [
+-            ("evMaxAcPowerKw", cfg.ev_max_ac_power_kw),
+-            ("evMaxDcPowerKw", cfg.ev_max_dc_power_kw),
+-        ] {
+-            if let Some(kw) = changed
+-                .get(key)
+-                .and_then(Value::as_f64)
+-                .filter(|kw| *kw > 0.0)
+-                && now != Some(kw)
+-            {
+-                self.save(json!({ key: kw })).await;
+-            }
+-        }
+-    }
+-
+-    async fn appearance(&mut self, mode: AppearanceMode) {
+-        if mode == self.appearance {
+-            return;
+-        }
+-        self.appearance = mode;
+-        if let Some(night) = mode.night_mode()
+-            && merge(&mut self.snap, &json!({ NIGHT_MODE: night })).is_some()
+-        {
+-            self.publish().await;
+-        }
+-    }
+-
+-    async fn night_modes_from(&self, patch: &Value) {
+-        let flag = |key: &str| patch.get(key).and_then(Value::as_bool);
+-        let night = flag(NIGHT_MODE);
+-        let asked = |key: &str| night.is_some() || flag(key).is_some();
+-        if !NIGHT_MODE_KEYS.iter().any(|k| asked(k)) {
+-            return;
+-        }
+-        let mut cfg = self.core.hub.config();
+-        let saved = cfg.night_modes();
+-        let mut modes = night.map_or(saved, |night| [night; 4]);
+-        for (mode, key) in modes.iter_mut().zip(NIGHT_MODE_KEYS) {
+-            if let Some(night) = flag(key) {
+-                *mode = night;
+-            }
+-        }
+-        cfg.set_night_modes(modes);
+-        cfg.couple_night_modes(asked);
+-        if cfg.night_modes() != saved || cfg.appearance_mode != AppearanceMode::Auto {
+-            self.save(night_modes_patch(cfg.night_modes())).await;
+-        }
+-    }
+-
+-    async fn appearance_setting_from(&self, patch: &Value) {
+-        let Some(setting) = patch
+-            .get(APPEARANCE_SETTING)
+-            .and_then(|v| serde_json::from_value::<AppearanceSetting>(v.clone()).ok())
+-        else {
+-            return;
+-        };
+-        if setting != self.core.hub.config().appearance_setting {
+-            self.save(json!({ APPEARANCE_SETTING: setting })).await;
+-        }
+-    }
+-
+-    async fn dark_mode(&mut self, dark: bool) {
+-        if dark == self.dark {
+-            return;
+-        }
+-        self.dark = dark;
+-        self.push(&json!({ "darkMode": dark })).await;
+-    }
+-
+-    async fn dark_from(&mut self, dark: bool) {
+-        self.dark = dark;
+-        if self.core.hub.config().dark_mode != dark {
+-            self.save(json!({ "darkMode": dark })).await;
+-        }
+-    }
+-
+-    fn new_volume(&self, raw: f64) -> Option<f64> {
+-        let level = raw.is_finite().then(|| raw.clamp(0.0, 1.0))?;
+-        let same = self
+-            .volume
+-            .is_some_and(|last| (level - last).abs() < VOLUME_STEP);
+-        (!same).then_some(level)
+-    }
+-
+-    async fn hu_volume(&mut self, raw: f64) {
+-        let Some(level) = self.new_volume(raw) else {
+-            return;
+-        };
+-        self.volume = Some(level);
+-        self.push(&json!({ "volume": level })).await;
+-    }
+-
+-    async fn volume_from(&mut self, raw: f64) {
+-        let Some(level) = self.new_volume(raw) else {
+-            return;
+-        };
+-        self.volume = Some(level);
+-        println!(
+-            "[volume] head unit set to {} % from telemetry",
+-            (level * 100.0).round()
+-        );
+-        self.save(json!({ "huVolume": level })).await;
+-    }
+-
+-    async fn eq_profile_from(&self, name: &str) {
+-        let cfg = self.core.hub.config();
+-        if cfg.eq_profile == name || !(name.is_empty() || cfg.eq_profiles.contains_key(name)) {
+-            return;
+-        }
+-        println!("[telemetry] eq profile {name:?} from the car");
+-        self.save(json!({ "eqProfile": name })).await;
+-    }
+-
+-    async fn car_type_from(&self, name: &str) {
+-        let Some(car) = CarType::from_name(name) else {
+-            return;
+-        };
+-        if self.core.hub.config().car_type == Some(car) {
+-            return;
+-        }
+-        println!("[telemetry] car type {name} from the car");
+-        self.save(json!({ "carType": car })).await;
+-    }
+-
+-    async fn connectors_from(&self, names: &[Value]) {
+-        let connectors: Vec<EvConnectorType> = names
+-            .iter()
+-            .filter_map(Value::as_str)
+-            .filter_map(EvConnectorType::from_name)
+-            .collect();
+-        if connectors.is_empty()
+-            || self.core.hub.config().ev_connector_types == Some(connectors.clone())
+-        {
+-            return;
+-        }
+-        self.save(json!({ "evConnectorTypes": connectors })).await;
+-    }
+-
+-    async fn display_from(&self, changed: &Snapshot) {
+-        if !DISPLAY_KEYS.iter().any(|k| changed.contains_key(*k)) {
+-            return;
+-        }
+-        let cfg = self.core.hub.config();
+-        let mut patch = Map::new();
+-        for (key, now, (lo, hi)) in [
+-            ("displayBrightness", cfg.display_brightness, (0.0, 1.0)),
+-            ("displayGamma", cfg.display_gamma, CALIBRATION),
+-            ("displayContrast", cfg.display_contrast, CALIBRATION),
+-            ("displayColorR", cfg.display_color_r, CALIBRATION),
+-            ("displayColorG", cfg.display_color_g, CALIBRATION),
+-            ("displayColorB", cfg.display_color_b, CALIBRATION),
+-        ] {
+-            if let Some(v) = changed
+-                .get(key)
+-                .and_then(Value::as_f64)
+-                .filter(|v| v.is_finite())
+-                .map(|v| v.clamp(lo, hi))
+-                && v != now
+-            {
+-                patch.insert(key.into(), v.into());
+-            }
+-        }
+-        if !patch.is_empty() {
+-            self.save(Value::Object(patch)).await;
+-        }
+-    }
+-
+-    async fn save(&self, patch: Value) {
+-        if let Err(e) = self.core.set_config(&patch).await {
+-            eprintln!("[telemetry] config not saved: {e}");
+-        }
+-    }
+-}
+-
+-pub fn socket(
+-    state: watch::Receiver<State>,
+-) -> (axum::Router, SocketIo, mpsc::UnboundedReceiver<Value>) {
+-    let (service, io) = SocketIo::new_svc();
+-    let (pushes, pushed) = mpsc::unbounded_channel();
+-    let over_http = pushes.clone();
+-    io.ns("/", move |socket: SocketRef| {
+-        let snap = state.borrow().telemetry.clone();
+-        if !snap.is_empty() {
+-            let _ = socket.emit(UPDATE, &snap);
+-        }
+-        let pushes = pushes.clone();
+-        socket.on(PUSH, move |Data::<Value>(payload)| {
+-            let _ = pushes.send(payload);
+-            async {}
+-        });
+-        async {}
+-    });
+-    let http_push = move |body: axum::body::Bytes| {
+-        let pushes = over_http.clone();
+-        async move {
+-            match serde_json::from_slice::<Value>(&body) {
+-                Ok(patch @ Value::Object(_)) => {
+-                    let _ = pushes.send(patch);
+-                    StatusCode::NO_CONTENT
+-                }
+-                _ => StatusCode::BAD_REQUEST,
+-            }
+-        }
+-    };
+-    let app = axum::Router::new()
+-        .route(HTTP_PUSH, axum::routing::post(http_push))
+-        .fallback_service(service)
+-        .layer(CorsLayer::permissive());
+-    (app, io, pushed)
+-}
+-
+-async fn listen() -> Option<TcpListener> {
+-    for addr in [format!("[::]:{PORT}"), format!("0.0.0.0:{PORT}")] {
+-        match TcpListener::bind(&addr).await {
+-            Ok(listener) => return Some(listener),
+-            Err(e) => eprintln!("[telemetry] cannot listen on {addr}: {e}"),
+-        }
+-    }
+-    None
+-}
+-
+-#[cfg(in_process)]
+-type HostPatches = (
+-    mpsc::UnboundedSender<Value>,
+-    std::sync::Mutex<Option<mpsc::UnboundedReceiver<Value>>>,
+-);
+-
+-#[cfg(in_process)]
+-static HOST: std::sync::LazyLock<HostPatches> = std::sync::LazyLock::new(|| {
+-    let (tx, rx) = mpsc::unbounded_channel();
+-    (tx, std::sync::Mutex::new(Some(rx)))
+-});
+-
+-#[cfg(in_process)]
+-pub fn telemetry_from_host(json: &str) {
+-    match serde_json::from_str::<Value>(json) {
+-        Ok(patch @ Value::Object(_)) => {
+-            let _ = HOST.0.send(patch);
+-        }
+-        _ => eprintln!("[telemetry] host sent no object: {json}"),
+-    }
+-}
+-
+-#[cfg(in_process)]
+-pub async fn forward_host(inside: mpsc::UnboundedSender<Value>) {
+-    let taken = HOST.1.lock().unwrap_or_else(|e| e.into_inner()).take();
+-    let Some(mut patches) = taken else {
+-        return;
+-    };
+-    while let Some(patch) = patches.recv().await {
+-        if inside.send(patch).is_err() {
+-            return;
+-        }
+-    }
+-}
+-
+-/// OpenP2000: the keys `display_from` reads.
+-const DISPLAY_KEYS: [&str; 6] = [
+-    "displayBrightness",
+-    "displayGamma",
+-    "displayContrast",
+-    "displayColorR",
+-    "displayColorG",
+-    "displayColorB",
+-];
+-
+-/// OpenP2000: at most this many queued pushes join one publish.
+-const BATCH: usize = 64;
+-
+-/// OpenP2000: `first`, then the pushes already queued, with one publish at the end (each push
+-/// published the whole snapshot to the hub and the socket; at the session start that took
+-/// 1.1-1.2 s per push on the car).
+-async fn batch(
+-    t: &mut Telemetry,
+-    first: &Value,
+-    pushed: &mut mpsc::UnboundedReceiver<Value>,
+-    inside: &mut mpsc::UnboundedReceiver<Value>,
+-) {
+-    t.held = Some(false);
+-    t.push(first).await;
+-    for _ in 1..BATCH {
+-        let Ok(next) = pushed.try_recv().or_else(|_| inside.try_recv()) else {
+-            break;
+-        };
+-        t.push(&next).await;
+-    }
+-    t.end_batch().await;
+-}
+-
+-impl Telemetry {
+-    async fn end_batch(&mut self) {
+-        if self.held.take() == Some(true) {
+-            self.publish_now().await;
+-        }
+-    }
+-}
+-
+-pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, saved: Saved) {
+-    let (app, io, mut pushed) = socket(core.hub.watch());
 -    crate::spawn(async move {
-+    tokio::spawn(async move {
-         let Some(listener) = listen().await else {
-             return;
-         };
-@@ -1116,7 +1116,7 @@ mod tests {
-         let (app, _io, mut pushed) = socket(rx);
-         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-         let to = listener.local_addr().unwrap().to_string();
+-        let Some(listener) = listen().await else {
+-            return;
+-        };
+-        println!("[telemetry] listening on port {PORT}");
+-        if let Err(e) = axum::serve(listener, app).await {
+-            eprintln!("[telemetry] server stopped: {e}");
+-        }
+-    });
+-    let mut t = Telemetry::new(core.clone(), io, &saved);
+-    t.publish().await;
+-    let mut state = core.hub.watch();
+-    loop {
+-        tokio::select! {
+-            Some(patch) = pushed.recv() => {
+-                // OpenP2000: a push that holds this loop gets a line
+-                let _t = crate::stall_probe::Timed::new("telemetry push");
+-                batch(&mut t, &patch, &mut pushed, &mut inside).await;
+-            }
+-            Some(patch) = inside.recv() => batch(&mut t, &patch, &mut pushed, &mut inside).await,
+-            changed = state.changed() => {
+-                if changed.is_err() {
+-                    return;
+-                }
+-                let (mode, dark, volume) = {
+-                    let cfg = &state.borrow_and_update().config;
+-                    (cfg.appearance_mode, cfg.dark_mode, cfg.hu_volume)
+-                };
+-                t.held = Some(false);
+-                t.appearance(mode).await;
+-                t.dark_mode(dark).await;
+-                t.hu_volume(volume).await;
+-                t.end_batch().await;
+-            }
+-        }
+-    }
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use std::net::SocketAddr;
+-    use std::process::ExitCode;
+-    use std::time::Duration;
+-
+-    use livi_core_proto::state::{Front, PerScreen};
+-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+-    use tokio::net::TcpStream;
+-    use tokio::sync::Notify;
+-
+-    use super::*;
+-    use crate::files::config_file::tests::TempDir;
+-    use crate::files::config_file::{ConfigFile, defaults};
+-    use crate::hub::Hub;
+-
+-    fn state(config: Config, telemetry: Snapshot) -> State {
+-        State {
+-            front: PerScreen {
+-                main: Front::Livi,
+-                cluster: Front::Livi,
+-                aux: Front::Livi,
+-            },
+-            sessions: Default::default(),
+-            now_playing: Default::default(),
+-            audio: None,
+-            video_playback: None,
+-            telemetry,
+-            navigation: Default::default(),
+-            system: Default::default(),
+-            devices: Default::default(),
+-            update: Default::default(),
+-            cluster: Default::default(),
+-            dab: Default::default(),
+-            fm: Default::default(),
+-            line: Default::default(),
+-            cd: Default::default(),
+-            files: Default::default(),
+-            library: Default::default(),
+-            interaction: None,
+-            cameras: Vec::new(),
+-            mfi: Default::default(),
+-            config,
+-        }
+-    }
+-
+-    fn core(dir: &TempDir, config: Config) -> Arc<Core> {
+-        let livi = PerScreen {
+-            main: Front::Livi,
+-            cluster: Front::Livi,
+-            aux: Front::Livi,
+-        };
+-        let hub = Hub::new(state(config, Snapshot::new()));
+-        let file = ConfigFile::new(dir.0.join("config.json"), dir.0.join("backup.json"));
+-        let (senders, ..) = crate::projection::ui_channels(livi);
+-        Arc::new(Core::new(hub, file, 0, Arc::new(Notify::new()), senders))
+-    }
+-
+-    fn obj(v: Value) -> Snapshot {
+-        v.as_object().cloned().unwrap_or_default()
+-    }
+-
+-    #[test]
+-    fn gps_and_can_merge_by_field_everything_else_is_replaced() {
+-        let mut snap = obj(json!({ "gps": { "lat": 1.0, "lng": 2.0 }, "gear": "D", "ts": 5 }));
+-        let changed = merge(&mut snap, &json!({ "gps": { "lat": 3.0 }, "gear": 2 })).unwrap();
+-        assert_eq!(snap["gps"], json!({ "lat": 3.0, "lng": 2.0 }));
+-        assert_eq!(
+-            (&snap["gear"], &changed["gps"]),
+-            (&json!(2), &json!({ "lat": 3.0, "lng": 2.0 }))
+-        );
+-        assert!(changed["ts"].as_u64().unwrap() > 5);
+-        assert_eq!(snap["ts"], changed["ts"]);
+-
+-        merge(&mut snap, &json!({ "turn": "left" }));
+-        assert_eq!(
+-            (&snap["turnSignal"], snap.get("turn")),
+-            (&json!("left"), None)
+-        );
+-        merge(&mut snap, &json!({ "turn": "left", "turnSignal": "none" }));
+-        assert_eq!(snap["turnSignal"], "none", "the current name wins");
+-
+-        merge(
+-            &mut snap,
+-            &json!({ "tirePressure": { "frontLeftKpa": 230 } }),
+-        );
+-        merge(
+-            &mut snap,
+-            &json!({ "tirePressure": { "rearRightKpa": 210 } }),
+-        );
+-        assert_eq!(
+-            snap["tirePressure"],
+-            json!({ "frontLeftKpa": 230, "rearRightKpa": 210 })
+-        );
+-        merge(
+-            &mut snap,
+-            &json!({ "notification": { "title": "Frost", "open": true } }),
+-        );
+-        merge(&mut snap, &json!({ "notification": { "open": false } }));
+-        assert_eq!(
+-            snap["notification"],
+-            json!({ "title": "Frost", "open": false })
+-        );
+-        merge(&mut snap, &json!({ "telltales": { "abs": true } }));
+-        merge(&mut snap, &json!({ "telltales": { "seatBelt": true } }));
+-        assert_eq!(snap["telltales"], json!({ "abs": true, "seatBelt": true }));
+-        merge(&mut snap, &json!({ "doors": { "frontLeft": true } }));
+-        merge(&mut snap, &json!({ "doors": { "trunk": true } }));
+-        assert_eq!(snap["doors"], json!({ "frontLeft": true, "trunk": true }));
+-
+-        let changed = merge(&mut snap, &json!({ "can": { "id": 1 }, "ts": 7 })).unwrap();
+-        assert_eq!(
+-            (&snap["ts"], &changed["can"]),
+-            (&json!(7), &json!({ "id": 1 }))
+-        );
+-        assert!(merge(&mut snap, &json!({})).is_none());
+-        assert!(merge(&mut snap, &json!([1])).is_none());
+-        merge(&mut snap, &json!({ "gps": "lost" }));
+-        assert_eq!(snap["gps"], "lost");
+-    }
+-
+-    #[test]
+-    fn climate_merges_by_field_and_names_who_set_it() {
+-        let mut snap = Snapshot::new();
+-        merge(
+-            &mut snap,
+-            &json!({ "climate": { "auto": true, "fanLevel": 3, "source": "carplay" } }),
+-        );
+-        merge(&mut snap, &json!({ "climate": { "fanLevel": 5 } }));
+-        assert_eq!(
+-            snap["climate"],
+-            json!({ "auto": true, "fanLevel": 5, "source": "external" })
+-        );
+-        merge(
+-            &mut snap,
+-            &json!({ "climate": { "fanLevel": 4, "source": "car" } }),
+-        );
+-        assert_eq!(snap["climate"]["source"], "car");
+-    }
+-
+-    // OpenP2000: the queued pushes are taken in order and published once
+-    #[tokio::test]
+-    async fn queued_pushes_are_published_once_in_order() {
+-        let dir = TempDir::new();
+-        let core = core(&dir, defaults());
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-        let (_, mut frames) = core.hub.welcome();
+-        let (push, mut pushed) = mpsc::unbounded_channel();
+-        let (inner, mut inside) = mpsc::unbounded_channel();
+-        push.send(json!({ "speedKph": 10 })).unwrap();
+-        push.send(json!({ "speedKph": 30, "ts": 2 })).unwrap();
+-        inner.send(json!({ "fuelPct": 40, "ts": 3 })).unwrap();
+-        batch(&mut t, &json!({ "speedKph": 5 }), &mut pushed, &mut inside).await;
+-        let mut n = 0;
+-        while frames.try_recv().is_ok() {
+-            n += 1;
+-        }
+-        assert_eq!(n, 1, "one publish for the batch");
+-        assert_eq!(t.held, None);
+-        let telemetry = core.hub.watch().borrow().telemetry.clone();
+-        assert_eq!(
+-            (&telemetry["speedKph"], &telemetry["fuelPct"], &telemetry["ts"]),
+-            (&json!(30), &json!(40), &json!(3)),
+-            "the last push of each channel wins, in order"
+-        );
+-        assert!(pushed.try_recv().is_err() && inside.try_recv().is_err());
+-
+-        batch(&mut t, &json!({}), &mut pushed, &mut inside).await;
+-        assert!(frames.try_recv().is_err(), "an empty push publishes nothing");
+-    }
+-
+-    #[tokio::test]
+-    async fn the_config_and_the_last_run_seed_the_snapshot() {
+-        let dir = TempDir::new();
+-        let mut cfg = defaults();
+-        cfg.appearance_mode = AppearanceMode::Night;
+-        cfg.hu_volume = 0.5;
+-        let core = core(&dir, cfg);
+-        let (_, io, _) = socket(core.hub.watch());
+-        let saved = Saved {
+-            climate: obj(json!({ "auto": false, "driverTargetC": 19.0, "source": "carplay" }))
+-                .into(),
+-            gps: obj(
+-                json!({ "lat": 48.1, "lng": 11.5, "alt": 520.0, "speedMs": 30.0, "fixTs": 9 }),
+-            )
+-            .into(),
+-            vehicle: obj(json!({ "fuelPct": 42, "odometerKm": 123456 })).into(),
+-            ..Saved::default()
+-        };
+-        let mut t = Telemetry::new(core.clone(), io, &saved);
+-        assert_eq!(t.snap["nightMode"], true);
+-        assert!(t.snap.get("clusterUiNightMode").is_none());
+-        assert_eq!(
+-            (&t.snap["fuelPct"], &t.snap["odometerKm"]),
+-            (&json!(42), &json!(123456))
+-        );
+-        assert_eq!(t.snap["volume"], 0.5);
+-        assert_eq!(
+-            t.snap["gps"],
+-            json!({ "lat": 48.1, "lng": 11.5, "alt": 520.0, "fixTs": 9 })
+-        );
+-        let climate = &t.snap["climate"];
+-        assert_eq!(
+-            (
+-                &climate["auto"],
+-                &climate["driverTargetC"],
+-                &climate["fanLevel"]
+-            ),
+-            (&json!(false), &json!(19.0), &json!(3)),
+-            "the last run's values over LIVI's own"
+-        );
+-        assert_eq!(climate["source"], "saved");
+-
+-        t.push(&json!({ "volume": 0.502 })).await;
+-        assert_eq!(core.hub.config().hu_volume, 0.5);
+-        t.push(&json!({ "volume": 2.0 })).await;
+-        assert_eq!(core.hub.config().hu_volume, 1.0);
+-        assert_eq!(core.hub.watch().borrow().telemetry["volume"], 2.0);
+-
+-        core.set_config(&json!({ "huVolume": 0.3 })).await.unwrap();
+-        t.hu_volume(core.hub.config().hu_volume).await;
+-        assert_eq!(core.hub.watch().borrow().telemetry["volume"], 0.3);
+-        assert_eq!(core.hub.config().hu_volume, 0.3);
+-
+-        t.appearance(AppearanceMode::Night).await;
+-        t.appearance(AppearanceMode::Day).await;
+-        assert_eq!(core.hub.watch().borrow().telemetry["nightMode"], false);
+-        assert_eq!(
+-            core.hub.config().appearance_mode,
+-            AppearanceMode::Night,
+-            "LIVI's own night mode keeps the setting"
+-        );
+-        t.appearance(AppearanceMode::Auto).await;
+-        assert_eq!(t.snap["nightMode"], false);
+-    }
+-
+-    #[tokio::test]
+-    async fn a_new_path_opens_its_page_once() {
+-        let dir = TempDir::new();
+-        let core = core(&dir, defaults());
+-        let mut pages = core.open_page.subscribe();
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-        t.push(&json!({ "path": "/media" })).await;
+-        t.push(&json!({ "path": "/media", "speedKph": 3 })).await;
+-        t.push(&json!({ "path": 5 })).await;
+-        t.push(&json!({ "path": "/settings" })).await;
+-        assert_eq!(pages.try_recv(), Ok("/media".into()));
+-        assert_eq!(pages.try_recv(), Ok("/settings".into()));
+-        assert!(pages.try_recv().is_err());
+-    }
+-
+-    #[tokio::test]
+-    async fn a_projection_path_brings_the_projection_up_every_time() {
+-        let dir = TempDir::new();
+-        let core = core(&dir, defaults());
+-        let mut pages = core.open_page.subscribe();
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-        t.push(&json!({ "path": "/projection/maps" })).await;
+-        t.push(&json!({ "path": "/projection/maps" })).await;
+-        t.push(&json!({ "path": "/projection" })).await;
+-        assert_eq!(pages.try_recv(), Ok("/projection/maps".into()));
+-        assert_eq!(pages.try_recv(), Ok("/projection/maps".into()));
+-        assert_eq!(pages.try_recv(), Ok("/projection".into()));
+-        assert!(pages.try_recv().is_err());
+-    }
+-
+-    #[tokio::test]
+-    async fn a_pushed_key_is_pressed_on_every_push() {
+-        let dir = TempDir::new();
+-        let (senders, mut asks, ..) = crate::projection::ui_channels(PerScreen {
+-            main: Front::Livi,
+-            cluster: Front::Livi,
+-            aux: Front::Livi,
+-        });
+-        let hub = Hub::new(state(defaults(), Snapshot::new()));
+-        let file = ConfigFile::new(dir.0.join("config.json"), dir.0.join("backup.json"));
+-        let core = Arc::new(Core::new(hub, file, 0, Arc::new(Notify::new()), senders));
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-        t.push(&json!({ "key": "zoomIn" })).await;
+-        t.push(&json!({ "key": "zoomIn" })).await;
+-        t.push(&json!({ "key": 5 })).await;
+-        for _ in 0..2 {
+-            assert!(matches!(
+-                asks.commands.try_recv(),
+-                Ok(crate::projection::UiCommand::PressKey(k)) if k == "zoomIn"
+-            ));
+-        }
+-        assert!(asks.commands.try_recv().is_err());
+-    }
+-
+-    #[test]
+-    fn the_app_follows_projection_in_the_path() {
+-        assert_eq!(projection_app("/projection/maps"), Some("maps"));
+-        assert_eq!(
+-            projection_app("projection/mobilephone"),
+-            Some("mobilephone")
+-        );
+-        assert_eq!(projection_app("/projection"), Some(""));
+-        assert_eq!(
+-            projection_app("/projection/comgooglemaps://?daddr=Hamburg"),
+-            Some("comgooglemaps://?daddr=Hamburg")
+-        );
+-        assert_eq!(projection_app("/projections"), None);
+-        assert_eq!(projection_app("/media"), None);
+-    }
+-
+-    #[test]
+-    fn livis_climate_is_what_the_contract_names() {
+-        let climate = Value::Object(livi_cp::vehicle_state::default_climate());
+-        let named: livi_core_proto::telemetry::Climate = serde_json::from_value(climate).unwrap();
+-        let back = serde_json::to_value(&named).unwrap();
+-        let unsent: Vec<&String> = back
+-            .as_object()
+-            .unwrap()
+-            .iter()
+-            .filter(|(key, v)| v.is_null() && *key != SOURCE)
+-            .map(|(key, _)| key)
+-            .collect();
+-        assert!(
+-            unsent.is_empty(),
+-            "the contract names {unsent:?}, LIVI never sends them"
+-        );
+-    }
+-
+-    #[tokio::test]
+-    async fn display_calibration_from_outside_goes_into_the_config_within_its_range() {
+-        let dir = TempDir::new();
+-        let core = core(&dir, defaults());
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-
+-        t.push(&json!({
+-            "displayBrightness": 0.4,
+-            "displayGamma": 1.2,
+-            "displayContrast": 3.0,
+-            "displayColorR": 0.9,
+-            "displayColorG": "x",
+-            "displayColorB": 0.1,
+-        }))
+-        .await;
+-        let cfg = core.hub.config();
+-        assert_eq!(
+-            (
+-                cfg.display_brightness,
+-                cfg.display_gamma,
+-                cfg.display_contrast,
+-                cfg.display_color_r,
+-                cfg.display_color_g,
+-                cfg.display_color_b
+-            ),
+-            (0.4, 1.2, 1.5, 0.9, 1.0, 0.5)
+-        );
+-    }
+-
+-    #[tokio::test]
+-    async fn the_car_type_and_connectors_from_the_car_go_into_the_config() {
+-        let dir = TempDir::new();
+-        let core = core(&dir, defaults());
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-
+-        t.push(&json!({ "carType": "hybridGasoline" })).await;
+-        assert_eq!(core.hub.config().car_type, Some(CarType::HybridGasoline));
+-        t.push(&json!({ "carType": "Steam" })).await;
+-        t.push(&json!({ "carType": 10 })).await;
+-        assert_eq!(core.hub.config().car_type, Some(CarType::HybridGasoline));
+-
+-        t.push(&json!({ "evConnectorTypes": ["Combo2", "Type 2", "mennekes"] }))
+-            .await;
+-        let both = Some(vec![EvConnectorType::Combo2, EvConnectorType::Mennekes]);
+-        assert_eq!(core.hub.config().ev_connector_types, both);
+-        t.push(&json!({ "evConnectorTypes": ["Type 2"] })).await;
+-        t.push(&json!({ "evConnectorTypes": ["Combo2", "Mennekes"] }))
+-            .await;
+-        assert_eq!(core.hub.config().ev_connector_types, both);
+-
+-        t.push(&json!({ "evMaxAcPowerKw": 11, "evMaxDcPowerKw": 0 }))
+-            .await;
+-        assert_eq!(core.hub.config().ev_max_ac_power_kw, Some(11.0));
+-        assert_eq!(
+-            core.hub.config().ev_max_dc_power_kw,
+-            None,
+-            "zero is no power"
+-        );
+-        t.push(&json!({ "evMaxDcPowerKw": 150.5 })).await;
+-        assert_eq!(core.hub.config().ev_max_dc_power_kw, Some(150.5));
+-    }
+-
+-    #[tokio::test]
+-    async fn the_car_picks_an_eq_profile_by_name() {
+-        let dir = TempDir::new();
+-        let mut cfg = defaults();
+-        cfg.eq_profiles
+-            .insert("Bass".into(), livi_core_proto::config::EqProfile::default());
+-        let core = core(&dir, cfg);
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-
+-        t.push(&json!({ "eqProfile": "Nope" })).await;
+-        assert_eq!(core.hub.config().eq_profile, "");
+-        t.push(&json!({ "eqProfile": "Bass" })).await;
+-        assert_eq!(core.hub.config().eq_profile, "Bass");
+-        t.push(&json!({ "eqProfile": "" })).await;
+-        assert_eq!(core.hub.config().eq_profile, "");
+-    }
+-
+-    #[tokio::test]
+-    async fn dark_mode_from_the_car_sets_livis_look_and_follows_the_setting() {
+-        let dir = TempDir::new();
+-        let core = core(&dir, defaults());
+-        let (_, io, _) = socket(core.hub.watch());
+-        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+-        let dark = core.hub.config().dark_mode;
+-
+-        t.push(&json!({ "darkMode": !dark })).await;
+-        assert_eq!(core.hub.config().dark_mode, !dark);
+-
+-        core.set_config(&json!({ "darkMode": dark })).await.unwrap();
+-        t.dark_mode(dark).await;
+-        assert_eq!(t.snap["darkMode"], json!(dark));
+-
+-        t.push(&json!({ "darkMode": !dark })).await;
+-        assert_eq!(core.hub.config().dark_mode, !dark, "the car wins again");
+-        t.push(&json!({ "darkMode": "yes" })).await;
+-        assert_eq!(core.hub.config().dark_mode, !dark);
+-
+-        t.push(&json!({ "nightMode": true, "mainMapNightMode": false }))
+-            .await;
+-        assert_eq!(core.hub.config().night_modes(), [true, false, true, true]);
+-        assert_eq!(core.hub.config().appearance_mode, AppearanceMode::Auto);
+-        t.push(&json!({ "clusterUiNightMode": false, "mainUiNightMode": "yes" }))
+-            .await;
+-        assert_eq!(
+-            core.hub.config().night_modes(),
+-            [true, false, false, false],
+-            "a light UI takes its map along"
+-        );
+-        t.push(&json!({ "clusterMapNightMode": true })).await;
+-        assert_eq!(
+-            core.hub.config().night_modes(),
+-            [true, false, true, true],
+-            "a dark map darkens its UI"
+-        );
+-        t.push(&json!({ "nightMode": false })).await;
+-        assert_eq!(
+-            core.hub.config().night_modes(),
+-            [false; 4],
+-            "nightMode sets them all"
+-        );
+-        t.push(&json!({ "mainUiNightMode": true })).await;
+-        assert_eq!(
+-            core.hub.config().night_modes(),
+-            [true, true, false, false],
+-            "a dark UI takes its map along"
+-        );
+-        core.set_config(&json!({ "appearanceMode": "day" }))
+-            .await
+-            .unwrap();
+-        assert_eq!(core.hub.config().night_modes(), [false; 4]);
+-        t.push(&json!({ "nightMode": false })).await;
+-        assert_eq!(
+-            core.hub.config().appearance_mode,
+-            AppearanceMode::Auto,
+-            "the same night mode from the car hands back to Auto"
+-        );
+-
+-        t.push(&json!({ "appearanceSetting": "always" })).await;
+-        assert_eq!(
+-            core.hub.config().appearance_setting,
+-            AppearanceSetting::Always
+-        );
+-        t.push(&json!({ "appearanceSetting": "sometimes" })).await;
+-        assert_eq!(
+-            core.hub.config().appearance_setting,
+-            AppearanceSetting::Always
+-        );
+-    }
+-
+-    #[tokio::test]
+-    async fn nothing_known_leaves_only_the_climate_livi_starts_with() {
+-        let dir = TempDir::new();
+-        let mut cfg = defaults();
+-        cfg.hu_volume = f64::NAN;
+-        cfg.appearance_mode = AppearanceMode::Auto;
+-        let core = core(&dir, cfg);
+-        let (_, io, _) = socket(core.hub.watch());
+-        let saved = Saved {
+-            gps: obj(json!({ "lat": 0.0, "lng": 0.0 })).into(),
+-            climate: None,
+-            vehicle: None,
+-            ..Saved::default()
+-        };
+-        let mut t = Telemetry::new(core, io, &saved);
+-        let keys: Vec<&str> = t.snap.keys().map(String::as_str).collect();
+-        assert_eq!(keys, ["climate", "ts"]);
+-        t.volume_from(f64::INFINITY).await;
+-        assert_eq!(t.volume, None);
+-    }
+-
+-    async fn poll(addr: SocketAddr, method: &str, sid: &str, body: &str) -> String {
+-        let mut s = TcpStream::connect(addr).await.unwrap();
+-        let sid = if sid.is_empty() {
+-            String::new()
+-        } else {
+-            format!("&sid={sid}")
+-        };
+-        let req = format!(
+-            "{method} /socket.io/?EIO=4&transport=polling{sid} HTTP/1.1\r\nHost: livi\r\n\
+-             Connection: close\r\nContent-Type: text/plain;charset=UTF-8\r\n\
+-             Content-Length: {}\r\n\r\n{body}",
+-            body.len()
+-        );
+-        s.write_all(req.as_bytes()).await.unwrap();
+-        let mut out = String::new();
+-        tokio::time::timeout(Duration::from_secs(5), s.read_to_string(&mut out))
+-            .await
+-            .unwrap()
+-            .unwrap();
+-        out
+-    }
+-
+-    #[tokio::test]
+-    async fn a_push_over_plain_http_arrives_like_one_over_socket_io() {
+-        let (_tx, rx) = watch::channel(state(defaults(), Snapshot::new()));
+-        let (app, _io, mut pushed) = socket(rx);
+-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+-        let to = listener.local_addr().unwrap().to_string();
 -        crate::spawn(async move { axum::serve(listener, app).await });
-+        tokio::spawn(async move { axum::serve(listener, app).await });
-         let shell = |args: &'static str, to: &str| {
-             let mut words: Vec<String> = args.split_whitespace().map(str::to_string).collect();
-             words.extend(["--to".into(), to.to_string()]);
-@@ -1146,7 +1146,7 @@ mod tests {
-         let (app, io, mut pushed) = socket(rx);
-         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-         let addr = listener.local_addr().unwrap();
+-        let shell = |args: &'static str, to: &str| {
+-            let mut words: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+-            words.extend(["--to".into(), to.to_string()]);
+-            tokio::task::spawn_blocking(move || crate::vehicle::telemetry_cli::run(&words))
+-        };
+-
+-        assert_eq!(
+-            shell("set gear=R gps.lat=53.59", &to).await.unwrap(),
+-            ExitCode::SUCCESS
+-        );
+-        assert_eq!(
+-            pushed.recv().await,
+-            Some(json!({ "gear": "R", "gps": { "lat": 53.59 } }))
+-        );
+-        let posted = to.clone();
+-        let refused = tokio::task::spawn_blocking(move || {
+-            crate::vehicle::telemetry_cli::post(&posted, &json!([1]))
+-        });
+-        assert!(refused.await.unwrap().unwrap_err().contains("400"));
+-        assert!(pushed.try_recv().is_err());
+-    }
+-
+-    #[tokio::test]
+-    async fn a_socket_io_client_gets_the_snapshot_and_its_pushes_arrive() {
+-        let snap = obj(json!({ "speedKph": 42 }));
+-        let (_tx, rx) = watch::channel(state(defaults(), snap));
+-        let (app, io, mut pushed) = socket(rx);
+-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+-        let addr = listener.local_addr().unwrap();
 -        crate::spawn(async move { axum::serve(listener, app).await });
-+        tokio::spawn(async move { axum::serve(listener, app).await });
- 
-         let open = poll(addr, "GET", "", "").await;
-         let sid = open
+-
+-        let open = poll(addr, "GET", "", "").await;
+-        let sid = open
+-            .split("\"sid\":\"")
+-            .nth(1)
+-            .and_then(|s| s.split('"').next())
+-            .unwrap();
+-        let joining = poll(addr, "POST", sid, "40").await;
+-        assert!(joining.contains("ok"), "{open}\n---\n{joining}");
+-        let joined = poll(addr, "GET", sid, "").await;
+-        assert!(joined.contains("40{\"sid\""));
+-        assert!(joined.contains(r#"42["telemetry:update",{"speedKph":42}]"#));
+-
+-        poll(addr, "POST", sid, r#"42["telemetry:push",{"rpm":900}]"#).await;
+-        let push = tokio::time::timeout(Duration::from_secs(5), pushed.recv())
+-            .await
+-            .unwrap();
+-        assert_eq!(push, Some(json!({ "rpm": 900 })));
+-
+-        io.emit(UPDATE, &json!({ "rpm": 900 })).await.unwrap();
+-        assert!(
+-            poll(addr, "GET", sid, "")
+-                .await
+-                .contains(r#"42["telemetry:update",{"rpm":900}]"#)
+-        );
+-        let elsewhere = poll(addr, "GET", "", "").await;
+-        assert!(
+-            elsewhere.contains("Access-Control-Allow-Origin")
+-                || elsewhere.contains("access-control-allow-origin")
+-        );
+-    }
+-}
 diff --git a/native/crates/livi-cp/src/airplay.rs b/native/crates/livi-cp/src/airplay.rs
-index f59ddd18..4518e2dd 100644
+index 40355b0f..c181d5ae 100644
 --- a/native/crates/livi-cp/src/airplay.rs
 +++ b/native/crates/livi-cp/src/airplay.rs
-@@ -255,7 +255,7 @@ pub async fn serve(listener: TcpListener, ctx: Arc<AirplayCtx>) {
+@@ -257,7 +257,7 @@ pub async fn serve(listener: Listener, ctx: Arc<AirplayCtx>) {
      loop {
          match listener.accept().await {
              Ok((stream, peer)) => {
@@ -1704,7 +2732,7 @@ index f59ddd18..4518e2dd 100644
              }
              Err(e) => {
                  println!("{TAG} accept failed: {e}");
-@@ -892,7 +892,7 @@ fn event_port(
+@@ -897,7 +897,7 @@ fn event_port(
          }
      };
      let port = net::local_port(listener.local_addr());
@@ -1713,7 +2741,7 @@ index f59ddd18..4518e2dd 100644
          let Ok(Ok((stream, _))) = tokio::time::timeout(CONNECT_WITHIN, listener.accept()).await
          else {
              return;
-@@ -1019,7 +1019,7 @@ fn screen_proxy(key: [u8; 32], media: Arc<dyn AirplayMedia>) -> u16 {
+@@ -1024,7 +1024,7 @@ fn screen_proxy(key: [u8; 32], media: Arc<dyn AirplayMedia>) -> u16 {
          }
      };
      let port = net::local_port(listener.local_addr());
@@ -1723,10 +2751,10 @@ index f59ddd18..4518e2dd 100644
          else {
              println!("{TAG} screen: the phone did not connect");
 diff --git a/native/crates/livi-cp/src/airplay/buffered.rs b/native/crates/livi-cp/src/airplay/buffered.rs
-index b6d67324..cbbc323d 100644
+index 1bce2f26..764edcc9 100644
 --- a/native/crates/livi-cp/src/airplay/buffered.rs
 +++ b/native/crates/livi-cp/src/airplay/buffered.rs
-@@ -83,7 +83,7 @@ impl Buffered {
+@@ -82,7 +82,7 @@ impl Buffered {
          let listener = net::tcp_listener()?;
          let port = net::local_port(listener.local_addr());
          let (control, seen) = watch::channel(Control::default());
@@ -1736,10 +2764,10 @@ index b6d67324..cbbc323d 100644
              else {
                  return;
 diff --git a/native/crates/livi-cp/src/airplay/ptp.rs b/native/crates/livi-cp/src/airplay/ptp.rs
-index b54ac6a8..d440192d 100644
+index 739a3439..f33d4fdf 100644
 --- a/native/crates/livi-cp/src/airplay/ptp.rs
 +++ b/native/crates/livi-cp/src/airplay/ptp.rs
-@@ -156,8 +156,8 @@ impl Ptp {
+@@ -155,8 +155,8 @@ impl Ptp {
              clocks: clocks.clone(),
              base,
              tasks: [
@@ -1751,10 +2779,10 @@ index b54ac6a8..d440192d 100644
          });
          *shared = Arc::downgrade(&listener);
 diff --git a/native/crates/livi-cp/src/helper_sock.rs b/native/crates/livi-cp/src/helper_sock.rs
-index da45a74e..97764e76 100644
+index 92049d73..12efd692 100644
 --- a/native/crates/livi-cp/src/helper_sock.rs
 +++ b/native/crates/livi-cp/src/helper_sock.rs
-@@ -220,11 +220,11 @@ pub(crate) mod tests {
+@@ -226,11 +226,11 @@ pub(crate) mod tests {
          let listener = UnixListener::bind(path).unwrap();
          let reply = Arc::new(reply);
          let log = seen.clone();
@@ -1812,7 +2840,7 @@ index 377cd88e..4ae5c953 100644
                      if Pin::new(&mut tls).accept().await.is_err() {
                          return;
 diff --git a/native/crates/livi-cp/src/iap_tunnel.rs b/native/crates/livi-cp/src/iap_tunnel.rs
-index b611d375..4dcbcd5d 100644
+index f8ad8353..94e5cabe 100644
 --- a/native/crates/livi-cp/src/iap_tunnel.rs
 +++ b/native/crates/livi-cp/src/iap_tunnel.rs
 @@ -55,14 +55,14 @@ impl IapTunnel {
@@ -1851,7 +2879,7 @@ index b611d375..4dcbcd5d 100644
                      duplex(name, sock, keys, &deliver, &mut outgoing).await;
                  }));
 diff --git a/native/crates/livi-cp/src/keep_alive.rs b/native/crates/livi-cp/src/keep_alive.rs
-index 430f05f8..1b6b75a4 100644
+index 6c789c7a..a2f37112 100644
 --- a/native/crates/livi-cp/src/keep_alive.rs
 +++ b/native/crates/livi-cp/src/keep_alive.rs
 @@ -21,7 +21,7 @@ impl KeepAlive {
@@ -1889,10 +2917,10 @@ index 43c9bb1d..e21f7151 100644
  mod test_tls;
  #[cfg(test)]
 diff --git a/native/crates/livi-cp/src/manager.rs b/native/crates/livi-cp/src/manager.rs
-index 759a8308..b07d99ed 100644
+index d750619c..61d340a2 100644
 --- a/native/crates/livi-cp/src/manager.rs
 +++ b/native/crates/livi-cp/src/manager.rs
-@@ -257,7 +257,7 @@ pub fn start<M: Media>(
+@@ -258,7 +258,7 @@ pub fn start<M: Media>(
      events: mpsc::UnboundedSender<CpEvent>,
  ) -> CpHandle {
      let (cmds, cmd_rx) = mpsc::unbounded_channel();
@@ -1901,7 +2929,7 @@ index 759a8308..b07d99ed 100644
      CpHandle { cmds }
  }
  
-@@ -358,7 +358,7 @@ impl<M: Media> Manager<M> {
+@@ -359,7 +359,7 @@ impl<M: Media> Manager<M> {
          });
          let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
          let forward = self.stack_events.clone();
@@ -1910,7 +2938,7 @@ index 759a8308..b07d99ed 100644
              while let Some(ev) = ev_rx.recv().await {
                  if forward.send((id, ev)).is_err() {
                      return;
-@@ -515,7 +515,7 @@ impl<M: Media> Manager<M> {
+@@ -516,7 +516,7 @@ impl<M: Media> Manager<M> {
                      return;
                  }
                  let helper = self.ctx.helper.clone();
@@ -1919,7 +2947,7 @@ index 759a8308..b07d99ed 100644
                      match helper.disconnect_bt(&mac).await {
                          Ok(()) => {
                              println!("[CpSession] BT disconnected for {mac} — iAP2 moves to tunnel")
-@@ -562,7 +562,7 @@ impl<M: Media> Manager<M> {
+@@ -563,7 +563,7 @@ impl<M: Media> Manager<M> {
          } else {
              RESTART_EVERY
          };
@@ -1928,7 +2956,7 @@ index 759a8308..b07d99ed 100644
              tokio::time::sleep(delay).await;
              let _ = ticks.send((key, attempt));
          });
-@@ -576,7 +576,7 @@ impl<M: Media> Manager<M> {
+@@ -577,7 +577,7 @@ impl<M: Media> Manager<M> {
          println!("[CpManager] {udid} hears the start again ({attempt}/{RESTART_TRIES})");
          let helper = self.ctx.helper.clone();
          let target = udid.to_string();
@@ -1937,7 +2965,7 @@ index 759a8308..b07d99ed 100644
              let _ = helper.start_wired(&target).await;
          });
          if attempt < RESTART_TRIES {
-@@ -593,7 +593,7 @@ impl<M: Media> Manager<M> {
+@@ -594,7 +594,7 @@ impl<M: Media> Manager<M> {
          }
          let stuck = self.stuck.clone();
          let key = udid.to_string();
@@ -1946,7 +2974,7 @@ index 759a8308..b07d99ed 100644
              tokio::time::sleep(STUCK_AFTER).await;
              let _ = stuck.send(key);
          });
-@@ -608,7 +608,7 @@ impl<M: Media> Manager<M> {
+@@ -609,7 +609,7 @@ impl<M: Media> Manager<M> {
          println!("[CpManager] {udid} never opened carplay after the start, resetting its USB");
          let helper = self.ctx.helper.clone();
          let target = udid.to_string();
@@ -1955,7 +2983,7 @@ index 759a8308..b07d99ed 100644
              if let Err(e) = helper.reset_wired(&target).await {
                  eprintln!("[CpManager] {target}: usb reset not done: {e}");
              }
-@@ -1035,7 +1035,7 @@ impl<M: Media> Manager<M> {
+@@ -1041,7 +1041,7 @@ impl<M: Media> Manager<M> {
                      self.close(id);
                  }
                  let helper = self.ctx.helper.clone();
@@ -1964,7 +2992,7 @@ index 759a8308..b07d99ed 100644
                      let _ = helper.drop_iap2().await;
                  });
              }
-@@ -1080,7 +1080,6 @@ impl Notices {
+@@ -1086,7 +1086,6 @@ impl Notices {
  /// OpenP2000: `stack::run` on the CarPlay lane (`livi_base::lane`, `LIVI_LANES=0` keeps it on
  /// the caller's runtime). The socket was accepted on the caller's runtime; it moves to the lane
  /// as a plain socket and is registered there.
@@ -1972,7 +3000,7 @@ index 759a8308..b07d99ed 100644
  fn run_stack<M: Media>(
      sock: TcpStream,
      ctx: Arc<StackCtx<M>>,
-@@ -1088,7 +1087,7 @@ fn run_stack<M: Media>(
+@@ -1094,7 +1093,7 @@ fn run_stack<M: Media>(
      events: mpsc::UnboundedSender<StackEvent>,
  ) {
      if livi_base::lane::handle(livi_base::lane::CP).is_none() {
@@ -1981,7 +3009,7 @@ index 759a8308..b07d99ed 100644
          return;
      }
      let plain = match sock.into_std() {
-@@ -1138,7 +1137,7 @@ mod tests {
+@@ -1144,7 +1143,7 @@ mod tests {
              let lines = Arc::new(Mutex::new(Vec::new()));
              let subscriber = Arc::new(tokio::sync::Mutex::new(None));
              let (log, sub) = (lines.clone(), subscriber.clone());
@@ -1991,7 +3019,7 @@ index 759a8308..b07d99ed 100644
                      let (rd, mut wr) = sock.into_split();
                      let mut reader = BufReader::new(rd);
 diff --git a/native/crates/livi-cp/src/stack/control.rs b/native/crates/livi-cp/src/stack/control.rs
-index fefcb104..5f631510 100644
+index 807e8837..3cddaca0 100644
 --- a/native/crates/livi-cp/src/stack/control.rs
 +++ b/native/crates/livi-cp/src/stack/control.rs
 @@ -81,14 +81,9 @@ impl<M: Media> Conn<M> {
@@ -2051,7 +3079,7 @@ index fefcb104..5f631510 100644
                  Ok(Some(body)) => Response {
                      headers: vec![("Content-Type".into(), OCTET.into())],
                      body,
-@@ -303,47 +285,3 @@ mod setup_sent_tests {
+@@ -305,47 +287,3 @@ mod setup_sent_tests {
          assert!(up == "?" || up.parse::<f64>().is_ok(), "{up}");
      }
  }
@@ -2113,10 +3141,10 @@ index 9fae4e96..666214c0 100644
              gateway.url().into(),
              device,
 diff --git a/native/crates/livi-cp/src/timing_sync.rs b/native/crates/livi-cp/src/timing_sync.rs
-index 313f4bd6..1fdba937 100644
+index 00206ac3..b6cf750f 100644
 --- a/native/crates/livi-cp/src/timing_sync.rs
 +++ b/native/crates/livi-cp/src/timing_sync.rs
-@@ -52,7 +52,7 @@ impl TimingSync {
+@@ -51,7 +51,7 @@ impl TimingSync {
          let port = net::local_port(sock.local_addr());
          let clock = Arc::new(Mutex::new(TimingClock::new()));
          let heard = Arc::new(Mutex::new(None));
@@ -2125,7 +3153,7 @@ index 313f4bd6..1fdba937 100644
          Ok(Self {
              clock,
              sock,
-@@ -71,7 +71,7 @@ impl TimingSync {
+@@ -70,7 +70,7 @@ impl TimingSync {
          println!("[cpTiming] driving clock sync to {peer} (fast first requests: {fast})");
          let peer = net::v6(peer);
          let (sock, clock) = (self.sock.clone(), self.clock.clone());
@@ -2135,10 +3163,10 @@ index 313f4bd6..1fdba937 100644
              loop {
                  let pkt = lock(&clock).request();
 diff --git a/native/crates/livi-cp/src/video_proxy/tunnel.rs b/native/crates/livi-cp/src/video_proxy/tunnel.rs
-index 142cd050..5cbe30fe 100644
+index 06da55b6..f9c89257 100644
 --- a/native/crates/livi-cp/src/video_proxy/tunnel.rs
 +++ b/native/crates/livi-cp/src/video_proxy/tunnel.rs
-@@ -216,11 +216,11 @@ mod tests {
+@@ -210,11 +210,11 @@ mod tests {
          let SocketAddr::V6(at) = listener.local_addr().unwrap() else {
              unreachable!()
          };

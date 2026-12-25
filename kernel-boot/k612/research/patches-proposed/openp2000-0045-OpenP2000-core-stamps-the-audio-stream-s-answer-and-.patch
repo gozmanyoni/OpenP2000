@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 19:40:25 +1100
-Subject: [PATCH 045/116] OpenP2000: core stamps the audio stream's answer and
+Subject: [PATCH 045/175] OpenP2000: core stamps the audio stream's answer and
  what the wait cost
 
 On the car the media audio stream's answer reached core's handler about
@@ -37,7 +37,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-media/src/waitstat.rs
 
 diff --git a/native/crates/livi-cp/src/stack/control.rs b/native/crates/livi-cp/src/stack/control.rs
-index 628e3c22..0d148e48 100644
+index bea10157..8fa014de 100644
 --- a/native/crates/livi-cp/src/stack/control.rs
 +++ b/native/crates/livi-cp/src/stack/control.rs
 @@ -4,6 +4,22 @@
@@ -83,7 +83,7 @@ index 628e3c22..0d148e48 100644
              if self.cipher.is_none()
                  && let Some(keys) = self.pair_verify.control_keys()
              {
-@@ -248,3 +270,18 @@ fn before_pairing(method: &str, path: &str) -> bool {
+@@ -250,3 +272,18 @@ fn before_pairing(method: &str, path: &str) -> bool {
              .iter()
              .any(|p| path.ends_with(p))
  }
@@ -116,7 +116,7 @@ index bd89c7be..49bb5289 100644
  #[cfg(test)]
  pub(crate) mod test_dir {
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index e5058d1b..d1f702ab 100644
+index a4c3858c..c0d7205d 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -17,6 +17,12 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};

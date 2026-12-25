@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 09:36:44 +1100
-Subject: [PATCH 028/116] OpenP2000: the media host's plugin loading does not
+Subject: [PATCH 028/175] OpenP2000: the media host's plugin loading does not
  hold its commands
 
 OP_PREPARE loaded the plugins on the host's command loop, so the phone's
@@ -15,7 +15,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 13 insertions(+), 1 deletion(-)
 
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index c1f0e70d..af782071 100644
+index 9820b395..d6368ea8 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -82,7 +82,19 @@ pub struct Gst;

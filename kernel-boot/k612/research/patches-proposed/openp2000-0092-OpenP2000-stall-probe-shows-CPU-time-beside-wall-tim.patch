@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 09:28:27 +1100
-Subject: [PATCH 092/116] OpenP2000: stall probe shows CPU time beside wall
+Subject: [PATCH 092/175] OpenP2000: stall probe shows CPU time beside wall
  time
 
 speedtest13's long polls were seconds of wall time with little CPU;

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Thu, 24 Dec 2026 13:51:05 +0100
-Subject: [PATCH] Touch on the small panel: choices, switches, the other
- phone's tile, the title as Back
+Subject: [PATCH 168/175] Touch on the small panel: choices, switches, the
+ other phone's tile, the title as Back
 
 From the first drive with 0.8.0 on a P2000 in a Porsche with PCM 3.0:
 - A touch on an option of a choice (Tyres, Gear Position, ...) did nothing: SettingsState's
@@ -256,7 +256,7 @@ index 09d1dae3..6bb6ef41 100644
      if after != before {
          match (after, ui.get_page()) {
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 34d5caaa..0ca61a90 100644
+index 3796633f..c828342b 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
 @@ -307,6 +307,14 @@ export component AppWindow inherits Window {
@@ -275,7 +275,7 @@ index 34d5caaa..0ca61a90 100644
                  if root.held: VideoHeld {}
                  VideoControls {
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
-index 95b7647e..4ba020f5 100644
+index f45d9579..f5c18ff2 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
 +++ b/native/crates/livi-ui/ui/media_parts.slint
 @@ -52,6 +52,9 @@ export component RoundButton inherits Rectangle {
@@ -307,7 +307,7 @@ index 95b7647e..4ba020f5 100644
          }
      }
      touch := TouchArea {
-@@ -210,6 +214,7 @@ export component Transport inherits Rectangle {
+@@ -225,6 +229,7 @@ export component Transport inherits Rectangle {
                  icon: @image-url("icons/Shuffle.svg");
                  // The small panel: on is the tile's red line, not a red icon.
                  edge: root.shuffle;
@@ -315,7 +315,7 @@ index 95b7647e..4ba020f5 100644
                  icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
                  clicked => { root.shuffle-toggle(); }
              }
-@@ -249,6 +254,7 @@ export component Transport inherits Rectangle {
+@@ -264,6 +269,7 @@ export component Transport inherits Rectangle {
                  icon-size: round(root.small * 0.5 / 1px) * 1px;
                  icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
                  edge: root.repeat > 0;
@@ -324,15 +324,15 @@ index 95b7647e..4ba020f5 100644
                  clicked => { root.repeat-cycle(); }
              }
 diff --git a/native/crates/livi-ui/ui/nav.slint b/native/crates/livi-ui/ui/nav.slint
-index 459db8e4..89055691 100644
+index 352d80bb..036266f3 100644
 --- a/native/crates/livi-ui/ui/nav.slint
 +++ b/native/crates/livi-ui/ui/nav.slint
 @@ -2,7 +2,9 @@
  // SPDX-License-Identifier: GPL-3.0-or-later
  // Additional terms: see NOTICE
  
--export enum Page { home, projection, telemetry, media, camera, settings, interaction }
-+export enum Page { home, projection, telemetry, media, camera, settings, interaction,
+-export enum Page { home, projection, media, dashboard, camera, settings, interaction }
++export enum Page { home, projection, media, dashboard, camera, settings, interaction,
 +    // The small panel: CarPlay's or Android Auto's page while the other one runs.
 +    other-phone }
  

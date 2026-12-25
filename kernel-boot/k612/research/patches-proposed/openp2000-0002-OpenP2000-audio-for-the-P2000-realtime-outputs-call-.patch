@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 002/116] OpenP2000: audio for the P2000 (realtime outputs,
+Subject: [PATCH 002/175] OpenP2000: audio for the P2000 (realtime outputs,
  call microphone, fixed codecs)
 
 The fork's realtime audio model kept over upstream's new servo and software
@@ -11,26 +11,26 @@ helper, the fixed decoder list (LIVI_GST_CODECS) and the prewarm options.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../crates/livi-audio/examples/music_repro.rs | 128 +++
- .../examples/realtime_opus_repro.rs           | 158 +++
- .../crates/livi-audio/examples/warm_idle.rs   |  98 ++
- native/crates/livi-audio/src/player.rs        | 936 ++++++++++++++++--
- native/crates/livi-audio/src/player/fade.rs   | 257 +++++
- native/crates/livi-audio/src/player/uplink.rs |  89 +-
- native/crates/livi-audio/src/stream.rs        |  64 ++
- .../livi-core/src/audio/audio_devices.rs      |  47 +
- .../crates/livi-core/src/audio/host_output.rs |  57 ++
- native/crates/livi-cp/src/info.rs             | 113 ++-
- native/crates/livi-cp/src/stack.rs            |   8 +
- native/crates/livi-cp/src/stack/call_mic.rs   | 174 ++++
- native/crates/livi-cp/src/stack/feedback.rs   |  48 +-
- native/crates/livi-cp/src/stack/setup.rs      |  29 +-
- native/crates/livi-cp/src/stack/teardown.rs   |   8 +
- native/crates/livi-cp/src/stack/tests.rs      |  45 +
- native/crates/livi-media/Cargo.toml           |   1 +
- native/crates/livi-media/src/output.rs        |  56 +-
- native/crates/livi-output/src/gst.rs          |  37 +
- 19 files changed, 2223 insertions(+), 130 deletions(-)
+ .../crates/livi-audio/examples/music_repro.rs |  128 ++
+ .../examples/realtime_opus_repro.rs           |  158 +++
+ .../crates/livi-audio/examples/warm_idle.rs   |   98 ++
+ native/crates/livi-audio/src/player.rs        | 1037 ++++++++++++++---
+ native/crates/livi-audio/src/player/fade.rs   |  257 ++++
+ native/crates/livi-audio/src/player/uplink.rs |   89 +-
+ native/crates/livi-audio/src/stream.rs        |   64 +
+ .../livi-core/src/audio/audio_devices.rs      |   47 +
+ .../crates/livi-core/src/audio/host_output.rs |   57 +
+ native/crates/livi-cp/src/info.rs             |  113 +-
+ native/crates/livi-cp/src/stack.rs            |    8 +
+ native/crates/livi-cp/src/stack/call_mic.rs   |  174 +++
+ native/crates/livi-cp/src/stack/feedback.rs   |   48 +-
+ native/crates/livi-cp/src/stack/setup.rs      |   29 +-
+ native/crates/livi-cp/src/stack/teardown.rs   |    8 +
+ native/crates/livi-cp/src/stack/tests.rs      |   45 +
+ native/crates/livi-media/Cargo.toml           |    1 +
+ native/crates/livi-media/src/output.rs        |   56 +-
+ native/crates/livi-output/src/gst.rs          |   37 +
+ 19 files changed, 2233 insertions(+), 221 deletions(-)
  create mode 100644 native/crates/livi-audio/examples/music_repro.rs
  create mode 100644 native/crates/livi-audio/examples/realtime_opus_repro.rs
  create mode 100644 native/crates/livi-audio/examples/warm_idle.rs
@@ -440,7 +440,7 @@ index 00000000..47d7d760
 +    }
 +}
 diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
-index d6c9f0e6..34b9b37b 100644
+index bc89f6dd..34b9b37b 100644
 --- a/native/crates/livi-audio/src/player.rs
 +++ b/native/crates/livi-audio/src/player.rs
 @@ -4,16 +4,19 @@
@@ -466,11 +466,26 @@ index d6c9f0e6..34b9b37b 100644
  use std::str::FromStr;
  use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
  use std::sync::{Arc, Mutex, Once};
-@@ -32,22 +35,52 @@ pub struct Config {
+@@ -32,62 +35,68 @@ pub struct Config {
      pub codec_data: Vec<u8>,
  }
  
 -fn decoder_chain(codec: Codec) -> Option<&'static str> {
+-    match codec {
+-        Codec::Pcm | Codec::PcmLe | Codec::Pcm24 => None,
+-        Codec::Opus => Some("rtpjitterbuffer latency={latency} ! rtpopusdepay ! opusdec"),
+-        Codec::AacRaw => Some("aacparse ! faad"),
+-        Codec::Alac | Codec::Alac24 => Some("avdec_alac"),
+-        Codec::AacEld => Some(
+-            "rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! \
+-             audio/mpeg,rate={rate},channels=2 ! avdec_aac",
+-        ),
+-        #[cfg(target_os = "linux")]
+-        Codec::AacLc => Some("rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! aacparse ! faad"),
+-        #[cfg(not(target_os = "linux"))]
+-        Codec::AacLc => {
+-            Some("rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! aacparse ! avdec_aac")
+-        }
 +/// The AAC decoder of the platform: `faad` on Linux (and for DAB units
 +/// everywhere), FFmpeg's elsewhere.
 +const fn default_aac_decoder(codec: Codec) -> &'static str {
@@ -478,9 +493,16 @@ index d6c9f0e6..34b9b37b 100644
 +        "faad"
 +    } else {
 +        "avdec_aac"
-+    }
-+}
-+
+     }
+ }
+ 
+-const JITTER_MIN_MS: u32 = 100;
+-const RESERVE_MS: usize = 80;
+-const DRAINED: Duration = Duration::from_millis(200);
+-
+-fn reserve(cfg: &Config) -> Vec<u8> {
+-    if cfg.codec != Codec::PcmLe || cfg.realtime || cfg.paced {
+-        return Vec::new();
 +/// `LIVI_AUDIO_AAC_DECODER` names another AAC decoder element, e.g.
 +/// "avdec_aac" where gst-libav is installed: FFmpeg's decoder has NEON code,
 +/// libfaad is plain C. A name that is not an installed element is ignored.
@@ -489,57 +511,71 @@ index d6c9f0e6..34b9b37b 100644
 +    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
 +    if plain && installed(name) {
 +        return Some(name.to_owned());
-+    }
+     }
+-    let frames = cfg.clock_rate as usize * RESERVE_MS / 1000;
+-    vec![0; frames * cfg.channels as usize * 2]
 +    eprintln!("[cp_audio] LIVI_AUDIO_AAC_DECODER={name}: no such element, keeping the default");
 +    None
-+}
-+
+ }
+ 
+-fn jitter_ms(cfg: &Config) -> u32 {
+-    if cfg.realtime {
+-        cfg.latency_ms / 2
+-    } else {
+-        cfg.latency_ms.max(JITTER_MIN_MS)
+-    }
 +fn aac_decoder_from_env() -> Option<String> {
 +    let wanted = std::env::var("LIVI_AUDIO_AAC_DECODER").ok();
 +    aac_decoder(wanted.as_deref(), |name| {
 +        ensure_init();
 +        gst::ElementFactory::find(name).is_some()
 +    })
-+}
-+
+ }
+ 
+-fn has_jitter_buffer(codec: Codec) -> bool {
+-    decoder_chain(codec).is_some_and(|chain| chain.starts_with("rtpjitterbuffer"))
 +fn decoder_chain(codec: Codec, aac: Option<&str>) -> Option<String> {
 +    let aac = aac.unwrap_or(default_aac_decoder(codec));
-     match codec {
-         Codec::Pcm | Codec::PcmLe | Codec::Pcm24 => None,
--        Codec::Opus => Some("rtpjitterbuffer latency={latency} ! rtpopusdepay ! opusdec"),
--        Codec::AacRaw => Some("aacparse ! faad"),
--        Codec::Alac | Codec::Alac24 => Some("avdec_alac"),
++    match codec {
++        Codec::Pcm | Codec::PcmLe | Codec::Pcm24 => None,
 +        Codec::Opus => Some("rtpjitterbuffer latency={latency} ! rtpopusdepay ! opusdec".into()),
 +        Codec::AacRaw => Some(format!("aacparse ! {aac}")),
 +        Codec::Alac | Codec::Alac24 => Some("avdec_alac".into()),
-         Codec::AacEld => Some(
-             "rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! \
--             audio/mpeg,rate={rate},channels=2 ! avdec_aac",
++        Codec::AacEld => Some(
++            "rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! \
 +             audio/mpeg,rate={rate},channels=2 ! avdec_aac"
 +                .into(),
-         ),
--        #[cfg(target_os = "linux")]
--        Codec::AacLc => Some("rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! aacparse ! faad"),
--        #[cfg(not(target_os = "linux"))]
--        Codec::AacLc => {
--            Some("rtpjitterbuffer latency={latency} ! rtpmp4gdepay ! aacparse ! avdec_aac")
--        }
++        ),
 +        Codec::AacLc => Some(format!(
 +            "rtpjitterbuffer latency={{latency}} ! rtpmp4gdepay ! aacparse ! {aac}"
 +        )),
-     }
++    }
  }
  
-@@ -61,7 +94,7 @@ fn target_ms(cfg: &Config) -> Option<u32> {
+-fn queue_ms(cfg: &Config) -> u32 {
+-    if cfg.realtime && has_jitter_buffer(cfg.codec) {
+-        cfg.latency_ms - jitter_ms(cfg)
+-    } else {
+-        cfg.latency_ms
+-    }
++const JITTER_MIN_MS: u32 = 100;
++
++fn jitter_ms(latency_ms: u32) -> u32 {
++    latency_ms.max(JITTER_MIN_MS)
+ }
+ 
+ fn target_ms(cfg: &Config) -> Option<u32> {
      if cfg.realtime || cfg.paced {
          return Some(cfg.latency_ms);
      }
--    decoder_chain(cfg.codec)
+-    has_jitter_buffer(cfg.codec).then(|| jitter_ms(cfg))
 +    decoder_chain(cfg.codec, None)
-         .is_some_and(|chain| chain.starts_with("rtpjitterbuffer"))
-         .then(|| jitter_ms(cfg.latency_ms))
++        .is_some_and(|chain| chain.starts_with("rtpjitterbuffer"))
++        .then(|| jitter_ms(cfg.latency_ms))
  }
-@@ -155,35 +188,188 @@ fn nudge(buffer: gst::Buffer, step: i32) -> gst::Buffer {
+ 
+ const SINK_NAME: &str = "audio-sink";
+@@ -179,35 +188,188 @@ fn nudge(buffer: gst::Buffer, step: i32) -> gst::Buffer {
      out
  }
  
@@ -560,6 +596,7 @@ index d6c9f0e6..34b9b37b 100644
  fn sink_chain(cfg: &Config) -> String {
      let (element, _device_property) = audio_sink();
 -    if cfg.realtime || cfg.paced {
+-        format!("{element} name={SINK_NAME} sync=false buffer-time=30000 latency-time=10000")
 +    if cfg.realtime {
 +        // Extra sink properties for the low-latency streams (Siri, calls), for
 +        // hosts whose audio server quantum is larger than the sink's default
@@ -571,7 +608,7 @@ index d6c9f0e6..34b9b37b 100644
 +            .trim_end()
 +            .to_string()
 +    } else if cfg.paced {
-         format!("{element} name={SINK_NAME} sync=false buffer-time=40000 latency-time=10000")
++        format!("{element} name={SINK_NAME} sync=false buffer-time=40000 latency-time=10000")
      } else {
          format!("{element} name={SINK_NAME} sync=false buffer-time=300000 latency-time=30000")
      }
@@ -697,7 +734,7 @@ index d6c9f0e6..34b9b37b 100644
 -            format!(
 -                "{} ! ",
 -                chain
--                    .replace("{latency}", &jitter_ms(cfg.latency_ms).to_string())
+-                    .replace("{latency}", &jitter_ms(cfg).to_string())
 -                    .replace("{rate}", &cfg.clock_rate.to_string())
 -            )
 +            let chain = chain
@@ -741,7 +778,7 @@ index d6c9f0e6..34b9b37b 100644
          sink = sink_chain(cfg),
      )
  }
-@@ -218,8 +404,7 @@ struct VizAcc {
+@@ -242,8 +404,7 @@ struct VizAcc {
  pub struct Player {
      pipeline: gst::Pipeline,
      appsrc: gst_app::AppSrc,
@@ -751,10 +788,15 @@ index d6c9f0e6..34b9b37b 100644
      visualizer_enabled: Arc<AtomicBool>,
      visualizer: Arc<Mutex<VizAcc>>,
      codec: Codec,
-@@ -230,6 +415,226 @@ pub struct Player {
+@@ -251,11 +412,229 @@ pub struct Player {
+     units: Mutex<UnitClock>,
+     newest: Arc<AtomicU64>,
+     played: Arc<AtomicU64>,
+-    first_ramp: Mutex<Option<(f64, u64)>>,
      target_ms: Option<u32>,
      eq: Arc<Mutex<Option<livi_base::eq::Filter>>>,
      quiet: Option<Arc<Mutex<Quiet>>>,
+-    reserve: Vec<u8>,
 +    /// Opus only: factor bringing the sender's RTP timestamps to 48 kHz.
 +    timestamp_scale: u32,
 +    pushed: AtomicU64,
@@ -978,7 +1020,18 @@ index d6c9f0e6..34b9b37b 100644
  }
  
  #[derive(Default)]
-@@ -281,6 +686,31 @@ impl Player {
+@@ -270,10 +649,6 @@ impl Quiet {
+         std::mem::take(&mut self.paused)
+     }
+ 
+-    fn drained(&self, now: Instant) -> bool {
+-        self.last.is_none_or(|t| now.duration_since(t) >= DRAINED)
+-    }
+-
+     fn pause_due(&mut self, now: Instant) -> bool {
+         let due = !self.paused
+             && self
+@@ -311,6 +686,31 @@ impl Player {
          ensure_init();
  
          let desc = pipeline_desc(cfg);
@@ -1010,7 +1063,7 @@ index d6c9f0e6..34b9b37b 100644
          let pipeline = match gst::parse::launch(&desc) {
              Ok(p) => p.downcast::<gst::Pipeline>().ok()?,
              Err(e) => {
-@@ -309,21 +739,58 @@ impl Player {
+@@ -339,21 +739,58 @@ impl Player {
              .by_name("src")?
              .downcast::<gst_app::AppSrc>()
              .ok()?;
@@ -1074,7 +1127,7 @@ index d6c9f0e6..34b9b37b 100644
  
          let visualizer_enabled = Arc::new(AtomicBool::new(false));
          let visualizer: Arc<Mutex<VizAcc>> = Default::default();
-@@ -377,7 +844,11 @@ impl Player {
+@@ -407,11 +844,15 @@ impl Player {
          }
  
          let newest = Arc::new(AtomicU64::new(0));
@@ -1086,7 +1139,12 @@ index d6c9f0e6..34b9b37b 100644
              && let Some(queue) = pipeline.by_name("out")
              && let Some(pad) = queue.static_pad("src")
          {
-@@ -441,11 +912,14 @@ impl Player {
+-            let target_ms = f64::from(queue_ms(cfg));
++            let target_ms = f64::from(cfg.latency_ms);
+             if cfg.realtime {
+                 let start_ms = target_ms + SERVO_START_EXTRA_MS;
+                 queue.set_property("min-threshold-time", (start_ms * 1e6) as u64);
+@@ -471,11 +912,14 @@ impl Player {
          let eq: Arc<Mutex<Option<livi_base::eq::Filter>>> = Default::default();
          if let Some(pad) = pipeline.by_name("out").and_then(|q| q.static_pad("sink")) {
              let eq = eq.clone();
@@ -1102,7 +1160,7 @@ index d6c9f0e6..34b9b37b 100644
                      && let Some(gst::PadProbeData::Buffer(buffer)) = info.data.as_mut()
                      && let Ok(mut map) = buffer.make_mut().map_writable()
                  {
-@@ -457,18 +931,38 @@ impl Player {
+@@ -487,18 +931,38 @@ impl Player {
  
          if let Some(bus) = pipeline.bus() {
              let label = cfg.label.clone();
@@ -1149,7 +1207,7 @@ index d6c9f0e6..34b9b37b 100644
                  }
                  gst::BusSyncReply::Drop
              });
-@@ -479,8 +973,7 @@ impl Player {
+@@ -509,8 +973,7 @@ impl Player {
          Some(Self {
              pipeline,
              appsrc,
@@ -1159,10 +1217,15 @@ index d6c9f0e6..34b9b37b 100644
              visualizer_enabled,
              visualizer,
              codec: cfg.codec,
-@@ -499,6 +992,11 @@ impl Player {
+@@ -526,11 +989,14 @@ impl Player {
+             }),
+             newest,
+             played,
+-            first_ramp: Mutex::new(None),
              target_ms: target_ms(cfg),
              eq,
              quiet,
+-            reserve: reserve(cfg),
 +            timestamp_scale,
 +            pushed: AtomicU64::new(0),
 +            label: cfg.label.clone(),
@@ -1171,7 +1234,7 @@ index d6c9f0e6..34b9b37b 100644
          })
      }
  
-@@ -534,15 +1032,34 @@ impl Player {
+@@ -566,15 +1032,34 @@ impl Player {
          let _ = self.pipeline.set_state(gst::State::Null);
      }
  
@@ -1207,8 +1270,47 @@ index d6c9f0e6..34b9b37b 100644
          self.appsrc
              .push_buffer(gst::Buffer::from_slice(packet))
              .is_ok()
-@@ -588,19 +1105,10 @@ impl Player {
+@@ -583,16 +1068,9 @@ impl Player {
+     pub fn push_samples(&self, samples: &[u8]) -> bool {
+         if let Some(quiet) = &self.quiet
+             && let Ok(mut q) = quiet.lock()
++            && q.fed(Instant::now())
+         {
+-            let now = Instant::now();
+-            let drained = q.drained(now);
+-            if q.fed(now) {
+-                let _ = self.pipeline.set_state(gst::State::Playing);
+-            }
+-            if drained && !self.reserve.is_empty() {
+-                let silence = gst::Buffer::from_slice(self.reserve.clone());
+-                let _ = self.appsrc.push_buffer(silence);
+-            }
++            let _ = self.pipeline.set_state(gst::State::Playing);
+         }
+         let mut buffer = gst::Buffer::from_slice(samples.to_vec());
+         if self.codec == Codec::AacRaw
+@@ -619,38 +1097,18 @@ impl Player {
+ 
+     fn handed_in(&self, end: Option<gst::ClockTime>) {
+         if let Some(end) = end.or_else(|| self.pipeline.current_running_time()) {
+-            let first = self.newest.fetch_max(end.nseconds(), Ordering::Relaxed) == 0;
+-            let ramp = first.then(|| self.first_ramp.lock().ok()?.take()).flatten();
+-            if let Some((level, ms)) = ramp {
+-                self.set_volume(level, ms);
+-            }
++            self.newest.fetch_max(end.nseconds(), Ordering::Relaxed);
+         }
+     }
+ 
+     pub fn set_volume(&self, level: f64, ms: u64) {
          let target = level.clamp(0.0, 10.0);
+-        if let Ok(mut ramp) = self.first_ramp.lock() {
+-            let silent = self.newest.load(Ordering::Relaxed) == 0;
+-            *ramp = (ms > 0 && silent).then_some((target, ms));
+-            if ramp.is_some() {
+-                return;
+-            }
+-        }
          let now = self.pipeline.current_running_time();
  
 -        if ms == 0 || now.is_none() {
@@ -1230,7 +1332,7 @@ index d6c9f0e6..34b9b37b 100644
      }
  
      pub fn set_eq(&self, profile: Option<&livi_base::eq::Profile>) {
-@@ -693,6 +1201,56 @@ fn writes_through(sink: &gst::Element) -> bool {
+@@ -743,6 +1201,56 @@ fn writes_through(sink: &gst::Element) -> bool {
  
  impl Drop for Player {
      fn drop(&mut self) {
@@ -1287,7 +1389,33 @@ index d6c9f0e6..34b9b37b 100644
          let _ = self.pipeline.set_state(gst::State::Null);
      }
  }
-@@ -774,6 +1332,80 @@ mod tests {
+@@ -807,25 +1315,6 @@ mod tests {
+         );
+     }
+ 
+-    #[test]
+-    fn only_a_plain_pcm_feed_starts_with_a_reserve() {
+-        let plain = cfg(Codec::PcmLe, false);
+-        let bytes = plain.clock_rate as usize * plain.channels as usize * 2;
+-        assert_eq!(reserve(&plain).len(), bytes * RESERVE_MS / 1000);
+-        assert!(reserve(&cfg(Codec::PcmLe, true)).is_empty());
+-        assert!(reserve(&cfg(Codec::AacLc, false)).is_empty());
+-    }
+-
+-    #[test]
+-    fn a_feed_is_drained_at_the_start_and_after_a_break() {
+-        let t = Instant::now();
+-        let mut q = Quiet::default();
+-        assert!(q.drained(t));
+-        q.fed(t);
+-        assert!(!q.drained(t + Duration::from_millis(40)));
+-        assert!(q.drained(t + DRAINED));
+-    }
+-
+     #[test]
+     fn a_quiet_feed_pauses_once_and_the_next_samples_resume_it() {
+         let t = Instant::now();
+@@ -843,6 +1332,80 @@ mod tests {
          assert!(!q.pause_due(back + QUIET_PAUSE / 2));
      }
  
@@ -1368,12 +1496,12 @@ index d6c9f0e6..34b9b37b 100644
      #[test]
      fn the_sink_is_fed_the_same_way_on_both_systems() {
          let buffered = sink_chain(&cfg(Codec::AacLc, false));
-@@ -781,8 +1413,163 @@ mod tests {
+@@ -850,8 +1413,163 @@ mod tests {
          assert!(buffered.contains("buffer-time=300000"), "{buffered}");
          assert!(buffered.contains("latency-time=30000"), "{buffered}");
          let realtime = sink_chain(&cfg(Codec::Opus, true));
 -        assert!(realtime.contains("sync=false"), "{realtime}");
--        assert!(realtime.contains("buffer-time=40000"), "{realtime}");
+-        assert!(realtime.contains("buffer-time=30000"), "{realtime}");
 +        assert!(realtime.contains("sync=true"), "{realtime}");
 +        assert!(!realtime.contains("buffer-time"), "{realtime}");
 +        let pcm_call = sink_chain(&cfg(Codec::Pcm, true));
@@ -1534,7 +1662,35 @@ index d6c9f0e6..34b9b37b 100644
      }
  
      #[test]
-@@ -847,12 +1634,18 @@ mod tests {
+@@ -889,18 +1607,6 @@ mod tests {
+         assert!(pipeline_desc(&c).contains("rtpjitterbuffer latency=100"));
+     }
+ 
+-    #[test]
+-    fn a_realtime_stream_holds_its_latency_only_once() {
+-        let mut call = cfg(Codec::Opus, true);
+-        call.latency_ms = 80;
+-        assert!(pipeline_desc(&call).contains("rtpjitterbuffer latency=40"));
+-        assert_eq!(queue_ms(&call), 40);
+-        assert_eq!(target_ms(&call), Some(80));
+-        let mut pcm = cfg(Codec::Pcm, true);
+-        pcm.latency_ms = 80;
+-        assert_eq!(queue_ms(&pcm), 80);
+-    }
+-
+     #[cfg(not(target_os = "macos"))]
+     #[test]
+     fn a_paced_stream_is_not_held_back_again() {
+@@ -908,7 +1614,7 @@ mod tests {
+         paced.paced = true;
+         let desc = pipeline_desc(&paced);
+         assert!(desc.contains("clocksync sync=false"), "{desc}");
+-        assert!(desc.contains("buffer-time=30000"), "{desc}");
++        assert!(desc.contains("buffer-time=40000"), "{desc}");
+         let music = pipeline_desc(&cfg(Codec::AacRaw, false));
+         assert!(music.contains("clocksync sync=true"), "{music}");
+     }
+@@ -928,12 +1634,18 @@ mod tests {
      }
  
      #[test]
@@ -1546,7 +1702,7 @@ index d6c9f0e6..34b9b37b 100644
          let music = pipeline_desc(&cfg(Codec::AacLc, false));
          assert!(music.contains("buffer-time=300000"));
          let realtime = pipeline_desc(&cfg(Codec::AacLc, true));
--        assert!(realtime.contains("buffer-time=40000"));
+-        assert!(realtime.contains("buffer-time=30000"));
 +        assert!(!realtime.contains("buffer-time=300000"));
          assert!(!realtime.contains("leaky"));
 +        let mut paced = cfg(Codec::AacRaw, false);
@@ -1555,7 +1711,7 @@ index d6c9f0e6..34b9b37b 100644
      }
  
      #[test]
-@@ -915,6 +1708,23 @@ mod tests {
+@@ -996,6 +1708,23 @@ mod tests {
          );
      }
  
@@ -1843,7 +1999,7 @@ index 00000000..e1507789
 +    }
 +}
 diff --git a/native/crates/livi-audio/src/player/uplink.rs b/native/crates/livi-audio/src/player/uplink.rs
-index ef773615..55ab2205 100644
+index 268032c1..b6b26af9 100644
 --- a/native/crates/livi-audio/src/player/uplink.rs
 +++ b/native/crates/livi-audio/src/player/uplink.rs
 @@ -53,6 +53,57 @@ pub(crate) fn source_device_property() -> &'static str {
@@ -1931,7 +2087,7 @@ index ef773615..55ab2205 100644
          ),
      }
  }
-@@ -204,9 +260,11 @@ impl Drop for Uplink {
+@@ -199,9 +255,11 @@ impl Drop for Uplink {
  pub fn capture_desc(sample_rate: u32, channels: u8) -> String {
      let source = format!("{} name={SOURCE_NAME}", source_element());
      format!(
@@ -1945,7 +2101,7 @@ index ef773615..55ab2205 100644
      )
  }
  
-@@ -386,6 +444,25 @@ mod tests {
+@@ -381,6 +439,25 @@ mod tests {
          desc_carries_no_device(&capture_desc(48_000, 1));
      }
  
@@ -1972,7 +2128,7 @@ index ef773615..55ab2205 100644
      fn the_phone_is_reached_on_its_interface() {
          let link_local = phone_target("fe80::fe:6721:d43e:f866%41", 56505).unwrap();
 diff --git a/native/crates/livi-audio/src/stream.rs b/native/crates/livi-audio/src/stream.rs
-index 2a31574c..d8ead6be 100644
+index 459b2673..707482e8 100644
 --- a/native/crates/livi-audio/src/stream.rs
 +++ b/native/crates/livi-audio/src/stream.rs
 @@ -226,6 +226,31 @@ pub fn rtp_caps(codec: Codec, payload_type: u8, clock_rate: u32, channels: u8) -
@@ -2054,10 +2210,10 @@ index 2a31574c..d8ead6be 100644
  
  pub mod receiver {
 diff --git a/native/crates/livi-core/src/audio/audio_devices.rs b/native/crates/livi-core/src/audio/audio_devices.rs
-index bf587774..e5a534b5 100644
+index fdbf0790..ba7fb542 100644
 --- a/native/crates/livi-core/src/audio/audio_devices.rs
 +++ b/native/crates/livi-core/src/audio/audio_devices.rs
-@@ -285,7 +285,42 @@ async fn watch(hub: &Hub, gst: Option<&Path>, shared: &Shared) -> bool {
+@@ -293,7 +293,42 @@ async fn watch(hub: &Hub, gst: Option<&Path>, shared: &Shared) -> bool {
      true
  }
  
@@ -2100,7 +2256,7 @@ index bf587774..e5a534b5 100644
      refresh(&hub, gst.as_deref(), &shared).await;
      while watch(&hub, gst.as_deref(), &shared).await {
          tokio::time::sleep(RESTART_DELAY).await;
-@@ -312,6 +347,18 @@ mod tests {
+@@ -320,6 +355,18 @@ mod tests {
          devices.iter().map(|d| d.id.as_str()).collect()
      }
  
@@ -2393,7 +2549,7 @@ index 1462d03b..520515fa 100644
          add_display_panels(&mut info, None);
          let panels = info.get("displayPanels").and_then(Value::as_array).unwrap();
 diff --git a/native/crates/livi-cp/src/stack.rs b/native/crates/livi-cp/src/stack.rs
-index 0b42482e..aeb4b551 100644
+index 15701aed..6fcde9d7 100644
 --- a/native/crates/livi-cp/src/stack.rs
 +++ b/native/crates/livi-cp/src/stack.rs
 @@ -42,6 +42,7 @@ use crate::vehicle_state::{
@@ -2404,7 +2560,7 @@ index 0b42482e..aeb4b551 100644
  mod commands;
  mod control;
  mod data_streams;
-@@ -367,6 +368,8 @@ struct Conn<M: Media> {
+@@ -368,6 +369,8 @@ struct Conn<M: Media> {
      phone_audio: bool,
      car_plays: bool,
      car_wants_audio: bool,
@@ -2413,7 +2569,7 @@ index 0b42482e..aeb4b551 100644
      speech_active: bool,
      video_player: video_playback::Playback,
      video_muted: Arc<AtomicBool>,
-@@ -639,6 +642,8 @@ pub async fn run<M: Media>(
+@@ -642,6 +645,8 @@ pub async fn run<M: Media>(
          phone_audio: false,
          car_plays: false,
          car_wants_audio: false,
@@ -2422,7 +2578,7 @@ index 0b42482e..aeb4b551 100644
          speech_active: false,
          video_player: video_playback::Playback::default(),
          video_muted: Arc::new(AtomicBool::new(false)),
-@@ -671,6 +676,9 @@ pub async fn run<M: Media>(
+@@ -674,6 +679,9 @@ pub async fn run<M: Media>(
                  conn.show_notice();
              }
              _ = silence.tick() => {
@@ -2757,10 +2913,10 @@ index 37d84559..3a459f67 100644
  
      pub(super) fn teardown(&mut self) {
 diff --git a/native/crates/livi-cp/src/stack/tests.rs b/native/crates/livi-cp/src/stack/tests.rs
-index 455bd9b5..462ae554 100644
+index d0cbdb40..c457553b 100644
 --- a/native/crates/livi-cp/src/stack/tests.rs
 +++ b/native/crates/livi-cp/src/stack/tests.rs
-@@ -1575,3 +1575,48 @@ async fn stop_ends_the_session_quietly() {
+@@ -1583,3 +1583,48 @@ async fn stop_ends_the_session_quietly() {
      rig.cmds.send(StackCmd::Stop).unwrap();
      assert_eq!(rig.event().await, StackEvent::Closed { was_active: false });
  }
@@ -2822,7 +2978,7 @@ index 089f65dd..c01f9189 100644
  livi-core-proto.workspace = true
  livi-output-proto.workspace = true
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index f7723b80..7c8286b9 100644
+index 399927ed..9f5deec8 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -703,13 +703,51 @@ fn log_file(path: &std::path::Path) -> Option<std::fs::File> {
@@ -2901,10 +3057,10 @@ index f7723b80..7c8286b9 100644
          Output::new(dir.0.join("gst.sock"))
      }
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 2f77540d..1e341c20 100644
+index da774f12..4c0f2dd2 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -174,6 +174,43 @@ impl Outside for Gst {
+@@ -169,6 +169,43 @@ impl Outside for Gst {
              codec_data: cfg.codec_data.clone(),
          })?;
          player.start();

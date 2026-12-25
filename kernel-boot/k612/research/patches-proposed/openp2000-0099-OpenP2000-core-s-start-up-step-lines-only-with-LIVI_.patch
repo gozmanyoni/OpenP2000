@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:20:17 +1100
-Subject: [PATCH 099/116] OpenP2000: core's start-up step lines only with
+Subject: [PATCH 099/175] OpenP2000: core's start-up step lines only with
  LIVI_START_STEPS=1
 
 "[core] startup: <step> (+N ms since up)" and "[core] config steps:
@@ -19,7 +19,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 24 insertions(+), 10 deletions(-)
 
 diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
-index 1789813f..9273e8b7 100644
+index 0c9da0f7..7617e3bd 100644
 --- a/native/crates/livi-core/src/files/config_file.rs
 +++ b/native/crates/livi-core/src/files/config_file.rs
 @@ -230,15 +230,18 @@ impl ConfigFile {
@@ -51,10 +51,10 @@ index 1789813f..9273e8b7 100644
      }
  
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index 6bf75e43..81b73bcd 100644
+index 79dfad2f..22560bd6 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -75,8 +75,19 @@ pub use vehicle::telemetry_cli;
+@@ -80,8 +80,19 @@ pub use web::{WebHost, set_web_host};
  /// OpenP2000: the time of the first line of the process, for `startup_step`.
  static UP: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
  

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 005/116] OpenP2000: UI design, Home launcher, reverse view and
+Subject: [PATCH 005/175] OpenP2000: UI design, Home launcher, reverse view and
  knob navigation
 
 The OpenP2000 theme and chrome, the Home page, the reverse view, the equalizer
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  native/crates/livi-ui/Cargo.toml              |  24 +-
  native/crates/livi-ui/src/clock.rs            |  25 ++
  native/crates/livi-ui/src/keys_ui.rs          | 173 ++++++++++++-
- native/crates/livi-ui/src/lib.rs              |  88 ++++++-
+ native/crates/livi-ui/src/lib.rs              |  84 +++++-
  native/crates/livi-ui/src/secondary.rs        |   2 +-
  native/crates/livi-ui/src/settings_ui.rs      |  85 +++++-
  .../crates/livi-ui/src/settings_ui/render.rs  |  29 ++-
@@ -35,7 +35,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  native/crates/livi-ui/ui/overlays.slint       |  47 ++++
  native/crates/livi-ui/ui/projection.slint     |  55 +++-
  native/crates/livi-ui/ui/reverse.slint        | 238 +++++++++++++++++
- .../crates/livi-ui/ui/settings/actions.slint  |  40 ++-
+ .../crates/livi-ui/ui/settings/actions.slint  |  42 ++-
  .../crates/livi-ui/ui/settings/controls.slint |  68 +++--
  .../livi-ui/ui/settings/equalizer.slint       | 241 ++++++++++++++++++
  .../crates/livi-ui/ui/settings/fields.slint   |  18 +-
@@ -45,7 +45,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  native/crates/livi-ui/ui/settings/view.slint  |  67 ++++-
  native/crates/livi-ui/ui/sources.slint        |  17 +-
  native/crates/livi-ui/ui/theme.slint          |  59 ++++-
- 32 files changed, 1717 insertions(+), 304 deletions(-)
+ 32 files changed, 1716 insertions(+), 303 deletions(-)
  create mode 100644 native/crates/livi-ui/ui/assets/README.md
  create mode 100644 native/crates/livi-ui/ui/assets/emblem.svg
  create mode 100644 native/crates/livi-ui/ui/assets/id6-backdrop.svg
@@ -107,11 +107,11 @@ index 1c501fdd..ab0e813d 100644
  [target.'cfg(livi_os)'.dependencies]
  slint = { workspace = true, features = ["backend-linuxkms"] }
 diff --git a/native/crates/livi-ui/src/clock.rs b/native/crates/livi-ui/src/clock.rs
-index 2253163e..9ad5d06f 100644
+index 1629c76f..1ff1c0ae 100644
 --- a/native/crates/livi-ui/src/clock.rs
 +++ b/native/crates/livi-ui/src/clock.rs
-@@ -42,6 +42,31 @@ pub fn show(d: &crate::DashState<'_>) {
-     d.set_colon(colon);
+@@ -40,6 +40,31 @@ pub fn show(d: &crate::DashState<'_>) {
+     d.set_clock_m(format!("{m:02}").into());
  }
  
 +pub fn calendar() -> (String, String, String) {
@@ -143,10 +143,10 @@ index 2253163e..9ad5d06f 100644
      let mut tv: libc::timeval = libc::timeval {
          tv_sec: 0,
 diff --git a/native/crates/livi-ui/src/keys_ui.rs b/native/crates/livi-ui/src/keys_ui.rs
-index edacf986..942b3a77 100644
+index 3db6bd13..c9b9b5cb 100644
 --- a/native/crates/livi-ui/src/keys_ui.rs
 +++ b/native/crates/livi-ui/src/keys_ui.rs
-@@ -28,6 +28,7 @@ const LEVEL_STEP: f32 = 0.01;
+@@ -29,6 +29,7 @@ const LEVEL_STEP: f32 = 0.01;
  
  #[derive(Debug, Clone, Copy, PartialEq)]
  enum Target {
@@ -154,7 +154,7 @@ index edacf986..942b3a77 100644
      Back,
      Apply,
      Row(usize, RowKind),
-@@ -110,12 +111,16 @@ fn settings_targets(s: &SettingsState) -> Vec<Target> {
+@@ -106,12 +107,16 @@ fn settings_targets(s: &SettingsState) -> Vec<Target> {
          }
          ScreenKind::Wheels => out.extend((0..s.get_wheels().row_count()).map(Target::Wheel)),
          ScreenKind::Pending => {}
@@ -171,15 +171,15 @@ index edacf986..942b3a77 100644
          Page::Settings => settings_targets(&ui.global::<SettingsState>()),
          Page::Media => {
              let d = ui.global::<DabState>();
-@@ -219,10 +224,59 @@ fn enter_main(ui: &AppWindow) {
+@@ -260,10 +265,59 @@ fn enter_main(ui: &AppWindow) {
          return;
      }
      f.set_editing(false);
--    f.set_main_index(first_index(&list));
+-    f.set_main_index(first_index(ui, &list));
 +    let index = if ui.get_page() == Page::Home {
 +        0
 +    } else {
-+        first_index(&list)
++        first_index(ui, &list)
 +    };
 +    set_main_index(ui, index);
      f.set_zone(FocusZone::Main);
@@ -232,7 +232,7 @@ index edacf986..942b3a77 100644
  fn to_nav(ui: &AppWindow) {
      let f = ui.global::<Focus>();
      let tabs = ui.get_tabs();
-@@ -254,6 +308,13 @@ fn activate(ui: &AppWindow, target: Target) {
+@@ -295,6 +349,13 @@ fn activate(ui: &AppWindow, target: Target) {
      let d = ui.global::<DabState>();
      let from = ui.global::<Focus>().get_main_index();
      match target {
@@ -246,16 +246,16 @@ index edacf986..942b3a77 100644
          Target::Back => {
              s.invoke_back();
              settle_after_settings_move(ui, false, from);
-@@ -440,7 +501,7 @@ fn apply(ui: &AppWindow, client: &Client, code: &str, outcome: Outcome) -> bool
-         Outcome::MainStep(d) => {
-             if !list.is_empty() {
-                 f.set_editing(false);
--                f.set_main_index((f.get_main_index() + d).clamp(0, list.len() as i32 - 1));
-+                set_main_index(ui, (f.get_main_index() + d).clamp(0, list.len() as i32 - 1));
+@@ -488,7 +549,7 @@ fn apply(ui: &AppWindow, client: &Client, code: &str, outcome: Outcome) -> bool
+                     Outcome::RowStep(_) => beside(ui, at, d),
+                     _ => along(ui, &list, at, d),
+                 };
+-                f.set_main_index(next.clamp(0, list.len() as i32 - 1));
++                set_main_index(ui, next.clamp(0, list.len() as i32 - 1));
              }
          }
          Outcome::Activate => {
-@@ -556,6 +617,11 @@ pub fn key(
+@@ -608,6 +669,11 @@ pub fn key(
      KEY_REPEAT.set(repeat);
      let ctx = context(ui, repeat);
      let outcome = decide(code, ctx, &config);
@@ -267,7 +267,7 @@ index edacf986..942b3a77 100644
      apply(ui, client, code, outcome)
  }
  
-@@ -713,3 +779,106 @@ pub fn wire(ui: &AppWindow, client: &Client) {
+@@ -777,3 +843,106 @@ pub fn wire(ui: &AppWindow, client: &Client) {
  pub fn text_done(ui: &AppWindow) {
      ui.global::<Focus>().set_editing(false);
  }
@@ -375,7 +375,7 @@ index edacf986..942b3a77 100644
 +    }
 +}
 diff --git a/native/crates/livi-ui/src/lib.rs b/native/crates/livi-ui/src/lib.rs
-index 0f4aa6cc..25f275eb 100644
+index 54527280..d930c13f 100644
 --- a/native/crates/livi-ui/src/lib.rs
 +++ b/native/crates/livi-ui/src/lib.rs
 @@ -2,6 +2,11 @@
@@ -390,10 +390,10 @@ index 0f4aa6cc..25f275eb 100644
  #[cfg(not(in_process))]
  mod app;
  #[cfg(not(in_process))]
-@@ -179,9 +184,15 @@ fn apply_look(ui: &AppWindow, look: Look) {
-     ui.set_right_hand(look.right_hand);
-     ui.set_stream_width(look.stream.0);
+@@ -207,7 +212,13 @@ fn apply_look(ui: &AppWindow, look: Look) {
      ui.set_stream_height(look.stream.1);
+     let page = ui.get_page();
+     let shown_before = ui.get_tabs().row_count() == 0 || has_tab(ui, page);
 -    let tabs: Vec<TabData> = look.tabs.iter().copied().map(tab).collect();
 +    // OpenP2000: Home comes first; its media tile follows the media tab.
 +    let mut tabs = vec![TabData {
@@ -402,22 +402,10 @@ index 0f4aa6cc..25f275eb 100644
 +    }];
 +    tabs.extend(look.tabs.iter().copied().map(tab));
 +    ui.set_home_media_enabled(look.tabs.contains(&Tab::Media));
-     if ui.get_page() != Page::Interaction && !tabs.iter().any(|t| t.page == ui.get_page()) {
--        choose(ui, Page::Media);
-+        choose(ui, Page::Home);
-     }
      ui.set_tabs(ModelRc::from(Rc::new(VecModel::from(tabs))));
-     ui.set_projection_icon(tab(Tab::Projection).icon);
-@@ -243,7 +254,7 @@ fn apply(ui: &AppWindow, update: Update) {
-             (Front::Projection, Page::Projection) => {}
-             (Front::Projection, _) => choose(ui, Page::Projection),
-             (Front::Livi, Page::Projection) if ui.get_phone() == PhoneState::Connected => {}
--            (_, Page::Projection) => choose(ui, Page::Media),
-+            (_, Page::Projection) => choose(ui, Page::Home),
-             _ => {}
-         },
-         Update::Phone(phone) => {
-@@ -330,18 +341,24 @@ pub fn report_page(ui: &AppWindow) {
+     if page != Page::Interaction && shown_before && !has_tab(ui, page) {
+         open_landing(ui);
+@@ -351,18 +362,24 @@ pub fn report_page(ui: &AppWindow) {
      });
  }
  
@@ -430,8 +418,8 @@ index 0f4aa6cc..25f275eb 100644
 +        None if phone == PhoneState::Streaming => Page::Projection,
 +        None | Some("home") => Page::Home,
 +        Some("projection") => Page::Projection,
-         Some("telemetry") => Page::Telemetry,
          Some("media") => Page::Media,
+         Some("dashboard") => Page::Dashboard,
          Some("camera") => Page::Camera,
          Some("settings") => Page::Settings,
 -        Some(other) => {
@@ -450,15 +438,15 @@ index 0f4aa6cc..25f275eb 100644
      };
      if page == Page::Media {
          media_ui::open_path(ui, &format!("/{}", parts.join("/")));
-@@ -367,6 +384,7 @@ pub(crate) fn choose(ui: &AppWindow, page: Page) {
+@@ -411,6 +428,7 @@ pub(crate) fn choose(ui: &AppWindow, page: Page) {
  
  fn reported(ui: &AppWindow, client: &Client, page: Page) {
      let (front, path) = match page {
 +        Page::Home => (Front::Livi, Some("/home".into())),
          Page::Projection => (Front::Projection, Some("/".into())),
-         Page::Telemetry if dashboard_ui::map_shown(ui) => {
-             (Front::Cluster, Some("/telemetry".into()))
-@@ -507,6 +525,21 @@ fn snapshot_later(weak: Weak<AppWindow>, path: String) {
+         Page::Dashboard if dashboard_ui::map_shown(ui) => {
+             (Front::Cluster, Some("/dashboard".into()))
+@@ -551,6 +569,21 @@ fn snapshot_later(weak: Weak<AppWindow>, path: String) {
  
  fn wire(ui: &AppWindow, client: &Client) {
      let weak = ui.as_weak();
@@ -479,10 +467,10 @@ index 0f4aa6cc..25f275eb 100644
 +    });
      ui.on_page_chosen({
          let weak = weak.clone();
-         let c = client.clone();
-@@ -654,6 +687,10 @@ pub fn run(
+         move |page| {
+@@ -696,6 +729,10 @@ pub fn run(
+         std::env::var("LIVI_OUTPUT_APP_ID").unwrap_or_else(|_| "dev.f-io.livi".into()),
      )?;
-     ui.set_bands(ModelRc::from(Rc::new(VecModel::from(vec![0.0f32; BANDS]))));
      ui.set_clock(clock::now_text().into());
 +    let (day, month, year) = clock::calendar();
 +    ui.set_calendar_day(day.into());
@@ -491,7 +479,7 @@ index 0f4aa6cc..25f275eb 100644
      clock::show(&ui.global::<DashState>());
  
      let mut _peer = None;
-@@ -694,6 +731,10 @@ pub fn run(
+@@ -736,6 +773,10 @@ pub fn run(
          move || {
              if let Some(ui) = weak.upgrade() {
                  ui.set_clock(clock::now_text().into());
@@ -502,15 +490,15 @@ index 0f4aa6cc..25f275eb 100644
                  clock::show(&ui.global::<DashState>());
                  secondary::tick_clock();
              }
-@@ -749,6 +790,7 @@ pub fn run(
+@@ -791,6 +832,7 @@ pub fn run(
      reported(&ui, &client, ui.get_page());
      if let Ok(page) = std::env::var("LIVI_UI_PAGE") {
          let page = match page.as_str() {
 +            "home" => Page::Home,
              "projection" => Page::Projection,
              "settings" => Page::Settings,
-             "telemetry" => Page::Telemetry,
-@@ -770,3 +812,27 @@ pub fn run(
+             "dashboard" => Page::Dashboard,
+@@ -812,3 +854,27 @@ pub fn run(
      let _ = ui.hide();
      Ok(())
  }
@@ -552,7 +540,7 @@ index 8b3a05db..b84c9e98 100644
      }
  }
 diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
-index fd877f36..eb502bb0 100644
+index bd1a84ed..7485fad0 100644
 --- a/native/crates/livi-ui/src/settings_ui.rs
 +++ b/native/crates/livi-ui/src/settings_ui.rs
 @@ -18,6 +18,7 @@ use livi_ui_model::settings::custom::icon::icons as icon_patch;
@@ -609,7 +597,7 @@ index fd877f36..eb502bb0 100644
              act(&weak, &client, |c, _| match c.browser.as_mut() {
                  Some(b) => {
                      if !b.up() {
-@@ -628,6 +657,43 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
+@@ -632,6 +661,43 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
              })
          }
      });
@@ -659,7 +647,7 @@ index fd877f36..eb502bb0 100644
          homepage: env!("CARGO_PKG_HOMEPAGE").into(),
 -        source: "https://github.com/f-io/LIVI".into(),
 +        source: "https://github.com/gozmanyoni/LIVI".into(),
-         copyright: format!("© {years} Lasse Heitgres"),
+         copyright: concat!("© ", env!("CARGO_PKG_AUTHORS")).into(),
          license: env!("CARGO_PKG_LICENSE").into(),
          version: env!("CARGO_PKG_VERSION").into(),
          sha: option_env!("LIVI_BUILD_SHA").unwrap_or("dev").into(),
@@ -698,19 +686,19 @@ index fd877f36..eb502bb0 100644
      follow_watches(ui, client, Vec::new());
  }
 diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
-index a9f7336f..b01f5c8b 100644
+index 4c4439e5..61f46b6a 100644
 --- a/native/crates/livi-ui/src/settings_ui/render.rs
 +++ b/native/crates/livi-ui/src/settings_ui/render.rs
-@@ -167,6 +167,8 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
-         CustomPage::SoftwareUpdate => "Software update",
-         CustomPage::Touch(_) => "Touch",
-         CustomPage::WifiLinkInfo => "Wi-Fi link",
+@@ -164,6 +164,8 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
+         CustomPage::WifiClientInfo => "Wi-Fi client",
+         CustomPage::WifiNetworks => "Wi-Fi networks",
+         CustomPage::Ethernet => "Ethernet",
 +        CustomPage::SshAccess => "SSH access",
 +        CustomPage::WifiPassword => "Wi-Fi password",
      }
  }
  
-@@ -200,7 +202,8 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
+@@ -197,7 +199,8 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
          },
          None => screen,
      };
@@ -751,10 +739,10 @@ index a9f7336f..b01f5c8b 100644
 +    s.set_eq_preset(g.preset.as_str().into());
  }
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 8e8a5e59..26acd7ee 100644
+index 3f43d05b..b7547f81 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
-@@ -6,28 +6,59 @@ import "fonts/Roboto-300.ttf";
+@@ -6,29 +6,60 @@ import "fonts/Roboto-300.ttf";
  import "fonts/Roboto-400.ttf";
  import "fonts/Roboto-500.ttf";
  import "fonts/Roboto-700.ttf";
@@ -764,6 +752,7 @@ index 8e8a5e59..26acd7ee 100644
 -import { Nav, Page, PhoneState, TabData } from "nav.slint";
 +import { Page, PhoneState, TabData } from "nav.slint";
  import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
+ import { SpectrumState } from "media_parts.slint";
  import { ProjectionPage, TouchPhase } from "projection.slint";
  import { VideoControls, VideoHeld } from "video_controls.slint";
  import { SettingsView, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData } from "settings/view.slint";
@@ -777,8 +766,8 @@ index 8e8a5e59..26acd7ee 100644
 +import { HomePage, HomeTile } from "home.slint";
 +import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
  
--export { Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice }
-+export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
+-export { Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice }
++export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
  
  export component AppWindow inherits Window {
 -    in-out property <Page> page: Page.media;
@@ -820,9 +809,9 @@ index 8e8a5e59..26acd7ee 100644
      in property <int> stream-width: 1280;
      in property <int> stream-height: 720;
 @@ -58,6 +89,13 @@ export component AppWindow inherits Window {
+     in property <float> total-ms;
      in property <bool> can-seek;
      in-out property <bool> show-spectrum;
-     in property <[float]> bands;
 +    // OpenP2000 (fork only): a back chevron on the Media page and on CarPlay's page while no
 +    // phone streams (`media-back`, `projection-back`), the cover out of the knob's stops.
 +    in property <bool> media-can-back: false;
@@ -848,7 +837,7 @@ index 8e8a5e59..26acd7ee 100644
      public function wake-nav() {
 -        root.nav-asleep = false;
          DashState.dots-shown = true;
-         if (root.page == Page.telemetry) {
+         if (root.page == Page.dashboard) {
              nav-timer.start();
 @@ -90,18 +131,18 @@ export component AppWindow inherits Window {
          running: false;
@@ -877,12 +866,12 @@ index 8e8a5e59..26acd7ee 100644
          }
      }
  
--    if root.page == Page.telemetry: Dashboard {
+-    if root.page == Page.dashboard: Dashboard {
 -        x: root.content-left;
 -        y: root.content-top;
 -        width: root.content-width;
 -        height: root.content-height;
-+    if root.page == Page.telemetry && !root.reversing: Dashboard {
++    if root.page == Page.dashboard && !root.reversing: Dashboard {
 +        y: root.chrome-height;
 +        width: root.width;
 +        height: root.height - root.chrome-height;
@@ -1021,7 +1010,7 @@ index 8e8a5e59..26acd7ee 100644
              if root.page == Page.media && !root.local-video: MediaPage {
                  width: parent.width;
                  height: parent.height;
-@@ -232,6 +351,9 @@ export component AppWindow inherits Window {
+@@ -231,6 +350,9 @@ export component AppWindow inherits Window {
                  next => { root.next(); }
                  seek(f) => { root.seek(f); }
                  spectrum-changed(on) => { root.spectrum-changed(on); }
@@ -1031,7 +1020,7 @@ index 8e8a5e59..26acd7ee 100644
              }
              if root.page == Page.settings: SettingsView {
                  width: parent.width;
-@@ -250,34 +372,39 @@ export component AppWindow inherits Window {
+@@ -249,34 +371,39 @@ export component AppWindow inherits Window {
                  }
              }
          }
@@ -65678,7 +65667,7 @@ index 00000000..5a915379
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
-index 6d4d6319..38b9b946 100644
+index 8de51be0..dbabcd7d 100644
 --- a/native/crates/livi-ui/ui/media.slint
 +++ b/native/crates/livi-ui/ui/media.slint
 @@ -134,6 +134,8 @@ component PhonePlayer inherits Rectangle {
@@ -65688,9 +65677,9 @@ index 6d4d6319..38b9b946 100644
 +    // OpenP2000 (fork only): false keeps the cover out of the knob's stops.
 +    in property <bool> art-stop: true;
      in-out property <bool> show-spectrum;
-     in property <[float]> bands;
      callback play-pause();
-@@ -150,7 +152,7 @@ component PhonePlayer inherits Rectangle {
+     callback prev();
+@@ -149,7 +151,7 @@ component PhonePlayer inherits Rectangle {
      }
  
      out property <bool> art-shown: geo.two-col;
@@ -65699,7 +65688,7 @@ index 6d4d6319..38b9b946 100644
  
      init => { Focus.media-art = root.art-shown; }
      changed art-shown => { Focus.media-art = root.art-shown; }
-@@ -212,7 +214,7 @@ component PhonePlayer inherits Rectangle {
+@@ -211,7 +213,7 @@ component PhonePlayer inherits Rectangle {
                          height: geo.art-px * 1px;
                          y: (parent.height - self.height) / 2;
                          border-radius: 34px;
@@ -65708,10 +65697,10 @@ index 6d4d6319..38b9b946 100644
                          border-color: Theme.primary;
                          clip: true;
                          background: root.show-spectrum ? transparent : Theme.surface;
-@@ -295,13 +297,18 @@ export component MediaPage inherits Rectangle {
+@@ -292,13 +294,18 @@ export component MediaPage inherits Rectangle {
+     in property <float> total-ms;
      in property <bool> can-seek;
      in-out property <bool> show-spectrum;
-     in property <[float]> bands;
 +    // OpenP2000 (fork only): a back chevron as the first knob stop (`back`), and the
 +    // cover left out of the stops. Both off by default (upstream's page).
 +    in property <bool> can-back;
@@ -65728,7 +65717,7 @@ index 6d4d6319..38b9b946 100644
      property <bool> browsing: root.files-shown && DabState.files-browsing;
      property <bool> dab-shown: DabState.receiver && (DabState.view == MediaSource.dab || DabState.view == MediaSource.fm);
      property <bool> line-shown: DabState.view == MediaSource.line;
-@@ -345,6 +352,7 @@ export component MediaPage inherits Rectangle {
+@@ -342,6 +349,7 @@ export component MediaPage inherits Rectangle {
          total-ms: root.tracks-shown ? DabState.track-total-ms : root.line-shown ? 0 : root.total-ms;
          can-seek: root.tracks-shown ? DabState.track-active && DabState.track-total-ms > 0 : !root.line-shown && root.can-seek;
          extras: root.tracks-shown;
@@ -65736,7 +65725,7 @@ index 6d4d6319..38b9b946 100644
          shuffle: DabState.track-shuffle;
          repeat: DabState.track-repeat;
          shuffle-toggle => { DabState.track-shuffle-toggle(); }
-@@ -368,6 +376,8 @@ export component MediaPage inherits Rectangle {
+@@ -363,6 +371,8 @@ export component MediaPage inherits Rectangle {
      }
      header := SourceHeader {
          visible: !DabState.picking;
@@ -65746,7 +65735,7 @@ index 6d4d6319..38b9b946 100644
          y: Metrics.pad-top + (Metrics.header-h - self.height) / 2;
      }
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
-index a8519290..d5055aa9 100644
+index bdc84219..c71e52d9 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
 +++ b/native/crates/livi-ui/ui/media_parts.slint
 @@ -44,7 +44,7 @@ export component RoundButton inherits Rectangle {
@@ -65785,7 +65774,7 @@ index a8519290..d5055aa9 100644
      }
      touch := TouchArea {
 diff --git a/native/crates/livi-ui/ui/nav.slint b/native/crates/livi-ui/ui/nav.slint
-index bf6f31a9..459db8e4 100644
+index 821b46cf..352d80bb 100644
 --- a/native/crates/livi-ui/ui/nav.slint
 +++ b/native/crates/livi-ui/ui/nav.slint
 @@ -2,10 +2,7 @@
@@ -65795,8 +65784,8 @@ index bf6f31a9..459db8e4 100644
 -import { Theme, Ui } from "theme.slint";
 -import { Focus } from "focus.slint";
 -
--export enum Page { projection, telemetry, media, camera, settings, interaction }
-+export enum Page { home, projection, telemetry, media, camera, settings, interaction }
+-export enum Page { projection, media, dashboard, camera, settings, interaction }
++export enum Page { home, projection, media, dashboard, camera, settings, interaction }
  
  export enum PhoneState { none, connected, streaming }
  
@@ -65893,7 +65882,7 @@ index bf6f31a9..459db8e4 100644
 -    }
 -}
 diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
-index 74474307..ac9a6458 100644
+index 99ffad07..69bfbbbf 100644
 --- a/native/crates/livi-ui/ui/overlays.slint
 +++ b/native/crates/livi-ui/ui/overlays.slint
 @@ -12,6 +12,11 @@ export global OverlayState {
@@ -65908,7 +65897,7 @@ index 74474307..ac9a6458 100644
  }
  
  component Card inherits Rectangle {
-@@ -113,3 +118,45 @@ export component PhoneOverlay inherits Card {
+@@ -114,3 +119,45 @@ export component PhoneOverlay inherits Card {
          }
      }
  }
@@ -66278,7 +66267,7 @@ index 00000000..84142558
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/settings/actions.slint b/native/crates/livi-ui/ui/settings/actions.slint
-index 98c10566..583dda68 100644
+index b39aaf1d..583dda68 100644
 --- a/native/crates/livi-ui/ui/settings/actions.slint
 +++ b/native/crates/livi-ui/ui/settings/actions.slint
 @@ -2,7 +2,7 @@
@@ -66304,12 +66293,13 @@ index 98c10566..583dda68 100644
 -    background: root.filled ? Theme.primary : (root.lit ? Theme.primary.with-alpha(0.08) : transparent);
 -    border-width: root.filled ? 0 : 1px;
 -    border-color: Theme.primary.with-alpha(0.5);
--    drop-shadow-blur: root.filled && root.lit ? 16px : 0;
+-    drop-shadow-blur: 16px;
+-    drop-shadow-color: root.filled && root.lit ? Theme.highlight.with-alpha(0.55) : transparent;
 +    background: root.lit ? Theme.selection : Theme.panel;
 +    border-width: 1px;
 +    border-color: root.lit ? Theme.selection-edge : #555555;
 +    drop-shadow-blur: 0;
-     drop-shadow-color: Theme.highlight.with-alpha(0.55);
++    drop-shadow-color: Theme.highlight.with-alpha(0.55);
      Rectangle {
 -        border-radius: 4px;
 -        border-width: root.lit ? 2px : 0;
@@ -66717,7 +66707,7 @@ index 00000000..0dc72072
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/settings/fields.slint b/native/crates/livi-ui/ui/settings/fields.slint
-index 08400059..1e58f095 100644
+index 0f29e9f4..25b94052 100644
 --- a/native/crates/livi-ui/ui/settings/fields.slint
 +++ b/native/crates/livi-ui/ui/settings/fields.slint
 @@ -22,7 +22,9 @@ component OptionRow inherits RowFrame {
@@ -66758,16 +66748,16 @@ index 08400059..1e58f095 100644
          border-width: root.editing ? 3px : root.focused ? 2px : 1px;
          border-color: root.focused ? Theme.primary : Theme.divider;
          clip: true;
-@@ -196,7 +198,7 @@ export component TextBody inherits VerticalLayout {
+@@ -199,7 +201,7 @@ export component TextBody inherits VerticalLayout {
      alignment: start;
      Rectangle {
          height: 56px;
 -        border-radius: 8px;
 +        border-radius: 0px;
-         border-width: input.has-focus || root.focused ? 2px : 1px;
-         border-color: input.has-focus || root.focused ? Theme.primary : Theme.divider;
+         border-width: root.bad || input.has-focus || root.focused ? 2px : 1px;
+         border-color: root.bad ? #f44336 : input.has-focus || root.focused ? Theme.primary : Theme.divider;
          input := TextInput {
-@@ -348,7 +350,7 @@ export component ColorBody inherits VerticalLayout {
+@@ -355,7 +357,7 @@ export component ColorBody inherits VerticalLayout {
          Rectangle {
              width: 56px;
              height: 40px;
@@ -66776,7 +66766,7 @@ index 08400059..1e58f095 100644
              border-width: 1px;
              border-color: #80808080;
              background: root.preview;
-@@ -356,7 +358,7 @@ export component ColorBody inherits VerticalLayout {
+@@ -363,7 +365,7 @@ export component ColorBody inherits VerticalLayout {
          Rectangle {
              horizontal-stretch: 1;
              height: 40px;
@@ -66785,7 +66775,7 @@ index 08400059..1e58f095 100644
              border-width: root.hex-bad || hex-input.has-focus || Focus.main(root.base) ? 2px : 1px;
              border-color: root.hex-bad ? #f44336 : hex-input.has-focus || Focus.main(root.base) ? Theme.primary : Theme.divider;
              hex-input := TextInput {
-@@ -383,7 +385,7 @@ export component ColorBody inherits VerticalLayout {
+@@ -390,7 +392,7 @@ export component ColorBody inherits VerticalLayout {
          }
          Rectangle {
              width: 40px;
@@ -67012,7 +67002,7 @@ index 2d647892..8dc1ec21 100644
                  border-color: Theme.primary;
                  Switch {
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index ec9a9f40..4c0f4c06 100644
+index 7af9e97d..7b0c595e 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
 @@ -2,7 +2,7 @@
@@ -67037,7 +67027,7 @@ index ec9a9f40..4c0f4c06 100644
  
  export global SettingsState {
      in property <ScreenKind> kind;
-@@ -59,6 +60,13 @@ export global SettingsState {
+@@ -60,6 +61,13 @@ export global SettingsState {
      in property <bool> capture-open;
      in property <string> capture-title;
      in property <string> capture-hint;
@@ -67051,7 +67041,7 @@ index ec9a9f40..4c0f4c06 100644
      out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
  
      callback back();
-@@ -85,10 +93,36 @@ export global SettingsState {
+@@ -86,10 +94,36 @@ export global SettingsState {
      callback capture(int);
      callback capture-cancel();
      callback wheel-moved(int, int);
@@ -67089,7 +67079,7 @@ index ec9a9f40..4c0f4c06 100644
  
      property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
      property <length> lead: Metrics.header-h + Metrics.header-mb;
-@@ -127,7 +161,7 @@ export component SettingsView inherits Rectangle {
+@@ -128,7 +162,7 @@ export component SettingsView inherits Rectangle {
  
      VerticalLayout {
          padding-left: Metrics.pad-x;
@@ -67098,7 +67088,7 @@ index ec9a9f40..4c0f4c06 100644
          padding-top: Metrics.pad-top;
          padding-bottom: Metrics.pad-bottom;
  
-@@ -153,8 +187,8 @@ export component SettingsView inherits Rectangle {
+@@ -154,8 +188,8 @@ export component SettingsView inherits Rectangle {
                      padding-right: 0.5rem;
                      padding-bottom: 2px;
                      if SettingsState.kind == ScreenKind.list: Rectangle {
@@ -67109,7 +67099,7 @@ index ec9a9f40..4c0f4c06 100644
                          VerticalLayout {
                          for r[i] in SettingsState.rows: Rectangle {
                              property <int> rel: root.focus-index - SettingsState.focus-base - r.focus-at;
-@@ -223,7 +257,7 @@ export component SettingsView inherits Rectangle {
+@@ -224,7 +258,7 @@ export component SettingsView inherits Rectangle {
                              if r.kind == RowKind.picture: Rectangle {
                                  width: parent.side;
                                  height: parent.side;
@@ -67118,7 +67108,7 @@ index ec9a9f40..4c0f4c06 100644
                                  border-width: r.focus-at >= 0 && parent.rel == 0 ? 2px : 1px;
                                  border-color: r.focus-at >= 0 && parent.rel == 0 ? Theme.primary : Theme.divider;
                                  clip: true;
-@@ -333,6 +367,21 @@ export component SettingsView inherits Rectangle {
+@@ -335,6 +369,21 @@ export component SettingsView inherits Rectangle {
                          wheels: SettingsState.wheels;
                          moved(i, n) => { SettingsState.wheel-moved(i, n); }
                      }
@@ -67140,7 +67130,7 @@ index ec9a9f40..4c0f4c06 100644
                      if SettingsState.kind == ScreenKind.pending: PendingBody {
                          min-height: 120px;
                          name: SettingsState.pending-name;
-@@ -351,8 +400,8 @@ export component SettingsView inherits Rectangle {
+@@ -353,8 +402,8 @@ export component SettingsView inherits Rectangle {
          Rectangle {
              width: min(parent.width - 48px, 460px);
              height: box.preferred-height;

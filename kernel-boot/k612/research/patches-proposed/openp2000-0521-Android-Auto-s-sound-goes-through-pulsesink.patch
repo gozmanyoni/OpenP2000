@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 13:46:14 +0100
-Subject: [PATCH 521/531] Android Auto's sound goes through pulsesink
+Subject: [PATCH 153/175] Android Auto's sound goes through pulsesink
 
 Android Auto opens three plain PCM outputs at once and leaves them silent between sounds. As
 pipewiresink streams they stopped the whole PipeWire graph: no music, no prompts. Files and

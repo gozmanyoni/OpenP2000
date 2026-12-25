@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 12:18:38 +1100
-Subject: [PATCH 117/117] OpenP2000: reverse view opens the camera area while
+Subject: [PATCH 117/175] OpenP2000: reverse view opens the camera area while
  the camera driver shows a picture
 
 --reverse-camera FILE (the core loop): while reversing, the camera area is

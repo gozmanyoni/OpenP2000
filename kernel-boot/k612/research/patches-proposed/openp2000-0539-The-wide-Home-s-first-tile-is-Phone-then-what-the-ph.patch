@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:18:33 +1100
-Subject: [PATCH 539/539] The wide Home's first tile is "Phone", then what the
+Subject: [PATCH 171/175] The wide Home's first tile is "Phone", then what the
  phone runs
 
 It said CarPlay whatever was connected. Now "Phone" without a session, and
@@ -102,10 +102,10 @@ index 23088b65..77f5f1b3 100644
          compact_checks(ui, c, &mut capture)?;
          calibration_checks(ui, c, &mut capture)?;
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 0ca61a90..708eec89 100644
+index c828342b..bdd9914e 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
-@@ -66,6 +66,8 @@ export component AppWindow inherits Window {
+@@ -67,6 +67,8 @@ export component AppWindow inherits Window {
      in property <[TabData]> tabs;
      in property <image> projection-icon;
      in property <PhoneState> phone;

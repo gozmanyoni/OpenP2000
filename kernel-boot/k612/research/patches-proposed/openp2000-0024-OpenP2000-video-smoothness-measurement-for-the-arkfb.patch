@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 08:45:36 +1100
-Subject: [PATCH 024/116] OpenP2000: video smoothness measurement for the arkfb
+Subject: [PATCH 024/175] OpenP2000: video smoothness measurement for the arkfb
  sink
 
 One [vstats] summary line at most every 10 s while pictures flow (received,

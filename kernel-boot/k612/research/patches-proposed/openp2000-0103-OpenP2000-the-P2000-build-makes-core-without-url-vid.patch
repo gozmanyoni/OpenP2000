@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:22:28 +1100
-Subject: [PATCH 103/116] OpenP2000: the P2000 build makes core without
+Subject: [PATCH 103/175] OpenP2000: the P2000 build makes core without
  url-video by default
 
 platform/p2000/build.sh built core without the url-video feature (so

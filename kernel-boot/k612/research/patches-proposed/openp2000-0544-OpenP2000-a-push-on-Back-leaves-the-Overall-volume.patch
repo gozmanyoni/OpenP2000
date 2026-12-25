@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:22:42 +1100
+Subject: [PATCH] OpenP2000: a push on Back leaves the Overall volume page
+
+The page counted as its slider wherever the focus was, so a push on the
+Back arrow started adjusting the level instead of going back. The knob
+could not leave the page. The check now leaves it with the knob alone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ .../livi-ui/examples/openp2000_simulator.rs    | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 11c67ed5..cf4f978c 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -2481,7 +2481,10 @@ impl Controller {
+                 ScreenKind::Number if f.get_main_index() - i32::from(s.get_can_back()) == 1 => {
+                     Focused::Number
+                 }
+-                ScreenKind::Slider => Focused::Slider,
++                // Not on Back: a push there leaves the page.
++                ScreenKind::Slider if f.get_main_index() >= i32::from(s.get_can_back()) => {
++                    Focused::Slider
++                }
+                 ScreenKind::Text => Focused::Text,
+                 _ => Focused::Plain,
+             }
+@@ -4622,11 +4625,16 @@ fn volume_checks(
+     // As it was, for the Equalizer's checks.
+     std::fs::remove_file(&enable)?;
+     std::fs::remove_file(&calls)?;
+-    tap(ui, "Escape")?;
+-    if s.get_kind() == ScreenKind::Slider {
+-        tap(ui, "Escape")?;
++    // The knob alone leaves the page: a push ends adjusting, a push on Back goes back.
++    let f = ui.global::<Focus>();
++    if f.get_editing() {
++        tap(ui, "Enter")?;
+     }
+-    assert_eq!(title(), "Audio");
++    assert!(!f.get_editing(), "a second push ends adjusting");
++    tap(ui, "Up")?;
++    assert_eq!((f.get_main_index(), f.get_editing(), text()), (0, false, "20".into()), "on Back, the level untouched");
++    tap(ui, "Enter")?;
++    assert_eq!((title(), f.get_editing()), ("Audio".into(), false), "a push on Back leaves the page");
+     assert_eq!(c.borrow().rows[row].value, "20");
+     for _ in 0..=row + 1 {
+         tap(ui, "Up")?;

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 14:25:31 +1100
-Subject: [PATCH 017/116] OpenP2000: amber rotary UI, media, settings and
+Subject: [PATCH 017/175] OpenP2000: amber rotary UI, media, settings and
  parking views
 
 Preserve the upstream phone clock, setup flow and focus model. Add artwork and short motion on the partial repaint path. Preview selected preset curves without sending a change. Keep reverse overlays event driven.
@@ -95,10 +95,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 platform/p2000/tests/test_amber.py
 
 diff --git a/CREDITS.md b/CREDITS.md
-index 07c59dd7..7182c13f 100644
+index f6858e1d..f0064e3e 100644
 --- a/CREDITS.md
 +++ b/CREDITS.md
-@@ -64,6 +64,11 @@ Roboto is licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
+@@ -80,6 +80,11 @@ Roboto is licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
  
  https://github.com/googlefonts/roboto
  
@@ -1011,7 +1011,7 @@ index 00000000..e1fea940
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 9eb4463a..de86d51d 100644
+index 76f4138f..6a05ed97 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
 @@ -7,6 +7,7 @@ import "fonts/Roboto-400.ttf";
@@ -1022,7 +1022,7 @@ index 9eb4463a..de86d51d 100644
  import { Focus, FocusZone } from "focus.slint";
  import { Page, PhoneState, TabData } from "nav.slint";
  import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
-@@ -47,9 +48,10 @@ export component AppWindow inherits Window {
+@@ -48,9 +49,10 @@ export component AppWindow inherits Window {
      // The home tiles in screen order; the knob's focus index is a position here.
      in property <[HomeTile]> home-tiles: [HomeTile.carplay, HomeTile.media, HomeTile.settings];
      // Sizes at which home artwork is drawn (see the Art global).
@@ -1078,7 +1078,7 @@ index 9eb4463a..de86d51d 100644
              horizontal-stretch: 1;
              visible: !root.reversing;
              home := HomePage {
-@@ -401,6 +404,9 @@ export component AppWindow inherits Window {
+@@ -400,6 +403,9 @@ export component AppWindow inherits Window {
          height: root.height;
      }
  
@@ -1088,7 +1088,7 @@ index 9eb4463a..de86d51d 100644
      ConnectOverlay {
          window-width: root.width;
          visible: !root.reversing && OverlayState.connect-alpha > 0;
-@@ -424,6 +430,7 @@ export component SecondaryWindow inherits Window {
+@@ -423,6 +429,7 @@ export component SecondaryWindow inherits Window {
      title: root.window-title;
      in property <string> empty-label: "No content on this screen";
      default-font-family: "Roboto";
@@ -78857,7 +78857,7 @@ index 5a915379..dea03ba7 100644
 +    }
  }
 diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
-index 38b9b946..3f7641e0 100644
+index dbabcd7d..4a242049 100644
 --- a/native/crates/livi-ui/ui/media.slint
 +++ b/native/crates/livi-ui/ui/media.slint
 @@ -2,7 +2,7 @@
@@ -78869,7 +78869,7 @@ index 38b9b946..3f7641e0 100644
  import { Focus } from "focus.slint";
  import { MediaGeometry, MediaSource, MediaText, Press, SourceData, Spectrum, Transport } from "media_parts.slint";
  import { DabPage, DabState, StationData } from "dab.slint";
-@@ -157,7 +157,98 @@ component PhonePlayer inherits Rectangle {
+@@ -156,7 +156,98 @@ component PhonePlayer inherits Rectangle {
      init => { Focus.media-art = root.art-shown; }
      changed art-shown => { Focus.media-art = root.art-shown; }
  
@@ -78969,8 +78969,8 @@ index 38b9b946..3f7641e0 100644
          padding-top: geo.page-pad * 1px;
          padding-left: geo.page-pad * 1px;
          padding-right: geo.page-pad * 1px;
-@@ -374,8 +465,30 @@ export component MediaPage inherits Rectangle {
-         bands: root.bands;
+@@ -369,8 +460,30 @@ export component MediaPage inherits Rectangle {
+         show-spectrum <=> root.show-spectrum;
          spectrum-changed(on) => { root.spectrum-changed(on); }
      }
 +    property <bool> phone-heading: root.can-back && !DabState.can-pick && DabState.view == MediaSource.phone;
@@ -79002,7 +79002,7 @@ index 38b9b946..3f7641e0 100644
          back => { root.back(); }
          x: Metrics.pad-x + 0.5rem;
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
-index d5055aa9..9c1b0e13 100644
+index c71e52d9..cf9813ae 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
 +++ b/native/crates/livi-ui/ui/media_parts.slint
 @@ -57,13 +57,13 @@ export component RoundButton inherits Rectangle {
@@ -79026,7 +79026,7 @@ index d5055aa9..9c1b0e13 100644
          Image {
              width: root.icon-size;
 diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
-index ac9a6458..4db4050f 100644
+index 69bfbbbf..140800a5 100644
 --- a/native/crates/livi-ui/ui/overlays.slint
 +++ b/native/crates/livi-ui/ui/overlays.slint
 @@ -2,7 +2,7 @@
@@ -79038,7 +79038,7 @@ index ac9a6458..4db4050f 100644
  
  export global OverlayState {
      in property <bool> level-shown;
-@@ -121,42 +121,42 @@ export component PhoneOverlay inherits Card {
+@@ -122,42 +122,42 @@ export component PhoneOverlay inherits Card {
  
  // Shown from a phone session's start until its picture, over every page. It
  // holds no touch area, so input goes through to what lies under it.
@@ -79443,7 +79443,7 @@ index 0dc72072..b1ee04c8 100644
          horizontal-alignment: center;
      }
 diff --git a/native/crates/livi-ui/ui/settings/fields.slint b/native/crates/livi-ui/ui/settings/fields.slint
-index 1e58f095..3cfd5600 100644
+index 25b94052..fefe686b 100644
 --- a/native/crates/livi-ui/ui/settings/fields.slint
 +++ b/native/crates/livi-ui/ui/settings/fields.slint
 @@ -2,6 +2,7 @@
@@ -79477,7 +79477,7 @@ index 1e58f095..3cfd5600 100644
      }
  }
  
-@@ -428,6 +434,7 @@ export component ColorBody inherits VerticalLayout {
+@@ -435,6 +441,7 @@ export component ColorBody inherits VerticalLayout {
  }
  
  export component SliderBody inherits VerticalLayout {
@@ -79485,7 +79485,7 @@ index 1e58f095..3cfd5600 100644
      in property <bool> focused;
      in property <float> level;
      in property <string> text;
-@@ -435,16 +442,38 @@ export component SliderBody inherits VerticalLayout {
+@@ -442,16 +449,38 @@ export component SliderBody inherits VerticalLayout {
      callback released(float);
  
      alignment: center;
@@ -79654,7 +79654,7 @@ index 8dc1ec21..63381048 100644
      if root.data.has-swatch: Rectangle {
          y: (parent.height - self.height) / 2;
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index 4c0f4c06..a2ee0ebd 100644
+index 7b0c595e..bcd4afb3 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
 @@ -2,6 +2,7 @@
@@ -79665,7 +79665,7 @@ index 4c0f4c06..a2ee0ebd 100644
  import { Art, Theme, Ui } from "../theme.slint";
  import { Metrics } from "metrics.slint";
  import { SettingsHeader } from "header.slint";
-@@ -67,6 +68,7 @@ export global SettingsState {
+@@ -68,6 +69,7 @@ export global SettingsState {
      in property <[string]> eq-labels;
      in property <string> eq-curve;
      in property <string> eq-preset;
@@ -79673,7 +79673,7 @@ index 4c0f4c06..a2ee0ebd 100644
      out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
  
      callback back();
-@@ -100,27 +102,81 @@ export global SettingsState {
+@@ -101,27 +103,81 @@ export global SettingsState {
  
  export component SettingsView inherits Rectangle {
      background: Theme.backdrop;
@@ -79774,7 +79774,7 @@ index 4c0f4c06..a2ee0ebd 100644
          }
      }
  
-@@ -161,7 +217,7 @@ export component SettingsView inherits Rectangle {
+@@ -162,7 +218,7 @@ export component SettingsView inherits Rectangle {
  
      VerticalLayout {
          padding-left: Metrics.pad-x;
@@ -79783,7 +79783,7 @@ index 4c0f4c06..a2ee0ebd 100644
          padding-top: Metrics.pad-top;
          padding-bottom: Metrics.pad-bottom;
  
-@@ -347,7 +403,8 @@ export component SettingsView inherits Rectangle {
+@@ -349,7 +405,8 @@ export component SettingsView inherits Rectangle {
                      }
                      if SettingsState.kind == ScreenKind.slider: SliderBody {
                          focused: Focus.main(SettingsState.focus-base);

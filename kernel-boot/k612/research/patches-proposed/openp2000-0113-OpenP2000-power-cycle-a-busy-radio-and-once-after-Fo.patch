@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 09:13:00 +1100
-Subject: [PATCH 113/116] OpenP2000: power-cycle a busy radio, and once after
+Subject: [PATCH 113/175] OpenP2000: power-cycle a busy radio, and once after
  Forget
 
 On the car the controller answered "busy" and let no pairing through
@@ -37,10 +37,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  6 files changed, 558 insertions(+)
 
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index a5d4f9b1..a58962c1 100644
+index d1b2853d..98b6cd17 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -513,6 +513,23 @@ pub async fn register_again(
+@@ -545,6 +545,23 @@ pub async fn register_again(
      settle(conn, adapter, alias, wireless, true).await
  }
  
@@ -65,11 +65,11 @@ index a5d4f9b1..a58962c1 100644
  /// pairable state.
  async fn settle(
 diff --git a/native/crates/livi-helper-stack/src/pairing.rs b/native/crates/livi-helper-stack/src/pairing.rs
-index e53c5d2b..883b753d 100644
+index 8cfc589e..03e9cad0 100644
 --- a/native/crates/livi-helper-stack/src/pairing.rs
 +++ b/native/crates/livi-helper-stack/src/pairing.rs
-@@ -52,6 +52,9 @@ struct Inner {
-     waiting: HashMap<u32, (String, Answer)>,
+@@ -55,6 +55,9 @@ struct Inner {
+     pin: Option<tokio::sync::oneshot::Sender<String>>,
      /// Phones in their pairing grace, by upper-case address, and when it ends. (OpenP2000.)
      grace: HashMap<String, Instant>,
 +    /// When the unit last removed a phone's bond on request (Forget), until the reconnect
@@ -78,7 +78,7 @@ index e53c5d2b..883b753d 100644
  }
  
  impl Inner {
-@@ -141,6 +144,25 @@ impl Pairing {
+@@ -144,6 +147,25 @@ impl Pairing {
          self.inner.lock().unwrap().grace.remove(&mac.to_uppercase());
      }
  
@@ -104,7 +104,7 @@ index e53c5d2b..883b753d 100644
      /// The phone has a pairing request open or is in its pairing grace (`PAIR_GRACE`).
      /// (OpenP2000.)
      pub fn protected(&self, mac: &str) -> bool {
-@@ -300,6 +322,22 @@ mod tests {
+@@ -382,6 +404,22 @@ mod tests {
          );
      }
  
@@ -128,10 +128,10 @@ index e53c5d2b..883b753d 100644
      async fn a_session_ends_the_grace() {
          let pairing = Pairing::default();
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index 6a1b6502..628c657c 100644
+index de8ddcca..3afe8610 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -104,6 +104,56 @@ pub fn refusal_of(error: &str) -> Option<Refusal> {
+@@ -102,6 +102,56 @@ pub fn refusal_of(error: &str) -> Option<Refusal> {
      }
  }
  
@@ -188,7 +188,7 @@ index 6a1b6502..628c657c 100644
  /// Strikes in a row after which a phone is not paged again this boot; its bond is kept. A
  /// strike is an authentication failure, a refused connection or a link dropped for want of
  /// a session. Only a session or a new pairing clears them: a page that brings the link up
-@@ -321,9 +371,141 @@ pub trait Paging {
+@@ -323,9 +373,141 @@ pub trait Paging {
      fn page_running(&self) -> bool {
          false
      }
@@ -330,7 +330,7 @@ index 6a1b6502..628c657c 100644
      let mut turn: usize = 0;
      let mut attempts: HashMap<String, u32> = HashMap::new();
      let mut next_try: HashMap<String, Instant> = HashMap::new();
-@@ -373,6 +555,23 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -375,6 +557,23 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
                  println!("[bt] paging resumed: pairing over");
              }
          }
@@ -354,7 +354,7 @@ index 6a1b6502..628c657c 100644
          idle = targets.is_empty();
          if targets.is_empty() {
              continue;
-@@ -494,6 +693,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -500,6 +699,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          match radio.page(mac, wake).await {
              None => continue,
              Some(true) => {
@@ -362,7 +362,7 @@ index 6a1b6502..628c657c 100644
                  // OpenP2000: the end of a run of failed pages is worth a line.
                  if let Some(failed) = attempts.remove(mac) {
                      println!("[bt] reconnect: {mac} answered the page after {failed} failed");
-@@ -562,6 +762,10 @@ pub struct Bluez {
+@@ -568,6 +768,10 @@ pub struct Bluez {
      pub pairing: crate::pairing::Pairing,
      /// Refusals read from page answers, by phone, until the loop takes them. (OpenP2000.)
      pub refusals: Refusals,
@@ -373,7 +373,7 @@ index 6a1b6502..628c657c 100644
  }
  
  /// Refusals read from page answers, by phone, and the pages whose answer is still out.
-@@ -571,6 +775,7 @@ pub struct Bluez {
+@@ -577,6 +781,7 @@ pub struct Bluez {
  pub struct Refusals {
      by_phone: Arc<std::sync::Mutex<HashMap<String, Refusal>>>,
      running: Arc<std::sync::atomic::AtomicU32>,
@@ -381,7 +381,7 @@ index 6a1b6502..628c657c 100644
  }
  
  #[cfg(feature = "bluez")]
-@@ -579,6 +784,9 @@ impl Refusals {
+@@ -585,6 +790,9 @@ impl Refusals {
          if let Some(why) = refusal_of(error) {
              self.by_phone.lock().unwrap().insert(mac.to_string(), why);
          }
@@ -391,7 +391,7 @@ index 6a1b6502..628c657c 100644
      }
  
      fn take(&self, mac: &str) -> Option<Refusal> {
-@@ -702,6 +910,37 @@ impl Paging for Bluez {
+@@ -713,6 +921,37 @@ impl Paging for Bluez {
          self.refusals.running()
      }
  
@@ -429,7 +429,7 @@ index 6a1b6502..628c657c 100644
      async fn forget_bond(&self, mac: &str) -> bool {
          let adapter = format!("/org/bluez/{}", self.adapter);
          let Ok(device) = zbus::ObjectPath::try_from(device_path(&self.adapter, mac)) else {
-@@ -729,6 +968,35 @@ fn device_path(adapter: &str, mac: &str) -> String {
+@@ -740,6 +979,35 @@ fn device_path(adapter: &str, mac: &str) -> String {
      )
  }
  
@@ -463,9 +463,9 @@ index 6a1b6502..628c657c 100644
 +}
 +
  #[cfg(feature = "bluez")]
- async fn device_connected(conn: &Connection, path: &str) -> Option<bool> {
+ async fn device_is(conn: &Connection, path: &str, property: &str) -> Option<bool> {
      let reply = conn
-@@ -1333,6 +1601,14 @@ mod tests {
+@@ -1391,6 +1659,14 @@ mod tests {
          session_on_answer: Option<Arc<HelperState>>,
          sessions: Mutex<Vec<Instant>>,
          macs: Mutex<Vec<String>>,
@@ -480,7 +480,7 @@ index 6a1b6502..628c657c 100644
      }
  
      impl Sim {
-@@ -1401,6 +1677,9 @@ mod tests {
+@@ -1459,6 +1735,9 @@ mod tests {
                  self.up.store(true, Ordering::SeqCst);
              }
              *self.last.lock().unwrap() = if took { None } else { self.answer };
@@ -490,7 +490,7 @@ index 6a1b6502..628c657c 100644
              Some(false)
          }
          async fn link(&self, _mac: &str) -> Link {
-@@ -1418,6 +1697,26 @@ mod tests {
+@@ -1476,6 +1755,26 @@ mod tests {
          fn refused(&self, _mac: &str) -> Option<Refusal> {
              self.last.lock().unwrap().take()
          }
@@ -517,7 +517,7 @@ index 6a1b6502..628c657c 100644
      }
  
      #[tokio::test(start_paused = true)]
-@@ -1560,4 +1859,172 @@ mod tests {
+@@ -1618,4 +1917,172 @@ mod tests {
              pages.iter().map(|p| *p - start).collect::<Vec<_>>()
          );
      }
@@ -691,10 +691,10 @@ index 6a1b6502..628c657c 100644
 +    }
  }
 diff --git a/native/crates/livi-helper-stack/src/shared_sock.rs b/native/crates/livi-helper-stack/src/shared_sock.rs
-index 2bd82460..90742406 100644
+index 159db5b5..df21bda6 100644
 --- a/native/crates/livi-helper-stack/src/shared_sock.rs
 +++ b/native/crates/livi-helper-stack/src/shared_sock.rs
-@@ -116,6 +116,10 @@ async fn handle(
+@@ -137,6 +137,10 @@ async fn handle(
          }
          other => err_json(&format!("unknown command: {other}")),
      };
@@ -706,10 +706,10 @@ index 2bd82460..90742406 100644
  }
  
 diff --git a/native/crates/livi-helper-stack/tests/shared_sock.rs b/native/crates/livi-helper-stack/tests/shared_sock.rs
-index 07471047..a9098916 100644
+index 6adb5926..40d11be8 100644
 --- a/native/crates/livi-helper-stack/tests/shared_sock.rs
 +++ b/native/crates/livi-helper-stack/tests/shared_sock.rs
-@@ -70,6 +70,36 @@ async fn every_phone_leaves_the_dongles_access_point() {
+@@ -71,6 +71,36 @@ async fn every_phone_leaves_the_dongles_access_point() {
      let _ = std::fs::remove_file(&path);
  }
  
@@ -747,10 +747,10 @@ index 07471047..a9098916 100644
  async fn the_player_state_and_the_events_reach_their_ends() {
      let path = path("player");
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index f3dacd6f..0ce06219 100644
+index 2ff3d968..f6d9bcae 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
-@@ -289,6 +289,8 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -294,6 +294,8 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
              ap_iface: b.cp.wifi_iface.clone(),
              pairing: b.pairing.clone(),
              refusals: Default::default(),

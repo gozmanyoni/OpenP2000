@@ -79,25 +79,18 @@ slow_sync() {
 	[ -d "$l_/state" ] || [ -d "$l_/dab/logos" ] || return 0
 	(umask 077; : > "$SLOW_TMP")
 	[ ! -f "$l_/state/sdr.json" ] || { cat "$l_/state/sdr.json" > "$SLOW_TMP" && slow_put "$SLOW_TMP" "$o_/state/sdr.json" "$SLOW_SDR_MAX"; }
-	# where a music drive stopped; once another source has played there is nothing to go
-	# on with. Nothing playing yet (no player: the drive is not in) leaves the old point.
-	f_=$l_/state/media.json
-	if grep -q '^    "player": "files"' "$f_" 2>/dev/null; then
-		sed 's/^\(    "artwork": \)".*"\(,*\)$/\1null\2/' "$f_" > "$SLOW_TMP" && slow_put "$SLOW_TMP" "$o_/state/media.json" "$SLOW_MEDIA_MAX"
-	elif grep -q '^    "player": "' "$f_" 2>/dev/null; then
-		rm -f "$o_/state/media.json"
-	fi
-	# the radio, if it played last: the band alone (not the page shown, the phone's state, ...)
-	f_=$l_/state/status.json
-	if [ -f "$f_" ]; then
-		b_=$(sed -n 's/^      "source": "\([a-z]*\)"$/\1/p' "$f_")
-		v_=$(sed -n 's/^  "version": \([0-9]*\),$/\1/p' "$f_")
-		case $b_:$v_ in
-		dabplus:[0-9]* | fm:[0-9]*)
-			printf '{\n  "version": %s,\n  "timestamp": "",\n  "payload": {\n    "media": {\n      "source": "%s"\n    }\n  }\n}\n' "$v_" "$b_" > "$SLOW_TMP" &&
-				slow_put "$SLOW_TMP" "$o_/state/status.json" 1024 ;;
-		*:[0-9]*) rm -f "$o_/state/status.json" ;;
-		esac
+	# where a music drive stopped and whether the radio played last (LIVI 11's resume.json):
+	# all of it but the page shown. core leaves the phone and covers out itself, and goes on
+	# from the copy at a start; with neither a player nor a band there is nothing to go on with
+	f_=$l_/state/resume.json
+	if grep -q '^  "version": [0-9]' "$f_" 2>/dev/null; then
+		if grep -qE '^    ("radio": "|"media": \{)' "$f_"; then
+			sed '/^    "uiPath": /d; /^    "lastSource": /d' "$f_" > "$SLOW_TMP" && slow_put "$SLOW_TMP" "$o_/state/resume.json" "$SLOW_MEDIA_MAX"
+		else
+			rm -f "$o_/state/resume.json"
+		fi
+		# the files of the versions before; core has removed its own
+		rm -f "$o_/state/media.json" "$o_/state/status.json"
 	fi
 	# station logos, small ones only; logos core has dropped make room when it is needed.
 	# The pairings and settings come first: no logos while the state is nearly full

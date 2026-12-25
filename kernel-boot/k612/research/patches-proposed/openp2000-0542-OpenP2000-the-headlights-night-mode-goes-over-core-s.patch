@@ -1,0 +1,682 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:15:39 +1100
+Subject: [PATCH 174/175] OpenP2000: the headlights' night mode goes over
+ core's socket
+
+LIVI 11 has no telemetry port (4000) any more, which the UI and
+openp2000-keys sent nightMode to. They now send the change of the night
+modes as a settings change on the connection they already have; without the
+vehicle API core puts it on the signal Android phones are told from.
+--telemetry is gone from both programs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ native/crates/livi-core/src/vehicle/api.rs    |  35 ++++
+ .../livi-ui/examples/openp2000/night.rs       | 191 ++----------------
+ .../livi-ui/examples/openp2000_simulator.rs   |  25 +--
+ native/crates/openp2000-keys/src/main.rs      |  65 ++++--
+ native/crates/openp2000-keys/src/night.rs     | 115 +++--------
+ 5 files changed, 148 insertions(+), 283 deletions(-)
+
+diff --git a/native/crates/livi-core/src/vehicle/api.rs b/native/crates/livi-core/src/vehicle/api.rs
+index d85c5cad..27cac67e 100644
+--- a/native/crates/livi-core/src/vehicle/api.rs
++++ b/native/crates/livi-core/src/vehicle/api.rs
+@@ -489,6 +489,19 @@ impl Api {
+         }
+     }
+ 
++    /// OpenP2000: without the API nobody pushes day or night; the lights arrive as a change of
++    /// the settings (`openp2000-keys/src/night.rs`). An Android phone is told from the signal.
++    async fn night_from_settings(&mut self) {
++        let [_, map, ..] = self.core.hub.config().night_modes();
++        let merged = merge(
++            &mut self.snap,
++            &json!({ HMI_NIGHT: signals::day_night(map) }),
++        );
++        if !merged.changed.is_empty() {
++            self.publish(&merged.changed).await;
++        }
++    }
++
+     async fn night_modes_from(&self, patch: &Value) {
+         let named = |path: &str| patch.get(path).is_some();
+         if !named(HMI_NIGHT) && !NIGHT_MODES.iter().any(|path| named(path)) {
+@@ -875,6 +888,9 @@ async fn serve(
+                 };
+                 api.appearance(mode).await;
+                 api.hu_volume(volume).await;
++                if !served {
++                    api.night_from_settings().await;
++                }
+                 api.reflect().await;
+             }
+             Ok(()) = activity.changed() => {
+@@ -1134,6 +1150,25 @@ pub(crate) mod tests {
+         assert!(!seen.has_changed().unwrap(), "nothing new, no publish");
+     }
+ 
++    #[tokio::test]
++    async fn without_the_api_the_night_signal_follows_the_settings() {
++        let dir = TempDir::new();
++        let core = core(&dir, defaults());
++        let mut t = api(&core, &Saved::default());
++        t.served = false;
++        let all = t.snap.clone();
++        t.publish(&all).await;
++        for night in [true, false, true] {
++            core.set_config(&night_modes_patch([night; 4])).await.unwrap();
++            t.night_from_settings().await;
++            let mut seen = core.hub.watch();
++            let said = seen.borrow_and_update().signals[HMI_NIGHT].clone();
++            assert_eq!(said, signals::day_night(night));
++            t.night_from_settings().await;
++            assert!(!seen.has_changed().unwrap(), "said once");
++        }
++    }
++
+     #[test]
+     fn the_app_follows_projection_in_the_page() {
+         assert_eq!(projection_app("/projection/maps"), Some("maps"));
+diff --git a/native/crates/livi-ui/examples/openp2000/night.rs b/native/crates/livi-ui/examples/openp2000/night.rs
+index b06b88b1..aa52d4ca 100644
+--- a/native/crates/livi-ui/examples/openp2000/night.rs
++++ b/native/crates/livi-ui/examples/openp2000/night.rs
+@@ -8,18 +8,11 @@
+ //! The MCU listener writes `{"signal":"headlight","on":bool}` lines to the
+ //! FIFO the keys come from. `openp2000-keys --headlight-night` turned them into
+ //! core's `nightMode`; that bridge does not run beside this UI (a FIFO has
+-//! one reader), so the UI does it, with the same request
+-//! (`openp2000-keys/src/night.rs`). The request is made on a thread of its
+-//! own: the UI never waits for core's telemetry port.
+-
+-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+-use std::time::Duration;
++//! one reader), so the UI does it, with the same message to core
++//! (`openp2000-keys/src/night.rs`).
+ 
+ use serde_json::Value;
+ 
+-const RETRY: Duration = Duration::from_secs(2);
+-const TRIES: u32 = 5;
+-
+ /// The headlight state in a listener line, if it is that signal.
+ pub fn headlight(line: &Value) -> Option<bool> {
+     (line["signal"] == "headlight")
+@@ -27,95 +20,31 @@ pub fn headlight(line: &Value) -> Option<bool> {
+         .flatten()
+ }
+ 
+-/// What the lights were last heard to be, and the way to tell core.
++/// What the lights were last heard to be, and what core is to be told.
+ #[derive(Debug, Default)]
+ pub struct Night {
+-    /// `None`: switched off (`--no-headlight-night`).
+-    tx: Option<Sender<bool>>,
++    /// Off with `--no-headlight-night`.
++    wanted: bool,
+     heard: Option<bool>,
+ }
+ 
+ impl Night {
+-    /// Starts the thread that talks to core's telemetry port at `addr`.
+-    pub fn start(addr: String) -> std::io::Result<Self> {
+-        let (tx, rx) = mpsc::channel();
+-        std::thread::Builder::new()
+-            .name("night".into())
+-            .spawn(move || {
+-                let push = |night| super::night_wire::push_night(&addr, night);
+-                tell(&rx, push, RETRY, |text| eprintln!("openp2000-ui: {text}"))
+-            })?;
+-        Ok(Self::to(tx))
+-    }
+-
+-    fn to(tx: Sender<bool>) -> Self {
++    pub fn new(wanted: bool) -> Self {
+         Self {
+-            tx: Some(tx),
++            wanted,
+             heard: None,
+         }
+     }
+ 
+     /// The listener said the lights are on or off. It repeats the state;
+     /// only a change is passed on.
+-    pub fn heard(&mut self, on: bool) {
+-        if self.heard.replace(on) != Some(on) {
+-            self.send(on);
+-        }
+-    }
+-
+-    /// Core is there again and starts without a night mode: say it again.
+-    pub fn core_is_back(&mut self) {
+-        if let Some(on) = self.heard {
+-            self.send(on);
+-        }
++    pub fn heard(&mut self, on: bool) -> Option<bool> {
++        (self.heard.replace(on) != Some(on) && self.wanted).then_some(on)
+     }
+ 
+-    fn send(&self, on: bool) {
+-        if let Some(tx) = &self.tx {
+-            let _ = tx.send(on);
+-        }
+-    }
+-}
+-
+-/// Passes each value from `rx` to `push`, the newest one only, trying again
+-/// while core does not take it (it may still be starting).
+-fn tell(
+-    rx: &Receiver<bool>,
+-    mut push: impl FnMut(bool) -> std::io::Result<()>,
+-    retry: Duration,
+-    mut log: impl FnMut(String),
+-) {
+-    while let Ok(mut night) = rx.recv() {
+-        let mut failed = 0;
+-        let mut last_error = String::new();
+-        loop {
+-            while let Ok(newer) = rx.try_recv() {
+-                night = newer;
+-            }
+-            match push(night) {
+-                Ok(()) => {
+-                    let lights = if night { "on" } else { "off" };
+-                    log(format!("headlights {lights}: nightMode {night}"));
+-                    break;
+-                }
+-                Err(e) => {
+-                    failed += 1;
+-                    let text = e.to_string();
+-                    if text != last_error {
+-                        log(format!("nightMode not sent: {text}"));
+-                        last_error = text;
+-                    }
+-                    if failed >= TRIES {
+-                        break;
+-                    }
+-                    match rx.recv_timeout(retry) {
+-                        Ok(newer) => night = newer,
+-                        Err(RecvTimeoutError::Timeout) => {}
+-                        Err(RecvTimeoutError::Disconnected) => return,
+-                    }
+-                }
+-            }
+-        }
++    /// Core is there (again) and may not know: say it again.
++    pub fn core_is_back(&self) -> Option<bool> {
++        self.heard.filter(|_| self.wanted)
+     }
+ }
+ 
+@@ -142,94 +71,18 @@ mod tests {
+ 
+     #[test]
+     fn only_changes_are_passed_on_and_again_when_core_is_back() {
+-        let (tx, rx) = mpsc::channel();
+-        let mut night = Night::to(tx);
+-        // Nothing heard yet: nothing to repeat to a core that connects.
+-        night.core_is_back();
+-        assert!(rx.try_recv().is_err());
+-        night.heard(true);
+-        night.heard(true);
+-        night.heard(true);
+-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [true]);
+-        night.core_is_back();
+-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [true]);
+-        night.heard(false);
+-        night.heard(false);
+-        night.heard(true);
+-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [false, true]);
++        let mut night = Night::new(true);
++        assert_eq!(night.core_is_back(), None, "nothing heard yet");
++        assert_eq!(night.heard(true), Some(true));
++        assert_eq!(night.heard(true), None);
++        assert_eq!(night.core_is_back(), Some(true));
++        assert_eq!(night.heard(false), Some(false));
++        assert_eq!(night.heard(false), None);
++        assert_eq!(night.heard(true), Some(true));
+ 
+         // Switched off: the signal is heard and goes nowhere.
+         let mut off = Night::default();
+-        off.heard(true);
+-        off.core_is_back();
+-    }
+-
+-    #[test]
+-    fn core_is_told_the_newest_state_and_asked_again_until_it_takes_it() {
+-        let (tx, rx) = mpsc::channel();
+-        // Three changes before core is asked: only the last one counts.
+-        for on in [true, true, false] {
+-            tx.send(on).unwrap();
+-        }
+-        drop(tx);
+-        let mut asked = Vec::new();
+-        let mut log = Vec::new();
+-        let push = |night| {
+-            asked.push(night);
+-            // Core's port is not up for the first two requests.
+-            if asked.len() < 3 {
+-                Err(std::io::Error::other("refused"))
+-            } else {
+-                Ok(())
+-            }
+-        };
+-        tell(&rx, push, Duration::from_millis(1), |text| log.push(text));
+-        // The sender is gone: the wait for a retry ends the loop at once, so
+-        // one failed request is all there is.
+-        assert_eq!(asked, [false]);
+-        assert_eq!(log, ["nightMode not sent: refused"]);
+-
+-        // With the sender alive it tries again until core answers.
+-        let (tx, rx) = mpsc::channel();
+-        tx.send(true).unwrap();
+-        let mut asked = Vec::new();
+-        let mut log = Vec::new();
+-        let mut tx = Some(tx);
+-        let push = |night| {
+-            asked.push(night);
+-            if asked.len() < 3 {
+-                Err(std::io::Error::other("refused"))
+-            } else {
+-                // Answered: let the loop end after this value.
+-                tx.take();
+-                Ok(())
+-            }
+-        };
+-        tell(&rx, push, Duration::from_millis(1), |text| log.push(text));
+-        assert_eq!(asked, [true, true, true]);
+-        assert_eq!(
+-            log,
+-            [
+-                "nightMode not sent: refused",
+-                "headlights on: nightMode true"
+-            ]
+-        );
+-    }
+-
+-    #[test]
+-    fn a_core_that_never_takes_it_is_given_up_on() {
+-        let (tx, rx) = mpsc::channel();
+-        tx.send(false).unwrap();
+-        let mut asked = 0;
+-        let mut tx = Some(tx);
+-        let push = |_| {
+-            asked += 1;
+-            if asked == TRIES {
+-                tx.take();
+-            }
+-            Err(std::io::Error::other("no port"))
+-        };
+-        tell(&rx, push, Duration::from_millis(1), |_| {});
+-        assert_eq!(asked, TRIES);
++        assert_eq!(off.heard(true), None);
++        assert_eq!(off.core_is_back(), None);
+     }
+ }
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 25823463..11c67ed5 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -1872,7 +1872,7 @@ impl Controller {
+         ui.set_simulator_replay_active(false);
+         ui.set_page(page);
+         if page == Page::Settings {
+-            // Also the parts whose changes do not redraw the pages (telemetry).
++            // Also the parts whose changes do not redraw the pages (signals).
+             self.follow_core_state(ui);
+             self.settings_screen(ui);
+         } else {
+@@ -5657,7 +5657,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let mut keep_black = false;
+     let mut full_repaint = false;
+     let mut headlight_night = true;
+-    let mut telemetry = night_wire::TELEMETRY.to_string();
+     let mut reverse_cfg = reverse::Config::default();
+     let mut reverse_camera: Option<PathBuf> = None;
+     let mut touch_matrix = None;
+@@ -5698,8 +5697,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             // `--core`: the listener's headlight signal is passed to core as
+             // nightMode (lights on = night) unless this is given.
+             "--no-headlight-night" => headlight_night = false,
+-            // Core's telemetry port for that.
+-            "--telemetry" => telemetry = args.next().ok_or("--telemetry needs host:port")?,
+             // Reverse view (`openp2000/reverse.rs`); the defaults are the
+             // unproven assumptions, each flipped by one of these.
+             // The MCU steering side that means left (default 0).
+@@ -5786,7 +5783,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--car cic|pcm30] [--parking-sensors] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
++                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--car cic|pcm30] [--parking-sensors] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
+                 );
+                 return Ok(());
+             }
+@@ -6135,11 +6132,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     }
+     if let Some(link) = link {
+         let size = (width, height);
+-        let night = if headlight_night {
+-            night::Night::start(telemetry)?
+-        } else {
+-            night::Night::default()
+-        };
++        let night = night::Night::new(headlight_night);
+         let with = CoreRun {
+             link,
+             hold,
+@@ -6326,6 +6319,14 @@ fn picture_mark_flip(
+     false
+ }
+ 
++/// The lights' state for core, if there is one to tell and a core to tell it to.
++fn tell_night(core: &Option<livi_core_client::Client>, night: Option<bool>) {
++    if let (Some(core), Some(on)) = (core, night) {
++        core.act(night_wire::night_action(on));
++        eprintln!("openp2000-ui: headlights {}: nightMode {on}", if on { "on" } else { "off" });
++    }
++}
++
+ /// What `main` hands the `--core` loop.
+ struct CoreRun {
+     link: core_link::Channel,
+@@ -6589,7 +6590,7 @@ fn run_with_core(
+             }
+             Msg::Seen(now) => {
+                 if !welcomed {
+-                    night.core_is_back();
++                    tell_night(&client, night.core_is_back());
+                 }
+                 welcomed = true;
+                 follow_core(ui, controller, &mut seen, &mut phone, now);
+@@ -6600,7 +6601,7 @@ fn run_with_core(
+                     continue;
+                 };
+                 if let Some(on) = night::headlight(&event) {
+-                    night.heard(on);
++                    tell_night(&client, night.heard(on));
+                     continue;
+                 }
+                 // The window's `--demo`: what only a phone brings up.
+diff --git a/native/crates/openp2000-keys/src/main.rs b/native/crates/openp2000-keys/src/main.rs
+index c5bc5b50..86994c7a 100644
+--- a/native/crates/openp2000-keys/src/main.rs
++++ b/native/crates/openp2000-keys/src/main.rs
+@@ -28,7 +28,7 @@ use livi_core_proto::message::Action;
+ use serde_json::{Value, json};
+ 
+ use keys::{Bindings, Held, parse_line, parse_name};
+-use night::push_night;
++use night::night_action;
+ 
+ const DEFAULT_FIFO: &str = "/run/p2000-keys";
+ const RECONNECT: Duration = Duration::from_secs(1);
+@@ -45,8 +45,6 @@ pub struct Options {
+     pub bind_rotation: bool,
+     /// Pass the listener's headlight signal to core as `nightMode`.
+     pub headlight_night: bool,
+-    /// Core's telemetry port (`host:port`).
+-    pub telemetry: String,
+ }
+ 
+ #[derive(Debug, PartialEq, Eq)]
+@@ -285,15 +283,14 @@ pub fn run(o: &Options, stop: &AtomicBool) -> Result<(), Exit> {
+                     // The listener repeats the state; act on changes, and
+                     // again after core came back (it starts without one).
+                     if signal == "headlight" && o.headlight_night && night != Some(on) {
+-                        match push_night(&o.telemetry, on) {
+-                            Ok(()) => {
+-                                night = Some(on);
+-                                log(
+-                                    &mut limiter,
+-                                    format!("headlights {}: nightMode {on}", if on { "on" } else { "off" }),
+-                                );
+-                            }
+-                            Err(e) => log(&mut limiter, format!("nightMode not sent: {e}")),
++                        // Without core it is said when the listener repeats it.
++                        if ready && let Some(c) = &client {
++                            c.act(night_action(on));
++                            night = Some(on);
++                            log(
++                                &mut limiter,
++                                format!("headlights {}: nightMode {on}", if on { "on" } else { "off" }),
++                            );
+                         }
+                     }
+                     continue;
+@@ -362,7 +359,7 @@ pub fn run(o: &Options, stop: &AtomicBool) -> Result<(), Exit> {
+     Ok(())
+ }
+ 
+-const USAGE: &str = "usage: openp2000-keys [--fifo PATH] [--socket PATH] [--bind-rotation] [--headlight-night]\n  --headlight-night  tell core nightMode from the listener's headlight signal (lights on = night)\n  --telemetry ADDR  core's telemetry port for that (default 127.0.0.1:4000)\n  --fifo PATH       key FIFO written by p2000-mculisten (default /run/p2000-keys)\n  --socket PATH    core socket (default $LIVI_CORE_SOCKET or $XDG_RUNTIME_DIR/livi/core.sock)\n  --bind-rotation   if core's knobLeft/knobRight are unbound, set them (BracketLeft/BracketRight);\n                    otherwise rotation is sent as the left/right binding";
++const USAGE: &str = "usage: openp2000-keys [--fifo PATH] [--socket PATH] [--bind-rotation] [--headlight-night]\n  --headlight-night  tell core nightMode from the listener's headlight signal (lights on = night)\n  --fifo PATH       key FIFO written by p2000-mculisten (default /run/p2000-keys)\n  --socket PATH    core socket (default $LIVI_CORE_SOCKET or $XDG_RUNTIME_DIR/livi/core.sock)\n  --bind-rotation   if core's knobLeft/knobRight are unbound, set them (BracketLeft/BracketRight);\n                    otherwise rotation is sent as the left/right binding";
+ 
+ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
+     let mut o = Options {
+@@ -370,7 +367,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
+         socket: livi_core_client::socket_path(),
+         bind_rotation: false,
+         headlight_night: false,
+-        telemetry: night::TELEMETRY.into(),
+     };
+     let mut args = args;
+     while let Some(a) = args.next() {
+@@ -380,7 +376,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
+             "--socket" => o.socket = value("--socket")?.into(),
+             "--bind-rotation" => o.bind_rotation = true,
+             "--headlight-night" => o.headlight_night = true,
+-            "--telemetry" => o.telemetry = value("--telemetry")?,
+             "-h" | "--help" => return Err(String::new()),
+             other => return Err(format!("unknown argument {other:?}")),
+         }
+@@ -523,7 +518,6 @@ mod tests {
+             socket: sock.clone(),
+             bind_rotation: false,
+             headlight_night: false,
+-            telemetry: "127.0.0.1:4000".into(),
+         });
+         std::thread::sleep(Duration::from_millis(500));
+         let mut w = OpenOptions::new().write(true).open(&fifo).unwrap();
+@@ -574,7 +568,6 @@ mod tests {
+             socket: sock,
+             bind_rotation: true,
+             headlight_night: false,
+-            telemetry: "127.0.0.1:4000".into(),
+         });
+         std::thread::sleep(Duration::from_millis(500));
+         writeln!(
+@@ -593,6 +586,42 @@ mod tests {
+         h.join().unwrap().unwrap();
+     }
+ 
++    #[test]
++    fn the_headlights_reach_core_as_a_change_of_its_night_modes() {
++        let dir = tmp("night");
++        let (fifo, sock) = (dir.join("keys"), dir.join("core.sock"));
++        mkfifo(&fifo);
++        let seen = Arc::new(Mutex::new(Vec::new()));
++        let b = json!({"left":"ArrowLeft","right":"ArrowRight","knobLeft":"BracketLeft","knobRight":"BracketRight"});
++        fake_core(sock.clone(), welcome(b), seen.clone());
++        let (stop, h) = start(Options {
++            fifo: fifo.clone(),
++            socket: sock,
++            bind_rotation: false,
++            headlight_night: true,
++        });
++        std::thread::sleep(Duration::from_millis(500));
++        let mut keys = OpenOptions::new().write(true).open(&fifo).unwrap();
++        for on in [true, true, false] {
++            writeln!(keys, r#"{{"signal":"headlight","on":{on}}}"#).unwrap();
++        }
++        wait_for(&seen, 2);
++        let nights: Vec<Value> = seen
++            .lock()
++            .unwrap()
++            .iter()
++            .filter_map(|m| match m {
++                ToCore::Action { action: Action::SetConfig { patch }, .. } => {
++                    Some(patch["mainMapNightMode"].clone())
++                }
++                _ => None,
++            })
++            .collect();
++        assert_eq!(nights, [json!(true), json!(false)], "changes only");
++        stop.store(true, Ordering::Relaxed);
++        h.join().unwrap().unwrap();
++    }
++
+     #[test]
+     fn a_protocol_mismatch_is_fatal_and_a_missing_core_is_not() {
+         let dir = tmp("proto");
+@@ -603,7 +632,6 @@ mod tests {
+             socket: sock.clone(),
+             bind_rotation: false,
+             headlight_night: false,
+-            telemetry: "127.0.0.1:4000".into(),
+         };
+         // No core yet: keeps retrying until told to stop.
+         let (stop, h) = start(o.clone());
+@@ -629,7 +657,6 @@ mod tests {
+             socket: dir.join("s"),
+             bind_rotation: false,
+             headlight_night: false,
+-            telemetry: "127.0.0.1:4000".into(),
+         };
+         let (_stop, h) = start(o);
+         assert!(matches!(h.join().unwrap(), Err(Exit::Fifo(_))));
+diff --git a/native/crates/openp2000-keys/src/night.rs b/native/crates/openp2000-keys/src/night.rs
+index 08d257c3..c13b1b95 100644
+--- a/native/crates/openp2000-keys/src/night.rs
++++ b/native/crates/openp2000-keys/src/night.rs
+@@ -8,96 +8,45 @@
+ //! (`livi-ui/examples/openp2000_simulator.rs`, `--core`) includes this same
+ //! file, because it reads the listener's FIFO in place of `openp2000-keys`.
+ 
+-use std::io::{Read, Write};
+-use std::net::{TcpStream, ToSocketAddrs};
+-use std::time::Duration;
+-
+-/// Core's telemetry port (`host:port`) by default.
+-pub const TELEMETRY: &str = "127.0.0.1:4000";
+-
+-/// Tell core day or night the way `livi-core telemetry set nightMode=...`
+-/// does: one HTTP POST to its telemetry port.
+-pub fn push_night(addr: &str, night: bool) -> std::io::Result<()> {
+-    let to = addr
+-        .to_socket_addrs()?
+-        .next()
+-        .ok_or_else(|| std::io::Error::other("no address"))?;
+-    let wait = Duration::from_secs(2);
+-    let mut s = TcpStream::connect_timeout(&to, wait)?;
+-    s.set_read_timeout(Some(wait))?;
+-    s.set_write_timeout(Some(wait))?;
+-    let body = serde_json::json!({ "nightMode": night }).to_string();
+-    write!(
+-        s,
+-        "POST /telemetry HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+-        body.len()
+-    )?;
+-    let mut head = [0u8; 12];
+-    s.read_exact(&mut head)?;
+-    if head.starts_with(b"HTTP/1.") && head[9] == b'2' {
+-        Ok(())
+-    } else {
+-        Err(std::io::Error::other(format!(
+-            "core answered {:?}",
+-            String::from_utf8_lossy(&head)
+-        )))
++use livi_core_proto::config::NIGHT_MODE_KEYS;
++use livi_core_proto::message::Action;
++use serde_json::{Map, Value};
++
++/// Tells core day or night over its own socket: the change of the settings that core itself
++/// makes when the car's API says so (`night_modes_from`). Up to LIVI 10 this was a request to
++/// core's telemetry port, which LIVI 11 no longer has.
++pub fn night_action(night: bool) -> Action {
++    let modes: Map<String, Value> = NIGHT_MODE_KEYS
++        .iter()
++        .map(|key| (key.to_string(), night.into()))
++        .collect();
++    Action::SetConfig {
++        patch: Value::Object(modes),
+     }
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::*;
+-
+-    /// A telemetry port that takes one request and answers with `status`.
+-    fn port(status: &'static str) -> (String, std::thread::JoinHandle<String>) {
+-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+-        let addr = listener.local_addr().unwrap().to_string();
+-        let served = std::thread::spawn(move || {
+-            let (mut s, _) = listener.accept().unwrap();
+-            let mut got = Vec::new();
+-            let mut buf = [0u8; 512];
+-            // Head, blank line, then the JSON body (it ends with a brace).
+-            while !(got.windows(4).any(|w| w == b"\r\n\r\n") && got.ends_with(b"}")) {
+-                let n = s.read(&mut buf).unwrap();
+-                assert!(n > 0, "request ended early");
+-                got.extend_from_slice(&buf[..n]);
+-            }
+-            write!(s, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").unwrap();
+-            String::from_utf8(got).unwrap()
+-        });
+-        (addr, served)
+-    }
++    use livi_core_proto::config::{AppearanceMode, Config};
+ 
+-    #[test]
+-    fn night_is_one_post_to_the_telemetry_port() {
+-        let (addr, served) = port("204 No Content");
+-        push_night(&addr, true).unwrap();
+-        let request = served.join().unwrap();
+-        assert!(
+-            request.starts_with("POST /telemetry HTTP/1.1\r\n"),
+-            "{request}"
+-        );
+-        assert!(request.contains("Content-Length: 18\r\n"), "{request}");
+-        assert!(
+-            request.ends_with("\r\n\r\n{\"nightMode\":true}"),
+-            "{request}"
+-        );
+-
+-        let (addr, served) = port("200 OK");
+-        push_night(&addr, false).unwrap();
+-        assert!(served.join().unwrap().ends_with("{\"nightMode\":false}"));
+-    }
++    use super::*;
+ 
+     #[test]
+-    fn a_refusal_or_no_answer_is_an_error() {
+-        let (addr, served) = port("500 Internal Server Error");
+-        assert!(push_night(&addr, true).is_err());
+-        served.join().unwrap();
+-        // Something that takes the connection and closes it without a word.
+-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+-        let addr = listener.local_addr().unwrap().to_string();
+-        let closed = std::thread::spawn(move || drop(listener.accept().unwrap()));
+-        assert!(push_night(&addr, true).is_err());
+-        closed.join().unwrap();
++    fn night_sets_every_night_mode_and_leaves_the_rest() {
++        for night in [true, false] {
++            let Action::SetConfig { patch } = night_action(night) else {
++                panic!("a change of the settings");
++            };
++            // What core does with it (config_file.rs, `apply_patch`).
++            let mut all = serde_json::to_value(Config::default()).unwrap();
++            for (key, value) in patch.as_object().unwrap() {
++                assert!(all.get(key).is_some(), "core has a setting {key}");
++                all[key] = value.clone();
++            }
++            let mut cfg: Config = serde_json::from_value(all).unwrap();
++            cfg.settle_night_modes(|key| patch.get(key).is_some());
++            assert_eq!(cfg.night_modes(), [night; 4]);
++            assert_eq!(cfg.appearance_mode, AppearanceMode::Auto);
++        }
+     }
+ }

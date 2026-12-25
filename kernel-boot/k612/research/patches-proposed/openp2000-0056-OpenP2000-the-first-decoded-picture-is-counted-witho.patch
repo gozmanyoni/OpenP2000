@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 20:48:22 +1100
-Subject: [PATCH 056/116] OpenP2000: the first decoded picture is counted
+Subject: [PATCH 056/175] OpenP2000: the first decoded picture is counted
  without symbol tricks
 
 The media host read the video player's count of first decoded pictures
@@ -77,7 +77,7 @@ index e2510934..ccca8461 100644
  
      #[test]
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 94780926..5c9c8a26 100644
+index 7ab4a70c..f7a815a3 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -35,6 +35,8 @@ pub use camera::{CameraPlayer, direction, watch_cameras};
@@ -89,7 +89,7 @@ index 94780926..5c9c8a26 100644
  use view::WindowView;
  
  pub type Say = Arc<dyn Fn(&str) + Send + Sync>;
-@@ -686,6 +688,7 @@ impl Player {
+@@ -699,6 +701,7 @@ impl Player {
                  );
              }
              install_decoder_probes(&dec, &self.decoder, &to_stderr());

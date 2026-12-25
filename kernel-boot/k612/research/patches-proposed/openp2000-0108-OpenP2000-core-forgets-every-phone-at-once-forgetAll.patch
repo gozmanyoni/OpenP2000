@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 21:34:22 +1100
-Subject: [PATCH 108/116] OpenP2000: core forgets every phone at once
+Subject: [PATCH 108/175] OpenP2000: core forgets every phone at once
  (forgetAllDevices)
 
 Action::ForgetAllDevices forgets each entry of core's phone list as
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 231 insertions(+), 5 deletions(-)
 
 diff --git a/native/crates/livi-core-proto/src/message.rs b/native/crates/livi-core-proto/src/message.rs
-index 67b51011..b0f3e88c 100644
+index 22f883e0..e0432270 100644
 --- a/native/crates/livi-core-proto/src/message.rs
 +++ b/native/crates/livi-core-proto/src/message.rs
 @@ -94,6 +94,8 @@ pub enum Action {
@@ -40,10 +40,10 @@ index 67b51011..b0f3e88c 100644
          id: String,
      },
 diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
-index 059d07ea..bcbf4373 100644
+index 80aad863..18f861a3 100644
 --- a/native/crates/livi-core/src/devices.rs
 +++ b/native/crates/livi-core/src/devices.rs
-@@ -756,6 +756,23 @@ impl Shared {
+@@ -772,6 +772,23 @@ impl Shared {
          }
      }
  
@@ -68,10 +68,10 @@ index 059d07ea..bcbf4373 100644
          let answer = self
              .request("list_paired".into(), Duration::from_secs(5))
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index 72b5db61..ec655e27 100644
+index 044cd402..5ef65ad8 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -481,6 +481,7 @@ pub enum UiCommand {
+@@ -510,6 +510,7 @@ pub enum UiCommand {
      HoldClock(crate::gnss::clock::Pick),
      SelectDevice(String),
      ForgetDevice(String),
@@ -79,7 +79,7 @@ index 72b5db61..ec655e27 100644
      CameraFound(bool),
      OpenApp(String),
      PressKey(String),
-@@ -804,6 +805,7 @@ impl Projection {
+@@ -841,6 +842,7 @@ impl Projection {
                      UiCommand::HoldClock(pick) => self.hold_clock(pick),
                      UiCommand::SelectDevice(id) => self.select_device(&id),
                      UiCommand::ForgetDevice(id) => self.forget_device(&id),
@@ -88,10 +88,10 @@ index 72b5db61..ec655e27 100644
                      UiCommand::OpenApp(target) => self.open_app(&target),
                      UiCommand::PressKey(binding) => self.press_named(&binding),
 diff --git a/native/crates/livi-core/src/projection/sessions.rs b/native/crates/livi-core/src/projection/sessions.rs
-index 5df37c7f..7b2e0a6c 100644
+index 02c8eea6..8be65dcc 100644
 --- a/native/crates/livi-core/src/projection/sessions.rs
 +++ b/native/crates/livi-core/src/projection/sessions.rs
-@@ -305,9 +305,42 @@ impl Projection {
+@@ -323,9 +323,42 @@ impl Projection {
              self.tell(link, Do::Close);
              return;
          }
@@ -135,9 +135,9 @@ index 5df37c7f..7b2e0a6c 100644
          if let Some((position, _)) = self.ap_session_of(&gone.ids()) {
              let link = self.sessions[position as usize - 1].link;
              self.tell(link, Do::Close);
-@@ -328,10 +361,7 @@ impl Projection {
-                 }
-             });
+@@ -351,10 +384,7 @@ impl Projection {
+                 self.tell(s.link, Do::Close);
+             }
          }
 -        if let Some(mac) = gone.bt_mac() {
 -            tokio::spawn(self.devices.shared.clone().unpair(mac.to_string()));
@@ -148,10 +148,10 @@ index 5df37c7f..7b2e0a6c 100644
  
      pub(super) fn publish(&mut self) {
 diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
-index a7e6798f..64d058c4 100644
+index 3cde4b71..830937d4 100644
 --- a/native/crates/livi-core/src/projection/tests.rs
 +++ b/native/crates/livi-core/src/projection/tests.rs
-@@ -1476,6 +1476,177 @@ async fn the_phones_seen_make_the_device_list() {
+@@ -1545,6 +1545,177 @@ async fn the_phones_seen_make_the_device_list() {
          }));
  }
  
@@ -330,10 +330,10 @@ index a7e6798f..64d058c4 100644
  async fn the_camera_comes_to_the_front_while_reversing() {
      let mut rig = Rig::new();
 diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
-index 7e561661..9cd2ffff 100644
+index 2d59f89f..c73396ab 100644
 --- a/native/crates/livi-core/src/server.rs
 +++ b/native/crates/livi-core/src/server.rs
-@@ -457,6 +457,10 @@ impl Core {
+@@ -513,6 +513,10 @@ impl Core {
                  let _ = self.asks.commands.send(UiCommand::ForgetDevice(id));
                  Ok(())
              }

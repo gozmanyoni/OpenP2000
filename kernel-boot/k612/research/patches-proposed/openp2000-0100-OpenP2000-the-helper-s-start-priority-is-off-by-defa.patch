@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:21:18 +1100
-Subject: [PATCH 100/116] OpenP2000: the helper's start priority is off by
+Subject: [PATCH 100/175] OpenP2000: the helper's start priority is off by
  default
 
 LIVI_HELPER_START_NICE unset used to start the helper at nice -5 until
@@ -19,7 +19,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 12 insertions(+), 15 deletions(-)
 
 diff --git a/native/crates/livi-core-proto/src/helper.rs b/native/crates/livi-core-proto/src/helper.rs
-index 90a292f9..3cf50b26 100644
+index 43b065ac..601b3cda 100644
 --- a/native/crates/livi-core-proto/src/helper.rs
 +++ b/native/crates/livi-core-proto/src/helper.rs
 @@ -54,20 +54,16 @@ pub fn board_mfi() -> bool {
@@ -50,7 +50,7 @@ index 90a292f9..3cf50b26 100644
  }
  
  pub fn kernel_bluetooth() -> bool {
-@@ -278,8 +274,9 @@ mod tests {
+@@ -282,8 +278,9 @@ mod tests {
      use super::*;
  
      #[test]

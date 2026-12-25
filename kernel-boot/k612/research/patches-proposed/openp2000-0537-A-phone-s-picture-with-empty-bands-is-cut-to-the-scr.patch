@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 10:00:35 +1100
-Subject: [PATCH 537/538] A phone's picture with empty bands is cut to the
+Subject: [PATCH 169/175] A phone's picture with empty bands is cut to the
  screen's shape
 
 Android Auto has a few fixed picture sizes. On a 1280x480 screen it is

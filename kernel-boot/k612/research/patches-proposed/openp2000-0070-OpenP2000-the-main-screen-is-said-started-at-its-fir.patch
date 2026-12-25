@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 12:58:01 +1100
-Subject: [PATCH 070/116] OpenP2000: the main screen is said started at its
+Subject: [PATCH 070/175] OpenP2000: the main screen is said started at its
  first picture
 
 Core puts the CarPlay projection in front when the media host answers
@@ -55,7 +55,7 @@ index a79a4e3c..d2d5fb19 100644
  
  impl UrlPlay for UrlPlayer {
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index c605cc97..1d06e07e 100644
+index a7898635..10c772bc 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -104,6 +104,11 @@ pub trait Plane: 'static {
@@ -335,10 +335,10 @@ index bbe33e5d..aa905a1d 100644
              self.wire.reply(REPLY_CONFIG, plane_id, &st.config);
          }
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 8e3bbf41..9befe86f 100644
+index 128cac56..4a561367 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -1097,6 +1097,14 @@ impl Player {
+@@ -1110,6 +1110,14 @@ impl Player {
          self.keyframe_wanted.swap(false, Ordering::AcqRel)
      }
  

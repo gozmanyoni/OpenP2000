@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 21:21:05 +1100
-Subject: [PATCH 105/116] OpenP2000: a phone that pairs keeps its link and the
+Subject: [PATCH 105/175] OpenP2000: a phone that pairs keeps its link and the
  radio for a grace period
 
 A known phone whose Bluetooth link has been up 10 s with no CarPlay
@@ -33,11 +33,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
  .../crates/livi-helper-stack/src/pairing.rs   | 162 +++++++++++++++++-
- .../crates/livi-helper-stack/src/reconnect.rs | 129 +++++++++++++-
- 2 files changed, 283 insertions(+), 8 deletions(-)
+ .../crates/livi-helper-stack/src/reconnect.rs | 124 +++++++++++++-
+ 2 files changed, 279 insertions(+), 7 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/pairing.rs b/native/crates/livi-helper-stack/src/pairing.rs
-index 8770d86b..7156f748 100644
+index abcc2021..35195e8b 100644
 --- a/native/crates/livi-helper-stack/src/pairing.rs
 +++ b/native/crates/livi-helper-stack/src/pairing.rs
 @@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
@@ -48,9 +48,9 @@ index 8770d86b..7156f748 100644
  
  use crate::livi_sock::Broadcaster;
  
-@@ -15,6 +16,27 @@ use crate::livi_sock::Broadcaster;
- /// this for its agent. (OpenP2000.)
+@@ -16,6 +17,27 @@ use crate::livi_sock::Broadcaster;
  pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
+ const PIN_WAIT: Duration = Duration::from_secs(50);
  
 +/// How long a phone that asked to pair is protected after the request and again after the
 +/// user accepts it: the reconnect loop neither drops its link for want of a CarPlay session
@@ -76,10 +76,10 @@ index 8770d86b..7156f748 100644
  type Answer = Box<dyn FnOnce(bool) + Send>;
  
  #[derive(Clone, Default)]
-@@ -28,6 +50,23 @@ struct Inner {
-     next: u32,
-     /// The open requests: the phone's address and what answers it.
+@@ -31,6 +53,23 @@ struct Inner {
      waiting: HashMap<u32, (String, Answer)>,
+     dialing: Option<String>,
+     pin: Option<tokio::sync::oneshot::Sender<String>>,
 +    /// Phones in their pairing grace, by upper-case address, and when it ends. (OpenP2000.)
 +    grace: HashMap<String, Instant>,
 +}
@@ -100,7 +100,7 @@ index 8770d86b..7156f748 100644
  }
  
  impl Pairing {
-@@ -54,6 +93,7 @@ impl Pairing {
+@@ -57,6 +96,7 @@ impl Pairing {
              inner.next = inner.next.wrapping_add(1);
              let id = inner.next;
              inner.waiting.insert(id, (mac.to_string(), Box::new(then)));
@@ -108,7 +108,7 @@ index 8770d86b..7156f748 100644
              id
          };
          println!("[pairing] {mac} asks to pair, waiting for the user");
-@@ -95,14 +135,66 @@ impl Pairing {
+@@ -98,14 +138,66 @@ impl Pairing {
              .any(|(m, _)| m.eq_ignore_ascii_case(mac))
      }
  
@@ -176,7 +176,7 @@ index 8770d86b..7156f748 100644
          then(accept);
          self.events
              .push_json(AaHelperEvent::PairingDone { id }.to_line());
-@@ -162,4 +254,72 @@ mod tests {
+@@ -244,4 +336,72 @@ mod tests {
          assert!(!pairing.asked("aa:bb", "", None).await);
          assert!(pairing.inner.lock().unwrap().waiting.is_empty());
      }
@@ -250,22 +250,10 @@ index 8770d86b..7156f748 100644
 +    }
  }
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index a47ee2fe..b5cd1c8d 100644
+index 1a757367..b53df573 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -4,7 +4,10 @@
- 
- use std::collections::HashMap;
- use std::sync::Arc;
--use std::time::{Duration, Instant};
-+use std::time::Duration;
-+
-+// OpenP2000: tokio's clock (the same clock outside tests) so that tests can run time on.
-+use tokio::time::Instant;
- 
- #[cfg(feature = "bluez")]
- use zbus::Connection;
-@@ -169,11 +172,17 @@ pub trait Paging {
+@@ -174,11 +174,17 @@ pub trait Paging {
          async {}
      }
  
@@ -285,7 +273,7 @@ index a47ee2fe..b5cd1c8d 100644
  }
  
  pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
-@@ -188,6 +197,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -193,6 +199,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
      let mut first_for: Option<String> = None;
      let mut first_left: u32 = 0;
      let mut paused = false;
@@ -293,7 +281,7 @@ index a47ee2fe..b5cd1c8d 100644
  
      while radio.alive() {
          match pace.wait() {
-@@ -209,6 +219,17 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -214,6 +221,17 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          attempts.retain(|mac, _| listed(mac));
          next_try.retain(|mac, _| listed(mac));
          stale_since.retain(|mac, _| listed(mac));
@@ -311,7 +299,7 @@ index a47ee2fe..b5cd1c8d 100644
          idle = targets.is_empty();
          if targets.is_empty() {
              continue;
-@@ -280,9 +301,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -289,9 +307,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              }
          }
  
@@ -324,7 +312,7 @@ index a47ee2fe..b5cd1c8d 100644
              continue;
          }
          if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
-@@ -407,7 +428,11 @@ impl Paging for Bluez {
+@@ -421,7 +439,11 @@ impl Paging for Bluez {
      }
  
      fn pairing(&self, mac: &str) -> bool {
@@ -337,7 +325,7 @@ index a47ee2fe..b5cd1c8d 100644
      }
  }
  
-@@ -720,4 +745,94 @@ mod tests {
+@@ -781,4 +803,94 @@ mod tests {
          assert!(last_first(Some("1".into())));
          assert!(!last_first(Some("0".into())));
      }

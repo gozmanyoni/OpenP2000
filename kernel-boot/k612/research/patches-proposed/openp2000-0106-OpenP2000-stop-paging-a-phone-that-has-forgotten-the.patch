@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 21:23:32 +1100
-Subject: [PATCH 106/116] OpenP2000: stop paging a phone that has forgotten the
+Subject: [PATCH 106/175] OpenP2000: stop paging a phone that has forgotten the
  unit, drop its dead bond
 
 After "Forget this car" on the iPhone the unit still holds the old
@@ -38,10 +38,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 305 insertions(+), 3 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index b5cd1c8d..10ad949c 100644
+index b53df573..f13316f9 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -36,6 +36,79 @@ fn slow_wait(failed: u32) -> Duration {
+@@ -34,6 +34,79 @@ fn slow_wait(failed: u32) -> Duration {
  }
  const STALE: Duration = Duration::from_secs(10);
  
@@ -121,7 +121,7 @@ index b5cd1c8d..10ad949c 100644
  /// `LIVI_BT_PAGE_AT_ONCE=1`: page the first reconnect target as soon as the adapter is up
  /// instead of one interval later, and while there is none, look again as soon as core names
  /// one. A look that could not page yet because BlueZ does not know the phone yet or the
-@@ -183,6 +256,17 @@ pub trait Paging {
+@@ -185,6 +258,17 @@ pub trait Paging {
      fn pairing_any(&self, _has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
          false
      }
@@ -139,7 +139,7 @@ index b5cd1c8d..10ad949c 100644
  }
  
  pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
-@@ -198,6 +282,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -200,6 +284,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
      let mut first_left: u32 = 0;
      let mut paused = false;
      let mut pair_paused = false;
@@ -149,7 +149,7 @@ index b5cd1c8d..10ad949c 100644
  
      while radio.alive() {
          match pace.wait() {
-@@ -219,6 +306,8 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -221,6 +308,8 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          attempts.retain(|mac, _| listed(mac));
          next_try.retain(|mac, _| listed(mac));
          stale_since.retain(|mac, _| listed(mac));
@@ -158,7 +158,7 @@ index b5cd1c8d..10ad949c 100644
          // OpenP2000: a phone that pairs gets the radio to itself until its grace is over.
          let pairing =
              radio.pairing_any(&|m: &str| state.link_active(m) || state.wireless_active(m));
-@@ -269,12 +358,21 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -271,12 +360,21 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              attempts.remove(mac);
              next_try.remove(mac);
              stale_since.remove(mac);
@@ -180,7 +180,7 @@ index b5cd1c8d..10ad949c 100644
          match radio.link(mac).await {
              Link::Unknown => {
                  if pace.not_ready(NotReady::UnknownDevice) {
-@@ -327,9 +425,17 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -333,9 +431,17 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
                      println!("[bt] reconnect: {mac} answered the page after {failed} failed");
                  }
                  next_try.remove(mac);
@@ -199,14 +199,14 @@ index b5cd1c8d..10ad949c 100644
          }
          let n = attempts.entry(mac.clone()).or_insert(0);
          *n += 1;
-@@ -381,8 +487,34 @@ pub struct Bluez {
+@@ -387,8 +493,34 @@ pub struct Bluez {
      pub ap_iface: String,
      /// The agent's open pairing requests (`Paging::pairing`). (OpenP2000.)
      pub pairing: crate::pairing::Pairing,
 +    /// Refusals read from page answers, by phone, until the loop takes them. (OpenP2000.)
 +    pub refusals: Refusals,
- }
- 
++}
++
 +/// Refusals read from page answers, by phone. (OpenP2000.)
 +#[cfg(feature = "bluez")]
 +#[derive(Clone, Default)]
@@ -223,8 +223,8 @@ index b5cd1c8d..10ad949c 100644
 +    fn take(&self, mac: &str) -> Option<Refusal> {
 +        self.0.lock().unwrap().remove(mac)
 +    }
-+}
-+
+ }
+ 
 +/// How long the answer to a page is still read after the loop stopped waiting for it: BlueZ
 +/// goes on with the page, and an authentication failure comes after the page timeout and
 +/// the key exchange, mostly later than `PING_TIMEOUT`. (OpenP2000.)
@@ -234,7 +234,7 @@ index b5cd1c8d..10ad949c 100644
  #[cfg(feature = "bluez")]
  impl Paging for Bluez {
      fn ready(&self) -> bool {
-@@ -407,17 +539,30 @@ impl Paging for Bluez {
+@@ -418,17 +550,30 @@ impl Paging for Bluez {
      async fn page(&self, mac: &str, wake: Option<&str>) -> Option<bool> {
          println!("[bt] paging {mac}");
          let path = device_path(&self.adapter, mac);
@@ -267,7 +267,7 @@ index b5cd1c8d..10ad949c 100644
                  Some(false)
              }
          }
-@@ -434,6 +579,27 @@ impl Paging for Bluez {
+@@ -445,6 +590,27 @@ impl Paging for Bluez {
      fn pairing_any(&self, has_session: &(dyn Fn(&str) -> bool + Sync)) -> bool {
          self.pairing.open(has_session)
      }
@@ -295,7 +295,7 @@ index b5cd1c8d..10ad949c 100644
  }
  
  #[cfg(feature = "bluez")]
-@@ -835,4 +1001,139 @@ mod tests {
+@@ -893,4 +1059,139 @@ mod tests {
          run(radio.clone(), two()).await;
          assert!(radio.paged.load(Ordering::SeqCst) > 0);
      }
@@ -436,10 +436,10 @@ index b5cd1c8d..10ad949c 100644
 +    }
  }
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index d5697a95..f3dacd6f 100644
+index d9fe8714..2ff3d968 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
-@@ -288,6 +288,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -293,6 +293,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
              adapter: adapter.clone(),
              ap_iface: b.cp.wifi_iface.clone(),
              pairing: b.pairing.clone(),

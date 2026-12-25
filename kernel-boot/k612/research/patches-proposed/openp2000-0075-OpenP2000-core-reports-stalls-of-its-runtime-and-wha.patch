@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 19:47:32 +1100
-Subject: [PATCH 075/116] OpenP2000: core reports stalls of its runtime and
+Subject: [PATCH 075/175] OpenP2000: core reports stalls of its runtime and
  what its threads did
 
 On the car (speedtest11 run19/run20) core took the media host's "screen
@@ -26,10 +26,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-core/src/stall_probe.rs
 
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index eb210d09..3689e284 100644
+index 7fc3c8f8..33bea430 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -39,6 +39,8 @@ mod radio;
+@@ -40,6 +40,8 @@ pub mod removable;
  pub mod resources;
  mod server;
  mod services;
@@ -38,7 +38,7 @@ index eb210d09..3689e284 100644
  mod system;
  #[cfg(feature = "uart-module")]
  mod uart_module;
-@@ -107,6 +109,8 @@ pub async fn run(
+@@ -112,6 +114,8 @@ pub async fn run(
      // SAFETY: geteuid has no preconditions.
      let uid = unsafe { libc::geteuid() };
      let paths = &instance.paths;

@@ -12,7 +12,7 @@ import struct
 import sys
 import threading
 
-PROTOCOL = 11
+PROTOCOL = 12
 path = sys.argv[1]
 refuse = "--refuse" in sys.argv
 silent = "--silent" in sys.argv
@@ -27,7 +27,7 @@ STATE = {
     "devices": [{"id": "d1", "name": "Test iPhone", "model": "iPhone16,1", "protocol": "carplay",
                  "lastTransport": "wireless", "status": "connected", "batteryLevel": 0.81}],
     "cameras": [], "mfi": {"certificate": True, "identity": True, "generation": 3, "error": None},
-    "telemetry": {"x": list(range(500))}, "update": {}, "cluster": {}, "dab": {},
+    "signals": {"x": list(range(500))}, "update": {}, "cluster": {}, "dab": {},
     "config": {"k%d" % i: "v" * 40 for i in range(400)},
 }
 

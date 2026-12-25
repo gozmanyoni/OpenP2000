@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:11:43 +1100
-Subject: [PATCH 122/125] OpenP2000: the video catch-up watches the whole
+Subject: [PATCH 122/175] OpenP2000: the video catch-up watches the whole
  session
 
 It asked for a keyframe once per stream start and never again. On the car
@@ -28,7 +28,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 245 insertions(+), 31 deletions(-)
 
 diff --git a/native/crates/livi-video-player/src/catch_up.rs b/native/crates/livi-video-player/src/catch_up.rs
-index 6e08a7e..b814f99 100644
+index 6e08a7eb..b814f99f 100644
 --- a/native/crates/livi-video-player/src/catch_up.rs
 +++ b/native/crates/livi-video-player/src/catch_up.rs
 @@ -2,7 +2,8 @@
@@ -425,10 +425,10 @@ index 6e08a7e..b814f99 100644
          assert_eq!(c.late, Config::DEFAULT.late);
          assert_eq!(c.persist, Duration::ZERO);
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 388ee76..0da4beb 100644
+index 5f148767..a477fe55 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -1056,16 +1056,36 @@ impl Player {
+@@ -1069,16 +1069,36 @@ impl Player {
          let mut catch_up = locked(&self.catch_up);
          match kind {
              Some(CpNalKind::Keyframe) => {}
@@ -469,7 +469,7 @@ index 388ee76..0da4beb 100644
              catch_up::AtKeyframe::Feed => {}
              // OpenP2000: after the wait the ask is over: this keyframe is fed as usual
              catch_up::AtKeyframe::TooLate { queued, after } => {
-@@ -1099,11 +1119,7 @@ impl Player {
+@@ -1112,11 +1132,7 @@ impl Player {
                  after,
              } => {
                  drop(catch_up);
@@ -482,7 +482,7 @@ index 388ee76..0da4beb 100644
                  eprintln!(
                      "{}",
                      stamped(&format!(
-@@ -1117,6 +1133,18 @@ impl Player {
+@@ -1130,6 +1146,18 @@ impl Player {
          }
      }
  

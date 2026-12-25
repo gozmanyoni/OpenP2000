@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 11:45:58 +1100
-Subject: [PATCH 033/116] OpenP2000: audio outputs start off the media host's
+Subject: [PATCH 033/175] OpenP2000: audio outputs start off the media host's
  command loop
 
 The host answers core on its main loop, which also reads the phone's
@@ -32,7 +32,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-output/src/late.rs
 
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index af782071..8fde4458 100644
+index d6368ea8..6bc653bb 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -9,6 +9,7 @@ use livi_audio::stream::AudioSink;
@@ -43,7 +43,7 @@ index af782071..8fde4458 100644
  use crate::{AudioConfig, MediaSink, Outside, Speaker, TapConfig, UplinkConfig, VideoCodec};
  
  #[cfg_attr(in_process, path = "gst/in_process.rs")]
-@@ -111,7 +112,7 @@ impl Outside for Gst {
+@@ -106,7 +107,7 @@ impl Outside for Gst {
      }
      type Camera = platform::Camera;
      type Ears = Ears;
@@ -52,7 +52,7 @@ index af782071..8fde4458 100644
      type AudioEars = AudioEars;
      type Uplink = Uplink;
      type Tap = Tap;
-@@ -176,8 +177,8 @@ impl Outside for Gst {
+@@ -171,8 +172,8 @@ impl Outside for Gst {
          Some(uplink)
      }
  
@@ -63,7 +63,7 @@ index af782071..8fde4458 100644
              codec: cfg.codec,
              payload_type: cfg.payload_type,
              clock_rate: cfg.clock_rate,
-@@ -188,57 +189,35 @@ impl Outside for Gst {
+@@ -183,57 +184,35 @@ impl Outside for Gst {
              device: cfg.device.clone(),
              label: format!("{:?}", cfg.codec),
              codec_data: cfg.codec_data.clone(),
@@ -148,7 +148,7 @@ index af782071..8fde4458 100644
      }
  
      fn listen_audio(
-@@ -270,6 +249,51 @@ impl Outside for Gst {
+@@ -265,6 +244,51 @@ impl Outside for Gst {
      }
  }
  
@@ -692,7 +692,7 @@ index 00000000..b8e77e1b
 +    }
 +}
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index e5bd8f59..98e90a7c 100644
+index 669b189e..4502da33 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -25,6 +25,7 @@ mod app;

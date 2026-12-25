@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Thu, 24 Dec 2026 12:08:14 +0100
-Subject: [PATCH] A generic car on the small panel's Home, on summer or winter
- tyres
+Subject: [PATCH 167/175] A generic car on the small panel's Home, on summer or
+ winter tyres
 
 A build without pictures of its own now shows one of two generated pictures of a car
 without badges, chosen in Settings > Car > Tyres. A build's own ones

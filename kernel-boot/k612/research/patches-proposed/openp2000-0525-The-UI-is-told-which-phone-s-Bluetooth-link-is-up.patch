@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 19:03:06 +0100
-Subject: [PATCH 525/531] The UI is told which phone's Bluetooth link is up
+Subject: [PATCH 157/175] The UI is told which phone's Bluetooth link is up
 
 DeviceView gets the field bluetooth: the phone's hands-free link is up. The PCM 3.0's Home
 page shows a symbol for it. Left out of the JSON while it is false.
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  2 files changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/native/crates/livi-core-proto/src/state.rs b/native/crates/livi-core-proto/src/state.rs
-index 18338143..f4f32c7e 100644
+index ba159ebe..4b61ea5d 100644
 --- a/native/crates/livi-core-proto/src/state.rs
 +++ b/native/crates/livi-core-proto/src/state.rs
-@@ -407,6 +407,9 @@ pub struct DeviceView {
+@@ -418,6 +418,9 @@ pub struct DeviceView {
      #[serde(default, skip_serializing_if = "Option::is_none")]
      pub last_transport: Option<String>,
      pub status: DeviceStatus,
@@ -29,10 +29,10 @@ index 18338143..f4f32c7e 100644
      pub battery_level: Option<f64>,
      #[serde(default, skip_serializing_if = "Option::is_none")]
 diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
-index 7e0ba8b3..1a6eb2c3 100644
+index 1c774bf9..c14cbe1d 100644
 --- a/native/crates/livi-core/src/devices.rs
 +++ b/native/crates/livi-core/src/devices.rs
-@@ -579,6 +579,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
+@@ -585,6 +585,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
                  protocol: e.protocol(),
                  last_transport: e.stored.last_transport.clone(),
                  status,
@@ -40,7 +40,7 @@ index 7e0ba8b3..1a6eb2c3 100644
                  battery_level: e.status.battery_level,
                  battery_charging: e.status.battery_charging,
                  signal_strength: e.status.signal_strength,
-@@ -1281,6 +1282,7 @@ mod tests {
+@@ -1297,6 +1298,7 @@ mod tests {
          let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();
          assert_eq!(one.name.as_deref(), Some("Pixel 9 Pro"));
          assert_eq!((one.status, one.session), (DeviceStatus::Available, None));
@@ -48,7 +48,7 @@ index 7e0ba8b3..1a6eb2c3 100644
          assert!(list.iter().any(|d| d.name.as_deref() == Some("Phone")));
          assert_eq!(views(&Registry::load(&path), &none).len(), 2, "kept");
  
-@@ -1298,7 +1300,7 @@ mod tests {
+@@ -1314,7 +1316,7 @@ mod tests {
          reg.note_bluetooth("AA:00:00:00:00:01", None, false);
          let list = views(&reg, &none);
          let one = list.iter().find(|d| d.id == "aa:00:00:00:00:01").unwrap();

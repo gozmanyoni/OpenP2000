@@ -2,16 +2,19 @@
 
 `openp2000-0001` to `openp2000-0133` are the whole OpenP2000 fork of LIVI
 (https://github.com/f-io/LIVI, by Lasse Heitgres and the LIVI authors, GPL-3.0-or-later)
-as one hundred and thirty-three topic commits on upstream LIVI `6f08c8c8` (2026-12-09). They are written with
-`git format-patch --zero-commit --no-signature 6f08c8c8` from the fork branch `openp2000/fix2` (`openp2000/rc` plus patches 0105 to 0116; 0117 from `openp2000/revcam1`, 0118 to 0125 from `p2000/calltest2`, 0126 to 0133 from `openp2000/media-sources-073`, see below); do not edit
+as one hundred and thirty-three topic commits, since 2026-12-25 on upstream LIVI 11.0.0, `85a9bd23` (2026-12-24;
+before that on `6f08c8c8`, see `../livi-11-rebase-20261225.md`). They are written with
+`git format-patch --zero-commit --no-signature 85a9bd23` from the fork branch `openp2000/fix2` (`openp2000/rc` plus patches 0105 to 0116; 0117 from `openp2000/revcam1`, 0118 to 0125 from `p2000/calltest2`, 0126 to 0133 from `openp2000/media-sources-073`, see below); do not edit
 them by hand.
 
-`openp2000-0501` to `0536` are Thomas Hack's commits for the Porsche PCM 3.0, unchanged from his fork
-<https://github.com/ThomasHack/OpenP2000> (2026-12-24). `0537` to `0539` are this repository's own;
-`0538` puts the PCM 3.0's values behind a car profile. New patches continue from 0540.
+`openp2000-0501` to `0536` are Thomas Hack's commits for the Porsche PCM 3.0, from his fork
+<https://github.com/ThomasHack/OpenP2000> (2026-12-24), with his authorship; since 2026-12-25 fitted to LIVI 11
+where it conflicted. 0520 is left out: LIVI 11 does the same itself. `0537` to `0539` are this repository's own;
+`0538` puts the PCM 3.0's values behind a car profile. `0540` to `0543` fit the
+series to LIVI 11. New patches continue from 0545.
 
 ```bash
-git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 6f08c8c8
+git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 85a9bd23
 git am /path/to/patches-proposed/openp2000-*.patch
 ```
 
@@ -169,7 +172,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0517 | Restart System asks and restarts core and its helper, instead of an empty page |
 | 0518 | A wired Android Auto session ends when the phone's data stops, and the phone connects again |
 | 0519 | Phones are told the car's own make and model (`LIVI_CAR_MAKE`, `LIVI_CAR_MODEL`); CarPlay's button is "Porsche PCM" |
-| 0520 | Android phones are told the hotspot's own address, not LIVI's 10.10.0.1 |
+| 0520 | Left out since LIVI 11, which does it itself: Android phones are told the hotspot's own address, not LIVI's 10.10.0.1 |
 | 0521 | Android Auto's sound (and files) through `pulsesink`: three plain PCM outputs through `pipewiresink` stopped the audio graph |
 | 0522 | A phone on Bluetooth alone is listed in Settings > Phones |
 | 0523 | Restart System restarts the unit (`/bin/p2000-restart`), as does "Restart now" in Settings > Media; a reachable phone is "Connected" (music from a stick is upstream's, 0126 to 0132) |
@@ -189,6 +192,11 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0537 | A phone's picture with empty bands (Android Auto's 1280x720 on 1280x480) is cut to the screen's shape instead of scaled down |
 | 0538 | Car profiles `cic` (default: no touch, the values before 0510, 0514, 0519 and 0524) and `pcm30`, from `OPENP2000_CAR` or the root image's `/etc/openp2000/car-profile`; wireless Android Auto is on for both |
 | 0539 | The wide Home's first tile and its page are called "Phone", and "CarPlay" or "Android Auto" while one runs |
+| 0540 | Fitted to LIVI 11: the vehicle API (VISS, port 6443) is off on the P2000 (`LIVI_API=1` starts it), the CarPlay lane takes connections of the new network stack, the knob's `RowStep`, the settings tree. Offline only, like 0541 to 0543 (`../livi-11-rebase-20261225.md`) |
+| 0541 | A music file's position is written every 30 s of playing, not only at ignition off |
+| 0542 | The headlights' night mode goes over core's socket; LIVI 11 has no telemetry port 4000 |
+| 0543 | Link order of the UI made again |
+| 0544 | A push on Back leaves the Overall volume page; it started adjusting the level. Offline only |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 

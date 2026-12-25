@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 10:37:55 +1100
-Subject: [PATCH 013/116] OpenP2000: wired CarPlay reads the NCM notification
+Subject: [PATCH 013/175] OpenP2000: wired CarPlay reads the NCM notification
  endpoint again and gives up a cable whose network stays silent
 
 The phone never passed a frame over the userspace NCM link on the P2000 (r6,
@@ -21,15 +21,15 @@ CarPlay.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- native/crates/iap2-usbmux/src/ncm/mod.rs | 120 +++++++++++++++++++++--
- native/crates/livi-helper/src/wired.rs   |  72 +++++++++++++-
- 2 files changed, 181 insertions(+), 11 deletions(-)
+ native/crates/iap2-usbmux/src/ncm/mod.rs | 118 +++++++++++++++++++++--
+ native/crates/livi-helper/src/wired.rs   |  71 +++++++++++++-
+ 2 files changed, 178 insertions(+), 11 deletions(-)
 
 diff --git a/native/crates/iap2-usbmux/src/ncm/mod.rs b/native/crates/iap2-usbmux/src/ncm/mod.rs
-index 5e1a000f..7cee0bce 100644
+index 0932f53c..9890a188 100644
 --- a/native/crates/iap2-usbmux/src/ncm/mod.rs
 +++ b/native/crates/iap2-usbmux/src/ncm/mod.rs
-@@ -26,7 +26,7 @@ use std::time::Duration;
+@@ -21,7 +21,7 @@ use livi_netstack::host::{Host, Kind, LinkPort, Mac};
  use nusb::descriptors::TransferType;
  use nusb::descriptors::language_id::US_ENGLISH;
  use nusb::transfer::{
@@ -38,7 +38,7 @@ index 5e1a000f..7cee0bce 100644
  };
  use nusb::{Device, Endpoint, Interface, MaybeFuture};
  
-@@ -43,6 +43,11 @@ const USB_READ_BUF: usize = 32768;
+@@ -37,6 +37,11 @@ const USB_READ_BUF: usize = 32768;
  const READS_IN_FLIGHT: usize = 2;
  const POLL: Duration = Duration::from_millis(500);
  const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -50,57 +50,43 @@ index 5e1a000f..7cee0bce 100644
  
  const GET_NTB_PARAMETERS: u8 = 0x80;
  const NTB_PARAMETERS_LEN: u16 = 28;
-@@ -63,6 +68,8 @@ pub struct NcmBridge {
-     pub ifname: String,
-     pub address: Option<Ipv6Addr>,
+@@ -52,6 +57,8 @@ pub struct NcmBridge {
+     pub address: Ipv6Addr,
+     pub scope: u32,
      run: Arc<AtomicBool>,
 +    /// Set once the phone has sent a transfer with data on the bulk IN endpoint.
 +    heard: Arc<AtomicBool>,
      threads: Vec<JoinHandle<()>>,
-     _control: Option<Interface>,
- }
-@@ -76,14 +83,25 @@ impl NcmBridge {
-             seq: AtomicU16::new(0),
+     _port: Arc<LinkPort>,
+     _control: Interface,
+@@ -84,14 +91,19 @@ impl NcmBridge {
+             ntb_out: usb.ntb_out,
              run: run.clone(),
-         });
+         };
 -        let threads = vec![
--            spawn_from_phone(usb.ep_in, link.clone(), out.clone(), run.clone()),
+-            spawn_from_phone(usb.ep_in, port.clone(), run.clone()),
 +        let heard = Arc::new(AtomicBool::new(false));
 +        let mut threads = vec![
-+            spawn_from_phone(
-+                usb.ep_in,
-+                link.clone(),
-+                out.clone(),
-+                run.clone(),
-+                heard.clone(),
-+            ),
-             spawn_to_phone(link, out, run.clone()),
++            spawn_from_phone(usb.ep_in, port.clone(), run.clone(), heard.clone()),
+             spawn_to_phone(port.clone(), out, run.clone()),
          ];
 +        if let Some(ep) = usb.ep_notify {
 +            threads.push(spawn_notifications(ep, run.clone()));
 +        }
          Self {
-             ifname,
-             address: None,
+             address: port.address(),
+             scope: port.scope(),
              run,
 +            heard,
              threads,
-             _control: Some(usb.control),
-         }
-@@ -95,12 +113,21 @@ impl NcmBridge {
-             ifname,
-             address: None,
-             run: Arc::new(AtomicBool::new(false)),
-+            heard: Arc::new(AtomicBool::new(true)),
-             threads: Vec::new(),
-             _control: None,
-         }
+             _port: port,
+             _control: usb.control,
+@@ -99,6 +111,13 @@ impl NcmBridge {
      }
  }
  
 +impl NcmBridge {
-+    /// True once the phone has sent anything over the USB network. A bridge on the
-+    /// system's own NCM driver always reads true (the kernel carries the traffic).
++    /// True once the phone has sent anything over the USB network.
 +    pub fn heard_from_phone(&self) -> Arc<AtomicBool> {
 +        self.heard.clone()
 +    }
@@ -109,15 +95,15 @@ index 5e1a000f..7cee0bce 100644
  impl Drop for NcmBridge {
      fn drop(&mut self) {
          self.run.store(false, Ordering::SeqCst);
-@@ -191,6 +218,7 @@ struct Usb {
-     control: Interface,
+@@ -198,6 +217,7 @@ struct Usb {
+     ntb_out: NtbOut,
      ep_in: Endpoint<Bulk, In>,
      ep_out: Endpoint<Bulk, Out>,
 +    ep_notify: Option<Endpoint<Interrupt, In>>,
  }
  
  fn claim(device: &Device, number: u8) -> Result<Interface, Error> {
-@@ -223,16 +251,21 @@ fn open_usb(device: &Device, func: &NcmFunction) -> Result<Usb, Error> {
+@@ -230,17 +250,22 @@ fn open_usb(device: &Device, func: &NcmFunction) -> Result<Usb, Error> {
      let ep_out = data
          .endpoint::<Bulk, Out>(func.ep_out)
          .map_err(Error::usb("NCM out endpoint"))?;
@@ -139,13 +125,14 @@ index 5e1a000f..7cee0bce 100644
 +    });
      Ok(Usb {
          control,
+         ntb_out,
          ep_in,
          ep_out,
 +        ep_notify,
      })
  }
  
-@@ -325,11 +358,63 @@ impl Sender {
+@@ -349,10 +374,62 @@ impl Sender {
      }
  }
  
@@ -202,24 +189,29 @@ index 5e1a000f..7cee0bce 100644
 +
  fn spawn_from_phone(
      mut ep_in: Endpoint<Bulk, In>,
-     link: Arc<impl Link>,
-     out: Arc<Sender>,
+     port: Arc<LinkPort>,
      run: Arc<AtomicBool>,
 +    heard: Arc<AtomicBool>,
  ) -> JoinHandle<()> {
      std::thread::spawn(move || {
-         // Reads stay queued; a quiet phone is waited for without cancelling them.
-@@ -355,6 +440,9 @@ fn spawn_from_phone(
-             }
-             let buffer = completion.buffer;
-             ep_in.submit(Buffer::new(USB_READ_BUF));
-+            if !buffer.is_empty() && !heard.swap(true, Ordering::SeqCst) {
-+                println!("[ncm] first data from the phone ({} bytes)", buffer.len());
+         while ep_in.pending() < READS_IN_FLIGHT {
+@@ -363,6 +440,15 @@ fn spawn_from_phone(
+             let Some(mut completion) = ep_in.wait_next_complete(POLL) else {
+                 continue;
+             };
++            if completion.status.is_ok()
++                && !completion.buffer.is_empty()
++                && !heard.swap(true, Ordering::SeqCst)
++            {
++                println!(
++                    "[ncm] first data from the phone ({} bytes)",
++                    completion.buffer.len()
++                );
 +            }
-             for frame in parse_ntb(&buffer) {
-                 match link.deliver(&frame) {
-                     Ok(None) => {}
-@@ -440,6 +528,20 @@ fn write_all(fd: &OwnedFd, buf: &[u8]) -> io::Result<()> {
+             if let Err(e) = completion.status {
+                 if run.load(Ordering::SeqCst) {
+                     eprintln!("[ncm] usb read ended: {e}");
+@@ -401,6 +487,20 @@ fn spawn_to_phone(port: Arc<LinkPort>, mut out: Sender, run: Arc<AtomicBool>) ->
  mod tests {
      use super::*;
  
@@ -241,7 +233,7 @@ index 5e1a000f..7cee0bce 100644
      fn the_mac_string_reads_as_six_bytes() {
          assert_eq!(
 diff --git a/native/crates/livi-helper/src/wired.rs b/native/crates/livi-helper/src/wired.rs
-index 43ae1094..70d386ca 100644
+index 990cb54f..c4ea05aa 100644
 --- a/native/crates/livi-helper/src/wired.rs
 +++ b/native/crates/livi-helper/src/wired.rs
 @@ -39,6 +39,25 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(2);
@@ -328,7 +320,7 @@ index 43ae1094..70d386ca 100644
              tokio::spawn(async move {
                  let ncm = {
                      let (serial, wired) = (dev.serial.clone(), ctx.clone());
-@@ -142,6 +178,13 @@ pub async fn watch(wired: Wired) {
+@@ -142,13 +178,34 @@ pub async fn watch(wired: Wired) {
                          .unwrap_or(LocalNcm::System(None))
                  };
                  let serial = dev.serial.clone();
@@ -340,33 +332,31 @@ index 43ae1094..70d386ca 100644
 +                        .then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
 +                });
                  match open_carkit(&dev, &ctx.lockdown).await {
-                     Ok(channel) => match channel.into_stream() {
-                         Some(stream) => {
-@@ -149,7 +192,22 @@ pub async fn watch(wired: Wired) {
-                                 "[wired] {}: carkit channel up, starting iAP2",
-                                 short(&serial)
-                             );
--                            run_wired_session(serial.clone(), stream, ncm, ctx, cancel).await;
-+                            let session =
-+                                run_wired_session(serial.clone(), stream, ncm, ctx, cancel);
-+                            match heard {
-+                                Some(heard) => tokio::select! {
-+                                    _ = session => {}
-+                                    _ = ncm_silent(heard, NCM_SILENT_GIVE_UP) => {
-+                                        eprintln!(
-+                                            "[wired] {}: the phone sent nothing over the USB network in {} s; wired CarPlay given up until the cable is replugged, Bluetooth may start CarPlay",
-+                                            short(&serial),
-+                                            NCM_SILENT_GIVE_UP.as_secs()
-+                                        );
-+                                        let _ = gave_up.send(serial.clone());
-+                                    }
-+                                },
-+                                None => session.await,
-+                            }
-                         }
-                         None => {
-                             eprintln!("[wired] {}: carkit stream unavailable", short(&serial));
-@@ -539,6 +597,16 @@ enum LocalNcm {
+                     Ok(stream) => {
+                         println!(
+                             "[wired] {}: carkit channel up, starting iAP2",
+                             short(&serial)
+                         );
+-                        run_wired_session(serial.clone(), stream, ncm, ctx, cancel).await;
++                        let session = run_wired_session(serial.clone(), stream, ncm, ctx, cancel);
++                        match heard {
++                            Some(heard) => tokio::select! {
++                                _ = session => {}
++                                _ = ncm_silent(heard, NCM_SILENT_GIVE_UP) => {
++                                    eprintln!(
++                                        "[wired] {}: the phone sent nothing over the USB network in {} s; wired CarPlay given up until the cable is replugged, Bluetooth may start CarPlay",
++                                        short(&serial),
++                                        NCM_SILENT_GIVE_UP.as_secs()
++                                    );
++                                    let _ = gave_up.send(serial.clone());
++                                }
++                            },
++                            None => session.await,
++                        }
+                     }
+                     Err(e) => {
+                         eprintln!("[wired] {}: carkit failed: {e}", short(&serial));
+@@ -533,6 +590,16 @@ enum LocalNcm {
  }
  
  impl LocalNcm {
@@ -374,7 +364,7 @@ index 43ae1094..70d386ca 100644
 +    /// the link (nothing to watch here).
 +    fn heard_from_phone(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
 +        match self {
-+            #[cfg(any(target_os = "linux", target_os = "android"))]
++            #[cfg(all(any(target_os = "linux", target_os = "android"), not(livi_os)))]
 +            LocalNcm::Local(b) => Some(b.heard_from_phone()),
 +            LocalNcm::System(_) => None,
 +        }
@@ -382,4 +372,4 @@ index 43ae1094..70d386ca 100644
 +
      fn ifname(&self) -> Option<&str> {
          match self {
-             #[cfg(any(target_os = "linux", target_os = "android"))]
+             #[cfg(all(any(target_os = "linux", target_os = "android"), not(livi_os)))]

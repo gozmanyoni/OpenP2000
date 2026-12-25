@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 20:36:00 +0100
-Subject: [PATCH 530/531] Settings: Audio > Overall volume, Car > Camera format
+Subject: [PATCH 162/175] Settings: Audio > Overall volume, Car > Camera format
 
 Overall volume: the level the MCU sets in the sound chip (11/58, 0 to 32, 1 dB a step), by knob
 and by touch, sent by openp2000-dsp only when it is moved. The MCU keeps it and cannot be asked,
@@ -32,10 +32,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 native/crates/livi-ui-model/src/settings/overall_volume.rs
 
 diff --git a/native/crates/livi-ui-model/src/icons.rs b/native/crates/livi-ui-model/src/icons.rs
-index 557c21a4..233c5cd3 100644
+index c2aa70e3..85e97982 100644
 --- a/native/crates/livi-ui-model/src/icons.rs
 +++ b/native/crates/livi-ui-model/src/icons.rs
-@@ -151,6 +151,8 @@ const SETTINGS: &[(&str, &str)] = &[
+@@ -169,6 +169,8 @@ const SETTINGS: &[(&str, &str)] = &[
      ("carRightView", "VisibilityOutlined"),
      ("carReverseGuidelines", "Route"),
      ("carReverseRadar", "SettingsInputAntennaOutlined"),
@@ -373,7 +373,7 @@ index 1e62eb4d..9ebf8e84 100644
          .ok()
          .and_then(|v| v.parse().ok())
 diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
-index f0bcfcb1..c94aa491 100644
+index cefa57af..13e502e4 100644
 --- a/native/crates/livi-ui-model/src/settings/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/mod.rs
 @@ -3,6 +3,7 @@
@@ -393,7 +393,7 @@ index f0bcfcb1..c94aa491 100644
  pub mod schemas;
  pub mod sources;
 diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
-index a19500ce..37cd2d28 100644
+index d016cf24..334709c1 100644
 --- a/native/crates/livi-ui-model/src/settings/node.rs
 +++ b/native/crates/livi-ui-model/src/settings/node.rs
 @@ -39,6 +39,8 @@ impl Label {
@@ -714,10 +714,10 @@ index a0c05706..d542e2d7 100644
          (crate::settings::dsp_eq::node(), &mut page.kind)
      {
 diff --git a/native/crates/livi-ui-model/src/settings/schemas/car.rs b/native/crates/livi-ui-model/src/settings/schemas/car.rs
-index 485ea2d5..20345e59 100644
+index 0e6bc9e4..a2cfbb9d 100644
 --- a/native/crates/livi-ui-model/src/settings/schemas/car.rs
 +++ b/native/crates/livi-ui-model/src/settings/schemas/car.rs
-@@ -206,6 +206,10 @@ pub fn schema() -> Node {
+@@ -291,6 +291,10 @@ pub fn schema() -> Node {
      {
          children.push(setting);
      }
@@ -729,10 +729,10 @@ index 485ea2d5..20345e59 100644
      if let (Some(row), Kind::Route { children, .. }) = (crate::settings::tyres::node(), &mut page.kind) {
          children.push(row);
 diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
-index b63a740c..099bfe4b 100644
+index 67a0de86..7f659307 100644
 --- a/native/crates/livi-ui-model/src/settings/view.rs
 +++ b/native/crates/livi-ui-model/src/settings/view.rs
-@@ -10,7 +10,7 @@ use crate::icons::settings_icon;
+@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
  use crate::settings::calibration;
  use crate::settings::car_setting;
  use crate::settings::dsp_eq;
@@ -741,7 +741,7 @@ index b63a740c..099bfe4b 100644
  use crate::settings::custom::{self, rows as custom_rows};
  use crate::settings::mask;
  use crate::settings::node::{
-@@ -375,6 +375,7 @@ fn shown_text(shown: Shown, v: f64) -> String {
+@@ -400,6 +400,7 @@ fn shown_text(shown: Shown, v: f64) -> String {
      match shown {
          Shown::Plain => number_text(v),
          Shown::Percent => format!("{} %", (v * 100.0).round() as i64),
@@ -749,7 +749,7 @@ index b63a740c..099bfe4b 100644
          Shown::Suffix(s) => format!("{}{s}", number_text(v)),
          Shown::Fixed(s) => format!("{:.2}{s}", unsigned_zero(v)),
          Shown::DashIfNegative => {
-@@ -535,12 +536,15 @@ impl Settings {
+@@ -566,12 +567,15 @@ impl Settings {
          let equalizer = dsp_eq::is_page(node);
          let web_setting = web_setting::is_page(node);
          let shown;
@@ -766,7 +766,7 @@ index b63a740c..099bfe4b 100644
          } else if web_setting {
              shown = web_setting::with_values(state);
              &shown
-@@ -662,6 +666,11 @@ impl Settings {
+@@ -693,6 +697,11 @@ impl Settings {
          {
              *title = format!("{title} - {note}");
          }
@@ -778,7 +778,7 @@ index b63a740c..099bfe4b 100644
          if let (Screen::List { title, .. }, true) = (&mut screen, web_setting)
              && let Some(note) = web_setting::title_note()
          {
-@@ -725,6 +734,14 @@ impl Settings {
+@@ -756,6 +765,14 @@ impl Settings {
          })
      }
  
@@ -793,7 +793,7 @@ index b63a740c..099bfe4b 100644
      pub fn level(&self, stack: &[usize], index: Option<usize>, level: f32) -> Option<Change> {
          let node = match index {
              Some(i) => self.node(stack)?.children().get(i)?,
-@@ -741,7 +758,7 @@ impl Settings {
+@@ -772,7 +789,7 @@ impl Settings {
              return Vec::new();
          };
          let shown;
@@ -1049,7 +1049,7 @@ index 86ab27c0..def50188 100644
          .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
          .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
 diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
-index eb502bb0..4a3bf085 100644
+index 7485fad0..c9a8b7a4 100644
 --- a/native/crates/livi-ui/src/settings_ui.rs
 +++ b/native/crates/livi-ui/src/settings_ui.rs
 @@ -202,6 +202,9 @@ fn act(

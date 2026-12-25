@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:19:52 +1100
-Subject: [PATCH 125/125] OpenP2000: the phone can be made to send fewer
+Subject: [PATCH 125/175] OpenP2000: the phone can be made to send fewer
  pictures while the decoder is behind
 
 Every picture of the car's streams counts on the ones before it, so a backlog
@@ -30,21 +30,35 @@ pictures out, 3.8 s with pacing and one that queues.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
+ native/Cargo.lock                             |   1 +
  native/crates/livi-output/src/gst/players.rs  |   8 +
  native/crates/livi-output/src/lib.rs          |  58 +++-
  native/crates/livi-output/src/shown.rs        |   8 +
  native/crates/livi-output/src/tests.rs        |  46 +++
- native/crates/livi-screen-stream/src/lib.rs   | 170 ++++++++++-
+ native/crates/livi-screen-stream/Cargo.toml   |   1 +
+ native/crates/livi-screen-stream/src/lib.rs   | 171 ++++++++++-
  .../crates/livi-video-player/src/catch_up.rs  |  18 ++
  native/crates/livi-video-player/src/lib.rs    |  52 +++-
  .../livi-video-player/src/overload_tests.rs   | 236 +++++++++++++++
  native/crates/livi-video-player/src/pace.rs   | 271 ++++++++++++++++++
- 9 files changed, 859 insertions(+), 8 deletions(-)
+ 11 files changed, 863 insertions(+), 7 deletions(-)
  create mode 100644 native/crates/livi-video-player/src/overload_tests.rs
  create mode 100644 native/crates/livi-video-player/src/pace.rs
 
+diff --git a/native/Cargo.lock b/native/Cargo.lock
+index 2701c4e1..ad3d219e 100644
+--- a/native/Cargo.lock
++++ b/native/Cargo.lock
+@@ -4702,6 +4702,7 @@ dependencies = [
+  "livi-crypto",
+  "livi-netstack",
+  "livi-video",
++ "socket2",
+ ]
+ 
+ [[package]]
 diff --git a/native/crates/livi-output/src/gst/players.rs b/native/crates/livi-output/src/gst/players.rs
-index d2d5fb1..2908ce2 100644
+index d2d5fb19..2908ce25 100644
 --- a/native/crates/livi-output/src/gst/players.rs
 +++ b/native/crates/livi-output/src/gst/players.rs
 @@ -27,6 +27,14 @@ impl Plane for Player {
@@ -63,7 +77,7 @@ index d2d5fb1..2908ce2 100644
          Player::picture_out(self)
      }
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index fa914b9..b9866bd 100644
+index 9873a424..ee522635 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -105,6 +105,12 @@ pub trait Plane: 'static {
@@ -161,7 +175,7 @@ index fa914b9..b9866bd 100644
                  continue;
              }
 diff --git a/native/crates/livi-output/src/shown.rs b/native/crates/livi-output/src/shown.rs
-index d3e140d..81923c9 100644
+index d3e140d4..81923c9d 100644
 --- a/native/crates/livi-output/src/shown.rs
 +++ b/native/crates/livi-output/src/shown.rs
 @@ -47,6 +47,14 @@ impl Plane for Shown<Player> {
@@ -180,7 +194,7 @@ index d3e140d..81923c9 100644
          Player::picture_out(&self.view)
      }
 diff --git a/native/crates/livi-output/src/tests.rs b/native/crates/livi-output/src/tests.rs
-index a58e44f..2b17cd3 100644
+index a58e44fb..2b17cd32 100644
 --- a/native/crates/livi-output/src/tests.rs
 +++ b/native/crates/livi-output/src/tests.rs
 @@ -16,6 +16,9 @@ struct PlaneLog {
@@ -250,8 +264,20 @@ index a58e44f..2b17cd3 100644
  fn starts(f: &Fixture) -> usize {
      f.replies()
          .iter()
+diff --git a/native/crates/livi-screen-stream/Cargo.toml b/native/crates/livi-screen-stream/Cargo.toml
+index 95eb73d7..d6ac3c00 100644
+--- a/native/crates/livi-screen-stream/Cargo.toml
++++ b/native/crates/livi-screen-stream/Cargo.toml
+@@ -10,6 +10,7 @@ livi-crypto.workspace = true
+ glib.workspace = true
+ glib-unix.workspace = true
+ livi-netstack.workspace = true
++socket2.workspace = true
+ 
+ [lints]
+ workspace = true
 diff --git a/native/crates/livi-screen-stream/src/lib.rs b/native/crates/livi-screen-stream/src/lib.rs
-index 2402fb8..9fe568f 100644
+index 565524bb..73cf4056 100644
 --- a/native/crates/livi-screen-stream/src/lib.rs
 +++ b/native/crates/livi-screen-stream/src/lib.rs
 @@ -23,6 +23,11 @@ pub trait ScreenSink {
@@ -277,15 +303,13 @@ index 2402fb8..9fe568f 100644
      fn handle(&mut self, at: usize, body_size: usize) {
          let opcode = self.acc[at + 4];
          let (header, rest) = self.acc[at..].split_at_mut(HEADER_LEN);
-@@ -280,13 +289,18 @@ mod tests {
- pub mod receiver {
+@@ -281,11 +290,17 @@ pub mod receiver {
      use super::{ScreenSink, ScreenStream};
      use glib::IOCondition;
--    use socket2::{Domain, Protocol, Socket, Type};
-+    use socket2::{Domain, Protocol, SockRef, Socket, Type};
+     use livi_netstack::{SyncListener, SyncStream};
++    use socket2::SockRef;
      use std::cell::RefCell;
      use std::io::Read;
-     use std::net::TcpListener;
      use std::os::fd::{AsRawFd, RawFd};
      use std::rc::Rc;
  
@@ -294,10 +318,10 @@ index 2402fb8..9fe568f 100644
 +
 +    type Stream = Rc<RefCell<ScreenStream>>;
 +
-     pub struct ScreenReceiver {
-         listener: TcpListener,
-         sources: Vec<glib::SourceId>,
-@@ -295,6 +309,19 @@ pub mod receiver {
+     const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+     const RETRYING: RawFd = -1;
+ 
+@@ -298,6 +313,19 @@ pub mod receiver {
          stream: Rc<RefCell<ScreenStream>>,
      }
  
@@ -314,30 +338,32 @@ index 2402fb8..9fe568f 100644
 +        Some(size.unwrap_or(131_072)).filter(|size| *size > 0)
 +    }
 +
-     fn listen_any_port() -> std::io::Result<TcpListener> {
-         let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
-         socket.set_only_v6(false)?;
-@@ -337,6 +364,10 @@ pub mod receiver {
+     pub struct ScreenReceiver {
+         parts: Parts,
+     }
+@@ -358,6 +386,12 @@ pub mod receiver {
                  }
                  let _ = sock.set_nodelay(true);
                  let _ = sock.set_nonblocking(true);
 +                // OpenP2000: a sink that holds back leaves this much in the socket at most
-+                if let Some(size) = fixed_buffer(|n| std::env::var(n).ok()) {
-+                    let _ = SockRef::from(&sock).set_recv_buffer_size(size);
++                if let (SyncStream::Tcp(tcp), Some(size)) =
++                    (&sock, fixed_buffer(|n| std::env::var(n).ok()))
++                {
++                    let _ = SockRef::from(tcp).set_recv_buffer_size(size);
 +                }
-                 stream.borrow_mut().reset();
+                 parts.stream.borrow_mut().reset();
  
                  let cfd = sock.as_raw_fd();
-@@ -354,7 +385,7 @@ pub mod receiver {
+@@ -380,7 +414,7 @@ pub mod receiver {
          fd: RawFd,
-         client: Rc<RefCell<Option<std::net::TcpStream>>>,
+         client: Rc<RefCell<Option<SyncStream>>>,
          client_watch: Rc<RefCell<Option<glib::SourceId>>>,
 -        stream: Rc<RefCell<ScreenStream>>,
 +        stream: Stream,
      ) -> glib::SourceId {
          let cond = IOCondition::IN | IOCondition::HUP | IOCondition::ERR;
          // OpenP2000: kept between reads. Made anew it is zeroed for every read, and a read is a
-@@ -371,6 +402,14 @@ pub mod receiver {
+@@ -397,6 +431,14 @@ pub mod receiver {
                  return drop_client(&stream);
              }
  
@@ -352,14 +378,14 @@ index 2402fb8..9fe568f 100644
              let read = {
                  let mut guard = client.borrow_mut();
                  let Some(sock) = guard.as_mut() else {
-@@ -392,6 +431,23 @@ pub mod receiver {
+@@ -418,6 +460,23 @@ pub mod receiver {
          })
      }
  
 +    /// OpenP2000: watches the connection again once the sink no longer holds back.
 +    fn watch_again_later(
 +        fd: RawFd,
-+        client: Rc<RefCell<Option<std::net::TcpStream>>>,
++        client: Rc<RefCell<Option<SyncStream>>>,
 +        client_watch: Rc<RefCell<Option<glib::SourceId>>>,
 +        stream: Stream,
 +    ) -> glib::SourceId {
@@ -375,9 +401,9 @@ index 2402fb8..9fe568f 100644
 +
      impl Drop for ScreenReceiver {
          fn drop(&mut self) {
-             for id in self.sources.drain(..) {
-@@ -403,4 +459,114 @@ pub mod receiver {
-             self.client.borrow_mut().take();
+             for (_, id) in self.parts.sources.borrow_mut().drain(..) {
+@@ -429,4 +488,114 @@ pub mod receiver {
+             self.parts.client.borrow_mut().take();
          }
      }
 +
@@ -453,10 +479,10 @@ index 2402fb8..9fe568f 100644
 +                run(&ctx, || false, Duration::from_millis(30));
 +                drop(phone);
 +                run(&ctx, || false, Duration::from_millis(30));
-+                assert!(receiver.client.borrow().is_some());
++                assert!(receiver.parts.client.borrow().is_some());
 +                gate.holds.set(false);
-+                run(&ctx, || receiver.client.borrow().is_none(), long);
-+                assert!(receiver.client.borrow().is_none());
++                run(&ctx, || receiver.parts.client.borrow().is_none(), long);
++                assert!(receiver.parts.client.borrow().is_none());
 +
 +                // a receiver dropped while it holds back leaves no source behind
 +                let mut phone = std::net::TcpStream::connect(("::1", port)).unwrap();
@@ -492,7 +518,7 @@ index 2402fb8..9fe568f 100644
 +    }
  }
 diff --git a/native/crates/livi-video-player/src/catch_up.rs b/native/crates/livi-video-player/src/catch_up.rs
-index b814f99..b0740fc 100644
+index b814f99f..b0740fc4 100644
 --- a/native/crates/livi-video-player/src/catch_up.rs
 +++ b/native/crates/livi-video-player/src/catch_up.rs
 @@ -266,6 +266,24 @@ impl CatchUp {
@@ -521,7 +547,7 @@ index b814f99..b0740fc 100644
      pub fn keyframe(&mut self, now: Instant, queued: usize) -> AtKeyframe {
          let Phase::Asked {
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 0da4beb..4deec08 100644
+index a477fe55..e37a1b83 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -19,6 +19,9 @@ mod catch_up; // OpenP2000: skipping the backlog of a stream's start
@@ -534,7 +560,7 @@ index 0da4beb..4deec08 100644
  mod start_pics; // OpenP2000: each picture's times in a stream's first seconds
  mod start_trace; // OpenP2000: start-up timing of the video pipeline
  mod url_player;
-@@ -598,6 +601,8 @@ pub struct Player {
+@@ -611,6 +614,8 @@ pub struct Player {
      keyframe_wanted: AtomicBool,
      /// The parameter sets that came while a keyframe was awaited, fed again after the flush.
      params: Arc<Mutex<Option<Vec<u8>>>>,
@@ -543,7 +569,7 @@ index 0da4beb..4deec08 100644
      /// OpenP2000: the decoder's output count when this player took the pipeline (a parked one
      /// may have decoded another stream before): its own pictures are those past it.
      decoded_base: std::sync::atomic::AtomicU64,
-@@ -729,6 +734,7 @@ impl Player {
+@@ -742,6 +747,7 @@ impl Player {
              ))),
              keyframe_wanted: AtomicBool::new(false),
              params: Arc::new(Mutex::new(None)),
@@ -551,7 +577,7 @@ index 0da4beb..4deec08 100644
              decoded_base: std::sync::atomic::AtomicU64::new(0),
              start_pics: start_pics::on().then(Arc::default),
          };
-@@ -1138,6 +1144,7 @@ impl Player {
+@@ -1151,6 +1157,7 @@ impl Player {
      fn skip_queue(&self, d: &Decoding) {
          d.flush();
          d.backlog.flushed();
@@ -559,7 +585,7 @@ index 0da4beb..4deec08 100644
          // kept: a later skip needs them too when the phone sends them only once
          let params = locked(&self.params).clone();
          if let Some(params) = params {
-@@ -1150,8 +1157,19 @@ impl Player {
+@@ -1163,8 +1170,19 @@ impl Player {
          let now = std::time::Instant::now();
          let (queued, late, decoded) = d.backlog.now(now);
          let decoded = decoded.saturating_sub(self.decoded_base.load(Ordering::Relaxed));
@@ -580,7 +606,7 @@ index 0da4beb..4deec08 100644
              catch_up::Verdict::Nothing => {}
              catch_up::Verdict::Ask { queued, late } => {
                  *last = Some(now);
-@@ -1159,9 +1177,13 @@ impl Player {
+@@ -1172,9 +1190,13 @@ impl Player {
                  eprintln!(
                      "{}",
                      stamped(&format!(
@@ -596,7 +622,7 @@ index 0da4beb..4deec08 100644
                          at_uptime()
                      ))
                  );
-@@ -1214,6 +1236,30 @@ impl Player {
+@@ -1227,6 +1249,30 @@ impl Player {
          self.keyframe_wanted.swap(false, Ordering::AcqRel)
      }
  
@@ -629,7 +655,7 @@ index 0da4beb..4deec08 100644
      pub fn picture_out(&self) -> bool {
 diff --git a/native/crates/livi-video-player/src/overload_tests.rs b/native/crates/livi-video-player/src/overload_tests.rs
 new file mode 100644
-index 0000000..add3506
+index 00000000..add35062
 --- /dev/null
 +++ b/native/crates/livi-video-player/src/overload_tests.rs
 @@ -0,0 +1,236 @@
@@ -871,7 +897,7 @@ index 0000000..add3506
 +}
 diff --git a/native/crates/livi-video-player/src/pace.rs b/native/crates/livi-video-player/src/pace.rs
 new file mode 100644
-index 0000000..3853e74
+index 00000000..3853e74b
 --- /dev/null
 +++ b/native/crates/livi-video-player/src/pace.rs
 @@ -0,0 +1,271 @@

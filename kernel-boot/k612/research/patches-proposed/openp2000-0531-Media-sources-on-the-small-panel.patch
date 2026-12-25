@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Thu, 24 Dec 2026 10:14:08 +0100
-Subject: [PATCH 531/531] Media sources on the small panel
+Subject: [PATCH 163/175] Media sources on the small panel
 
 The Media page's list, player and video controls at 400x240, in the look of the
 other pages there: five rows under the top row (four under a line of text), what
@@ -305,10 +305,10 @@ index 715f75e5..767cb119 100644
          }));
          Some(state)
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
-index db7b2ae5..95b7647e 100644
+index 530a73dc..f45d9579 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
 +++ b/native/crates/livi-ui/ui/media_parts.slint
-@@ -196,7 +196,7 @@ export component Transport inherits Rectangle {
+@@ -211,7 +211,7 @@ export component Transport inherits Rectangle {
      callback shuffle-toggle();
      callback repeat-cycle();
      property <int> main: root.focus-base + (root.extras ? 1 : 0);
@@ -317,7 +317,7 @@ index db7b2ae5..95b7647e 100644
      height: size;
      HorizontalLayout {
          alignment: center;
-@@ -208,7 +208,9 @@ export component Transport inherits Rectangle {
+@@ -223,7 +223,9 @@ export component Transport inherits Rectangle {
                  size: root.small;
                  icon-size: round(root.small * 0.5 / 1px) * 1px;
                  icon: @image-url("icons/Shuffle.svg");
@@ -328,7 +328,7 @@ index db7b2ae5..95b7647e 100644
                  clicked => { root.shuffle-toggle(); }
              }
          }
-@@ -246,7 +248,8 @@ export component Transport inherits Rectangle {
+@@ -261,7 +263,8 @@ export component Transport inherits Rectangle {
                  size: root.small;
                  icon-size: round(root.small * 0.5 / 1px) * 1px;
                  icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");

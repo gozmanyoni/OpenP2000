@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 20:35:59 +0100
-Subject: [PATCH 529/531] CarPlay's button back to the car takes a local
+Subject: [PATCH 161/175] CarPlay's button back to the car takes a local
  picture
 
 Built from ui/assets/local/carplay-icon-{120,180,256}.png (not in the repository) where all
@@ -9,31 +9,54 @@ three are there, else the ring in livi-core-proto's res/ as before.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- native/crates/livi-core-proto/Cargo.toml  |  3 ++
- native/crates/livi-core-proto/build.rs    | 40 +++++++++++++++++++++++
- native/crates/livi-core-proto/src/icon.rs | 22 +++++++++++--
- native/crates/livi-ui/ui/assets/README.md |  2 ++
- 4 files changed, 64 insertions(+), 3 deletions(-)
- create mode 100644 native/crates/livi-core-proto/build.rs
+ native/crates/livi-core-proto/Cargo.toml     |  1 +
+ native/crates/livi-core-proto/build.rs       |  5 +++
+ native/crates/livi-core-proto/build_icons.rs | 40 ++++++++++++++++++++
+ native/crates/livi-core-proto/src/icon.rs    | 22 +++++++++--
+ native/crates/livi-ui/ui/assets/README.md    |  2 +
+ 5 files changed, 67 insertions(+), 3 deletions(-)
+ create mode 100644 native/crates/livi-core-proto/build_icons.rs
 
 diff --git a/native/crates/livi-core-proto/Cargo.toml b/native/crates/livi-core-proto/Cargo.toml
-index eb83579a..3057daea 100644
+index f7e45553..ce59d7f3 100644
 --- a/native/crates/livi-core-proto/Cargo.toml
 +++ b/native/crates/livi-core-proto/Cargo.toml
-@@ -11,5 +11,8 @@ serde = { workspace = true, features = ["derive"] }
- serde_json.workspace = true
+@@ -12,6 +12,7 @@ serde_json.workspace = true
  serde_repr = "0.1.21"
  
-+[build-dependencies]
+ [build-dependencies]
 +base64.workspace = true
-+
+ serde_json.workspace = true
+ 
  [lints]
- workspace = true
 diff --git a/native/crates/livi-core-proto/build.rs b/native/crates/livi-core-proto/build.rs
-new file mode 100644
-index 00000000..421dc20f
---- /dev/null
+index ac2342f2..73b51eea 100644
+--- a/native/crates/livi-core-proto/build.rs
 +++ b/native/crates/livi-core-proto/build.rs
+@@ -8,6 +8,10 @@ use std::path::PathBuf;
+ 
+ use serde_json::{Map, Value};
+ 
++// OpenP2000: the picture of CarPlay's button back to the car
++#[path = "build_icons.rs"]
++mod icons;
++
+ const SPECS: [&str; 2] = ["vss/vss-6.1.json", "vss/livi-overlay.json"];
+ 
+ struct Leaf {
+@@ -143,6 +147,7 @@ fn modules(paths: &[&String]) -> String {
+ }
+ 
+ fn main() {
++    icons::write();
+     let mut all = BTreeMap::new();
+     for spec in SPECS {
+         println!("cargo:rerun-if-changed={spec}");
+diff --git a/native/crates/livi-core-proto/build_icons.rs b/native/crates/livi-core-proto/build_icons.rs
+new file mode 100644
+index 00000000..ea59186c
+--- /dev/null
++++ b/native/crates/livi-core-proto/build_icons.rs
 @@ -0,0 +1,40 @@
 +// SPDX-FileCopyrightText: 2026 Thomas Hack
 +// SPDX-License-Identifier: GPL-3.0-or-later
@@ -44,17 +67,17 @@ index 00000000..421dc20f
 +// the repository, livi-ui/ui/assets/README.md) if all three are there, else
 +// the ones in `res/`.
 +
-+use std::fmt::Write;
++use std::fmt::Write as _;
 +use std::path::Path;
 +
 +use base64::{Engine, engine::general_purpose::STANDARD};
 +
-+fn main() {
++pub fn write() {
 +    let here = std::env::var("CARGO_MANIFEST_DIR").unwrap();
 +    let assets = Path::new(&here).join("../livi-ui/ui/assets");
 +    // The folder too: a file that is not there yet cannot be watched.
 +    println!("cargo:rerun-if-changed={}", assets.display());
-+    println!("cargo:rerun-if-changed=build.rs");
++    println!("cargo:rerun-if-changed=build_icons.rs");
 +    let own: Vec<_> = [120, 180, 256]
 +        .iter()
 +        .map(|size| assets.join(format!("local/carplay-icon-{size}.png")))

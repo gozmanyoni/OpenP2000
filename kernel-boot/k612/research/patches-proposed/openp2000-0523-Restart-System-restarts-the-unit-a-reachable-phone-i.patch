@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 13:46:15 +0100
-Subject: [PATCH 523/531] Restart System restarts the unit; a reachable phone
+Subject: [PATCH 155/175] Restart System restarts the unit; a reachable phone
  is Connected
 
 Restart System, and "Restart now" in Settings > Media, run /bin/p2000-restart when the unit has

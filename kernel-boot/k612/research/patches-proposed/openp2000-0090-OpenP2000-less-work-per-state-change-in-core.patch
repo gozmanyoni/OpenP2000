@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 09:22:52 +1100
-Subject: [PATCH 090/116] OpenP2000: less work per state change in core
+Subject: [PATCH 090/175] OpenP2000: less work per state change in core
 
 speedtest13: `Projection::run` held a worker 6.3 s in one poll
 (`slow: CarPlay event Presence took 4945 ms`), the status writer
@@ -25,15 +25,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
  native/crates/livi-core/src/devices.rs        |  98 +++++++++++++++-
- .../crates/livi-core/src/files/state_files.rs |  77 ++++++++++---
+ .../crates/livi-core/src/files/state_files.rs |  34 +++++-
  native/crates/livi-core/src/projection.rs     |  18 +++
  .../livi-core/src/projection/sessions.rs      |   9 ++
  .../crates/livi-core/src/projection/tests.rs  |  39 +++++++
  .../crates/livi-core/src/vehicle/telemetry.rs | 108 ++++++++++++++++--
- 6 files changed, 325 insertions(+), 24 deletions(-)
+ 6 files changed, 291 insertions(+), 15 deletions(-)
 
 diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
-index 2a5eeb09..d66db127 100644
+index 315ef886..87fcb685 100644
 --- a/native/crates/livi-core/src/devices.rs
 +++ b/native/crates/livi-core/src/devices.rs
 @@ -3,6 +3,7 @@
@@ -136,7 +136,7 @@ index 2a5eeb09..d66db127 100644
      }
  
      fn find_all(&self, ids: &Ids) -> Vec<usize> {
-@@ -821,6 +887,32 @@ mod tests {
+@@ -837,6 +903,32 @@ mod tests {
          assert_eq!(real_name(Some("Pixel")), Some("Pixel".into()));
      }
  
@@ -170,10 +170,10 @@ index 2a5eeb09..d66db127 100644
      fn a_phone_is_kept_across_restarts_in_the_old_format() {
          let dir = TempDir::new();
 diff --git a/native/crates/livi-core/src/files/state_files.rs b/native/crates/livi-core/src/files/state_files.rs
-index dd8f1420..daa0ccce 100644
+index 9d4bc756..ef944880 100644
 --- a/native/crates/livi-core/src/files/state_files.rs
 +++ b/native/crates/livi-core/src/files/state_files.rs
-@@ -192,10 +192,18 @@ impl Writer {
+@@ -202,10 +202,18 @@ impl Writer {
          if self.seen.as_ref() == Some(&value) {
              return;
          }
@@ -195,30 +195,26 @@ index dd8f1420..daa0ccce 100644
          self.seen = Some(value);
          tokio::time::sleep(self.pace).await;
      }
-@@ -230,16 +238,47 @@ fn navigation_of(state: &State) -> Option<Value> {
+@@ -245,10 +253,26 @@ fn playing_band(s: &State) -> Option<Band> {
  
  type Payload = fn(&State) -> Option<Value>;
  
--async fn follow(mut state: watch::Receiver<State>, mut writer: Writer, of: Payload) {
-+/// OpenP2000: a writer builds its payload only when its part of the state changed (every State
-+/// change woke all writers, and media.json rendered the now-playing cover each time).
-+async fn follow<K: PartialEq + Clone>(
-+    mut state: watch::Receiver<State>,
-+    mut writer: Writer,
-+    part: fn(&State) -> &K,
-+    of: Payload,
-+) {
-+    let mut last: Option<K> = None;
++/// OpenP2000: a writer builds its payload only when the vehicle signals or the position changed
++/// (every State change woke all writers).
+ async fn follow(mut state: watch::Receiver<State>, mut writer: Writer, of: Payload) {
++    let mut last = None;
      loop {
 -        let payload = of(&state.borrow_and_update());
 -        writer.offer(payload).await;
 +        let payload = {
 +            let s = state.borrow_and_update();
-+            let now = part(&s);
-+            if last.as_ref() == Some(now) {
++            let same = last
++                .as_ref()
++                .is_some_and(|(signals, gnss)| *signals == s.signals && *gnss == s.gnss);
++            if same {
 +                None
 +            } else {
-+                last = Some(now.clone());
++                last = Some((s.signals.clone(), s.gnss.clone()));
 +                Some(of(&s))
 +            }
 +        };
@@ -228,87 +224,12 @@ index dd8f1420..daa0ccce 100644
          if state.changed().await.is_err() {
              return;
          }
-     }
- }
- 
-+fn telemetry_part(s: &State) -> &Map<String, Value> {
-+    &s.telemetry
-+}
-+
-+fn media_part(s: &State) -> &livi_core_proto::state::NowPlaying {
-+    &s.now_playing
-+}
-+
-+fn navigation_part(s: &State) -> &livi_core_proto::state::Navigation {
-+    &s.navigation
-+}
-+
- async fn status(
-     core: Arc<Core>,
-     mut activity: watch::Receiver<Activity>,
-@@ -249,6 +288,8 @@ async fn status(
-     let mut state = core.hub.watch();
-     let mut path = core.ui_path.subscribe();
-     let mut last_source = last_source.unwrap_or_default();
-+    // OpenP2000: what the payload is made of, to skip the State changes that do not touch it
-+    let mut seen = None;
-     loop {
-         let now = path.borrow_and_update().clone();
-         if now.starts_with("/media/") {
-@@ -265,14 +306,19 @@ async fn status(
-             };
-             (s.sessions.active, radio)
-         };
--        let payload = status_file::payload(
--            &path.borrow(),
--            &last_source,
-+        let inputs = (
-+            path.borrow().clone(),
-+            last_source.clone(),
-             active,
-             *activity.borrow_and_update(),
-             radio,
-         );
--        writer.offer(Some(payload)).await;
-+        if seen.as_ref() != Some(&inputs) {
-+            let (path, source, active, activity, radio) = &inputs;
-+            let payload = status_file::payload(path, source, *active, *activity, *radio);
-+            writer.offer(Some(payload)).await;
-+            seen = Some(inputs);
-+        }
-         tokio::select! {
-             changed = state.changed() => if changed.is_err() { return },
-             changed = activity.changed() => if changed.is_err() { return },
-@@ -307,16 +353,19 @@ pub fn start(
-         Writer::new(user_data, &STATUS),
-         last_source,
-     ));
--    let files: [(&Kind, Payload); 5] = [
-+    let files: [(&Kind, Payload); 3] = [
-         (&CLIMATE_FILE, climate_of),
-         (&GPS, gps_of),
-         (&VEHICLE, vehicle_of),
--        (&MEDIA, media_of),
--        (&NAVIGATION, navigation_of),
-     ];
-     for (kind, of) in files {
--        crate::spawn(follow(core.hub.watch(), Writer::new(user_data, kind), of));
-+        let writer = Writer::new(user_data, kind);
-+        crate::spawn(follow(core.hub.watch(), writer, telemetry_part, of));
-     }
-+    let writer = Writer::new(user_data, &MEDIA);
-+    crate::spawn(follow(core.hub.watch(), writer, media_part, media_of));
-+    let writer = Writer::new(user_data, &NAVIGATION);
-+    crate::spawn(follow(core.hub.watch(), writer, navigation_part, navigation_of));
- }
- 
- #[derive(Debug, Default, PartialEq)]
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index 68fe970e..86833829 100644
+index 2788eeda..36cdeabc 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -428,6 +428,9 @@ pub struct Projection {
-     sessions: Vec<Entry>,
+@@ -456,6 +456,9 @@ pub struct Projection {
+     waiting: Vec<Entry>,
      next_index: u32,
      video_owner: Option<Link>,
 +    // OpenP2000: `Some(due)` while the run loop handles one turn: `publish()` only marks the
@@ -317,15 +238,15 @@ index 68fe970e..86833829 100644
      levels: Levels,
      duck_level: f64,
      duck_ramp_ms: u32,
-@@ -659,6 +662,7 @@ impl Projection {
-             sessions: Vec::new(),
+@@ -695,6 +698,7 @@ impl Projection {
+             waiting: Vec::new(),
              next_index: 1,
              video_owner: None,
 +            publish_held: None,
              levels: Levels::from(&cfg),
              duck_level: 1.0,
              duck_ramp_ms: RAMP_UP_MS,
-@@ -725,6 +729,8 @@ impl Projection {
+@@ -762,6 +766,8 @@ impl Projection {
              .take()
              .unwrap_or_else(|| mpsc::unbounded_channel().1);
          self.follow_theme(&self.config_seen.clone());
@@ -334,7 +255,7 @@ index 68fe970e..86833829 100644
          self.devices.ap_ready(*asks.ap_ready.borrow_and_update());
          self.activity = Some(asks.activity);
          self.radio = Some(asks.radio_from_phone);
-@@ -736,6 +742,7 @@ impl Projection {
+@@ -773,6 +779,7 @@ impl Projection {
          let mut keep = tokio::time::interval(hands_free::KEEP_EVERY);
          keep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
          loop {
@@ -342,7 +263,7 @@ index 68fe970e..86833829 100644
              tokio::select! {
                  ev = events.recv() => match ev {
                      Some(ev) => {
-@@ -877,6 +884,17 @@ impl Projection {
+@@ -914,6 +921,17 @@ impl Projection {
                      }
                  }
              }
@@ -361,10 +282,10 @@ index 68fe970e..86833829 100644
      }
  
 diff --git a/native/crates/livi-core/src/projection/sessions.rs b/native/crates/livi-core/src/projection/sessions.rs
-index 4df5710a..d4a7e9c3 100644
+index 0d6700fb..9229b825 100644
 --- a/native/crates/livi-core/src/projection/sessions.rs
 +++ b/native/crates/livi-core/src/projection/sessions.rs
-@@ -335,6 +335,15 @@ impl Projection {
+@@ -358,6 +358,15 @@ impl Projection {
      }
  
      pub(super) fn publish(&mut self) {
@@ -381,10 +302,10 @@ index 4df5710a..d4a7e9c3 100644
              self.session_of(ids).or_else(|| self.ap_session_of(ids))
          });
 diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
-index aea6da94..a7e6798f 100644
+index 6d4ad3fe..3cde4b71 100644
 --- a/native/crates/livi-core/src/projection/tests.rs
 +++ b/native/crates/livi-core/src/projection/tests.rs
-@@ -2429,3 +2429,42 @@ async fn a_picked_clock_waits_for_apply() {
+@@ -2563,3 +2563,42 @@ async fn a_picked_clock_waits_for_apply() {
      rig.p.hold_clock(back);
      assert!(waiting(&rig), "a picked time always sets the seconds");
  }

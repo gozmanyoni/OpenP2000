@@ -15,6 +15,24 @@ To release, add bullets under "Unreleased" and run
 
 Nothing yet.
 
+## 0.9.1 (2026-12-25)
+
+- CarPlay and the interface now build on LIVI 11.0.0, by Lasse Heitgres. A test image with it worked well *on the car* (BMW with CIC, 25 December 2026); the points below were not each tried there.
+  - CarPlay starts on iPhones with iOS 18 (*offline*).
+  - CarPlay comes back when the phone returns to the unit's Wi-Fi, and a Bluetooth pairing the phone has dropped is noticed and removed (*offline*).
+  - The chosen radio band and the position in a USB music drive are forgotten once, at the update.
+- Settings > Audio > Overall volume: pushing the knob on the back arrow goes back. In 0.9.0 it started adjusting the volume instead (*offline*).
+
+Known issues:
+
+- An install can write the kernel but not the system: CarPlay then does not connect and the screen can freeze. Seen once, cause not known; installing again with the same stick fixed it. If the stick still has a file named `update` after the unit has started, the install is not complete.
+- USB drives formatted as NTFS do not work.
+- The live reverse camera picture has not been seen on my car yet. One user reports it working on 0.8.0.
+- One user reports a very low volume on 0.8.0, cause not known. Settings > Audio > Overall volume may help: move it down a step, then up to 30.
+- After pairing again, CarPlay can show the connecting spinner with no picture until Bluetooth or Wi-Fi is switched off and on at the phone. Cause not known yet.
+- Music starts a few seconds after the picture, by design.
+- The connecting spinner is not perfectly steady.
+
 ## 0.9.0 (2026-12-25)
 
 - **By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)), from [his fork](https://github.com/ThomasHack/OpenP2000) for the Porsche PCM 3.0. Thank you, Thomas!** He has run touch, calibration and Android Auto on his unit. A test image with this work ran well *on the car* (BMW with CIC, 25 December 2026), but each part is still *offline* there: none is confirmed on its own.
