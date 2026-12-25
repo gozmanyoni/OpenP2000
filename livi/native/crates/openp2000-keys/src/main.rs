@@ -28,7 +28,7 @@ use livi_core_proto::message::Action;
 use serde_json::{Value, json};
 
 use keys::{Bindings, Held, parse_line, parse_name};
-use night::push_night;
+use night::night_action;
 
 const DEFAULT_FIFO: &str = "/run/p2000-keys";
 const RECONNECT: Duration = Duration::from_secs(1);
@@ -45,8 +45,6 @@ pub struct Options {
     pub bind_rotation: bool,
     /// Pass the listener's headlight signal to core as `nightMode`.
     pub headlight_night: bool,
-    /// Core's telemetry port (`host:port`).
-    pub telemetry: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -285,15 +283,14 @@ pub fn run(o: &Options, stop: &AtomicBool) -> Result<(), Exit> {
                     // The listener repeats the state; act on changes, and
                     // again after core came back (it starts without one).
                     if signal == "headlight" && o.headlight_night && night != Some(on) {
-                        match push_night(&o.telemetry, on) {
-                            Ok(()) => {
-                                night = Some(on);
-                                log(
-                                    &mut limiter,
-                                    format!("headlights {}: nightMode {on}", if on { "on" } else { "off" }),
-                                );
-                            }
-                            Err(e) => log(&mut limiter, format!("nightMode not sent: {e}")),
+                        // Without core it is said when the listener repeats it.
+                        if ready && let Some(c) = &client {
+                            c.act(night_action(on));
+                            night = Some(on);
+                            log(
+                                &mut limiter,
+                                format!("headlights {}: nightMode {on}", if on { "on" } else { "off" }),
+                            );
                         }
                     }
                     continue;
@@ -362,7 +359,7 @@ pub fn run(o: &Options, stop: &AtomicBool) -> Result<(), Exit> {
     Ok(())
 }
 
-const USAGE: &str = "usage: openp2000-keys [--fifo PATH] [--socket PATH] [--bind-rotation] [--headlight-night]\n  --headlight-night  tell core nightMode from the listener's headlight signal (lights on = night)\n  --telemetry ADDR  core's telemetry port for that (default 127.0.0.1:4000)\n  --fifo PATH       key FIFO written by p2000-mculisten (default /run/p2000-keys)\n  --socket PATH    core socket (default $LIVI_CORE_SOCKET or $XDG_RUNTIME_DIR/livi/core.sock)\n  --bind-rotation   if core's knobLeft/knobRight are unbound, set them (BracketLeft/BracketRight);\n                    otherwise rotation is sent as the left/right binding";
+const USAGE: &str = "usage: openp2000-keys [--fifo PATH] [--socket PATH] [--bind-rotation] [--headlight-night]\n  --headlight-night  tell core nightMode from the listener's headlight signal (lights on = night)\n  --fifo PATH       key FIFO written by p2000-mculisten (default /run/p2000-keys)\n  --socket PATH    core socket (default $LIVI_CORE_SOCKET or $XDG_RUNTIME_DIR/livi/core.sock)\n  --bind-rotation   if core's knobLeft/knobRight are unbound, set them (BracketLeft/BracketRight);\n                    otherwise rotation is sent as the left/right binding";
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
@@ -370,7 +367,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
         socket: livi_core_client::socket_path(),
         bind_rotation: false,
         headlight_night: false,
-        telemetry: night::TELEMETRY.into(),
     };
     let mut args = args;
     while let Some(a) = args.next() {
@@ -380,7 +376,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--socket" => o.socket = value("--socket")?.into(),
             "--bind-rotation" => o.bind_rotation = true,
             "--headlight-night" => o.headlight_night = true,
-            "--telemetry" => o.telemetry = value("--telemetry")?,
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -523,7 +518,6 @@ mod tests {
             socket: sock.clone(),
             bind_rotation: false,
             headlight_night: false,
-            telemetry: "127.0.0.1:4000".into(),
         });
         std::thread::sleep(Duration::from_millis(500));
         let mut w = OpenOptions::new().write(true).open(&fifo).unwrap();
@@ -574,7 +568,6 @@ mod tests {
             socket: sock,
             bind_rotation: true,
             headlight_night: false,
-            telemetry: "127.0.0.1:4000".into(),
         });
         std::thread::sleep(Duration::from_millis(500));
         writeln!(
@@ -594,6 +587,42 @@ mod tests {
     }
 
     #[test]
+    fn the_headlights_reach_core_as_a_change_of_its_night_modes() {
+        let dir = tmp("night");
+        let (fifo, sock) = (dir.join("keys"), dir.join("core.sock"));
+        mkfifo(&fifo);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let b = json!({"left":"ArrowLeft","right":"ArrowRight","knobLeft":"BracketLeft","knobRight":"BracketRight"});
+        fake_core(sock.clone(), welcome(b), seen.clone());
+        let (stop, h) = start(Options {
+            fifo: fifo.clone(),
+            socket: sock,
+            bind_rotation: false,
+            headlight_night: true,
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let mut keys = OpenOptions::new().write(true).open(&fifo).unwrap();
+        for on in [true, true, false] {
+            writeln!(keys, r#"{{"signal":"headlight","on":{on}}}"#).unwrap();
+        }
+        wait_for(&seen, 2);
+        let nights: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|m| match m {
+                ToCore::Action { action: Action::SetConfig { patch }, .. } => {
+                    Some(patch["mainMapNightMode"].clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nights, [json!(true), json!(false)], "changes only");
+        stop.store(true, Ordering::Relaxed);
+        h.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn a_protocol_mismatch_is_fatal_and_a_missing_core_is_not() {
         let dir = tmp("proto");
         let (fifo, sock) = (dir.join("keys"), dir.join("core.sock"));
@@ -603,7 +632,6 @@ mod tests {
             socket: sock.clone(),
             bind_rotation: false,
             headlight_night: false,
-            telemetry: "127.0.0.1:4000".into(),
         };
         // No core yet: keeps retrying until told to stop.
         let (stop, h) = start(o.clone());
@@ -629,7 +657,6 @@ mod tests {
             socket: dir.join("s"),
             bind_rotation: false,
             headlight_night: false,
-            telemetry: "127.0.0.1:4000".into(),
         };
         let (_stop, h) = start(o);
         assert!(matches!(h.join().unwrap(), Err(Exit::Fifo(_))));

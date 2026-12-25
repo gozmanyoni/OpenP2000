@@ -8,17 +8,10 @@
 //! The MCU listener writes `{"signal":"headlight","on":bool}` lines to the
 //! FIFO the keys come from. `openp2000-keys --headlight-night` turned them into
 //! core's `nightMode`; that bridge does not run beside this UI (a FIFO has
-//! one reader), so the UI does it, with the same request
-//! (`openp2000-keys/src/night.rs`). The request is made on a thread of its
-//! own: the UI never waits for core's telemetry port.
-
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+//! one reader), so the UI does it, with the same message to core
+//! (`openp2000-keys/src/night.rs`).
 
 use serde_json::Value;
-
-const RETRY: Duration = Duration::from_secs(2);
-const TRIES: u32 = 5;
 
 /// The headlight state in a listener line, if it is that signal.
 pub fn headlight(line: &Value) -> Option<bool> {
@@ -27,95 +20,31 @@ pub fn headlight(line: &Value) -> Option<bool> {
         .flatten()
 }
 
-/// What the lights were last heard to be, and the way to tell core.
+/// What the lights were last heard to be, and what core is to be told.
 #[derive(Debug, Default)]
 pub struct Night {
-    /// `None`: switched off (`--no-headlight-night`).
-    tx: Option<Sender<bool>>,
+    /// Off with `--no-headlight-night`.
+    wanted: bool,
     heard: Option<bool>,
 }
 
 impl Night {
-    /// Starts the thread that talks to core's telemetry port at `addr`.
-    pub fn start(addr: String) -> std::io::Result<Self> {
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("night".into())
-            .spawn(move || {
-                let push = |night| super::night_wire::push_night(&addr, night);
-                tell(&rx, push, RETRY, |text| eprintln!("openp2000-ui: {text}"))
-            })?;
-        Ok(Self::to(tx))
-    }
-
-    fn to(tx: Sender<bool>) -> Self {
+    pub fn new(wanted: bool) -> Self {
         Self {
-            tx: Some(tx),
+            wanted,
             heard: None,
         }
     }
 
     /// The listener said the lights are on or off. It repeats the state;
     /// only a change is passed on.
-    pub fn heard(&mut self, on: bool) {
-        if self.heard.replace(on) != Some(on) {
-            self.send(on);
-        }
+    pub fn heard(&mut self, on: bool) -> Option<bool> {
+        (self.heard.replace(on) != Some(on) && self.wanted).then_some(on)
     }
 
-    /// Core is there again and starts without a night mode: say it again.
-    pub fn core_is_back(&mut self) {
-        if let Some(on) = self.heard {
-            self.send(on);
-        }
-    }
-
-    fn send(&self, on: bool) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(on);
-        }
-    }
-}
-
-/// Passes each value from `rx` to `push`, the newest one only, trying again
-/// while core does not take it (it may still be starting).
-fn tell(
-    rx: &Receiver<bool>,
-    mut push: impl FnMut(bool) -> std::io::Result<()>,
-    retry: Duration,
-    mut log: impl FnMut(String),
-) {
-    while let Ok(mut night) = rx.recv() {
-        let mut failed = 0;
-        let mut last_error = String::new();
-        loop {
-            while let Ok(newer) = rx.try_recv() {
-                night = newer;
-            }
-            match push(night) {
-                Ok(()) => {
-                    let lights = if night { "on" } else { "off" };
-                    log(format!("headlights {lights}: nightMode {night}"));
-                    break;
-                }
-                Err(e) => {
-                    failed += 1;
-                    let text = e.to_string();
-                    if text != last_error {
-                        log(format!("nightMode not sent: {text}"));
-                        last_error = text;
-                    }
-                    if failed >= TRIES {
-                        break;
-                    }
-                    match rx.recv_timeout(retry) {
-                        Ok(newer) => night = newer,
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                }
-            }
-        }
+    /// Core is there (again) and may not know: say it again.
+    pub fn core_is_back(&self) -> Option<bool> {
+        self.heard.filter(|_| self.wanted)
     }
 }
 
@@ -142,94 +71,18 @@ mod tests {
 
     #[test]
     fn only_changes_are_passed_on_and_again_when_core_is_back() {
-        let (tx, rx) = mpsc::channel();
-        let mut night = Night::to(tx);
-        // Nothing heard yet: nothing to repeat to a core that connects.
-        night.core_is_back();
-        assert!(rx.try_recv().is_err());
-        night.heard(true);
-        night.heard(true);
-        night.heard(true);
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [true]);
-        night.core_is_back();
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [true]);
-        night.heard(false);
-        night.heard(false);
-        night.heard(true);
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [false, true]);
+        let mut night = Night::new(true);
+        assert_eq!(night.core_is_back(), None, "nothing heard yet");
+        assert_eq!(night.heard(true), Some(true));
+        assert_eq!(night.heard(true), None);
+        assert_eq!(night.core_is_back(), Some(true));
+        assert_eq!(night.heard(false), Some(false));
+        assert_eq!(night.heard(false), None);
+        assert_eq!(night.heard(true), Some(true));
 
         // Switched off: the signal is heard and goes nowhere.
         let mut off = Night::default();
-        off.heard(true);
-        off.core_is_back();
-    }
-
-    #[test]
-    fn core_is_told_the_newest_state_and_asked_again_until_it_takes_it() {
-        let (tx, rx) = mpsc::channel();
-        // Three changes before core is asked: only the last one counts.
-        for on in [true, true, false] {
-            tx.send(on).unwrap();
-        }
-        drop(tx);
-        let mut asked = Vec::new();
-        let mut log = Vec::new();
-        let push = |night| {
-            asked.push(night);
-            // Core's port is not up for the first two requests.
-            if asked.len() < 3 {
-                Err(std::io::Error::other("refused"))
-            } else {
-                Ok(())
-            }
-        };
-        tell(&rx, push, Duration::from_millis(1), |text| log.push(text));
-        // The sender is gone: the wait for a retry ends the loop at once, so
-        // one failed request is all there is.
-        assert_eq!(asked, [false]);
-        assert_eq!(log, ["nightMode not sent: refused"]);
-
-        // With the sender alive it tries again until core answers.
-        let (tx, rx) = mpsc::channel();
-        tx.send(true).unwrap();
-        let mut asked = Vec::new();
-        let mut log = Vec::new();
-        let mut tx = Some(tx);
-        let push = |night| {
-            asked.push(night);
-            if asked.len() < 3 {
-                Err(std::io::Error::other("refused"))
-            } else {
-                // Answered: let the loop end after this value.
-                tx.take();
-                Ok(())
-            }
-        };
-        tell(&rx, push, Duration::from_millis(1), |text| log.push(text));
-        assert_eq!(asked, [true, true, true]);
-        assert_eq!(
-            log,
-            [
-                "nightMode not sent: refused",
-                "headlights on: nightMode true"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_core_that_never_takes_it_is_given_up_on() {
-        let (tx, rx) = mpsc::channel();
-        tx.send(false).unwrap();
-        let mut asked = 0;
-        let mut tx = Some(tx);
-        let push = |_| {
-            asked += 1;
-            if asked == TRIES {
-                tx.take();
-            }
-            Err(std::io::Error::other("no port"))
-        };
-        tell(&rx, push, Duration::from_millis(1), |_| {});
-        assert_eq!(asked, TRIES);
+        assert_eq!(off.heard(true), None);
+        assert_eq!(off.core_is_back(), None);
     }
 }

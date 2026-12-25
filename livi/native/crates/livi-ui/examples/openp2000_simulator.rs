@@ -1872,7 +1872,7 @@ impl Controller {
         ui.set_simulator_replay_active(false);
         ui.set_page(page);
         if page == Page::Settings {
-            // Also the parts whose changes do not redraw the pages (telemetry).
+            // Also the parts whose changes do not redraw the pages (signals).
             self.follow_core_state(ui);
             self.settings_screen(ui);
         } else {
@@ -5657,7 +5657,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut keep_black = false;
     let mut full_repaint = false;
     let mut headlight_night = true;
-    let mut telemetry = night_wire::TELEMETRY.to_string();
     let mut reverse_cfg = reverse::Config::default();
     let mut reverse_camera: Option<PathBuf> = None;
     let mut touch_matrix = None;
@@ -5698,8 +5697,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // `--core`: the listener's headlight signal is passed to core as
             // nightMode (lights on = night) unless this is given.
             "--no-headlight-night" => headlight_night = false,
-            // Core's telemetry port for that.
-            "--telemetry" => telemetry = args.next().ok_or("--telemetry needs host:port")?,
             // Reverse view (`openp2000/reverse.rs`); the defaults are the
             // unproven assumptions, each flipped by one of these.
             // The MCU steering side that means left (default 0).
@@ -5786,7 +5783,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--startup-trace" => {}
             "--help" => {
                 println!(
-                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--car cic|pcm30] [--parking-sensors] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
+                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--exit-with-input]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--car cic|pcm30] [--parking-sensors] [--reverse-see-through] [--reverse-camera FILE] [--touch-matrix A,B,C,D,E,F] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}, {{\"signal\":\"touch\",\"pressed\":true,\"x\":32512,\"y\":32512}}, {{\"signal\":\"touch\",\"pressed\":false}}"
                 );
                 return Ok(());
             }
@@ -6135,11 +6132,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(link) = link {
         let size = (width, height);
-        let night = if headlight_night {
-            night::Night::start(telemetry)?
-        } else {
-            night::Night::default()
-        };
+        let night = night::Night::new(headlight_night);
         let with = CoreRun {
             link,
             hold,
@@ -6324,6 +6317,14 @@ fn picture_mark_flip(
         return true;
     }
     false
+}
+
+/// The lights' state for core, if there is one to tell and a core to tell it to.
+fn tell_night(core: &Option<livi_core_client::Client>, night: Option<bool>) {
+    if let (Some(core), Some(on)) = (core, night) {
+        core.act(night_wire::night_action(on));
+        eprintln!("openp2000-ui: headlights {}: nightMode {on}", if on { "on" } else { "off" });
+    }
 }
 
 /// What `main` hands the `--core` loop.
@@ -6589,7 +6590,7 @@ fn run_with_core(
             }
             Msg::Seen(now) => {
                 if !welcomed {
-                    night.core_is_back();
+                    tell_night(&client, night.core_is_back());
                 }
                 welcomed = true;
                 follow_core(ui, controller, &mut seen, &mut phone, now);
@@ -6600,7 +6601,7 @@ fn run_with_core(
                     continue;
                 };
                 if let Some(on) = night::headlight(&event) {
-                    night.heard(on);
+                    tell_night(&client, night.heard(on));
                     continue;
                 }
                 // The window's `--demo`: what only a phone brings up.

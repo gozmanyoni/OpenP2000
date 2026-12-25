@@ -489,6 +489,19 @@ impl Api {
         }
     }
 
+    /// OpenP2000: without the API nobody pushes day or night; the lights arrive as a change of
+    /// the settings (`openp2000-keys/src/night.rs`). An Android phone is told from the signal.
+    async fn night_from_settings(&mut self) {
+        let [_, map, ..] = self.core.hub.config().night_modes();
+        let merged = merge(
+            &mut self.snap,
+            &json!({ HMI_NIGHT: signals::day_night(map) }),
+        );
+        if !merged.changed.is_empty() {
+            self.publish(&merged.changed).await;
+        }
+    }
+
     async fn night_modes_from(&self, patch: &Value) {
         let named = |path: &str| patch.get(path).is_some();
         if !named(HMI_NIGHT) && !NIGHT_MODES.iter().any(|path| named(path)) {
@@ -875,6 +888,9 @@ async fn serve(
                 };
                 api.appearance(mode).await;
                 api.hu_volume(volume).await;
+                if !served {
+                    api.night_from_settings().await;
+                }
                 api.reflect().await;
             }
             Ok(()) = activity.changed() => {
@@ -1132,6 +1148,25 @@ pub(crate) mod tests {
 
         batch(&mut t, &json!({ p::Speed: 19 }), &mut queued).await;
         assert!(!seen.has_changed().unwrap(), "nothing new, no publish");
+    }
+
+    #[tokio::test]
+    async fn without_the_api_the_night_signal_follows_the_settings() {
+        let dir = TempDir::new();
+        let core = core(&dir, defaults());
+        let mut t = api(&core, &Saved::default());
+        t.served = false;
+        let all = t.snap.clone();
+        t.publish(&all).await;
+        for night in [true, false, true] {
+            core.set_config(&night_modes_patch([night; 4])).await.unwrap();
+            t.night_from_settings().await;
+            let mut seen = core.hub.watch();
+            let said = seen.borrow_and_update().signals[HMI_NIGHT].clone();
+            assert_eq!(said, signals::day_night(night));
+            t.night_from_settings().await;
+            assert!(!seen.has_changed().unwrap(), "said once");
+        }
     }
 
     #[test]
