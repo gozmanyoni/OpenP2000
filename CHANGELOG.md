@@ -20,6 +20,7 @@ Nothing yet.
 - Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
 - From Thomas Hack's fork for the Porsche PCM 3.0, thank you. He has run touch, calibration and Android Auto on his unit. Everything below is *offline* for the BMW with CIC.
   - Android Auto. By cable and wireless, both on. Settings has a switch for wireless.
+  - The first tile on Home is called "Phone", and changes to "CarPlay" or "Android Auto" when one runs. The page without a phone no longer asks for an iPhone.
   - Settings > Audio > Overall volume, sent to the unit's MCU.
   - Settings > Car > Camera format, with 720p cameras; the reverse camera follows the format it sees.
   - Restart System really restarts the unit. Settings has a switch for wireless CarPlay, and lists phones known by Bluetooth alone.

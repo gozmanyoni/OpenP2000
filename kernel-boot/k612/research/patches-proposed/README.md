@@ -7,8 +7,8 @@ as one hundred and thirty-three topic commits on upstream LIVI `6f08c8c8` (2026-
 them by hand.
 
 `openp2000-0501` to `0536` are Thomas Hack's commits for the Porsche PCM 3.0, unchanged from his fork
-<https://github.com/ThomasHack/OpenP2000> (2026-12-24). `0537` and `0538` are this repository's own and put
-the PCM 3.0's values behind a car profile. New patches continue from 0539.
+<https://github.com/ThomasHack/OpenP2000> (2026-12-24). `0537` to `0539` are this repository's own;
+`0538` puts the PCM 3.0's values behind a car profile. New patches continue from 0540.
 
 ```bash
 git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 6f08c8c8
@@ -188,6 +188,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0536 | Touch on the small panel: options of a choice, a number's minus and plus, shuffle and repeat that show whether they are on, a page of its own for CarPlay's tile while Android Auto runs (and the other way round), the title as Back |
 | 0537 | A phone's picture with empty bands (Android Auto's 1280x720 on 1280x480) is cut to the screen's shape instead of scaled down |
 | 0538 | Car profiles `cic` (default: no touch, the values before 0510, 0514, 0519 and 0524) and `pcm30`, from `OPENP2000_CAR` or the root image's `/etc/openp2000/car-profile`; wireless Android Auto is on for both |
+| 0539 | The wide Home's first tile and its page are called "Phone", and "CarPlay" or "Android Auto" while one runs |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 
