@@ -14,6 +14,7 @@ export enum HomeTile { carplay, media, settings, android-auto }
 // Only the narrow leading edge moves. Text and activation follow the knob immediately.
 component Destination inherits Rectangle {
     in property <HomeTile> tile;
+    in property <string> phone-name;
     in property <bool> selected;
     in property <bool> available;
     in property <bool> interactive;
@@ -47,7 +48,7 @@ component Destination inherits Rectangle {
     Text {
         x: parent.width * 0.26;
         width: parent.width * 0.63;
-        text: root.tile == HomeTile.carplay ? "CarPlay" : root.tile == HomeTile.media ? "Media" : "Settings";
+        text: root.tile == HomeTile.carplay ? root.phone-name : root.tile == HomeTile.media ? "Media" : "Settings";
         font-size: min(54px * root.s, min(parent.width * 0.128, parent.height * 0.44));
         font-weight: root.selected ? 700 : 500;
         color: Theme.text;
@@ -72,6 +73,8 @@ export component HomePage inherits Rectangle {
     in property <[HomeTile]> tiles;
     in property <bool> interactive: true;
     in property <PhoneState> phone;
+    // The first tile: "Phone", or what the connected phone runs.
+    in property <string> phone-name;
     in property <string> track-title;
     in property <string> artist;
     in property <image> artwork;
@@ -105,6 +108,7 @@ export component HomePage inherits Rectangle {
         width: root.rail - self.x;
         height: root.row-h;
         tile: tile;
+        phone-name: root.phone-name;
         available: tile != HomeTile.media || root.media-enabled;
         interactive: root.interactive;
         selected: root.current == i;
@@ -134,7 +138,7 @@ export component HomePage inherits Rectangle {
             width: parent.width * 0.69;
             horizontal-alignment: left;
             vertical-alignment: center;
-            text: root.phone == PhoneState.none ? "Connect iPhone" : root.phone == PhoneState.streaming ? "Open CarPlay" : "Phone connected";
+            text: root.phone == PhoneState.none ? "Connect your phone" : root.phone == PhoneState.streaming ? "Open " + root.phone-name : "Phone connected";
             font-size: min(43px * root.s, parent.width * 0.082);
             color: Theme.text;
             overflow: elide;

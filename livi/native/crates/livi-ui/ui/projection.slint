@@ -38,6 +38,8 @@ export component ProjectionPage inherits Rectangle {
     // OpenP2000 (fork only): the settings pages' back chevron, the first knob stop, while no
     // phone streams (the phone's picture then has the whole page). Off by default.
     in property <bool> can-back;
+    // The wide page's title: "Phone", or what the connected phone runs.
+    in property <string> phone-name: "Phone";
     // The small panel's page is Android Auto's (its Home has a tile for each).
     in property <bool> android;
     // ... and the other one runs.
@@ -133,7 +135,7 @@ export component ProjectionPage inherits Rectangle {
             x: Metrics.pad-x + Metrics.slot-left + 8px;
             y: Metrics.pad-top;
             height: Metrics.header-h;
-            text: "CarPlay";
+            text: root.phone-name;
             font-size: Metrics.title-px;
             vertical-alignment: center;
             color: Theme.text;
@@ -143,7 +145,7 @@ export component ProjectionPage inherits Rectangle {
             width: parent.width * 0.40;
             y: parent.height * 0.31;
             height: parent.height * 0.22;
-            text: root.waiting ? "Connecting…" : "Connect iPhone";
+            text: root.waiting ? "Connecting…" : "Connect your phone";
             font-size: min(58px * Ui.nbt-scale, root.width * 0.045);
             font-weight: Theme.weight-bold;
             vertical-alignment: center;
@@ -155,7 +157,7 @@ export component ProjectionPage inherits Rectangle {
             width: parent.width * 0.40;
             y: parent.height * 0.55;
             height: parent.height * 0.28;
-            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Devices";
+            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Connections";
             font-size: min(34px * Ui.nbt-scale, root.width * 0.03);
             color: Theme.text-secondary;
         }

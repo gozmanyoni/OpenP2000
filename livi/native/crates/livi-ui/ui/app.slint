@@ -67,6 +67,8 @@ export component AppWindow inherits Window {
     in property <[TabData]> tabs;
     in property <image> projection-icon;
     in property <PhoneState> phone;
+    // The wide Home's first tile and its page: "CarPlay" or "Android Auto" while one runs.
+    in property <string> phone-name: "Phone";
     in property <string> clock;
     in property <string> calendar-day;
     in property <string> calendar-month;
@@ -260,6 +262,7 @@ export component AppWindow inherits Window {
                 height: parent.height;
                 tiles: root.home-tiles;
                 phone: root.phone;
+                phone-name: root.phone-name;
                 track-title: root.track-title;
                 artist: root.artist;
                 artwork: root.artwork;
@@ -304,6 +307,7 @@ export component AppWindow inherits Window {
                 mirror-idle <=> root.mirror-idle;
                 mirror-leave => { root.mirror-leave(); }
                 can-back: root.projection-can-back;
+                phone-name: root.phone-name;
                 android: root.projection-android;
                 back => { root.projection-back(); }
             }

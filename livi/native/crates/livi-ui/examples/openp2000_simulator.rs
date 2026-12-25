@@ -843,6 +843,15 @@ fn prefetch_baked_art() {
     trace::mark("madvise(WILLNEED) on baked art");
 }
 
+/// The wide Home's first tile: what the active session (core's name for it) runs.
+fn phone_name(session: &str) -> &'static str {
+    match session {
+        "carplay" => "CarPlay",
+        "androidauto" => "Android Auto",
+        _ => "Phone",
+    }
+}
+
 /// The projection page's icon. It is SVG, parsed when loaded, and is not
 /// drawn on the home page, so the first frame does not wait for it: it is set
 /// after that frame is on screen (or before the checks run).
@@ -1141,6 +1150,7 @@ impl Controller {
             ui.set_artist(status.artist.as_str().into());
             ui.set_album(status.album.as_str().into());
             ui.set_playing(status.playing);
+            ui.set_phone_name(phone_name(&status.session).into());
             let links = ui.global::<Links>();
             links.set_phone(!status.phone.is_empty());
             links.set_bluetooth(status.bluetooth);
@@ -3459,6 +3469,40 @@ fn phone_touch_checks(
     Ok(())
 }
 
+/// The wide Home's first tile and its page say what the connected phone runs, and "Phone"
+/// before and after.
+fn phone_name_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tap(ui, "Home")?;
+    let phone = ui.get_phone();
+    assert_eq!(ui.get_phone_name(), "Phone");
+    let idle = capture("home-phone-none")?;
+    for (session, name) in [("carplay", "CarPlay"), ("androidauto", "Android Auto")] {
+        let state = json!({"sessions": {"active": session}, "devices": [
+            {"id": "aa", "name": "Test phone", "protocol": session, "status": "active", "session": 1}
+        ]});
+        c.borrow_mut().follow(ui, Some(&state));
+        assert_eq!(ui.get_phone_name(), name);
+        assert_eq!(c.borrow().status.phone, "Test phone");
+        ui.set_phone(PhoneState::Streaming);
+        let on = capture(&format!("home-phone-{session}"))?;
+        assert_ne!(on["frame_fingerprint"], idle["frame_fingerprint"], "{name} is on the tile");
+        ui.set_phone(PhoneState::Connected);
+        tap(ui, "Enter")?;
+        assert_eq!(ui.get_page(), Page::Projection);
+        capture(&format!("projection-connecting-{session}"))?;
+        tap(ui, "Escape")?;
+    }
+    c.borrow_mut().follow(ui, None);
+    ui.set_phone(phone);
+    assert_eq!(ui.get_phone_name(), "Phone", "the phone is gone");
+    assert_eq!(capture("home-phone-gone")?["frame_fingerprint"], idle["frame_fingerprint"]);
+    Ok(())
+}
+
 /// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
 /// calibration and Settings > System has no page for it.
 fn no_touch_checks(ui: &AppWindow, c: &Rc<RefCell<Controller>>) {
@@ -5254,6 +5298,9 @@ fn check(
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
     if !car::current().touch() {
         no_touch_checks(ui, c);
+    }
+    if !compact {
+        phone_name_checks(ui, c, &mut capture)?;
     }
     if compact {
         compact_checks(ui, c, &mut capture)?;
