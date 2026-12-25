@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, camera_view, dsp_eq, first_setup, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -1083,6 +1083,8 @@ impl Controller {
         let changes = camera_format::take(changes);
         // Its size and shape: the same file, and the running driver.
         let changes = camera_view::take(changes);
+        // The microphone boost: a file the next call reads.
+        let changes = mic_boost::take(changes);
         // The Web interface switch (the unit's own file and service), likewise.
         let changes = livi_ui_model::settings::web_setting::take(changes, || {
             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
@@ -4660,6 +4662,7 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_DSP_FILE", dir.join("state/dsp-eq.conf"));
         std::env::set_var("OPENP2000_DSP_ENABLE", dir.join("dsp-eq.enable"));
         std::env::set_var(overall_volume::FILE_ENV, dir.join("state/volume.conf"));
+        std::env::set_var(mic_boost::FILE_ENV, dir.join("state/mic-boost.conf"));
         std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "100");
     }
     Ok(())
@@ -4731,6 +4734,41 @@ fn volume_checks(
         tap(ui, "Up")?;
     }
     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+    mic_boost_checks(ui, c, capture)
+}
+
+/// Settings > Audio > Microphone boost, from the Audio page and back to its
+/// Back: Normal without a file; a choice is written for the next call.
+fn mic_boost_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let f = ui.global::<Focus>();
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let file = mic_boost::file_path();
+    let row = c.borrow().rows.iter().position(|r| r.label == "Microphone boost").ok_or("no Microphone boost row")?;
+    assert_eq!(c.borrow().rows[row].value, "Normal (+12 dB)", "the image's gain without a file");
+    capture("audio-microphone-boost")?;
+    for (at, label, db) in [(2, "High (+18 dB)", 18), (3, "Maximum (+24 dB)", 24), (0, "Low (+6 dB)", 6), (1, "Normal (+12 dB)", 12)] {
+        down_enter(ui, 1 + row)?;
+        assert_eq!(title(), "Microphone boost (next call)");
+        if db == 18 {
+            assert!(!file.exists(), "nothing written before a choice");
+        }
+        if db == 24 {
+            capture("microphone-boost")?;
+        }
+        down_enter(ui, 1 + at)?; // choice 0 is the first stop after Back
+        assert!(std::fs::read_to_string(&file)?.ends_with(&format!("\nMIC_BOOST_DB={db}\n")), "{label}");
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!(title(), "Audio", "a choice goes back");
+        assert_eq!(c.borrow().rows[row].value, label);
+        for _ in 0..=row + 1 {
+            tap(ui, "Up")?;
+        }
+        assert_eq!(f.get_main_index(), 0);
+    }
     Ok(())
 }
 

@@ -13,6 +13,7 @@ pub mod dsp_eq;
 pub mod first_setup;
 pub mod kept;
 pub mod node;
+pub mod mic_boost;
 pub mod overall_volume;
 pub mod profile;
 pub mod schemas;

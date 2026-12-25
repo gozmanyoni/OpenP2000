@@ -357,6 +357,12 @@ pub fn schema() -> Node {
     {
         children.push(volume);
     }
+    // How loud the other side of a call hears the car.
+    if let (Some(boost), Kind::Route { children, .. }) =
+        (crate::settings::mic_boost::node(), &mut page.kind)
+    {
+        children.push(boost);
+    }
     if let (Some(eq), Kind::Route { children, .. }) =
         (crate::settings::dsp_eq::node(), &mut page.kind)
     {
