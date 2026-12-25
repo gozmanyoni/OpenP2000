@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:27:02 +1100
-Subject: [PATCH 128/133] OpenP2000: files, AirPlay and the phone hand the one
+Subject: [PATCH 128/175] OpenP2000: files, AirPlay and the phone hand the one
  decoder over
 
 On the P2000 the phone's player stops before a video file or a mirrored
@@ -22,17 +22,17 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
  native/crates/livi-core-proto/src/state.rs    |  25 ++
- native/crates/livi-core/src/local.rs          | 223 +++++++++++++++++-
+ native/crates/livi-core/src/local.rs          | 222 +++++++++++++++++-
  .../livi-core/src/projection/airplay.rs       |   9 +-
  native/crates/livi-core/src/services.rs       |  34 ++-
  native/crates/livi-media/src/planes.rs        |  97 +++++++-
- 5 files changed, 374 insertions(+), 14 deletions(-)
+ 5 files changed, 373 insertions(+), 14 deletions(-)
 
 diff --git a/native/crates/livi-core-proto/src/state.rs b/native/crates/livi-core-proto/src/state.rs
-index aa569971..18338143 100644
+index 80829731..ba159ebe 100644
 --- a/native/crates/livi-core-proto/src/state.rs
 +++ b/native/crates/livi-core-proto/src/state.rs
-@@ -205,6 +205,31 @@ pub struct Files {
+@@ -216,6 +216,31 @@ pub struct Files {
      pub removable: bool,
      pub folder: Option<Folder>,
      pub video: bool,
@@ -65,26 +65,26 @@ index aa569971..18338143 100644
  
  #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 diff --git a/native/crates/livi-core/src/local.rs b/native/crates/livi-core/src/local.rs
-index 8c813afb..9cf95ca5 100644
+index d675558c..f0fffb98 100644
 --- a/native/crates/livi-core/src/local.rs
 +++ b/native/crates/livi-core/src/local.rs
-@@ -8,12 +8,13 @@ use std::sync::Arc;
- use base64::Engine;
+@@ -9,12 +9,13 @@ use base64::Engine;
  use livi_core_proto::message::MediaControl;
+ use livi_core_proto::picture::Picture;
  use livi_core_proto::state::{
 -    self, Entry, Files, Folder, MediaCaps, NowPlaying, State, VolumeKind,
 +    self, Entry, FileError, FileErrorKind, Files, Folder, Front, MediaCaps, NowPlaying, State,
 +    VolumeKind,
  };
  use livi_media::output::{AudioCodec, Output, OutputEvent};
- use livi_media::planes::VideoPlane;
+ use livi_media::planes::{VideoFrom, VideoPlane};
  use livi_output_proto::audio::FileTags;
 -use livi_output_proto::{PLANE_VIDEO, UrlStatus};
 +use livi_output_proto::{PLANE_VIDEO, Refused, UrlStatus};
  use tokio::sync::{broadcast, mpsc};
  
  use crate::hub::Hub;
-@@ -30,6 +31,23 @@ const FORMAT: Format = Format {
+@@ -31,6 +32,23 @@ const FORMAT: Format = Format {
  
  const RESTART_MS: u32 = 3000;
  const STILL_WAITS: u8 = 4;
@@ -108,7 +108,7 @@ index 8c813afb..9cf95ca5 100644
  
  #[derive(Debug, Clone, PartialEq)]
  pub enum FilesAsk {
-@@ -205,6 +223,9 @@ struct Player {
+@@ -216,6 +234,9 @@ struct Player {
      folder: Option<Folder>,
      resume: Option<NowPlaying>,
      wants: bool,
@@ -118,7 +118,7 @@ index 8c813afb..9cf95ca5 100644
  }
  
  impl Player {
-@@ -256,6 +277,7 @@ impl Player {
+@@ -267,6 +288,7 @@ impl Player {
              removable: self.removable,
              folder: self.folder.clone(),
              video: self.video.is_some(),
@@ -126,7 +126,7 @@ index 8c813afb..9cf95ca5 100644
          };
          self.hub.update(|s| s.files = files);
          self.router.report(Kind::Files, self.now());
-@@ -279,7 +301,12 @@ impl Player {
+@@ -290,7 +312,12 @@ impl Player {
      }
  
      fn load(&mut self, file: &Path, kind: VolumeKind) -> bool {
@@ -140,7 +140,7 @@ index 8c813afb..9cf95ca5 100644
          let Some(at) = files.iter().position(|f| f == file) else {
              return false;
          };
-@@ -325,7 +352,9 @@ impl Player {
+@@ -336,7 +363,9 @@ impl Player {
              file.display(),
              self.pos_ms / 1000
          );
@@ -151,7 +151,7 @@ index 8c813afb..9cf95ca5 100644
              self.start(s).await;
          } else {
              self.show();
-@@ -343,6 +372,7 @@ impl Player {
+@@ -354,6 +383,7 @@ impl Player {
          let Some(file) = self.file().cloned() else {
              return;
          };
@@ -159,20 +159,18 @@ index 8c813afb..9cf95ca5 100644
          self.router.started(Kind::Files);
          if crate::library::watchable(&file) {
              return self.watch(&file, s);
-@@ -404,7 +434,11 @@ impl Player {
+@@ -434,7 +464,9 @@ impl Player {
      }
  
      fn close(&mut self) {
--        if self.owns_plane() {
+-        if self.held.as_ref().is_some_and(|o| o.lent()) {
 +        self.error = None;
-+        if P2000 {
-+            // Only a still would be worth waiting for.
-+            self.leave_plane();
-+        } else if self.owns_plane() {
++        if P2000 || self.held.as_ref().is_some_and(|o| o.lent()) {
++            // On the P2000 only a still would be worth waiting for.
+             self.leave_plane();
+         } else if self.owns_plane() && self.closing.is_none() {
              self.plane.set_rate(0.0);
-             self.closing = Some(0);
-         }
-@@ -427,6 +461,7 @@ impl Player {
+@@ -459,6 +491,7 @@ impl Player {
  
      fn stop(&mut self) {
          self.wants = false;
@@ -180,7 +178,7 @@ index 8c813afb..9cf95ca5 100644
          self.leave_plane();
          self.audio.close(&self.gst);
          self.playing = false;
-@@ -434,6 +469,25 @@ impl Player {
+@@ -466,6 +499,25 @@ impl Player {
          self.show();
      }
  
@@ -206,7 +204,7 @@ index 8c813afb..9cf95ca5 100644
      async fn resume(&mut self, s: &State) {
          if self.playing {
              return;
-@@ -495,9 +549,12 @@ impl Player {
+@@ -528,9 +580,12 @@ impl Player {
          self.opened = false;
          if st.failed {
              eprintln!("[files] cannot play {:?}", self.file());
@@ -220,16 +218,16 @@ index 8c813afb..9cf95ca5 100644
              }
              self.queue.step(1);
              return self.go(s).await;
-@@ -575,6 +632,8 @@ pub async fn run(
-         folder: None,
+@@ -609,6 +664,8 @@ pub async fn run(
          resume: resume.filter(|r| r.player == Some(state::Player::Files)),
          wants: false,
+         held: None,
 +        error: None,
 +        phone_front: false,
      };
      let mut volumes = Vec::new();
      if p.resume.is_some() {
-@@ -649,6 +708,7 @@ pub async fn run(
+@@ -683,6 +740,7 @@ pub async fn run(
                      volumes.clone_from(&s.library.volumes);
                      p.pick_up(&s).await;
                  }
@@ -237,7 +235,7 @@ index 8c813afb..9cf95ca5 100644
                  p.follow_volumes(&s);
                  p.audio.follow(&p.gst, &s);
              }
-@@ -671,6 +731,157 @@ mod tests {
+@@ -705,6 +763,158 @@ mod tests {
          dir
      }
  
@@ -273,6 +271,7 @@ index 8c813afb..9cf95ca5 100644
 +            folder: None,
 +            resume: None,
 +            wants: false,
++            held: None,
 +            error: None,
 +            phone_front: false,
 +        };
@@ -396,11 +395,11 @@ index 8c813afb..9cf95ca5 100644
      fn a_file_url_escapes_what_a_uri_cannot_hold() {
          assert_eq!(
 diff --git a/native/crates/livi-core/src/projection/airplay.rs b/native/crates/livi-core/src/projection/airplay.rs
-index b42f5761..33550e17 100644
+index a363b503..dfed173e 100644
 --- a/native/crates/livi-core/src/projection/airplay.rs
 +++ b/native/crates/livi-core/src/projection/airplay.rs
-@@ -22,7 +22,7 @@ use livi_cp::helper_sock::HelperSock;
- use livi_cp::identity::Identity;
+@@ -23,7 +23,7 @@ use livi_cp::identity::Identity;
+ use livi_cp::net::Listener;
  use livi_cp::pairings::Pairings;
  use livi_media::output::{AudioCodec, AudioOpts, Output};
 -use livi_media::planes::MainPlane;
@@ -444,19 +443,19 @@ index b42f5761..33550e17 100644
  
      fn open_audio(
 diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
-index 1bf4502b..c2c758be 100644
+index 955d9002..b13f5d01 100644
 --- a/native/crates/livi-core/src/services.rs
 +++ b/native/crates/livi-core/src/services.rs
-@@ -35,7 +35,7 @@ use crate::ui::UiSupervisor;
+@@ -37,7 +37,7 @@ use crate::ui::UiSupervisor;
  use livi_aa_stack::helper_sock::AaHelperSock;
  use livi_media::compositor::{self, CompositorControl, Ui, backdrop_hex};
  use livi_media::output::{Launch, Output, OutputBackend, OutputEvent, Process};
--use livi_media::planes::{ClusterPlanes, MainPlane, VideoPlane, crop_for};
-+use livi_media::planes::{ClusterPlanes, MainPlane, Room, VideoPlane, crop_for};
+-use livi_media::planes::{ClusterPlanes, MainPlane, VideoPlane, VideoRoom, crop_for};
++use livi_media::planes::{ClusterPlanes, MainPlane, Room, VideoPlane, VideoRoom, crop_for};
  
- const HELPER_RESTART_DELAY: Duration = Duration::from_secs(2);
- const HELPER_MAX_RESTARTS: u32 = 5;
-@@ -299,7 +299,13 @@ impl Services {
+ const SEEK_STEP_MS: f64 = 15_000.0;
+ 
+@@ -324,7 +324,13 @@ impl Services {
          let plane = MainPlane::new(gst.clone(), ctrl.clone());
          let clusters = ClusterPlanes::new(gst.clone(), ctrl.clone());
          let airplay_plane = MainPlane::airplay(gst.clone(), ctrl.clone());
@@ -471,7 +470,7 @@ index 1bf4502b..c2c758be 100644
          let (airplay_events_tx, airplay_events) = mpsc::unbounded_channel();
          let airplay_audio = crate::projection::airplay::ApAudio::new(gst.clone());
          if let Some(receiver) = receiver {
-@@ -311,6 +317,7 @@ impl Services {
+@@ -336,6 +342,7 @@ impl Services {
                  gst.clone(),
                  crate::projection::airplay::Airplay {
                      plane: airplay_plane.clone(),
@@ -479,14 +478,19 @@ index 1bf4502b..c2c758be 100644
                      audio: airplay_audio.clone(),
                      events: airplay_events_tx,
                      hub: hub.clone(),
-@@ -722,6 +729,21 @@ struct Seen {
+@@ -902,6 +909,8 @@ struct Seen {
      config: Config,
      front: PerScreen<Front>,
-     shown: (bool, bool, bool, bool),
+     shown: Shown,
 +    /// OpenP2000: an AirPlay sender's screen is the active session's picture.
 +    mirror: bool,
-+}
-+
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+@@ -922,6 +931,19 @@ impl Shown {
+     }
+ }
+ 
 +const P2000: bool = cfg!(feature = "p2000");
 +
 +/// OpenP2000: the player of the active session's picture has the decoder, the other one stops.
@@ -498,18 +502,20 @@ index 1bf4502b..c2c758be 100644
 +        airplay.make_room(Room::Phone, true);
 +        phone.make_room(Room::Airplay, false);
 +    }
- }
- 
++}
++
  async fn follow_state(
-@@ -748,6 +770,7 @@ async fn follow_state(
+     mut state: watch::Receiver<State>,
+     mut ui_path: watch::Receiver<String>,
+@@ -943,6 +965,7 @@ async fn follow_state(
                  config: s.config.clone(),
                  front: s.front,
-                 shown: shown(&s),
+                 shown: shown(&s, &ui_path.borrow_and_update()),
 +                mirror: s.sessions.active == Some(Protocol::Airplay) && s.sessions.video,
              }
          };
          let display_changed = last.as_ref().is_none_or(|l| {
-@@ -799,6 +822,10 @@ async fn follow_state(
+@@ -994,6 +1017,10 @@ async fn follow_state(
                  plane.give_way(false);
              }
          }
@@ -518,9 +524,9 @@ index 1bf4502b..c2c758be 100644
 +            make_room(&plane, &airplay, now.mirror);
 +        }
          if last.as_ref().is_none_or(|l| l.shown != now.shown) {
-             let (projection, mirrored, held, local) = now.shown;
-             plane.set_visible(projection && !mirrored);
-@@ -1006,6 +1033,9 @@ async fn follow_host(
+             plane.set_visible(now.shown.main);
+             airplay.set_visible(now.shown.airplay);
+@@ -1205,6 +1232,9 @@ async fn follow_host(
                  codec,
                  atom,
              }) => {
@@ -531,10 +537,10 @@ index 1bf4502b..c2c758be 100644
                  airplay.set_crop(None);
              }
 diff --git a/native/crates/livi-media/src/planes.rs b/native/crates/livi-media/src/planes.rs
-index df617c9e..82f5dcae 100644
+index 8e964576..772af611 100644
 --- a/native/crates/livi-media/src/planes.rs
 +++ b/native/crates/livi-media/src/planes.rs
-@@ -64,12 +64,24 @@ fn single_decoder() -> bool {
+@@ -63,12 +63,24 @@ fn single_decoder() -> bool {
  #[derive(Default)]
  struct State {
      started: bool,
@@ -560,7 +566,7 @@ index df617c9e..82f5dcae 100644
  pub struct MainPlane {
      id: u32,
      tag: &'static str,
-@@ -124,7 +136,7 @@ impl MainPlane {
+@@ -123,7 +135,7 @@ impl MainPlane {
              st.started = true;
              st.codec = Some(codec);
              st.codec_data = atom;
@@ -569,7 +575,7 @@ index df617c9e..82f5dcae 100644
                  st.gave_way = true;
                  return;
              }
-@@ -153,12 +165,21 @@ impl MainPlane {
+@@ -152,12 +164,21 @@ impl MainPlane {
      }
  
      pub fn give_way(&self, give: bool) {
@@ -594,10 +600,10 @@ index df617c9e..82f5dcae 100644
              if !st.started || st.gave_way == give {
                  return;
              }
-@@ -204,15 +225,22 @@ pub struct VideoPlane {
+@@ -231,10 +252,16 @@ pub struct VideoPlane {
+     gst: Output,
      comp: CompositorControl,
-     stops: AtomicU64,
-     shown: AtomicBool,
+     state: Mutex<VideoState>,
 +    /// OpenP2000: the players that make room while a file is on the plane.
 +    below: Vec<Arc<MainPlane>>,
  }
@@ -611,24 +617,26 @@ index df617c9e..82f5dcae 100644
          Arc::new(Self {
              gst,
              comp,
-             stops: AtomicU64::new(0),
-             shown: AtomicBool::new(true),
+@@ -244,6 +271,7 @@ impl VideoPlane {
+                 room: VideoRoom::default(),
+                 phone_shows: true,
+             }),
 +            below,
          })
      }
  
-@@ -229,6 +257,9 @@ impl VideoPlane {
-             .videocfg(VIDEO_TAG, SCREEN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+@@ -265,6 +293,9 @@ impl VideoPlane {
          self.comp
-             .videoshow(VIDEO_TAG, self.shown.load(Ordering::SeqCst));
+             .videocfg(VIDEO_TAG, SCREEN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+         self.comp.videoshow(VIDEO_TAG, st.on_screen());
 +        for plane in &self.below {
 +            plane.make_room(Room::File, true);
 +        }
          self.gst.play_url(PLANE_VIDEO, url, audio_device);
-         Some(mine)
+         Some(st.turn)
      }
-@@ -254,6 +285,9 @@ impl VideoPlane {
-         self.stops.fetch_add(1, Ordering::SeqCst);
+@@ -299,6 +330,9 @@ impl VideoPlane {
+         st.from = None;
          self.comp.videoshow(VIDEO_TAG, false);
          self.gst.stop(PLANE_VIDEO);
 +        for plane in &self.below {
@@ -637,7 +645,7 @@ index df617c9e..82f5dcae 100644
      }
  }
  
-@@ -564,6 +598,59 @@ mod tests {
+@@ -609,6 +643,59 @@ mod tests {
          }
      }
  
@@ -662,12 +670,12 @@ index df617c9e..82f5dcae 100644
 +
 +        assert_eq!(next().await, (CREATE, PLANE_MAIN));
 +        // Stopped before the file starts: its decoder finds the memory free.
-+        video.play(video.turn(), "file:///a.mp4", "").unwrap();
++        video.play(VideoFrom::Local, video.turn(), "file:///a.mp4", "").unwrap();
 +        let (stop, id) = next().await;
 +        assert_eq!(id, PLANE_MAIN);
 +        assert_eq!(next().await.1, PLANE_VIDEO);
 +        // The next file, and a phone that starts its stream anew meanwhile, change nothing.
-+        video.play(video.turn(), "file:///b.mp4", "").unwrap();
++        video.play(VideoFrom::Local, video.turn(), "file:///b.mp4", "").unwrap();
 +        assert_eq!(next().await.1, PLANE_VIDEO);
 +        main.prepare(VideoCodec::H264, vec![2]);
 +        assert_eq!(next().await, (stop, PLANE_MAIN));

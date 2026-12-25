@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Thu, 24 Dec 2026 11:07:39 +0100
-Subject: [PATCH 534/534] Thinner row arrows and an icon of its own for
+Subject: [PATCH 166/175] Thinner row arrows and an icon of its own for
  Connections on the small panel
 
 The rows' arrow is Material's chevron_right, as thin as the top row's arrows.

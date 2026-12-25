@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Tue, 22 Dec 2026 00:02:28 +0100
-Subject: [PATCH 509/531] Android phones: 30 s from the link to the session,
+Subject: [PATCH 142/175] Android phones: 30 s from the link to the session,
  bluetoothd left alone
 
 The reconnect loop dropped a link without a session after 10 s and stopped
@@ -43,10 +43,10 @@ index 5b7251b1..851b79f2 100644
          let plugins = wireless.disabled_plugins();
          let mut changed = write_noplugin_dropin(&plugins);
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index d6fef76e..533685b4 100644
+index fcd704c1..b549783f 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -35,6 +35,19 @@ fn slow_wait(failed: u32) -> Duration {
+@@ -33,6 +33,19 @@ fn slow_wait(failed: u32) -> Duration {
          .min(SLOWEST_INTERVAL)
  }
  const STALE: Duration = Duration::from_secs(10);
@@ -66,7 +66,7 @@ index d6fef76e..533685b4 100644
  
  /// Failed pages in a row that are retried one interval apart; after them the wait doubles
  /// from `FIRST_SLOW` up to `SLOW_INTERVAL`. (OpenP2000.)
-@@ -230,7 +243,12 @@ fn last_first(var: Option<String>) -> bool {
+@@ -228,7 +241,12 @@ fn last_first(var: Option<String>) -> bool {
  const FIRST_PAGES: u32 = 2;
  
  /// Which target to look at: the preferred one while it has pages left, else round-robin.
@@ -80,7 +80,7 @@ index d6fef76e..533685b4 100644
      if first_left > 0
          && let Some(i) = preferred.and_then(|p| targets.iter().position(|(m, _)| m == p))
      {
-@@ -604,7 +622,11 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
+@@ -606,7 +624,11 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
          let (mac, wake) = &targets[i];
          let is_first = last_first && first_left > 0 && first_for.as_deref() == Some(mac.as_str());
          // After the preferred phone's own pages the round-robin goes on with the next device.
@@ -93,7 +93,7 @@ index d6fef76e..533685b4 100644
          let wake = wake.as_deref();
  
          if state.link_active(mac) || radio.served(mac, wake) {
-@@ -649,7 +671,7 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
+@@ -655,7 +677,7 @@ async fn run_with(radio: impl Paging, state: Arc<HelperState>, resets_on: bool)
                  // link that brings no session is a strike (an iPhone that forgot the unit
                  // takes the link and refuses iAP2, 2026-12-21).
                  let since = *stale_since.entry(mac.clone()).or_insert_with(Instant::now);
@@ -102,7 +102,7 @@ index d6fef76e..533685b4 100644
                      stale_since.remove(mac);
                      println!("[bt] {mac} connected but no session, disconnecting");
                      radio.disconnect(mac).await;
-@@ -1473,6 +1495,45 @@ mod tests {
+@@ -1531,6 +1553,45 @@ mod tests {
          state
      }
  
@@ -148,7 +148,7 @@ index d6fef76e..533685b4 100644
      #[tokio::test(start_paused = true)]
      async fn a_phone_without_the_key_is_not_paged_again_and_its_bond_goes() {
          let radio = refusing(Some(Refusal::KeyMissing), 300);
-@@ -1539,7 +1600,11 @@ mod tests {
+@@ -1597,7 +1658,11 @@ mod tests {
              }
          });
          run(radio.clone(), one()).await;

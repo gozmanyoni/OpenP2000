@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:18:57 +1100
-Subject: [PATCH 097/116] OpenP2000: drop the hop times from "screen started"
+Subject: [PATCH 097/175] OpenP2000: drop the hop times from "screen started"
 
 Reverts '"screen started" says how long each hop to core took'
 (6bfdf364). REPLY_STARTED goes with an empty body again, as in
@@ -22,10 +22,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  6 files changed, 12 insertions(+), 72 deletions(-)
 
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index a9cbc1ff..72b5db61 100644
+index 56b9c985..044cd402 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -829,18 +829,12 @@ impl Projection {
+@@ -866,18 +866,12 @@ impl Projection {
                      Err(broadcast::error::RecvError::Closed) => created = None,
                  },
                  ev = next_of(&mut host) => match ev {
@@ -100,7 +100,7 @@ index 886c71ae..31fb37bf 100644
      }
  }
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index a205ed18..1dcd0c34 100644
+index ec4fca48..d3528cc0 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -35,10 +35,6 @@ pub enum OutputEvent {
@@ -151,7 +151,7 @@ index 1031db45..a8c73ddb 100644
      let (&flags, rest) = rest.split_first()?;
      let (&percent, rest) = rest.split_first()?;
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 6c9a9ac7..8950b1a5 100644
+index a482d13d..904d683c 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -255,7 +255,7 @@ impl<O: Outside> ScreenSink for Feed<O> {

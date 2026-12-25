@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 07:10:22 +1100
-Subject: [PATCH 020/116] OpenP2000: aws-lc without CPU jitter entropy in the
+Subject: [PATCH 020/175] OpenP2000: aws-lc without CPU jitter entropy in the
  P2000 app build
 
 aws-lc-sys 0.47 seeds its DRBG tree from a CPU jitter collector (built at

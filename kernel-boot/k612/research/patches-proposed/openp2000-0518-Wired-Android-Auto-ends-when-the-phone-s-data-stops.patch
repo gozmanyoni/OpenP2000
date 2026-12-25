@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 12:42:30 +0100
-Subject: [PATCH 518/531] Wired Android Auto ends when the phone's data stops
+Subject: [PATCH 151/175] Wired Android Auto ends when the phone's data stops
 
 When the USB read failed, the helper only passed "eof" on; core stopped its
 pings and waited, and the last picture stayed until the phone was unplugged

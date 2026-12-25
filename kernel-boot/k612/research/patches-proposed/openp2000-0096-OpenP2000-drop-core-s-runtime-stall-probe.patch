@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:18:42 +1100
-Subject: [PATCH 096/116] OpenP2000: drop core's runtime stall probe
+Subject: [PATCH 096/175] OpenP2000: drop core's runtime stall probe
 
 Reverts "core reports stalls of its runtime and what its threads did"
 (59e71c4d). The probe (on unless LIVI_STALL_PROBE=0) ran a 100 ms tick
@@ -21,10 +21,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  delete mode 100644 native/crates/livi-core/src/stall_probe.rs
 
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index 239f600a..6bf75e43 100644
+index ac2591ea..79dfad2f 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -39,8 +39,6 @@ mod radio;
+@@ -40,8 +40,6 @@ pub mod removable;
  pub mod resources;
  mod server;
  mod services;
@@ -33,7 +33,7 @@ index 239f600a..6bf75e43 100644
  mod system;
  #[cfg(feature = "uart-module")]
  mod uart_module;
-@@ -131,9 +129,7 @@ pub async fn run(
+@@ -136,9 +134,7 @@ pub async fn run(
      // SAFETY: geteuid has no preconditions.
      let uid = unsafe { libc::geteuid() };
      let paths = &instance.paths;

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 15:46:01 +0100
-Subject: [PATCH 524/531] Both phones are told the panel's real shape
+Subject: [PATCH 156/175] Both phones are told the panel's real shape
 
 The PCM 3.0's panel is 1.80:1 with 400x240 pixels, but the phones were told square pixels, so
 CarPlay looked about 8 % too wide. projection_width_mm and projection_height_mm hold the size
@@ -52,10 +52,10 @@ index 27e9572f..41e46d75 100644
          display_height: cfg.projection_height,
          main_view_area: Insets {
 diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
-index baf00b90..41da896b 100644
+index 2e3ef321..847c3574 100644
 --- a/native/crates/livi-core-proto/src/config.rs
 +++ b/native/crates/livi-core-proto/src/config.rs
-@@ -45,6 +45,14 @@ pub struct Config {
+@@ -57,6 +57,14 @@ pub struct Config {
      /// desktop tab). Off: the session is shown as it is.
      #[serde(default = "home_on_show_default")]
      pub car_play_home_on_show: bool,
@@ -70,7 +70,7 @@ index baf00b90..41da896b 100644
      pub car_play_cluster_content: ClusterContent,
      pub car_play_cluster_compass: bool,
      pub car_play_cluster_eta: bool,
-@@ -762,6 +770,8 @@ pub fn defaults() -> Config {
+@@ -846,6 +854,8 @@ pub fn defaults() -> Config {
          car_play_vehicle_climate: false,
          car_play_dock_position: DockPosition::Bottom,
          car_play_home_on_show: true,
@@ -79,7 +79,7 @@ index baf00b90..41da896b 100644
          car_play_cluster_content: ClusterContent::Map,
          car_play_cluster_compass: true,
          car_play_cluster_eta: true,
-@@ -928,6 +938,10 @@ pub fn p2000_defaults() -> Config {
+@@ -1012,6 +1022,10 @@ pub fn p2000_defaults() -> Config {
      c.car_play_hls_video = false;
      c.projection_video_codec = VideoCodecPolicy::H264;
      c.car_play_home_on_show = false;
@@ -90,7 +90,7 @@ index baf00b90..41da896b 100644
      // The button in CarPlay that leads back to the car; the web interface can change it.
      c.oem_name = "Porsche PCM".into();
      // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
-@@ -1144,6 +1158,7 @@ mod tests {
+@@ -1261,6 +1275,7 @@ mod tests {
          assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
          assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
          assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
@@ -98,7 +98,7 @@ index baf00b90..41da896b 100644
          assert_eq!(p.oem_name, "Porsche PCM");
          let mut same = p.clone();
          same.dashboard = stock.dashboard;
-@@ -1154,6 +1169,8 @@ mod tests {
+@@ -1271,6 +1286,8 @@ mod tests {
          same.car_play_hls_video = true;
          same.projection_video_codec = VideoCodecPolicy::Auto;
          same.car_play_home_on_show = true;
@@ -108,10 +108,10 @@ index baf00b90..41da896b 100644
          same.bindings.knob_left = String::new();
          same.bindings.knob_right = String::new();
 diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
-index 4839f47a..c3e736bc 100644
+index e20b490a..27932de7 100644
 --- a/native/crates/livi-core/src/projection/carplay.rs
 +++ b/native/crates/livi-core/src/projection/carplay.rs
-@@ -343,6 +343,12 @@ fn dpi_mm(dpi: u32, w: u32, h: u32) -> Option<(i64, i64)> {
+@@ -346,6 +346,12 @@ fn dpi_mm(dpi: u32, w: u32, h: u32) -> Option<(i64, i64)> {
      })
  }
  
@@ -124,7 +124,7 @@ index 4839f47a..c3e736bc 100644
  fn insets(top: u32, bottom: u32, left: u32, right: u32) -> Option<Insets> {
      Some(Insets {
          top: top.into(),
-@@ -398,6 +404,7 @@ pub fn stack_config(
+@@ -401,6 +407,7 @@ pub fn stack_config(
      let [main_ui, main_map, cluster_ui, cluster_map] = cfg.night_modes();
      let (main_w, main_h) = main_size(cfg);
      let main_mm = dpi_mm(cfg.projection_dpi, main_w, main_h)
@@ -132,7 +132,7 @@ index 4839f47a..c3e736bc 100644
          .or_else(|| main_mm(cfg, panels, screen.as_ref()));
      let name = if cfg.car_name.trim().is_empty() {
          "LIVI".to_string()
-@@ -1296,6 +1303,13 @@ mod tests {
+@@ -1301,6 +1308,13 @@ mod tests {
              (sc.info.main.width_pixels, sc.info.main.height_pixels),
              (800, 480)
          );
@@ -146,7 +146,7 @@ index 4839f47a..c3e736bc 100644
          assert!(!sc.info.video_playback);
          let mut info = livi_cp::info::build(&sc.info);
          livi_cp::info::add_display_panels(&mut info, sc.info.theme_displays.as_ref());
-@@ -1306,6 +1320,19 @@ mod tests {
+@@ -1311,6 +1325,19 @@ mod tests {
          assert_eq!(panels.len(), 1);
      }
  

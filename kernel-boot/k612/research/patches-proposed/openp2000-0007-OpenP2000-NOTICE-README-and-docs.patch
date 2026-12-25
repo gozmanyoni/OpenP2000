@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 007/116] OpenP2000: NOTICE, README and docs
+Subject: [PATCH 007/175] OpenP2000: NOTICE, README and docs
 
 The fork's NOTICE addition (LIVI's attribution kept), README, DEBUGGING env
 rows, and the OpenP2000 docs. The map preview of the Home Navigation tile
@@ -29,7 +29,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  docs/media/openp2000-sim-settings.png   | Bin 0 -> 73557 bytes
  native/xtask/src/package_linux.rs       |   4 +-
  native/xtask/src/package_mac.rs         |  10 +-
- 20 files changed, 1810 insertions(+), 32 deletions(-)
+ 20 files changed, 1812 insertions(+), 30 deletions(-)
  create mode 100644 AGENTS.md
  create mode 100644 docs/BMW_CIC_PROJECT.md
  create mode 100644 docs/OPENP2000.md
@@ -45,10 +45,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 docs/media/openp2000-sim-settings.png
 
 diff --git a/.gitignore b/.gitignore
-index 861d67c8..ab5510aa 100644
+index cc312ef6..087d8296 100644
 --- a/.gitignore
 +++ b/.gitignore
-@@ -69,3 +69,19 @@ assets/livi-link/*/*.lfwb
+@@ -71,3 +71,19 @@ assets/livi-link/imx6ul/u-boot.bin
  assets/livi-os/**/*.lfwb
  assets/livi-link/*/MANIFEST.md5
  native/crates/livi-link-provision/assets/bindshell/*
@@ -154,10 +154,10 @@ index 00000000..2edc61ab
 +evidence. Commit messages should explain intent and use applicable Lore trailers
 +(`Tested:`, `Not-tested:`, `Constraint:`, `Directive:`) for durable decisions.
 diff --git a/DEBUGGING.md b/DEBUGGING.md
-index fa82e439..152f111d 100644
+index c2460ccc..ba32220d 100644
 --- a/DEBUGGING.md
 +++ b/DEBUGGING.md
-@@ -39,6 +39,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+@@ -41,6 +41,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
  | --------- | ---------------------------------------------------------- |
  | `DEBUG=1` | General debug logging. Also enables the helper debug flag. |
  | `TRACE=1` | Trace level logging.                                       |
@@ -167,7 +167,7 @@ index fa82e439..152f111d 100644
  
  ### Video and GStreamer
  
-@@ -48,6 +51,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+@@ -50,6 +53,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
  | `LIVI_GST_SWDEC=1`          | Force software decoding (avdec_*), bypassing the hardware decoder. Use it to tell a broken hardware decoder apart from a broken stream.                                                                                                                           |
  | `LIVI_GST_SINK=<element>`   | Override the video sink (default `waylandsink` on Linux, `glimagesink` on macOS, which gets GL memory).                                                                                                                                                           |
  | `LIVI_GST_PRELOAD=<lib.so>` | LD_PRELOAD a library into the livi-output child only.                                                                                                                                                                                                             |
@@ -177,7 +177,7 @@ index fa82e439..152f111d 100644
  
  ### Compositor and Wayland
  
-@@ -56,6 +62,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+@@ -58,6 +64,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
  | `LIVI_WLR_DEBUG=1`     | Raise the compositor log level to debug.                                                |
  | `LIVI_DEBUG_BG=1`      | Paint a magenta debug background in the compositor, to see the layout and video planes. |
  | `LIVI_NO_COMPOSITOR=1` | Start without the nested compositor.                                                    |
@@ -185,7 +185,7 @@ index fa82e439..152f111d 100644
  
  ### UI
  
-@@ -74,6 +81,12 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+@@ -76,6 +83,12 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
  | Flag              | Effect                                                          |
  | ----------------- | --------------------------------------------------------------- |
  | `LIVI_CP_DEBUG=1` | Verbose CarPlay and helper logging (also enabled by `DEBUG=1`). |
@@ -218,7 +218,7 @@ index e1c41624..be67a9d5 100644
 +OpenP2000's additions are licensed under the same GNU General Public License v3.0
 +or later as LIVI.
 diff --git a/README.md b/README.md
-index 80913b86..213d2870 100644
+index 71d5ae0d..c33e9294 100644
 --- a/README.md
 +++ b/README.md
 @@ -1,17 +1,71 @@
@@ -295,52 +295,50 @@ index 80913b86..213d2870 100644
 -
 -LIVI is an open-source Apple CarPlay and Android Auto head unit built in Rust with a Slint UI.
 -
--It runs on Linux desktops and embedded boards as well as on macOS, Android and iOS. A native zero-copy GStreamer pipeline handles hardware-decoded video and low-latency audio. Multitouch and D-Pad navigation are built in, and it works even on very small embedded and OEM displays.
+-It runs on Linux, Android, macOS, iOS and embedded boards. The video pipeline is zero-copy and hardware-accelerated, combined with low-latency audio processing. Multitouch, D-Pad and Rotary navigation are built in, and it works even on very small embedded and OEM displays.
 -
--LIVI also comes as a fully embedded system on mainline Linux: [LIVI OS](LIVI-OS.md)
+-LIVI also comes as a fully embedded system on mainline Linux, down to singe core RISC-V boards with 16 MB of flash and 64 MB of RAM: [LIVI OS](LIVI-OS.md)
 -
 -## Project Status
 -
  ![Release](https://img.shields.io/github/v/release/f-io/LIVI?label=release)
  ![Main Version](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/f-io/LIVI/version/.github/badges/main-version.json)
  ![Checks Main](https://img.shields.io/github/actions/workflow/status/f-io/LIVI/checks.yml?branch=main&label=checks%20main)
-@@ -58,14 +112,22 @@ LIVI implements the CarPlay accessory side natively, wired and wireless, on Linu
+@@ -62,18 +116,31 @@ LIVI implements the CarPlay accessory side natively, wired and wireless, on Linu
  
- Wireless CarPlay requires a Bluetooth and a Wi-Fi interface. Both can come from a [LIVI Link](LIVI-LINK.md), which brings its own radios. Wired CarPlay works on any USB port.
+ Wireless CarPlay requires a Bluetooth and a Wi-Fi interface. Both can come from the host or a [LIVI Link](LIVI-LINK.md). Select them in the settings. Wired CarPlay works on any USB port (no OTG required).
  
 -## MFi Authentication
 +## CarPlay authentication
- 
--CarPlay requires the accessory to authenticate against the phone. The usual way is an Apple **MFi authentication coprocessor**, a hardware chip that cannot be emulated and that LIVI neither ships nor bypasses. Two routes:
++
 +CarPlay requires the accessory to authenticate against the phone. The tested
 +OpenP2000 Pi installation uses LIVI's file-backed authentication with a private
 +certificate **and its matching private key**, without an MFi chip or dongle.
 +Those identity files are not included in this repository or public packages.
 +The local test result does not establish acceptance on other phones or future
 +iOS versions.
-+
+ 
+-CarPlay requires the accessory to authenticate against the phone. The usual way is an Apple **MFi authentication coprocessor**. Three possible routes:
 +The upstream hardware authentication routes remain available:
  
- - **On the board**: a coprocessor wired to the I²C bus
- - **Over the network**: a [LIVI Link](LIVI-LINK.md)
+ - MFi coprocessor on the I²C bus
+ - [LIVI Link](LIVI-LINK.md)
+ - Certificate import
  
--Both routes work on Linux. A Mac has no I²C bus to put a coprocessor on, so there the LIVI Link is the only one.
 +Both hardware routes work on Linux. A Mac has no I²C bus for an onboard
 +coprocessor; LIVI Link is the upstream hardware option there.
++
+ Certificate import is supported under Settings → General → MFi → Certificate. The files are not part of LIVI and are neither shipped nor distributed with it.
  
- LIVI does not support Apple's Basic Accessory Authentication on MacOS, but may in the future.
+ Due to the lack of an official API LIVI does not support Apple's Basic Accessory Authentication on macOS.
  
-@@ -75,7 +137,8 @@ For a chip on the board, LIVI looks on every I²C bus. Configuration (`config.js
- | --------------------- | ------- | -------------------------------- |
- | `carPlayMfiPowerGpio` | `21`    | GPIO that powers the coprocessor |
- 
--Without one of these, native CarPlay is unavailable. All Android Auto paths work regardless.
 +Native CarPlay needs a usable authentication backend. Android Auto does not
 +use this authentication backend.
- 
++
  ## AirPlay 2 Audio
  
-@@ -280,6 +343,15 @@ Settings → General → Tab Settings.
+ Buffered AirPlay 2 audio uses PTP to follow the sender's clock. LIVI binds the PTP ports (319/320) only while a stream is playing. If that fails, e.g. on Android without root, it falls back to the local clock.
+@@ -255,6 +322,15 @@ Settings → General → Tab Settings.
    <img src="docs/media/multi-display/main.png" alt="Main Screen" width="34%" align="top" />
  </p>
  
@@ -356,7 +354,7 @@ index 80913b86..213d2870 100644
  ## Images
  
  <p align="center">
-@@ -296,7 +368,14 @@ Settings → General → Tab Settings.
+@@ -271,7 +347,14 @@ Settings → General → Tab Settings.
  
  ## Installation
  
@@ -372,7 +370,7 @@ index 80913b86..213d2870 100644
  
  ```bash
  curl -fL -o install.sh https://raw.githubusercontent.com/f-io/LIVI/main/scripts/install/install.sh
-@@ -411,7 +490,7 @@ On macOS, building needs Rust and the GStreamer framework (runtime and devel pkg
+@@ -380,7 +463,7 @@ On macOS, building needs Rust and the GStreamer framework (runtime and devel pkg
  
  ```bash
  # Git clone
@@ -381,7 +379,7 @@ index 80913b86..213d2870 100644
    && cd LIVI
  
  cd native
-@@ -440,14 +519,16 @@ See [CREDITS](CREDITS.md) for acknowledgements and prior art.
+@@ -413,14 +496,16 @@ See [DERIVED](DERIVED.md) for projects that build on LIVI, directly or through a
  
  ## Disclaimer
  
@@ -402,7 +400,7 @@ index 80913b86..213d2870 100644
  
  You are free to use, study, share, and modify LIVI. If you distribute it or a modified version, you must pass on the same freedoms and make the corresponding source available under the GPL. It comes with NO WARRANTY, to the extent permitted by law.
 diff --git a/assets/linux/dev.f-io.livi.metainfo.xml b/assets/linux/dev.f-io.livi.metainfo.xml
-index 181cb250..658ef4cc 100644
+index d3687ea2..658ef4cc 100644
 --- a/assets/linux/dev.f-io.livi.metainfo.xml
 +++ b/assets/linux/dev.f-io.livi.metainfo.xml
 @@ -1,11 +1,12 @@
@@ -425,7 +423,7 @@ index 181cb250..658ef4cc 100644
    <developer id="dev.f-io">
      <name>Lasse Heitgres</name>
    </developer>
--  <url type="homepage">https://f-io.github.io/LIVI/</url>
+-  <url type="homepage">https://livi.f-io.dev</url>
 -  <url type="bugtracker">https://github.com/f-io/LIVI/issues</url>
 +  <url type="homepage">https://github.com/gozmanyoni/LIVI</url>
 +  <url type="bugtracker">https://github.com/gozmanyoni/LIVI/issues</url>
@@ -7641,7 +7639,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/native/xtask/src/package_linux.rs b/native/xtask/src/package_linux.rs
-index 93ccf757..e890f9e6 100644
+index 41677c6f..1bdc632a 100644
 --- a/native/xtask/src/package_linux.rs
 +++ b/native/xtask/src/package_linux.rs
 @@ -29,8 +29,8 @@ exec "$HERE/resources/core/livi-core"
@@ -7656,7 +7654,7 @@ index 93ccf757..e890f9e6 100644
  Icon=livi
  Type=Application
 diff --git a/native/xtask/src/package_mac.rs b/native/xtask/src/package_mac.rs
-index 84b6f22e..b19465d6 100644
+index 5909ea56..f1510bf6 100644
 --- a/native/xtask/src/package_mac.rs
 +++ b/native/xtask/src/package_mac.rs
 @@ -129,8 +129,8 @@ pub fn run(arch: Arch) -> Result<(), String> {

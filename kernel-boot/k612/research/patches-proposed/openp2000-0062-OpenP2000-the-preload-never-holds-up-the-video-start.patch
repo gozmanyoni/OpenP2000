@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 11:05:49 +1100
-Subject: [PATCH 062/116] OpenP2000: the preload never holds up the video start
+Subject: [PATCH 062/175] OpenP2000: the preload never holds up the video start
  or an audio build
 
 On the car (2026-12-19, run17, speedtest9) the audio part of the plugin
@@ -342,7 +342,7 @@ index 3429f99d..4aafe8ee 100644
      fn the_switches() {
          assert_eq!(build_tries(None), BUILD_TRIES);
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 2c20a9d4..fbd9bcd6 100644
+index 8e848883..cf26ee1c 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -87,22 +87,27 @@ impl Outside for Gst {
@@ -380,7 +380,7 @@ index 2c20a9d4..fbd9bcd6 100644
              })
              .is_err()
          {
-@@ -216,9 +221,9 @@ impl Outside for Gst {
+@@ -211,9 +216,9 @@ impl Outside for Gst {
              crate::late::Hold::media_from_env()
          };
          let realtime = cfg.realtime == Some(true);
@@ -393,7 +393,7 @@ index 2c20a9d4..fbd9bcd6 100644
          }
          Late::spawn(&label, hold, move || {
              // OpenP2000: on this thread, not the command loop: a media output is not built
-@@ -229,6 +234,8 @@ impl Outside for Gst {
+@@ -224,6 +229,8 @@ impl Outside for Gst {
              let pause = crate::audio_gate::RETRY_PAUSE;
              let player = crate::audio_gate::tries(&pipeline.label, tries, pause, || {
                  crate::audio_gate::wait_for_audio_server(&pipeline.label);
@@ -403,7 +403,7 @@ index 2c20a9d4..fbd9bcd6 100644
                  let player = AudioPipelinePlayer::new(&pipeline);
                  let built = asked.elapsed();
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index a76c7cfb..c34ae615 100644
+index 6524a674..4206e01f 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -27,6 +27,7 @@ mod audio_gate; // OpenP2000: when a media audio output is built
@@ -924,7 +924,7 @@ index 00000000..42ee78b9
 +    }
 +}
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 61fec254..d0d12e41 100644
+index 9dbdfcf3..1b796544 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -98,20 +98,21 @@ pub fn registry_summary() -> String {

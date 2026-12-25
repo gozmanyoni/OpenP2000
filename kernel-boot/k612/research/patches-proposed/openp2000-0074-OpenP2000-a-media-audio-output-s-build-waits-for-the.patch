@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 19:40:57 +1100
-Subject: [PATCH 074/116] OpenP2000: a media audio output's build waits for the
+Subject: [PATCH 074/175] OpenP2000: a media audio output's build waits for the
  video start's queue to drain
 
 Run20: the output's build (1.9 s, 0.7 s to start) began at the first picture,
@@ -424,10 +424,10 @@ index 4aafe8ee..33df58e3 100644
 +    }
  }
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index fbd9bcd6..e68369ca 100644
+index cf26ee1c..83c37a28 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -218,9 +218,19 @@ impl Outside for Gst {
+@@ -213,9 +213,19 @@ impl Outside for Gst {
          let hold = if cfg.realtime == Some(true) {
              crate::late::Hold::LOW_LATENCY
          } else {
@@ -448,7 +448,7 @@ index fbd9bcd6..e68369ca 100644
          if !realtime && cfg.codec == livi_audio::stream::Codec::AacLc {
              // OpenP2000: the preload loads the AAC decoder now, even while a video starts.
              crate::preload::aac_asked();
-@@ -230,6 +240,8 @@ impl Outside for Gst {
+@@ -225,6 +235,8 @@ impl Outside for Gst {
              // while a video stream starts, no output before the audio server is up, and a
              // media output that fails is tried again (`audio_gate`).
              crate::audio_gate::defer_for_video(&pipeline.label, realtime);
@@ -732,7 +732,7 @@ index 3e6d71c8..6e08a7eb 100644
              c.observe(t + MS(5500), true, 40, MS(900), None),
              Verdict::Ask { .. }
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index c4bcc634..c9baf447 100644
+index ee0bd905..e7c3da79 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -38,7 +38,8 @@ pub use camera::{CameraPlayer, direction, watch_cameras};

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:22:14 +1100
-Subject: [PATCH 102/116] OpenP2000: music through pipewiresink by default in
+Subject: [PATCH 102/175] OpenP2000: music through pipewiresink by default in
  the P2000 build
 
 LIVI_AUDIO_SINK unset now means pipewiresink-music in the P2000 build:
@@ -121,10 +121,10 @@ index e4d0f5d5..ad6aa419 100644
          for low in [false, true] {
              assert_eq!(sink_for_choice(SinkChoice::Platform, low), platform);
 diff --git a/native/crates/livi-output/Cargo.toml b/native/crates/livi-output/Cargo.toml
-index 4b9977c2..f6a26960 100644
+index 4cd1e828..7defe1eb 100644
 --- a/native/crates/livi-output/Cargo.toml
 +++ b/native/crates/livi-output/Cargo.toml
-@@ -32,8 +32,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
+@@ -33,8 +33,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
  ] }
  
  [features]

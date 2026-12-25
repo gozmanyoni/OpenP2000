@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:27:02 +1100
-Subject: [PATCH 129/133] OpenP2000: media sources wait for the phone's first
+Subject: [PATCH 129/175] OpenP2000: media sources wait for the phone's first
  picture
 
 The drive poll, the radio thread with its USB search and the station pictures
@@ -142,10 +142,10 @@ index 00000000..229269c0
 +    }
 +}
 diff --git a/native/crates/livi-core/src/hub.rs b/native/crates/livi-core/src/hub.rs
-index ae2dbf57..807fe9e1 100644
+index 79448e3c..8342ee7a 100644
 --- a/native/crates/livi-core/src/hub.rs
 +++ b/native/crates/livi-core/src/hub.rs
-@@ -22,6 +22,8 @@ pub struct Hub {
+@@ -24,6 +24,8 @@ pub struct Hub {
      patches: broadcast::Sender<Frame>,
      current: watch::Sender<State>,
      applied: watch::Sender<Config>,
@@ -154,7 +154,7 @@ index ae2dbf57..807fe9e1 100644
  }
  
  struct Inner {
-@@ -48,6 +50,7 @@ impl Hub {
+@@ -50,6 +52,7 @@ impl Hub {
              patches,
              current,
              applied,
@@ -163,7 +163,7 @@ index ae2dbf57..807fe9e1 100644
      }
  
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index 81b73bcd..a470164f 100644
+index 595a30db..6d090272 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
 @@ -22,6 +22,7 @@ mod dongle;
@@ -174,7 +174,7 @@ index 81b73bcd..a470164f 100644
  mod gnss;
  mod helper;
  #[cfg(feature = "net")]
-@@ -89,7 +90,10 @@ pub(crate) fn startup_step(what: &str) {
+@@ -94,7 +95,10 @@ pub(crate) fn startup_step(what: &str) {
          return;
      }
      let since = UP.get_or_init(std::time::Instant::now).elapsed();
@@ -187,10 +187,10 @@ index 81b73bcd..a470164f 100644
  
  pub(crate) fn startup_begin() {
 diff --git a/native/crates/livi-core/src/library.rs b/native/crates/livi-core/src/library.rs
-index e6d8e5bf..e17c41c6 100644
+index 8eb421ee..02a7f8a0 100644
 --- a/native/crates/livi-core/src/library.rs
 +++ b/native/crates/livi-core/src/library.rs
-@@ -48,7 +48,13 @@ pub fn playable(path: &Path) -> bool {
+@@ -50,7 +50,13 @@ pub fn playable(path: &Path) -> bool {
      audible(path) || watchable(path)
  }
  
@@ -204,21 +204,21 @@ index e6d8e5bf..e17c41c6 100644
      let mut stack = vec![(root.to_path_buf(), 0)];
      let mut seen = 0;
      while let Some((dir, depth)) = stack.pop() {
-@@ -57,8 +63,8 @@ fn has_media(root: &Path) -> bool {
+@@ -59,8 +65,8 @@ fn has_media(root: &Path) -> bool {
          };
-         for entry in read.flatten() {
+         for (name, folder) in read {
              seen += 1;
 -            if seen > BUDGET {
 -                return false;
 +            if seen > budget {
 +                return None;
              }
-             if entry.file_name().to_string_lossy().starts_with('.') {
+             if name.starts_with('.') {
                  continue;
 @@ -69,11 +75,11 @@ fn has_media(root: &Path) -> bool {
-             if kind.is_dir() && depth < DEPTH {
-                 stack.push((entry.path(), depth + 1));
-             } else if kind.is_file() && playable(&entry.path()) {
+             if folder && depth < DEPTH {
+                 stack.push((path, depth + 1));
+             } else if !folder && playable(&path) {
 -                return true;
 +                return Some(true);
              }
@@ -229,7 +229,7 @@ index e6d8e5bf..e17c41c6 100644
  }
  
  #[derive(Clone, PartialEq)]
-@@ -443,6 +449,7 @@ async fn look(known: &mut HashMap<PathBuf, (Found, bool)>, wanted: Wanted) -> Li
+@@ -470,6 +476,7 @@ async fn look(known: &mut HashMap<PathBuf, (Found, bool)>, wanted: Wanted) -> Li
  }
  
  pub async fn run(hub: Arc<Hub>) {
@@ -237,7 +237,7 @@ index e6d8e5bf..e17c41c6 100644
      let mut known = HashMap::new();
      let mut state = hub.watch();
      loop {
-@@ -473,6 +480,18 @@ mod tests {
+@@ -500,6 +507,18 @@ mod tests {
          assert_eq!(user_dir(dirs, "XDG_PICTURES_DIR", home), None);
      }
  
@@ -257,10 +257,10 @@ index e6d8e5bf..e17c41c6 100644
      fn only_media_files_are_playable() {
          assert!(playable(Path::new("/a/Song.MP3")));
 diff --git a/native/crates/livi-core/src/radio/receiver.rs b/native/crates/livi-core/src/radio/receiver.rs
-index 78700179..fbbcc83e 100644
+index 940bf986..a632c883 100644
 --- a/native/crates/livi-core/src/radio/receiver.rs
 +++ b/native/crates/livi-core/src/radio/receiver.rs
-@@ -73,8 +73,8 @@ pub async fn run(
+@@ -74,8 +74,8 @@ pub async fn run(
          cmds: cmd_tx.clone(),
          user_data: user_data.clone(),
          own: load_sdr(&user_data),
@@ -271,7 +271,7 @@ index 78700179..fbbcc83e 100644
      };
      hidden_last(&mut out.own.stations);
      hidden_last(&mut out.own.fm_stations);
-@@ -86,13 +86,8 @@ pub async fn run(
+@@ -87,13 +87,8 @@ pub async fn run(
      out.publish();
      let mut state: watch::Receiver<State> = hub.watch();
      let mut tune = tuning(&state.borrow());
@@ -287,7 +287,7 @@ index 78700179..fbbcc83e 100644
      let mut audio = Audio::default();
      let mut found = Found::default();
      let mut band = resume.unwrap_or(Band::Dab);
-@@ -100,6 +95,19 @@ pub async fn run(
+@@ -101,6 +96,19 @@ pub async fn run(
  
      loop {
          tokio::select! {
@@ -425,10 +425,10 @@ index ee2c04fc..1cf1a311 100644
      fn automatic_gain_follows_level_and_clipping() {
          let mut agc = Agc::new();
 diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
-index 9cd2ffff..f24466e1 100644
+index c73396ab..f3aae9f7 100644
 --- a/native/crates/livi-core/src/server.rs
 +++ b/native/crates/livi-core/src/server.rs
-@@ -198,6 +198,7 @@ impl Core {
+@@ -235,6 +235,7 @@ impl Core {
      }
  
      fn ask_radio(&self, ask: RadioAsk) -> Result<(), String> {
@@ -436,7 +436,7 @@ index 9cd2ffff..f24466e1 100644
          self.asks
              .radio
              .send(ask)
-@@ -242,6 +243,7 @@ impl Core {
+@@ -281,6 +282,7 @@ impl Core {
      }
  
      fn ask_files(&self, ask: FilesAsk) -> Result<(), String> {
@@ -445,10 +445,10 @@ index 9cd2ffff..f24466e1 100644
              .files
              .send(ask)
 diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
-index c2c758be..3b7603e1 100644
+index b13f5d01..b1fbb54c 100644
 --- a/native/crates/livi-core/src/services.rs
 +++ b/native/crates/livi-core/src/services.rs
-@@ -362,6 +362,11 @@ impl Services {
+@@ -387,6 +387,11 @@ impl Services {
              hub.clone(),
              settings.clone(),
          ));

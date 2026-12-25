@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 18:04:33 +1100
-Subject: [PATCH 041/116] OpenP2000: watch the Wi-Fi leg after
+Subject: [PATCH 041/175] OpenP2000: watch the Wi-Fi leg after
  CarPlayStartSession over Bluetooth
 
 When the phone never opens its session after the start (dead Wi-Fi
@@ -14,39 +14,18 @@ wired CarPlay; LIVI_BT_START_WINDOW_S sets the window, 0 switches it off.
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
- .../crates/livi-helper-stack/src/bringup.rs   |   9 +-
  native/crates/livi-helper-stack/src/lib.rs    |   1 +
- .../crates/livi-helper-stack/src/livi_sock.rs |  35 ++-
+ .../crates/livi-helper-stack/src/livi_sock.rs |  40 ++-
  .../livi-helper-stack/src/start_watch.rs      | 228 ++++++++++++++++++
  native/crates/livi-helper-stack/src/state.rs  |  18 ++
- 5 files changed, 288 insertions(+), 3 deletions(-)
+ 4 files changed, 282 insertions(+), 5 deletions(-)
  create mode 100644 native/crates/livi-helper-stack/src/start_watch.rs
 
-diff --git a/native/crates/livi-helper-stack/src/bringup.rs b/native/crates/livi-helper-stack/src/bringup.rs
-index 8b18f9e6..9d38ca3b 100644
---- a/native/crates/livi-helper-stack/src/bringup.rs
-+++ b/native/crates/livi-helper-stack/src/bringup.rs
-@@ -603,7 +603,14 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
-                 }
-                 restarts += 1;
-                 println!("[cp] the phone hears the start once more ({restarts}/{RESTARTS})");
--                if !send_start(&mut ch, &cp, None, mutual, &events, None).await {
-+                // OpenP2000: over Bluetooth the access point is looked at again (the start
-+                // watchdog asks); the cable's start does not need it.
-+                let live = if cp.transport == Transport::Wired {
-+                    None
-+                } else {
-+                    wait_for_ap(&cp).await
-+                };
-+                if !send_start(&mut ch, &cp, live, mutual, &events, None).await {
-                     break;
-                 }
-                 last_start = Instant::now();
 diff --git a/native/crates/livi-helper-stack/src/lib.rs b/native/crates/livi-helper-stack/src/lib.rs
-index 529a7806..9e8a2180 100644
+index 13610841..6a817251 100644
 --- a/native/crates/livi-helper-stack/src/lib.rs
 +++ b/native/crates/livi-helper-stack/src/lib.rs
-@@ -23,6 +23,7 @@ pub mod privileged;
+@@ -27,6 +27,7 @@ pub mod privileged;
  pub mod reconnect;
  pub mod sco;
  pub mod shared_sock;
@@ -55,15 +34,25 @@ index 529a7806..9e8a2180 100644
  pub mod vehicle;
  pub mod wifi_ap;
 diff --git a/native/crates/livi-helper-stack/src/livi_sock.rs b/native/crates/livi-helper-stack/src/livi_sock.rs
-index cfce0a87..7f7050b1 100644
+index b746c8a1..1a5b64e1 100644
 --- a/native/crates/livi-helper-stack/src/livi_sock.rs
 +++ b/native/crates/livi-helper-stack/src/livi_sock.rs
-@@ -307,20 +307,51 @@ pub fn run_bluetooth<A>(
+@@ -302,7 +302,7 @@ pub fn run_bluetooth<A>(
+     link: impl FnOnce(LinkConfig) -> (LinkChannel, ArtworkRx),
+     auth: A,
+     identity: Identity,
+-    mut cp: CpConfig,
++    cp: CpConfig,
+     bcast: Broadcaster,
+     state: Arc<HelperState>,
+     peer: String,
+@@ -314,22 +314,52 @@ pub fn run_bluetooth<A>(
          return;
      }
      println!("[bt] phone connected mac={peer}");
-+    // OpenP2000: the start watchdog (`start_watch`) asks this accessory for a second start.
-+    let again = Arc::new(Notify::new());
++    // Core asks for another start when the phone is back on the Wi-Fi; OpenP2000's start
++    // watchdog (`start_watch`) asks the same way when no session came of the first one.
++    let again = state.wireless_started(&peer);
 +    let transport = cp.transport;
      let cp = CpConfig {
          arbiter: Some(Arbiter(state.clone())),
@@ -80,6 +69,8 @@ index cfce0a87..7f7050b1 100644
          ..LinkConfig::default()
      });
      let (tx, rx) = mpsc::channel(64);
+-    let again = state.wireless_started(&peer);
+-    cp.start_again = Some(again.clone());
 -    let accessory = run_accessory(channel, auth, identity, cp, tx, state.vehicle_feed());
 +    // OpenP2000: tap the accessory's events to learn when a start went out.
 +    let (tap_tx, mut tap_rx) = mpsc::channel(64);
@@ -110,8 +101,8 @@ index cfce0a87..7f7050b1 100644
 +            _ = watch => println!("[bt] {peer} iAP2 link given up by the start watchdog"),
 +        }
          state.link_down(&peer);
+         state.wireless_ended(&peer, &again);
      });
-     let ident: SharedTag = Default::default();
 diff --git a/native/crates/livi-helper-stack/src/start_watch.rs b/native/crates/livi-helper-stack/src/start_watch.rs
 new file mode 100644
 index 00000000..2e4ed3a2
@@ -347,7 +338,7 @@ index 00000000..2e4ed3a2
 +    }
 +}
 diff --git a/native/crates/livi-helper-stack/src/state.rs b/native/crates/livi-helper-stack/src/state.rs
-index aa4cf408..95d5dd87 100644
+index 2f8b38e9..03a4fdd5 100644
 --- a/native/crates/livi-helper-stack/src/state.rs
 +++ b/native/crates/livi-helper-stack/src/state.rs
 @@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
@@ -358,26 +349,26 @@ index aa4cf408..95d5dd87 100644
  use tokio::sync::Notify;
  
  #[derive(Default)]
-@@ -20,6 +21,9 @@ pub struct HelperState {
+@@ -21,6 +22,9 @@ pub struct HelperState {
      redo: Mutex<HashSet<String>>,
      on_usb: Mutex<HashSet<String>>,
-     wireless: Mutex<HashMap<String, usize>>,
+     wireless_tunnels: Mutex<HashMap<String, usize>>,
 +    // OpenP2000: counts the wireless tunnels ever opened (the start watchdog's signal).
 +    tunnels: AtomicU64,
 +    tunnel_opened: Notify,
  }
  
  struct Wired {
-@@ -106,6 +110,8 @@ impl HelperState {
+@@ -132,6 +136,8 @@ impl HelperState {
  
      /// A wireless CarPlay session runs for this phone (its iAP2 tunnel is up).
      pub fn wireless_up(&self, bt_mac: &str) {
 +        self.tunnels.fetch_add(1, Ordering::SeqCst);
 +        self.tunnel_opened.notify_waiters();
          *self
-             .wireless
+             .wireless_tunnels
              .lock()
-@@ -139,6 +145,18 @@ impl HelperState {
+@@ -165,6 +171,18 @@ impl HelperState {
          }
      }
  

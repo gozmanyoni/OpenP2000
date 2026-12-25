@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 09:09:32 +1100
-Subject: [PATCH 112/116] OpenP2000: reconnect sends one page at a time
+Subject: [PATCH 112/175] OpenP2000: reconnect sends one page at a time
 
 A page that gets no answer within 1 s goes on inside BlueZ; fix1 reads
 its late answer for up to 30 s. The loop paged again meanwhile, so on
@@ -23,10 +23,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 170 insertions(+), 12 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index 6f83258d..6a1b6502 100644
+index 62f8530d..de8ddcca 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -315,6 +315,12 @@ pub trait Paging {
+@@ -317,6 +317,12 @@ pub trait Paging {
      fn forget_bond(&self, _mac: &str) -> impl Future<Output = bool> + Send {
          async { false }
      }
@@ -39,7 +39,7 @@ index 6f83258d..6a1b6502 100644
  }
  
  pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
-@@ -467,6 +473,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -473,6 +479,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
              continue;
          }
@@ -54,7 +54,7 @@ index 6f83258d..6a1b6502 100644
          if !radio.ready() {
              if pace.not_ready(NotReady::NoLinkLocal) {
                  println!("[bt] reconnect: no link-local address on the access point yet");
-@@ -550,21 +564,46 @@ pub struct Bluez {
+@@ -556,21 +570,46 @@ pub struct Bluez {
      pub refusals: Refusals,
  }
  
@@ -105,7 +105,7 @@ index 6f83258d..6a1b6502 100644
      }
  }
  
-@@ -615,12 +654,28 @@ impl Paging for Bluez {
+@@ -626,12 +665,28 @@ impl Paging for Bluez {
              }
              Err(_) => {
                  note_page_failure("");
@@ -137,7 +137,7 @@ index 6f83258d..6a1b6502 100644
                  });
                  Some(false)
              }
-@@ -643,6 +698,10 @@ impl Paging for Bluez {
+@@ -654,6 +709,10 @@ impl Paging for Bluez {
          self.refusals.take(mac)
      }
  
@@ -148,7 +148,7 @@ index 6f83258d..6a1b6502 100644
      async fn forget_bond(&self, mac: &str) -> bool {
          let adapter = format!("/org/bluez/{}", self.adapter);
          let Ok(device) = zbus::ObjectPath::try_from(device_path(&self.adapter, mac)) else {
-@@ -1265,6 +1324,15 @@ mod tests {
+@@ -1323,6 +1382,15 @@ mod tests {
          last: Mutex<Option<Refusal>>,
          pages: Mutex<Vec<Instant>>,
          drops: Mutex<Vec<Instant>>,
@@ -164,7 +164,7 @@ index 6f83258d..6a1b6502 100644
      }
  
      impl Sim {
-@@ -1279,10 +1347,28 @@ mod tests {
+@@ -1337,10 +1405,28 @@ mod tests {
          }
          fn gaps(&self) -> Vec<u64> {
              let pages = self.pages.lock().unwrap();
@@ -197,7 +197,7 @@ index 6f83258d..6a1b6502 100644
          }
      }
  
-@@ -1291,9 +1377,20 @@ mod tests {
+@@ -1349,9 +1435,20 @@ mod tests {
              true
          }
          fn alive(&self) -> bool {
@@ -219,7 +219,7 @@ index 6f83258d..6a1b6502 100644
              let n = {
                  let mut pages = self.pages.lock().unwrap();
                  pages.push(Instant::now());
-@@ -1307,6 +1404,7 @@ mod tests {
+@@ -1365,6 +1462,7 @@ mod tests {
              Some(false)
          }
          async fn link(&self, _mac: &str) -> Link {
@@ -227,7 +227,7 @@ index 6f83258d..6a1b6502 100644
              if self.up.load(Ordering::SeqCst) {
                  Link::Up
              } else {
-@@ -1402,4 +1500,64 @@ mod tests {
+@@ -1460,4 +1558,64 @@ mod tests {
          run(radio.clone(), state).await;
          assert_eq!(radio.paged(), 3, "the session cleared the first strike");
      }

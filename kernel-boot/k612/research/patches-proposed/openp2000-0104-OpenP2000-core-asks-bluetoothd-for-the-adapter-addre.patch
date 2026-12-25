@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:23:50 +1100
-Subject: [PATCH 104/116] OpenP2000: core asks bluetoothd for the adapter
+Subject: [PATCH 104/175] OpenP2000: core asks bluetoothd for the adapter
  address once, not per refresh
 
 ConfigSource::refresh() looks the Bluetooth address up on every config,
@@ -27,14 +27,42 @@ Test: bluetoothd_is_asked_until_it_answered_once.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
- native/crates/livi-core/src/system/hwaddr.rs | 58 +++++++++++++++++++-
- 1 file changed, 57 insertions(+), 1 deletion(-)
+ .../crates/livi-core/src/files/state_files.rs |  2 +-
+ native/crates/livi-core/src/lib.rs            |  2 +-
+ native/crates/livi-core/src/system/hwaddr.rs  | 58 ++++++++++++++++++-
+ 3 files changed, 59 insertions(+), 3 deletions(-)
 
+diff --git a/native/crates/livi-core/src/files/state_files.rs b/native/crates/livi-core/src/files/state_files.rs
+index ef944880..4726f03f 100644
+--- a/native/crates/livi-core/src/files/state_files.rs
++++ b/native/crates/livi-core/src/files/state_files.rs
+@@ -412,7 +412,7 @@ pub fn start(core: &Arc<Core>, user_data: &Path) -> Leaving {
+         (&VEHICLE, vehicle_of),
+     ];
+     for (kind, of) in files {
+-        crate::spawn(follow(core.hub.watch(), Writer::new(user_data, kind), of));
++        tokio::spawn(follow(core.hub.watch(), Writer::new(user_data, kind), of));
+     }
+     Leaving { ask, saved }
+ }
+diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
+index 22560bd6..595a30db 100644
+--- a/native/crates/livi-core/src/lib.rs
++++ b/native/crates/livi-core/src/lib.rs
+@@ -255,7 +255,7 @@ pub async fn run(
+     tokio::spawn(vehicle::api::forward_host(inside.clone()));
+     #[cfg(any(target_os = "linux", target_os = "macos"))]
+     if vehicle::car_bridge::wanted(std::env::var("LIVI_CAR_BRIDGE").ok()) {
+-        crate::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
++        tokio::spawn(vehicle::car_bridge::run(core.clone(), outside.clone()));
+     } else {
+         println!("[core] car bridge not started (LIVI_CAR_BRIDGE=1 starts it)");
+     }
 diff --git a/native/crates/livi-core/src/system/hwaddr.rs b/native/crates/livi-core/src/system/hwaddr.rs
-index cf4c6b6d..eda9e224 100644
+index 138de38b..fe6bfa38 100644
 --- a/native/crates/livi-core/src/system/hwaddr.rs
 +++ b/native/crates/livi-core/src/system/hwaddr.rs
-@@ -87,6 +87,28 @@ fn bt_mac_in(dir: &Path, adapter: &str) -> Result<Option<String>, ()> {
+@@ -89,6 +89,28 @@ fn bt_mac_in(dir: &Path, adapter: &str) -> Result<Option<String>, ()> {
          .find_map(|name| mac_in(&dir.join(name).join("address"))))
  }
  
@@ -60,23 +88,23 @@ index cf4c6b6d..eda9e224 100644
 +    Some(mac)
 +}
 +
- fn busctl(adapter: &str) -> Option<String> {
+ fn busctl(adapter: &str, properties: &[&str]) -> Option<String> {
      let out = Command::new("busctl")
          .args(["--system", "get-property", "org.bluez"])
-@@ -116,7 +138,11 @@ pub fn bt_mac(adapter: &str) -> Option<String> {
+@@ -163,7 +185,11 @@ pub fn bt_mac(adapter: &str) -> Option<String> {
      match bt_mac_in(Path::new(BT_SYSFS), adapter) {
          Ok(Some(mac)) => Some(mac),
          Ok(None) if cfg!(target_os = "linux") => {
--            busctl(if adapter.is_empty() { "hci0" } else { adapter })
+-            bluez_mac(if adapter.is_empty() { "hci0" } else { adapter })
 +            remembered_lookup(
 +                &FROM_BLUEZ,
 +                if adapter.is_empty() { "hci0" } else { adapter },
-+                busctl,
++                bluez_mac,
 +            )
          }
          Ok(None) | Err(()) => None,
      }
-@@ -256,6 +282,36 @@ mod tests {
+@@ -345,6 +371,36 @@ mod tests {
          assert!(!is_mac("aab:b:cc:dd:ee:ff"));
      }
  

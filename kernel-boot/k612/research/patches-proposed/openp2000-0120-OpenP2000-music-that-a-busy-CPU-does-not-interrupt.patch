@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:32:30 +1100
-Subject: [PATCH 120/125] OpenP2000: music that a busy CPU does not interrupt
+Subject: [PATCH 120/175] OpenP2000: music that a busy CPU does not interrupt
 
 Three switches, all off unless set:
 
@@ -31,7 +31,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 231 insertions(+), 3 deletions(-)
 
 diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
-index 085434a..a69030b 100644
+index 085434a3..a69030ba 100644
 --- a/native/crates/livi-audio/src/player.rs
 +++ b/native/crates/livi-audio/src/player.rs
 @@ -374,6 +374,121 @@ fn realtime_max_delay_ms(cfg: &Config, wanted: Option<&str>) -> Option<u32> {

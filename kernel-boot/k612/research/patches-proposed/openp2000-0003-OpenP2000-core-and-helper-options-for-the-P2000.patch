@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 003/116] OpenP2000: core and helper options for the P2000
+Subject: [PATCH 003/175] OpenP2000: core and helper options for the P2000
 
 The P2000 config profile (livi-core --features p2000), start-time options
 (helper first, external access point, log uptime, no update checker, no
@@ -20,29 +20,29 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../crates/livi-core/src/files/config_file.rs | 175 ++++++++++++++++-
  native/crates/livi-core/src/files/log_file.rs |  58 +++++-
  native/crates/livi-core/src/helper.rs         | 136 ++++++++++---
- native/crates/livi-core/src/lib.rs            |  31 ++-
+ native/crates/livi-core/src/lib.rs            |  35 +++-
  native/crates/livi-core/src/projection.rs     |   2 +
- .../livi-core/src/projection/carplay.rs       | 126 +++++++++++-
+ .../livi-core/src/projection/carplay.rs       | 126 ++++++++++++-
  .../livi-core/src/projection/screens.rs       |  14 +-
  .../livi-core/src/projection/sessions.rs      |   1 +
  .../crates/livi-core/src/projection/tests.rs  |  79 ++++++++
  native/crates/livi-core/src/resources.rs      |   3 +
  native/crates/livi-core/src/server.rs         |  12 ++
- native/crates/livi-core/src/services.rs       | 140 ++++++++++++--
+ native/crates/livi-core/src/services.rs       | 159 +++++++++++++---
  .../crates/livi-core/src/system/host_setup.rs |  17 ++
  native/crates/livi-core/src/system/wifi_ap.rs |  28 ++-
  native/crates/livi-core/src/update.rs         |  68 ++++++-
  native/crates/livi-helper-stack/src/bt.rs     |  77 ++++++--
- .../crates/livi-helper-stack/src/reconnect.rs | 183 +++++++++++++++++-
+ .../crates/livi-helper-stack/src/reconnect.rs | 178 +++++++++++++++++-
  native/crates/livi-helper-stack/src/state.rs  |   8 +
  native/crates/livi-helper/src/in_process.rs   |  15 +-
- 24 files changed, 1271 insertions(+), 95 deletions(-)
+ 24 files changed, 1281 insertions(+), 103 deletions(-)
 
 diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
-index 0d2521cc..01b9565c 100644
+index e2e363c3..9172d3fc 100644
 --- a/native/crates/livi-core-proto/src/config.rs
 +++ b/native/crates/livi-core-proto/src/config.rs
-@@ -33,8 +33,18 @@ pub struct Config {
+@@ -45,8 +45,18 @@ pub struct Config {
      pub car_play_source_version: String,
      pub car_play_mfi_power_gpio: i32,
      pub car_play_mfi_files: String,
@@ -61,7 +61,7 @@ index 0d2521cc..01b9565c 100644
      pub car_play_cluster_content: ClusterContent,
      pub car_play_cluster_compass: bool,
      pub car_play_cluster_eta: bool,
-@@ -53,6 +63,8 @@ pub struct Config {
+@@ -65,6 +75,8 @@ pub struct Config {
      pub projection_width: u32,
      pub projection_height: u32,
      pub projection_fps: u32,
@@ -70,7 +70,7 @@ index 0d2521cc..01b9565c 100644
      pub projection_dpi: u32,
      pub projection_view_area_top: u32,
      pub projection_view_area_bottom: u32,
-@@ -254,6 +266,22 @@ impl AppearanceMode {
+@@ -266,6 +278,22 @@ impl AppearanceMode {
      }
  }
  
@@ -93,7 +93,7 @@ index 0d2521cc..01b9565c 100644
  #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
  #[serde(rename_all = "camelCase")]
  pub enum AppearanceSetting {
-@@ -685,6 +713,14 @@ impl Default for Config {
+@@ -757,6 +785,14 @@ impl Default for Config {
      }
  }
  
@@ -108,7 +108,7 @@ index 0d2521cc..01b9565c 100644
  pub fn defaults() -> Config {
      let off = PerScreen {
          main: false,
-@@ -721,8 +757,11 @@ pub fn defaults() -> Config {
+@@ -805,8 +841,11 @@ pub fn defaults() -> Config {
          car_play_source_version: "950.7.1".into(),
          car_play_mfi_power_gpio: -1,
          car_play_mfi_files: String::new(),
@@ -120,7 +120,7 @@ index 0d2521cc..01b9565c 100644
          car_play_cluster_content: ClusterContent::Map,
          car_play_cluster_compass: true,
          car_play_cluster_eta: true,
-@@ -739,6 +778,7 @@ pub fn defaults() -> Config {
+@@ -823,6 +862,7 @@ pub fn defaults() -> Config {
          projection_width: 1280,
          projection_height: 720,
          projection_fps: 60,
@@ -128,7 +128,7 @@ index 0d2521cc..01b9565c 100644
          projection_dpi: 0,
          projection_view_area_top: 0,
          projection_view_area_bottom: 0,
-@@ -767,7 +807,7 @@ pub fn defaults() -> Config {
+@@ -851,7 +891,7 @@ pub fn defaults() -> Config {
          display_brightness: 1.0,
          display_brightness_auto: true,
          car_name: "LIVI".into(),
@@ -137,7 +137,7 @@ index 0d2521cc..01b9565c 100644
          hand: HandDriveType::Lhd,
          car_type: Some(CarType::Gasoline),
          ev_connector_types: Some(Vec::new()),
-@@ -871,6 +911,61 @@ pub fn defaults() -> Config {
+@@ -955,6 +995,61 @@ pub fn defaults() -> Config {
      }
  }
  
@@ -199,7 +199,7 @@ index 0d2521cc..01b9565c 100644
  fn default_bindings() -> KeyBindings {
      let key = |code: &str| code.to_string();
      KeyBindings {
-@@ -1011,6 +1106,85 @@ mod tests {
+@@ -1128,6 +1223,85 @@ mod tests {
          assert_eq!(cfg.night_modes(), [true; 4]);
      }
  
@@ -283,13 +283,13 @@ index 0d2521cc..01b9565c 100644
 +    }
 +
      #[test]
-     fn names_from_telemetry_match_in_any_case() {
+     fn names_from_the_api_match_in_any_case() {
          assert_eq!(
 diff --git a/native/crates/livi-core-proto/src/message.rs b/native/crates/livi-core-proto/src/message.rs
-index 50128abd..67b51011 100644
+index e01a9485..22f883e0 100644
 --- a/native/crates/livi-core-proto/src/message.rs
 +++ b/native/crates/livi-core-proto/src/message.rs
-@@ -102,6 +102,7 @@ pub enum Action {
+@@ -105,6 +105,7 @@ pub enum Action {
          accept: bool,
      },
      NextDevice,
@@ -298,11 +298,11 @@ index 50128abd..67b51011 100644
          layout: String,
      },
 diff --git a/native/crates/livi-core/Cargo.toml b/native/crates/livi-core/Cargo.toml
-index f80c79f6..a5f913e3 100644
+index 51dfcf07..09009715 100644
 --- a/native/crates/livi-core/Cargo.toml
 +++ b/native/crates/livi-core/Cargo.toml
-@@ -17,6 +17,7 @@ mutter = ["dep:zbus"]
- net = ["dep:reqwest", "dep:skrifa"]
+@@ -18,6 +18,7 @@ kuksa = ["dep:livi-kuksa"]
+ net = ["dep:livi-web", "dep:reqwest", "dep:skrifa"]
  uart-module = []
  ab5301 = ["uart-module"]
 +p2000 = []
@@ -310,7 +310,7 @@ index f80c79f6..a5f913e3 100644
  [dependencies]
  livi-base.workspace = true
 diff --git a/native/crates/livi-core/src/app.rs b/native/crates/livi-core/src/app.rs
-index bedf1e56..049eec73 100644
+index f0c91f08..753065ca 100644
 --- a/native/crates/livi-core/src/app.rs
 +++ b/native/crates/livi-core/src/app.rs
 @@ -22,6 +22,8 @@ pub fn main() -> ExitCode {
@@ -323,10 +323,10 @@ index bedf1e56..049eec73 100644
          .enable_all()
          .build()
 diff --git a/native/crates/livi-core/src/dongle.rs b/native/crates/livi-core/src/dongle.rs
-index c8329dc3..b34de60f 100644
+index 74762fec..e1b78103 100644
 --- a/native/crates/livi-core/src/dongle.rs
 +++ b/native/crates/livi-core/src/dongle.rs
-@@ -346,6 +346,12 @@ fn adapter_switches(before: &Config, next: &Config) -> Vec<(Radio, bool)> {
+@@ -367,6 +367,12 @@ fn adapter_switches(before: &Config, next: &Config) -> Vec<(Radio, bool)> {
      out
  }
  
@@ -339,7 +339,7 @@ index c8329dc3..b34de60f 100644
  pub async fn run(hub: Arc<Hub>, mut asks: DongleAsks) {
      let mut applied = hub.applied();
      let mut cfg = applied.borrow_and_update().clone();
-@@ -393,6 +399,13 @@ mod tests {
+@@ -417,6 +423,13 @@ mod tests {
      use super::*;
      use crate::files::config_file::defaults;
  
@@ -354,7 +354,7 @@ index c8329dc3..b34de60f 100644
          pairs
              .iter()
 diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
-index 4e8c6c82..2fb9515c 100644
+index 9bbfe179..156633b2 100644
 --- a/native/crates/livi-core/src/files/config_file.rs
 +++ b/native/crates/livi-core/src/files/config_file.rs
 @@ -11,12 +11,19 @@ use livi_core_proto::config::Config;
@@ -418,7 +418,7 @@ index 4e8c6c82..2fb9515c 100644
          if !WIFI_PASSWORD_LEN.contains(&config.wifi_password.chars().count()) {
              match random_wifi_password() {
                  Some(password) => {
-@@ -440,6 +458,7 @@ pub mod tests {
+@@ -441,6 +459,7 @@ pub mod tests {
      use std::sync::atomic::{AtomicU32, Ordering};
  
      use livi_core_proto::config::AppearanceMode;
@@ -426,7 +426,7 @@ index 4e8c6c82..2fb9515c 100644
      use livi_core_proto::state::PerScreen;
      use serde_json::json;
  
-@@ -498,7 +517,7 @@ pub mod tests {
+@@ -499,7 +518,7 @@ pub mod tests {
                  wifi_password: defaults().wifi_password,
                  ..config.clone()
              },
@@ -435,7 +435,7 @@ index 4e8c6c82..2fb9515c 100644
          );
          let live = written(&dir, "LIVI/config.json");
          assert_eq!(live, written(&dir, "backup/config.json"));
-@@ -557,6 +576,115 @@ pub mod tests {
+@@ -558,6 +577,115 @@ pub mod tests {
          }
      }
  
@@ -551,7 +551,7 @@ index 4e8c6c82..2fb9515c 100644
      #[test]
      fn a_fresh_install_takes_the_host_name_and_the_panel() {
          let dir = TempDir::new();
-@@ -617,7 +745,8 @@ pub mod tests {
+@@ -618,7 +746,8 @@ pub mod tests {
              car_name: None,
              panel: Some(px_only(1080, 2400)),
          };
@@ -561,7 +561,7 @@ index 4e8c6c82..2fb9515c 100644
          assert_eq!(
              (config.projection_width, config.projection_height),
              (1920, 864)
-@@ -704,6 +833,42 @@ pub mod tests {
+@@ -705,6 +834,42 @@ pub mod tests {
          assert!(merge(&broken, &defaults()).cluster_palettes.is_empty());
      }
  
@@ -604,7 +604,7 @@ index 4e8c6c82..2fb9515c 100644
      #[test]
      fn values_of_the_wrong_type_fall_back_one_by_one() {
          let dir = TempDir::new();
-@@ -761,7 +926,7 @@ pub mod tests {
+@@ -762,7 +927,7 @@ pub mod tests {
                  wifi_password: String::new(),
                  ..config
              },
@@ -697,7 +697,7 @@ index 8a161731..f2f4b5be 100644
      fn the_time_has_milliseconds() {
          let at: jiff::ZonedDateTime = "2026-10-05T07:08:09.012+02:00[+02:00]".parse().unwrap();
 diff --git a/native/crates/livi-core/src/helper.rs b/native/crates/livi-core/src/helper.rs
-index 83ef327e..6b64341a 100644
+index da236511..9be54133 100644
 --- a/native/crates/livi-core/src/helper.rs
 +++ b/native/crates/livi-core/src/helper.rs
 @@ -11,7 +11,6 @@ use std::{fs, io};
@@ -753,7 +753,7 @@ index 83ef327e..6b64341a 100644
          for _ in 0..20 {
              tokio::time::sleep(Duration::from_millis(100)).await;
              if !stale_running().await {
-@@ -220,8 +241,10 @@ impl HelperSupervisor {
+@@ -221,8 +242,10 @@ impl HelperSupervisor {
      }
  }
  
@@ -765,7 +765,7 @@ index 83ef327e..6b64341a 100644
          let mut c = Command::new("sudo");
          c.arg("-n").arg("-E").arg(bin);
          c
-@@ -231,35 +254,47 @@ fn spawn(bin: &Path, spec: &Spec) -> io::Result<Child> {
+@@ -232,35 +255,47 @@ fn spawn(bin: &Path, spec: &Spec) -> io::Result<Child> {
      if let Some(dir) = bin.parent() {
          cmd.current_dir(dir);
      }
@@ -836,7 +836,7 @@ index 83ef327e..6b64341a 100644
      }
  }
  
-@@ -297,7 +332,7 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
+@@ -304,7 +339,7 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
      let mut restarts = 0;
      loop {
          if cfg!(target_os = "linux") && spec.use_sudo {
@@ -845,7 +845,7 @@ index 83ef327e..6b64341a 100644
          }
          if !bin.exists() {
              eprintln!("[core] {HELPER_BIN} not found at {}", bin.display());
-@@ -311,7 +346,6 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
+@@ -318,7 +353,6 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
              }
          };
          let _lifeline = crate::system::child::hold_lifeline(&mut child);
@@ -853,7 +853,7 @@ index 83ef327e..6b64341a 100644
          tokio::select! {
              status = child.wait() => println!("[core] helper exited: {status:?}"),
              _ = spec.restart.notified() => {
-@@ -418,6 +452,50 @@ mod tests {
+@@ -425,6 +459,50 @@ mod tests {
          assert!(starts_differently(&before, &after));
      }
  
@@ -905,16 +905,16 @@ index 83ef327e..6b64341a 100644
      fn fuels_follow_the_car_type() {
          assert_eq!(cp_fuels(Some(CarType::E85)), "Gasoline");
 diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
-index 65133e33..eb210d09 100644
+index 63729f74..7fc3c8f8 100644
 --- a/native/crates/livi-core/src/lib.rs
 +++ b/native/crates/livi-core/src/lib.rs
-@@ -176,8 +176,16 @@ pub async fn run(
+@@ -183,8 +183,16 @@ pub async fn run(
      let listener = UnixListener::bind(&socket)
          .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
      println!("[core] listening on {}", socket.display());
 +    let mut early = services::helper_first(std::env::var("LIVI_HELPER_FIRST").ok()).then(|| {
 +        println!("[core] starting the helper first");
-+        services::Early::start(res.helper.clone(), &user_data, &core.hub)
++        services::Early::start(&res, paths, &user_data, &core.hub)
 +    });
  
 -    tokio::spawn(dongle::run(core.hub.clone(), dongle_asks));
@@ -926,7 +926,7 @@ index 65133e33..eb210d09 100644
      tokio::spawn(core.clone().save_on_apply());
      tokio::spawn(system::wifi_options::follow(core.clone()));
      let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
-@@ -201,11 +209,15 @@ pub async fn run(
+@@ -226,13 +234,17 @@ pub async fn run(
      #[cfg(feature = "uart-module")]
      uart_module::start();
      #[cfg(feature = "net")]
@@ -935,19 +935,23 @@ index 65133e33..eb210d09 100644
 -        update_asks,
 -        res.installer.clone(),
 -    ));
+-    #[cfg(all(any(target_os = "linux", target_os = "android"), feature = "net"))]
+-    tokio::spawn(web::run(core.clone(), paths.helper.web.clone()));
 +    if update::wanted(std::env::var("LIVI_UPDATE").ok()) {
 +        tokio::spawn(update::run(
 +            core.clone(),
 +            update_asks,
 +            res.installer.clone(),
 +        ));
++        #[cfg(all(any(target_os = "linux", target_os = "android"), feature = "net"))]
++        tokio::spawn(web::run(core.clone(), paths.helper.web.clone()));
 +    } else {
 +        drop(update_asks);
 +    }
      #[cfg(not(feature = "net"))]
      drop(update_asks);
      #[cfg(feature = "net")]
-@@ -228,9 +240,15 @@ pub async fn run(
+@@ -262,9 +274,15 @@ pub async fn run(
          });
      if let Some(privileged) = privileged {
          if system::udev_rule::ensure(&privileged).await {
@@ -963,19 +967,19 @@ index 65133e33..eb210d09 100644
              return Ok(Exit::Quit);
          }
          tokio::spawn(system::gvfs_guard::start(privileged.clone()));
-@@ -260,6 +278,7 @@ pub async fn run(
-         settings,
+@@ -304,6 +322,7 @@ pub async fn run(
          resume_radio,
          resume_media,
+         core.ui_path.subscribe(),
 +        early,
      );
  
      tokio::select! {
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index 6e226b83..bf67694b 100644
+index f8e66927..6c15f778 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -481,6 +481,7 @@ pub enum UiCommand {
+@@ -510,6 +510,7 @@ pub enum UiCommand {
      CameraFound(bool),
      OpenApp(String),
      PressKey(String),
@@ -983,7 +987,7 @@ index 6e226b83..bf67694b 100644
  }
  
  fn kept_cluster(cfg: &Config, theme: Theme) -> Cluster {
-@@ -799,6 +800,7 @@ impl Projection {
+@@ -836,6 +837,7 @@ impl Projection {
                      UiCommand::CameraFound(found) => self.camera_found(found),
                      UiCommand::OpenApp(target) => self.open_app(&target),
                      UiCommand::PressKey(binding) => self.press_named(&binding),
@@ -992,7 +996,7 @@ index 6e226b83..bf67694b 100644
                  Some(input) = asks.input.recv() => self.input(input),
                  Some(done) = asks.goodbye.recv() => self.goodbye(done),
 diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
-index 3ed8246c..38e06669 100644
+index b96c393e..f7824110 100644
 --- a/native/crates/livi-core/src/projection/carplay.rs
 +++ b/native/crates/livi-core/src/projection/carplay.rs
 @@ -11,14 +11,18 @@ use base64::Engine;
@@ -1016,7 +1020,7 @@ index 3ed8246c..38e06669 100644
  use livi_cp::media::{AudioCodec, AudioRequest, AudioStream, Media, MicRequest, VideoStatus};
  use livi_cp::stack::StackConfig;
  use livi_cp::vehicle_state::{Engines, Rpm};
-@@ -443,14 +447,17 @@ pub fn stack_config(
+@@ -446,14 +450,17 @@ pub fn stack_config(
                  source.to_string()
              },
              hevc,
@@ -1036,7 +1040,7 @@ index 3ed8246c..38e06669 100644
                  view_area: insets(
                      cfg.projection_view_area_top,
                      cfg.projection_view_area_bottom,
-@@ -561,6 +568,13 @@ fn cluster_url(cfg: &Config) -> String {
+@@ -564,6 +571,13 @@ fn cluster_url(cfg: &Config) -> String {
      )
  }
  
@@ -1050,7 +1054,7 @@ index 3ed8246c..38e06669 100644
  pub fn offers_hevc(probe: &Probe) -> bool {
      let (h264, h265) = (probe.get(VideoCodec::H264), probe.get(VideoCodec::H265));
      h265.hw || (h265.sw && !h264.hw)
-@@ -786,7 +800,10 @@ impl ConfigSource {
+@@ -789,7 +803,10 @@ impl ConfigSource {
              }
              known.clone()
          };
@@ -1062,7 +1066,7 @@ index 3ed8246c..38e06669 100644
          let mut next = stack_config(
              &cfg,
              &self.panels.borrow(),
-@@ -795,7 +812,7 @@ impl ConfigSource {
+@@ -798,7 +815,7 @@ impl ConfigSource {
              &addresses,
              &cluster,
          );
@@ -1071,7 +1075,7 @@ index 3ed8246c..38e06669 100644
          next.images = self.images.read();
          self.tx.send_if_modified(|cur| {
              let changed = *cur != next;
-@@ -1164,6 +1181,103 @@ mod tests {
+@@ -1169,6 +1186,103 @@ mod tests {
          assert!(!offers_hevc(&Probe::default()));
      }
  
@@ -1208,10 +1212,10 @@ index dd3e7489..ca2db7d6 100644
          self.to_active(Do::Keyframe);
      }
 diff --git a/native/crates/livi-core/src/projection/sessions.rs b/native/crates/livi-core/src/projection/sessions.rs
-index dff26202..daa7cea1 100644
+index 0b753292..96cdd326 100644
 --- a/native/crates/livi-core/src/projection/sessions.rs
 +++ b/native/crates/livi-core/src/projection/sessions.rs
-@@ -191,6 +191,7 @@ impl Projection {
+@@ -209,6 +209,7 @@ impl Projection {
      pub(super) fn changed(&mut self) {
          let owner = self.active().map(|s| s.link);
          if owner != self.video_owner {
@@ -1220,10 +1224,10 @@ index dff26202..daa7cea1 100644
                  let heard = matches!(owner, Some(Link::Ap(_)));
                  self.tell(
 diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
-index 43f7469a..0de47024 100644
+index d530e8aa..457b3967 100644
 --- a/native/crates/livi-core/src/projection/tests.rs
 +++ b/native/crates/livi-core/src/projection/tests.rs
-@@ -37,6 +37,85 @@ fn livi() -> PerScreen<Front> {
+@@ -40,6 +40,85 @@ fn livi() -> PerScreen<Front> {
      }
  }
  
@@ -1310,10 +1314,10 @@ index 43f7469a..0de47024 100644
  fn the_projection_start_page_shows_a_phone_before_the_ui_reports() {
      let mut cfg = defaults();
 diff --git a/native/crates/livi-core/src/resources.rs b/native/crates/livi-core/src/resources.rs
-index 23bf161d..c82f5f1e 100644
+index 3d316203..ec109d6a 100644
 --- a/native/crates/livi-core/src/resources.rs
 +++ b/native/crates/livi-core/src/resources.rs
-@@ -75,7 +75,10 @@ impl Resources {
+@@ -76,7 +76,10 @@ impl Resources {
              helper: env_path("LIVI_HELPER_BIN")
                  .map(Helper::Process)
                  .or(layout.helper),
@@ -1325,10 +1329,10 @@ index 23bf161d..c82f5f1e 100644
                  .or(layout.output),
              compositor: env_path("LIVI_COMPOSITOR_BIN").or(layout.compositor),
 diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
-index 074505b6..7e561661 100644
+index 8eb29de5..2d59f89f 100644
 --- a/native/crates/livi-core/src/server.rs
 +++ b/native/crates/livi-core/src/server.rs
-@@ -404,6 +404,10 @@ impl Core {
+@@ -460,6 +460,10 @@ impl Core {
                  let _ = self.asks.commands.send(UiCommand::NextDevice);
                  Ok(())
              }
@@ -1339,7 +1343,7 @@ index 074505b6..7e561661 100644
              Action::SelectClusterLayout { layout } => {
                  let _ = self
                      .asks
-@@ -766,6 +770,14 @@ mod tests {
+@@ -869,6 +873,14 @@ pub(crate) mod tests {
          );
      }
  
@@ -1355,10 +1359,10 @@ index 074505b6..7e561661 100644
      fn the_phone_app_opens_by_the_name_the_phone_reports() {
          let app = |name: &str, bundle: &str| NowPlaying {
 diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
-index 94da18df..faf26629 100644
+index 90176416..21ea69d1 100644
 --- a/native/crates/livi-core/src/services.rs
 +++ b/native/crates/livi-core/src/services.rs
-@@ -127,22 +127,29 @@ fn host_launch(res: &Resources, user_data: &Path, ui: Option<&Ui>) -> Option<Lau
+@@ -138,23 +138,34 @@ fn host_launch(res: &Resources, user_data: &Path, ui: Option<&Ui>) -> Option<Lau
      }))
  }
  
@@ -1371,10 +1375,11 @@ index 94da18df..faf26629 100644
 -        hub: Arc<Hub>,
 -        quit: Arc<Notify>,
 -        mut asks: UiAsks,
--        telemetry: mpsc::UnboundedSender<serde_json::Value>,
+-        publish: mpsc::UnboundedSender<serde_json::Value>,
 -        settings: mpsc::UnboundedSender<serde_json::Value>,
 -        resume_radio: Option<crate::radio::Band>,
 -        resume_media: Option<livi_core_proto::state::NowPlaying>,
+-        ui_path: watch::Receiver<String>,
 -    ) -> Self {
 -        let state = hub.watch();
 -        let cfg = state.borrow().config.clone();
@@ -1387,24 +1392,46 @@ index 94da18df..faf26629 100644
 +    accessory: String,
 +    airplay: Option<TcpListener>,
 +    receiver: Option<crate::projection::airplay::Receiver>,
-+    mirror_features: Option<Arc<AtomicU64>>,
++    codecs: watch::Receiver<Option<Option<livi_output_proto::Probe>>>,
 +    helper_restart: Arc<Notify>,
 +}
 +
 +/// `LIVI_HELPER_FIRST=1`: start the helper (Bluetooth, Wi-Fi, CarPlay link) right after
 +/// core listens, before the other start work, so that a phone can connect sooner. Off by
-+/// default: then the helper starts with the other services, as before.
++/// default: then the helper starts with the other services, as before. Upstream holds the
++/// helper back until the media host has named its codecs, so that AirPlay is announced with
++/// the right features; that probe is a whole start of the media host, so a helper that goes
++/// first does not wait for it.
 +pub fn helper_first(var: Option<String>) -> bool {
 +    var.is_some_and(|v| v.trim() == "1")
 +}
 +
 +impl Early {
-+    pub fn start(helper: Option<Helper>, user_data: &Path, hub: &Hub) -> Self {
++    pub fn start(res: &Resources, paths: &Paths, user_data: &Path, hub: &Hub) -> Self {
 +        let cfg = hub.config();
++        let helper = res.helper.clone();
++        let first = helper_first(std::env::var("LIVI_HELPER_FIRST").ok());
          let identity = livi_cp::identity::load_or_create(&user_data.join("cp/identity.json"));
          let accessory = livi_cp::identity::accessory_id(
              &user_data.join("cp/accessory-id"),
-@@ -180,7 +187,7 @@ impl Services {
+@@ -162,7 +173,7 @@ impl Services {
+             || crate::system::hwaddr::accessory_id(&cfg.wifi_interface),
+         );
+         #[cfg(target_os = "linux")]
+-        if matches!(res.helper, Some(Helper::Process(_))) {
++        if matches!(helper, Some(Helper::Process(_))) {
+             livi_netstack::client::at(paths.helper.netstack.clone());
+         }
+         let airplay = carplay_listener();
+@@ -188,23 +199,25 @@ impl Services {
+         let mirror_features = receiver
+             .as_ref()
+             .map(crate::projection::airplay::Receiver::features);
+-        let codecs = probe_codecs(host_launch(&res, user_data, None), mirror_features.clone());
++        let codecs = probe_codecs(host_launch(res, user_data, None), mirror_features.clone());
+         let mut probed = codecs.clone();
+         let announced = mirror_features.clone();
+         let helper_restart = Arc::new(Notify::new());
          let applied = hub.applied();
          let env_identity = identity.clone();
          let env_accessory = accessory.clone();
@@ -1413,7 +1440,21 @@ index 94da18df..faf26629 100644
              let helper = match helper {
                  Helper::Process(bin) => Helper::Process(helper::resolve_bin(&bin, user_data)),
                  other => other,
-@@ -217,6 +224,51 @@ impl Services {
+             };
+             HelperSupervisor::start(Spec {
+                 helper,
+-                ready: Some(Box::pin(async move {
+-                    let _ = probed.wait_for(Option::is_some).await;
+-                })),
++                ready: (!first).then(|| {
++                    Box::pin(async move {
++                        let _ = probed.wait_for(Option::is_some).await;
++                    }) as _
++                }),
+                 start: Box::new(move || {
+                     let cfg = applied.borrow().clone();
+                     let start =
+@@ -235,6 +248,52 @@ impl Services {
          if helper.is_none() {
              println!("[core] running without the helper");
          }
@@ -1423,7 +1464,7 @@ index 94da18df..faf26629 100644
 +            accessory,
 +            airplay,
 +            receiver,
-+            mirror_features,
++            codecs,
 +            helper_restart,
 +        }
 +    }
@@ -1445,10 +1486,11 @@ index 94da18df..faf26629 100644
 +        hub: Arc<Hub>,
 +        quit: Arc<Notify>,
 +        mut asks: UiAsks,
-+        telemetry: mpsc::UnboundedSender<serde_json::Value>,
++        publish: mpsc::UnboundedSender<serde_json::Value>,
 +        settings: mpsc::UnboundedSender<serde_json::Value>,
 +        resume_radio: Option<crate::radio::Band>,
 +        resume_media: Option<livi_core_proto::state::NowPlaying>,
++        ui_path: watch::Receiver<String>,
 +        early: Option<Early>,
 +    ) -> Self {
 +        let state = hub.watch();
@@ -1459,15 +1501,15 @@ index 94da18df..faf26629 100644
 +            accessory,
 +            airplay,
 +            receiver,
-+            mirror_features,
++            codecs,
 +            helper_restart,
-+        } = early.unwrap_or_else(|| Early::start(res.helper.clone(), user_data, &hub));
++        } = early.unwrap_or_else(|| Early::start(&res, paths, user_data, &hub));
  
          let ctrl_path = paths.runtime.join("compositor.ctrl");
          let compositor = match &res.compositor {
-@@ -991,6 +1043,60 @@ mod tests {
-     use super::*;
-     use crate::files::config_file::defaults;
+@@ -1219,6 +1278,60 @@ mod tests {
+         }
+     }
  
 +    #[test]
 +    fn the_helper_goes_first_only_when_asked() {
@@ -1524,10 +1566,10 @@ index 94da18df..faf26629 100644
 +    }
 +
      #[tokio::test]
-     async fn a_bluetooth_remote_reaches_the_phone_in_front() {
+     async fn a_bluetooth_remote_reaches_what_plays() {
          use tokio::io::{AsyncReadExt, AsyncWriteExt};
 diff --git a/native/crates/livi-core/src/system/host_setup.rs b/native/crates/livi-core/src/system/host_setup.rs
-index 6c8d9b08..d6321a0d 100644
+index 24ad29e2..376fd6aa 100644
 --- a/native/crates/livi-core/src/system/host_setup.rs
 +++ b/native/crates/livi-core/src/system/host_setup.rs
 @@ -26,10 +26,20 @@ fn write_bt_roles(file: &Path) -> std::io::Result<bool> {
@@ -1566,10 +1608,10 @@ index 6c8d9b08..d6321a0d 100644
      fn the_roles_are_written_once() {
          let dir = TempDir::new();
 diff --git a/native/crates/livi-core/src/system/wifi_ap.rs b/native/crates/livi-core/src/system/wifi_ap.rs
-index 8d1a9d54..0e03cb95 100644
+index d1535180..bdcae51e 100644
 --- a/native/crates/livi-core/src/system/wifi_ap.rs
 +++ b/native/crates/livi-core/src/system/wifi_ap.rs
-@@ -259,10 +259,28 @@ async fn settle(helper: &Path, core: &Core, started: &Config) -> Config {
+@@ -264,10 +264,28 @@ async fn settle(helper: &Path, core: &Core, started: &Config) -> Config {
      ran
  }
  
@@ -1598,7 +1640,7 @@ index 8d1a9d54..0e03cb95 100644
      if !Path::new(&systemctl()).exists() {
          return own_child(core, p.helper).await;
      }
-@@ -377,7 +395,7 @@ async fn ended(ap: &mut Option<tokio::process::Child>) -> String {
+@@ -387,7 +405,7 @@ async fn ended(ap: &mut Option<tokio::process::Child>) -> String {
  }
  
  pub async fn release_for_quit() {
@@ -1607,7 +1649,7 @@ index 8d1a9d54..0e03cb95 100644
          return;
      }
      sudo(&[&systemctl(), "stop", SERVICE]).await;
-@@ -427,6 +445,14 @@ mod tests {
+@@ -437,6 +455,14 @@ mod tests {
          assert_eq!(parse_status(""), None);
      }
  
@@ -1623,7 +1665,7 @@ index 8d1a9d54..0e03cb95 100644
      fn the_interface_is_wanted_for_wireless_projection_off_the_link() {
          let mut cfg = defaults();
 diff --git a/native/crates/livi-core/src/update.rs b/native/crates/livi-core/src/update.rs
-index fbfeb86b..c585033f 100644
+index 88729c7d..1812e9b0 100644
 --- a/native/crates/livi-core/src/update.rs
 +++ b/native/crates/livi-core/src/update.rs
 @@ -16,7 +16,7 @@ use crate::server::Core;
@@ -1633,9 +1675,9 @@ index fbfeb86b..c585033f 100644
 -const USER_AGENT: &str = "LIVI-updater";
 +const USER_AGENT: &str = "OpenP2000-updater";
  const PROGRESS_EVERY: Duration = Duration::from_millis(250);
- const PACKAGE: &str = if cfg!(target_os = "macos") {
+ pub const PACKAGE: &str = if cfg!(target_os = "macos") {
      ".dmg"
-@@ -43,15 +43,18 @@ pub enum UpdateAsk {
+@@ -45,15 +45,18 @@ pub enum UpdateAsk {
  }
  
  fn feed_url(nightly: bool) -> String {
@@ -1660,7 +1702,7 @@ index fbfeb86b..c585033f 100644
      );
      if nightly {
          format!("{base}/tags/{NIGHTLY_TAG}")
-@@ -326,6 +329,12 @@ async fn download(
+@@ -328,6 +331,12 @@ async fn download(
      Ok(())
  }
  
@@ -1673,7 +1715,7 @@ index fbfeb86b..c585033f 100644
  #[cfg(feature = "net")]
  pub async fn run(
      core: Arc<Core>,
-@@ -571,9 +580,50 @@ mod tests {
+@@ -588,9 +597,50 @@ mod tests {
          );
      }
  
@@ -1727,10 +1769,10 @@ index fbfeb86b..c585033f 100644
      }
  }
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index d89aa363..3fe04da5 100644
+index fade9815..d5f943e1 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -346,15 +346,38 @@ async fn register_profile(
+@@ -378,15 +378,38 @@ async fn register_profile(
      Ok(())
  }
  
@@ -1775,7 +1817,7 @@ index d89aa363..3fe04da5 100644
      let ours = || adapter.to_string();
      conn.object_server()
          .at(
-@@ -366,7 +389,7 @@ pub async fn start(
+@@ -398,7 +421,7 @@ pub async fn start(
          )
          .await?;
      if wireless.carplay {
@@ -1784,7 +1826,7 @@ index d89aa363..3fe04da5 100644
      }
  
      conn.call_method(
-@@ -385,9 +408,31 @@ pub async fn start(
+@@ -417,9 +440,31 @@ pub async fn start(
          &(ObjectPath::try_from(AGENT_PATH)?,),
      )
      .await?;
@@ -1817,7 +1859,7 @@ index d89aa363..3fe04da5 100644
      let held = hold(&conn, adapter, alias).await;
      set_prop(&conn, &adapter_path, "Alias", Variant::from(alias)).await?;
      if wireless.any() {
-@@ -399,12 +444,9 @@ pub async fn start(
+@@ -431,12 +476,9 @@ pub async fn start(
          )
          .await?;
      }
@@ -1833,7 +1875,7 @@ index d89aa363..3fe04da5 100644
      set_prop(
          &conn,
          &adapter_path,
-@@ -988,6 +1030,13 @@ pub fn on_cable(
+@@ -1064,6 +1106,13 @@ pub fn on_cable(
  mod tests {
      use super::*;
  
@@ -1848,10 +1890,10 @@ index d89aa363..3fe04da5 100644
      fn only_the_chosen_controller_is_answered() {
          let phone = "/org/bluez/hci2/dev_0C_6A_C4_4E_F3_2A";
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index 5dd89cbe..8537ed6a 100644
+index e9174b7a..9d681e72 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -17,6 +17,78 @@ const FAST_ATTEMPTS: u32 = 15;
+@@ -18,6 +18,78 @@ const FAST_ATTEMPTS: u32 = 15;
  const SLOW_INTERVAL: Duration = Duration::from_secs(30);
  const STALE: Duration = Duration::from_secs(10);
  
@@ -1930,7 +1972,7 @@ index 5dd89cbe..8537ed6a 100644
  pub enum Link {
      Up,
      Down,
-@@ -58,9 +130,21 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -63,9 +135,21 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
      let mut attempts: HashMap<String, u32> = HashMap::new();
      let mut next_try: HashMap<String, Instant> = HashMap::new();
      let mut stale_since: HashMap<String, Instant> = HashMap::new();
@@ -1953,7 +1995,7 @@ index 5dd89cbe..8537ed6a 100644
          let targets: Vec<_> = state
              .reconnect_targets()
              .into_iter()
-@@ -70,6 +154,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -75,6 +159,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          attempts.retain(|mac, _| listed(mac));
          next_try.retain(|mac, _| listed(mac));
          stale_since.retain(|mac, _| listed(mac));
@@ -1961,7 +2003,7 @@ index 5dd89cbe..8537ed6a 100644
          if targets.is_empty() {
              continue;
          }
-@@ -84,8 +169,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -89,8 +174,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              continue;
          }
          match radio.link(mac).await {
@@ -1976,8 +2018,8 @@ index 5dd89cbe..8537ed6a 100644
 +                pace.ready();
                  attempts.remove(mac);
                  next_try.remove(mac);
-                 let since = *stale_since.entry(mac.clone()).or_insert_with(Instant::now);
-@@ -103,9 +194,16 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+                 if radio.pairing(mac).await {
+@@ -112,9 +203,16 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              }
          }
  
@@ -1995,14 +2037,10 @@ index 5dd89cbe..8537ed6a 100644
          match radio.page(mac, wake).await {
              None => continue,
              Some(true) => {
-@@ -236,3 +334,82 @@ async fn disconnect(conn: &Connection, path: &str) -> Result<(), zbus::Error> {
-     .await?;
-     Ok(())
- }
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
+@@ -301,4 +399,78 @@ mod tests {
+         assert_eq!(radio.cuts.load(Ordering::SeqCst), 1);
+         running.abort();
+     }
 +
 +    #[test]
 +    fn paging_at_once_is_asked_for_with_one() {
@@ -2077,9 +2115,9 @@ index 5dd89cbe..8537ed6a 100644
 +                .is_err()
 +        );
 +    }
-+}
+ }
 diff --git a/native/crates/livi-helper-stack/src/state.rs b/native/crates/livi-helper-stack/src/state.rs
-index 3d52f471..e0bca1b8 100644
+index 05edc714..8a919e11 100644
 --- a/native/crates/livi-helper-stack/src/state.rs
 +++ b/native/crates/livi-helper-stack/src/state.rs
 @@ -12,6 +12,7 @@ use tokio::sync::Notify;
@@ -2089,8 +2127,8 @@ index 3d52f471..e0bca1b8 100644
 +    targets_changed: Notify,
      carkit: Mutex<Vec<SharedTag>>,
      links: Mutex<HashMap<String, usize>>,
-     vehicle: Vehicle,
-@@ -116,6 +117,13 @@ impl HelperState {
+     wireless: Mutex<HashMap<String, Arc<Notify>>>,
+@@ -142,6 +143,13 @@ impl HelperState {
              .map(|(m, u)| (m.to_uppercase(), u))
              .collect();
          *self.reconnect_targets.lock().unwrap() = normalized;
@@ -2105,10 +2143,10 @@ index 3d52f471..e0bca1b8 100644
  
      pub fn reconnect_targets(&self) -> Vec<(String, Option<String>)> {
 diff --git a/native/crates/livi-helper/src/in_process.rs b/native/crates/livi-helper/src/in_process.rs
-index 53d40239..acf39cd9 100644
+index 42edcf0e..1f63df11 100644
 --- a/native/crates/livi-helper/src/in_process.rs
 +++ b/native/crates/livi-helper/src/in_process.rs
-@@ -180,7 +180,9 @@ fn serve(start: HelperStart, host: Host) -> Held {
+@@ -199,7 +199,9 @@ fn serve(start: HelperStart, host: Host) -> Held {
      let (bluez, bluez_later) = watch::channel(None);
      let bluez = Arc::new(bluez);
      let sco_sink = livi_helper_stack::sco::ScoSink::default();
@@ -2119,8 +2157,8 @@ index 53d40239..acf39cd9 100644
      #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
      let (carplay, android_auto) = (
          start.settings.wireless_carplay,
-@@ -444,8 +446,12 @@ fn serve(start: HelperStart, host: Host) -> Held {
-         #[cfg(target_os = "android")]
+@@ -497,8 +499,12 @@ fn serve(start: HelperStart, host: Host) -> Held {
+         #[cfg(any(target_os = "linux", target_os = "android"))]
          airplay,
      };
 +    // OpenP2000: `LIVI_CP_WIRED=0` runs no wired CarPlay watcher (a USB scan every
@@ -2133,7 +2171,7 @@ index 53d40239..acf39cd9 100644
      #[cfg(target_os = "macos")]
      tokio::spawn(crate::wired::watch_usbmuxd(wired));
      #[cfg(target_os = "ios")]
-@@ -620,3 +626,8 @@ fn serve_shared(
+@@ -699,3 +705,8 @@ fn serve_shared(
          }
      });
  }

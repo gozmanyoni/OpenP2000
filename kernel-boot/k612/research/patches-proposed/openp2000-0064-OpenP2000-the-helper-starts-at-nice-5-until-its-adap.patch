@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 11:15:56 +1100
-Subject: [PATCH 064/116] OpenP2000: the helper starts at nice -5 until its
+Subject: [PATCH 064/175] OpenP2000: the helper starts at nice -5 until its
  adapter is up; step lines
 
 On the car (speedtest9, run17) the helper took 1.66 s from core's "starting
@@ -38,7 +38,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-helper-stack/src/start_nice.rs
 
 diff --git a/native/crates/livi-core-proto/src/helper.rs b/native/crates/livi-core-proto/src/helper.rs
-index c38014f1..90a292f9 100644
+index 4de7d5c5..43b065ac 100644
 --- a/native/crates/livi-core-proto/src/helper.rs
 +++ b/native/crates/livi-core-proto/src/helper.rs
 @@ -51,6 +51,25 @@ pub fn board_mfi() -> bool {
@@ -67,7 +67,7 @@ index c38014f1..90a292f9 100644
  pub fn kernel_bluetooth() -> bool {
      cfg!(target_os = "linux") && Path::new("/sys/class/bluetooth").exists()
  }
-@@ -258,6 +277,18 @@ impl HelperStart {
+@@ -262,6 +281,18 @@ impl HelperStart {
  mod tests {
      use super::*;
  
@@ -87,10 +87,10 @@ index c38014f1..90a292f9 100644
          HelperStart {
              settings: HelperSettings {
 diff --git a/native/crates/livi-core/src/helper.rs b/native/crates/livi-core/src/helper.rs
-index 6b64341a..57cad55b 100644
+index 9be54133..6ddd66a6 100644
 --- a/native/crates/livi-core/src/helper.rs
 +++ b/native/crates/livi-core/src/helper.rs
-@@ -298,6 +298,29 @@ fn copy_lines(from: impl io::Read, mut put: impl FnMut(&str)) {
+@@ -299,6 +299,29 @@ fn copy_lines(from: impl io::Read, mut put: impl FnMut(&str)) {
      }
  }
  
@@ -117,10 +117,10 @@ index 6b64341a..57cad55b 100644
 +    }
 +}
 +
- async fn run(spec: Spec, stop: watch::Receiver<bool>) {
-     match spec.helper.clone() {
-         Helper::Process(bin) => run_process(&bin, spec, stop).await,
-@@ -339,7 +362,17 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
+ async fn run(mut spec: Spec, mut stop: watch::Receiver<bool>) {
+     if let Some(ready) = spec.ready.take() {
+         tokio::select! {
+@@ -346,7 +369,17 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
              return;
          }
          let mut child = match spawn(bin, &spec) {
@@ -140,10 +140,10 @@ index 6b64341a..57cad55b 100644
                  eprintln!("[core] cannot start the helper: {e}");
                  return;
 diff --git a/native/crates/livi-helper-stack/src/lib.rs b/native/crates/livi-helper-stack/src/lib.rs
-index 9e8a2180..62caef24 100644
+index 6a817251..9e52fd1a 100644
 --- a/native/crates/livi-helper-stack/src/lib.rs
 +++ b/native/crates/livi-helper-stack/src/lib.rs
-@@ -23,6 +23,7 @@ pub mod privileged;
+@@ -27,6 +27,7 @@ pub mod privileged;
  pub mod reconnect;
  pub mod sco;
  pub mod shared_sock;
@@ -278,10 +278,10 @@ index 00000000..a15d552e
 +    }
 +}
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index 225d5d33..d5697a95 100644
+index e98b8c6d..d9fe8714 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
-@@ -106,13 +106,18 @@ async fn start_when_there(
+@@ -107,13 +107,18 @@ async fn start_when_there(
      pairing: &Pairing,
  ) -> Result<(BtStarted, Owner), Box<dyn Error>> {
      loop {
@@ -300,7 +300,7 @@ index 225d5d33..d5697a95 100644
          // made after setup, which restarts bluetoothd where systemd runs it: this follower
          // starts from the owner that the registration below meets
          let mut restarts = Owner::follow(&conn, bluez_wait::BLUEZ).await?;
-@@ -266,6 +271,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -267,6 +272,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
          bt::IAP_CHANNEL
      );
      println!("[bt] {adapter} up ({})", bt::uptime());
@@ -309,10 +309,10 @@ index 225d5d33..d5697a95 100644
          bt_mac,
          ..b.identity.clone()
 diff --git a/native/crates/livi-helper/src/in_process.rs b/native/crates/livi-helper/src/in_process.rs
-index 8a12261c..32f424b6 100644
+index 3d9e570c..e08bb815 100644
 --- a/native/crates/livi-helper/src/in_process.rs
 +++ b/native/crates/livi-helper/src/in_process.rs
-@@ -156,6 +156,10 @@ fn serve(start: HelperStart, host: Host) -> Held {
+@@ -162,6 +162,10 @@ fn serve(start: HelperStart, host: Host) -> Held {
          bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
      let kernel_bt =
          !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
@@ -324,14 +324,14 @@ index 8a12261c..32f424b6 100644
      #[cfg(all(target_os = "linux", feature = "bluez"))]
      let mut early_bluetooth = (kernel_bt
 diff --git a/native/crates/livi-helperd/src/lib.rs b/native/crates/livi-helperd/src/lib.rs
-index 3f236e52..aa679230 100644
+index 65a85317..80218fe5 100644
 --- a/native/crates/livi-helperd/src/lib.rs
 +++ b/native/crates/livi-helperd/src/lib.rs
-@@ -151,6 +151,7 @@ pub fn main() -> ExitCode {
+@@ -169,6 +169,7 @@ pub fn main() -> ExitCode {
              .and_then(|t| t.split_whitespace().next().map(str::to_owned))
              .unwrap_or_else(|| "?".into());
          println!("[helperd] up (uptime {uptime}, pid {})", std::process::id());
 +        livi_helper_stack::start_nice::end_at_the_latest();
          leave_with_core();
-         run(linux_main::host())
-     }
+         let _gateway = linux_main::share_over_link();
+         linux_main::serve_web();

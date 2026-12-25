@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Mon, 21 Dec 2026 16:12:20 +0100
-Subject: [PATCH 501/531] Build the P2000 UI on a Mac without GStreamer
+Subject: [PATCH 134/175] Build the P2000 UI on a Mac without GStreamer
 
 livi-video-view needs GStreamer and was a plain macOS dependency of
 livi-ui, so the software-rendered P2000 UI could not be built there without

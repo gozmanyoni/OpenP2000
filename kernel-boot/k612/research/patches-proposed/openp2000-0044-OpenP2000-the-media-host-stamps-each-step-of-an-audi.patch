@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 19:40:15 +1100
-Subject: [PATCH 044/116] OpenP2000: the media host stamps each step of an
+Subject: [PATCH 044/175] OpenP2000: the media host stamps each step of an
  audio stream's answer
 
 On the car the media audio stream's answer reached core's handler about
@@ -30,7 +30,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 97 insertions(+), 4 deletions(-)
 
 diff --git a/native/crates/livi-output/src/audio.rs b/native/crates/livi-output/src/audio.rs
-index 2db28087..fac09dad 100644
+index 7080654b..43d5278d 100644
 --- a/native/crates/livi-output/src/audio.rs
 +++ b/native/crates/livi-output/src/audio.rs
 @@ -37,6 +37,8 @@ impl<O: Outside> Host<O> {
@@ -72,10 +72,10 @@ index 2db28087..fac09dad 100644
      }
  
 diff --git a/native/crates/livi-output/src/process.rs b/native/crates/livi-output/src/process.rs
-index 7a471d50..ee374b6d 100644
+index c1242e45..fcdac18b 100644
 --- a/native/crates/livi-output/src/process.rs
 +++ b/native/crates/livi-output/src/process.rs
-@@ -30,12 +30,38 @@ struct SocketWire {
+@@ -38,12 +38,38 @@ struct SocketWire {
  
  impl Wire for SocketWire {
      fn reply(&self, op: u8, id: u32, rest: &[u8]) {
@@ -114,7 +114,7 @@ index 7a471d50..ee374b6d 100644
  pub fn run(sock_path: &str, crash_log: &str) {
      use crate::startlog::{registry_change, registry_files, snapshot, uptime};
      eprintln!(
-@@ -225,3 +251,39 @@ fn arm_crash_handler(crash_log: &str) {
+@@ -235,3 +261,39 @@ fn arm_crash_handler(crash_log: &str) {
          signal(libc::SIGABRT, on_crash as *const () as usize);
      }
  }

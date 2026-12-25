@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:14:31 +1100
-Subject: [PATCH 124/125] OpenP2000: the screen receiver says how far the video
+Subject: [PATCH 124/175] OpenP2000: the screen receiver says how far the video
  runs behind the phone
 
 The player only sees a picture once it is read from the socket: a delay in the
@@ -30,7 +30,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-screen-stream/src/lag.rs
 
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 8950b1a..fa914b9 100644
+index 904d683c..9873a424 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -194,6 +194,33 @@ struct ReceiverState {
@@ -101,7 +101,7 @@ index 8950b1a..fa914b9 100644
              ));
          }
 diff --git a/native/crates/livi-output/src/tests.rs b/native/crates/livi-output/src/tests.rs
-index 51c4de2..a58e44f 100644
+index 51c4de21..a58e44fb 100644
 --- a/native/crates/livi-output/src/tests.rs
 +++ b/native/crates/livi-output/src/tests.rs
 @@ -2335,13 +2335,31 @@ fn the_statistics_name_the_plane_and_start_over_when_read() {
@@ -138,7 +138,7 @@ index 51c4de2..a58e44f 100644
  fn tap_body(rate: u32, channels: u8, device: &str, path: &str) -> Vec<u8> {
      let mut b = rate.to_le_bytes().to_vec();
 diff --git a/native/crates/livi-output/src/video.rs b/native/crates/livi-output/src/video.rs
-index aa905a1..d83bf2f 100644
+index aa905a1d..d83bf2f6 100644
 --- a/native/crates/livi-output/src/video.rs
 +++ b/native/crates/livi-output/src/video.rs
 @@ -144,6 +144,7 @@ impl<O: Outside> Host<O> {
@@ -151,7 +151,7 @@ index aa905a1..d83bf2f 100644
              state: state.clone(),
 diff --git a/native/crates/livi-screen-stream/src/lag.rs b/native/crates/livi-screen-stream/src/lag.rs
 new file mode 100644
-index 0000000..b0c8744
+index 00000000..b0c8744a
 --- /dev/null
 +++ b/native/crates/livi-screen-stream/src/lag.rs
 @@ -0,0 +1,162 @@
@@ -318,7 +318,7 @@ index 0000000..b0c8744
 +    }
 +}
 diff --git a/native/crates/livi-screen-stream/src/lib.rs b/native/crates/livi-screen-stream/src/lib.rs
-index 314b9c4..2402fb8 100644
+index 3e95f092..565524bb 100644
 --- a/native/crates/livi-screen-stream/src/lib.rs
 +++ b/native/crates/livi-screen-stream/src/lib.rs
 @@ -5,7 +5,11 @@
@@ -382,7 +382,7 @@ index 314b9c4..2402fb8 100644
      }
  }
 diff --git a/native/crates/livi-video/src/nal.rs b/native/crates/livi-video/src/nal.rs
-index c6308a5..7b7b467 100644
+index c6308a5b..7b7b467e 100644
 --- a/native/crates/livi-video/src/nal.rs
 +++ b/native/crates/livi-video/src/nal.rs
 @@ -78,6 +78,26 @@ pub fn classify_nal(frame: &[u8], codec: CpCodec) -> CpNalKind {

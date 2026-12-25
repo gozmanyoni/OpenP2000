@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Mon, 21 Dec 2026 16:53:09 +0100
-Subject: [PATCH 503/531] Give the P2000 UI layouts for the PCM 3.0's 400x240
+Subject: [PATCH 136/175] Give the P2000 UI layouts for the PCM 3.0's 400x240
 
 At 400x240 the wide layout lost content: the settings' fourth row, the
 volume slider, half of the equalizer and the buttons of a pairing request
@@ -55,10 +55,10 @@ Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
  create mode 100644 native/crates/livi-ui/ui/side_bar.slint
 
 diff --git a/.gitignore b/.gitignore
-index ab5510aa..0b47bada 100644
+index 087d8296..48a89740 100644
 --- a/.gitignore
 +++ b/.gitignore
-@@ -85,3 +85,6 @@ START-HERE.txt
+@@ -87,3 +87,6 @@ START-HERE.txt
  
  # Dependencies retained from the archived Electron checkout
  node_modules/
@@ -587,10 +587,10 @@ index 853d759d..83b1ebf8 100644
      ui.set_app("OpenP2000".into());
      // `--core`: the phone's time once it has set it (`clock`), blank before.
 diff --git a/native/crates/livi-ui/src/lib.rs b/native/crates/livi-ui/src/lib.rs
-index 25f275eb..4d1c9a80 100644
+index d930c13f..7e0bf12e 100644
 --- a/native/crates/livi-ui/src/lib.rs
 +++ b/native/crates/livi-ui/src/lib.rs
-@@ -533,7 +533,10 @@ fn wire(ui: &AppWindow, client: &Client) {
+@@ -577,7 +577,10 @@ fn wire(ui: &AppWindow, client: &Client) {
                      HomeTile::Carplay => "/projection",
                      HomeTile::Media if ui.get_home_media_enabled() => "/media",
                      HomeTile::Media => return,
@@ -603,10 +603,10 @@ index 25f275eb..4d1c9a80 100644
                  open_path(&ui, path);
                  keys_ui::home_destination_opened(&ui);
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index b5b059bd..5c9ca6a0 100644
+index f833960b..d872129f 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
-@@ -24,6 +24,9 @@ import { HomePage, HomeTile } from "home.slint";
+@@ -25,6 +25,9 @@ import { HomePage, HomeTile } from "home.slint";
  import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
  import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
  import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
@@ -614,9 +614,9 @@ index b5b059bd..5c9ca6a0 100644
 +import { CompactSetupPage } from "setup_compact.slint";
 +import { SideBar } from "side_bar.slint";
  
- export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
+ export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
  
-@@ -47,7 +50,12 @@ export component AppWindow inherits Window {
+@@ -48,7 +51,12 @@ export component AppWindow inherits Window {
      }
      in-out property <Page> page: Page.home;
      // The home tiles in screen order; the knob's focus index is a position here.
@@ -689,7 +689,7 @@ index b5b059bd..5c9ca6a0 100644
                  back => { root.projection-back(); }
              }
              if root.page == Page.media && root.local-video: Rectangle {
-@@ -368,7 +393,9 @@ export component AppWindow inherits Window {
+@@ -367,7 +392,9 @@ export component AppWindow inherits Window {
                  back => { root.media-back(); }
              }
              if root.page == Page.settings: SettingsView {
@@ -700,7 +700,7 @@ index b5b059bd..5c9ca6a0 100644
                  height: parent.height;
              }
              if root.page == Page.interaction: InteractionPage {
-@@ -386,9 +413,29 @@ export component AppWindow inherits Window {
+@@ -385,9 +412,29 @@ export component AppWindow inherits Window {
          }
      }
  
@@ -918,10 +918,10 @@ index 69ee472a..47c591c2 100644
                      outlined: c.outlined;
                      enabled: c.enabled;
 diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
-index 3f7641e0..08884713 100644
+index 4a242049..edc76938 100644
 --- a/native/crates/livi-ui/ui/media.slint
 +++ b/native/crates/livi-ui/ui/media.slint
-@@ -248,7 +248,99 @@ component PhonePlayer inherits Rectangle {
+@@ -247,7 +247,99 @@ component PhonePlayer inherits Rectangle {
          }
      }
  
@@ -1022,7 +1022,7 @@ index 3f7641e0..08884713 100644
          padding-top: geo.page-pad * 1px;
          padding-left: geo.page-pad * 1px;
          padding-right: geo.page-pad * 1px;
-@@ -472,7 +564,7 @@ export component MediaPage inherits Rectangle {
+@@ -467,7 +559,7 @@ export component MediaPage inherits Rectangle {
          height: Metrics.header-h;
          width: root.width * 0.4;
          Image {
@@ -1353,10 +1353,10 @@ index b1ee04c8..7f780574 100644
          color: #ffffff;
          font-size: 17px;
 diff --git a/native/crates/livi-ui/ui/settings/fields.slint b/native/crates/livi-ui/ui/settings/fields.slint
-index 3cfd5600..97560534 100644
+index fefe686b..4dd85bdf 100644
 --- a/native/crates/livi-ui/ui/settings/fields.slint
 +++ b/native/crates/livi-ui/ui/settings/fields.slint
-@@ -443,7 +443,7 @@ export component SliderBody inherits VerticalLayout {
+@@ -450,7 +450,7 @@ export component SliderBody inherits VerticalLayout {
  
      alignment: center;
      spacing: 8px;
@@ -1365,7 +1365,7 @@ index 3cfd5600..97560534 100644
          height: Ui.height * 0.24;
          Image {
              width: parent.height * 1.75;
-@@ -455,7 +455,7 @@ export component SliderBody inherits VerticalLayout {
+@@ -462,7 +462,7 @@ export component SliderBody inherits VerticalLayout {
      Text {
          height: Ui.height * 0.19;
          text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
@@ -1374,7 +1374,7 @@ index 3cfd5600..97560534 100644
          font-weight: 700;
          color: Theme.text;
          horizontal-alignment: center;
-@@ -468,6 +468,8 @@ export component SliderBody inherits VerticalLayout {
+@@ -475,6 +475,8 @@ export component SliderBody inherits VerticalLayout {
          Text { text: "−"; color: Theme.text; font-size: 48px * Ui.nbt-scale; vertical-alignment: center; }
          Slider {
              standalone: true;
@@ -1510,7 +1510,7 @@ index d5e35b23..f02f1a23 100644
      if root.data.has-swatch: Rectangle {
          y: (parent.height - self.height) / 2;
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index a2ee0ebd..a856e117 100644
+index bcd4afb3..d0d4979b 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
 @@ -14,6 +14,8 @@ import { SliderGrab } from "controls.slint";
@@ -1532,7 +1532,7 @@ index a2ee0ebd..a856e117 100644
      in property <[PickData]> picks;
      in property <float> number-value;
      in property <float> number-min;
-@@ -217,7 +222,7 @@ export component SettingsView inherits Rectangle {
+@@ -218,7 +223,7 @@ export component SettingsView inherits Rectangle {
  
      VerticalLayout {
          padding-left: Metrics.pad-x;
@@ -1541,7 +1541,7 @@ index a2ee0ebd..a856e117 100644
          padding-top: Metrics.pad-top;
          padding-bottom: Metrics.pad-bottom;
  
-@@ -239,10 +244,23 @@ export component SettingsView inherits Rectangle {
+@@ -240,10 +245,23 @@ export component SettingsView inherits Rectangle {
                  }
                  Rectangle { height: Metrics.header-mb; }
                  VerticalLayout {
@@ -1568,7 +1568,7 @@ index a2ee0ebd..a856e117 100644
                          background: transparent;
                          border-radius: 0px;
                          VerticalLayout {
-@@ -403,7 +421,7 @@ export component SettingsView inherits Rectangle {
+@@ -405,7 +423,7 @@ export component SettingsView inherits Rectangle {
                      }
                      if SettingsState.kind == ScreenKind.slider: SliderBody {
                          focused: Focus.main(SettingsState.focus-base);
@@ -1577,7 +1577,7 @@ index a2ee0ebd..a856e117 100644
                          title: SettingsState.title;
                          level: SettingsState.level;
                          text: SettingsState.level-text;
-@@ -426,7 +444,7 @@ export component SettingsView inherits Rectangle {
+@@ -428,7 +446,7 @@ export component SettingsView inherits Rectangle {
                      }
                      if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
                          // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
@@ -1586,7 +1586,7 @@ index a2ee0ebd..a856e117 100644
                          base: SettingsState.focus-base;
                          gains: SettingsState.eq-gains;
                          texts: SettingsState.eq-texts;
-@@ -449,6 +467,25 @@ export component SettingsView inherits Rectangle {
+@@ -451,6 +469,25 @@ export component SettingsView inherits Rectangle {
          if root.keyboard-shown: KeyboardPanel {}
      }
  

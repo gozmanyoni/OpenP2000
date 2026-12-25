@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Mon, 21 Dec 2026 17:26:05 +0100
-Subject: [PATCH 505/531] Calibrate the touch panel of the small screen
+Subject: [PATCH 138/175] Calibrate the touch panel of the small screen
 
 The PCM 3.0's MCU sends 8 bits per axis, and where the panel's edges lie
 is not known. Four crosses, read from the raw values, give the matrix; a
@@ -42,10 +42,10 @@ Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
  create mode 100644 native/crates/livi-ui/examples/openp2000/calibrate.rs
 
 diff --git a/native/crates/livi-ui-model/src/settings/custom/mod.rs b/native/crates/livi-ui-model/src/settings/custom/mod.rs
-index ce1b33f3..1cfd53c6 100644
+index e6b60e33..b819d778 100644
 --- a/native/crates/livi-ui-model/src/settings/custom/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/custom/mod.rs
-@@ -64,6 +64,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
+@@ -73,6 +73,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
          CustomPage::SshAccess => crate::settings::ssh_access::rows(),
          CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
          CustomPage::FirstSetup => crate::settings::first_setup::rows(),
@@ -54,7 +54,7 @@ index ce1b33f3..1cfd53c6 100644
      })
  }
 diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
-index 8e671316..e538f439 100644
+index b01fc093..d99d0246 100644
 --- a/native/crates/livi-ui-model/src/settings/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/mod.rs
 @@ -16,6 +16,7 @@ pub mod schemas;
@@ -66,10 +66,10 @@ index 8e671316..e538f439 100644
  pub mod view;
  pub mod web_setting;
 diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
-index 443e0606..a19500ce 100644
+index 465385d2..d016cf24 100644
 --- a/native/crates/livi-ui-model/src/settings/node.rs
 +++ b/native/crates/livi-ui-model/src/settings/node.rs
-@@ -145,6 +145,9 @@ pub enum CustomPage {
+@@ -155,6 +155,9 @@ pub enum CustomPage {
      /// OpenP2000 (fork only): Settings > System > Setup on the P2000, the
      /// Wi-Fi country and "Run again" (`settings::first_setup`).
      FirstSetup,
@@ -1558,10 +1558,10 @@ index ae532f0c..98155cc6 100644
          if finger.replace(now) == now {
              return;
 diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
-index adf47bc8..7f778098 100644
+index ee6dc3d4..262d1f30 100644
 --- a/native/crates/livi-ui/src/settings_ui/render.rs
 +++ b/native/crates/livi-ui/src/settings_ui/render.rs
-@@ -170,6 +170,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
+@@ -167,6 +167,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
          CustomPage::SshAccess => "SSH access",
          CustomPage::WifiPassword => "Wi-Fi password",
          CustomPage::FirstSetup => "Setup",

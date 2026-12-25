@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 09:06:27 +1100
-Subject: [PATCH 111/116] OpenP2000: reconnect gives up on a phone that takes
+Subject: [PATCH 111/175] OpenP2000: reconnect gives up on a phone that takes
  the link but no session
 
 On the car (2026-12-21) an iPhone that had forgotten the unit took every
@@ -28,10 +28,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 266 insertions(+), 23 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index ef1d4b91..6f83258d 100644
+index 261515d2..62f8530d 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -36,6 +36,30 @@ fn slow_wait(failed: u32) -> Duration {
+@@ -34,6 +34,30 @@ fn slow_wait(failed: u32) -> Duration {
  }
  const STALE: Duration = Duration::from_secs(10);
  
@@ -62,7 +62,7 @@ index ef1d4b91..6f83258d 100644
  /// Why a phone refused a page, as far as BlueZ's answer shows it. (OpenP2000.)
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub enum Refusal {
-@@ -45,6 +69,23 @@ pub enum Refusal {
+@@ -43,6 +67,23 @@ pub enum Refusal {
      /// `org.bluez.Error.AuthenticationFailed` or `...Rejected`: authentication failed
      /// without saying why.
      AuthFailed,
@@ -86,7 +86,7 @@ index ef1d4b91..6f83258d 100644
  }
  
  /// The refusal in a failed page's error text; timeouts, a busy controller and every other
-@@ -56,21 +97,27 @@ pub fn refusal_of(error: &str) -> Option<Refusal> {
+@@ -54,21 +95,27 @@ pub fn refusal_of(error: &str) -> Option<Refusal> {
          || error.contains("org.bluez.Error.AuthenticationRejected")
      {
          Some(Refusal::AuthFailed)
@@ -124,7 +124,7 @@ index ef1d4b91..6f83258d 100644
  async fn refused(
      radio: &impl Paging,
      mac: &str,
-@@ -93,17 +140,18 @@ async fn refused(
+@@ -91,17 +138,18 @@ async fn refused(
                  }
              );
          }
@@ -148,7 +148,7 @@ index ef1d4b91..6f83258d 100644
              }
          }
      }
-@@ -358,7 +406,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -360,7 +408,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              attempts.remove(mac);
              next_try.remove(mac);
              stale_since.remove(mac);
@@ -159,12 +159,16 @@ index ef1d4b91..6f83258d 100644
              strikes.remove(mac);
              continue;
          }
-@@ -390,13 +440,15 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -392,17 +442,19 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              }
              Link::Up => {
                  pace.ready();
 -                attempts.remove(mac);
 -                next_try.remove(mac);
+                 if radio.pairing(mac).await {
+                     stale_since.remove(mac);
+                     continue;
+                 }
 +                // OpenP2000: a link is no success by itself: the page backoff goes on, and a
 +                // link that brings no session is a strike (an iPhone that forgot the unit
 +                // takes the link and refuses iAP2, 2026-12-21).
@@ -177,7 +181,7 @@ index ef1d4b91..6f83258d 100644
                  } else {
                      radio.poke(mac, wake).await;
                  }
-@@ -433,7 +485,6 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -439,7 +491,6 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
                      println!("[bt] reconnect: {mac} answered the page after {failed} failed");
                  }
                  next_try.remove(mac);
@@ -185,7 +189,7 @@ index ef1d4b91..6f83258d 100644
                  continue;
              }
              Some(false) => {
-@@ -447,7 +498,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -453,7 +504,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          }
          let n = attempts.entry(mac.clone()).or_insert(0);
          *n += 1;
@@ -194,7 +198,7 @@ index ef1d4b91..6f83258d 100644
          if let Some(wait) = wait {
              next_try.insert(mac.clone(), Instant::now() + wait);
          }
-@@ -886,7 +937,8 @@ mod tests {
+@@ -944,7 +995,8 @@ mod tests {
  
      #[tokio::test(start_paused = true)]
      async fn the_last_phone_gets_the_first_two_pages() {
@@ -204,7 +208,7 @@ index ef1d4b91..6f83258d 100644
          let state = two();
          state.wireless_up("bb");
          state.wireless_down("bb");
-@@ -1103,13 +1155,13 @@ mod tests {
+@@ -1161,13 +1213,13 @@ mod tests {
      async fn plain_authentication_failures_stop_the_pages_but_keep_the_bond() {
          let radio = refusing(Some(Refusal::AuthFailed), 300);
          run(radio.clone(), one()).await;
@@ -220,7 +224,7 @@ index ef1d4b91..6f83258d 100644
          run(radio.clone(), one()).await;
          assert!(radio.paged.load(Ordering::SeqCst) > FAST_ATTEMPTS);
          assert_eq!(radio.forgotten.load(Ordering::SeqCst), 0);
-@@ -1159,4 +1211,195 @@ mod tests {
+@@ -1217,4 +1269,195 @@ mod tests {
          run(radio.clone(), one()).await;
          assert_eq!(radio.paged.load(Ordering::SeqCst), 2, "paged again after the pairing");
      }

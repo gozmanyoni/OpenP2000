@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:19:34 +1100
-Subject: [PATCH 126/133] OpenP2000: files and AirPlay on the video layer, one
+Subject: [PATCH 126/175] OpenP2000: files and AirPlay on the video layer, one
  owner at a time
 
 The URL player got the raw word "arkfb" as its sink and had no output. It now
@@ -27,7 +27,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  native/crates/livi-video-player/src/arkfb.rs  | 381 ++++++++++++++----
  .../crates/livi-video-player/src/hw_only.rs   | 219 ++++++++++
  native/crates/livi-video-player/src/lib.rs    |   4 +-
- .../livi-video-player/src/url_player.rs       |  98 ++++-
+ .../livi-video-player/src/url_player.rs       |  94 ++++-
  native/crates/openp2000-arkfb/src/abi.rs      |  65 +++
  native/crates/openp2000-arkfb/src/device.rs   |  42 +-
  native/crates/openp2000-arkfb/src/format.rs   | 137 +++++++
@@ -35,15 +35,15 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  native/crates/openp2000-arkfb/src/lib.rs      |   1 +
  .../crates/openp2000-arkfb/src/presenter.rs   | 170 +++++++-
  native/crates/openp2000-arkfb/src/turns.rs    | 209 ++++++++++
- 13 files changed, 1346 insertions(+), 107 deletions(-)
+ 13 files changed, 1340 insertions(+), 109 deletions(-)
  create mode 100644 native/crates/livi-video-player/src/hw_only.rs
  create mode 100644 native/crates/openp2000-arkfb/src/turns.rs
 
 diff --git a/native/crates/livi-audio/src/file.rs b/native/crates/livi-audio/src/file.rs
-index 1a756526..87d462c7 100644
+index cdde2fb8..92a60ecc 100644
 --- a/native/crates/livi-audio/src/file.rs
 +++ b/native/crates/livi-audio/src/file.rs
-@@ -99,6 +99,7 @@ impl FileDecoder {
+@@ -95,6 +95,7 @@ impl FileDecoder {
              buffered_percent: None,
              ended: h.ended,
              failed: h.failed,
@@ -931,7 +931,7 @@ index 00000000..792a256b
 +    }
 +}
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 4deec087..009ccb10 100644
+index e37a1b83..3a5d9e96 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -17,6 +17,8 @@ mod arkfb;
@@ -943,7 +943,7 @@ index 4deec087..009ccb10 100644
  #[cfg(in_process)]
  mod in_process_view;
  #[cfg(test)]
-@@ -885,7 +887,7 @@ impl Player {
+@@ -898,7 +900,7 @@ impl Player {
                  .by_name("src")
                  .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
              #[cfg(feature = "arkfb-sink")]
@@ -953,10 +953,10 @@ index 4deec087..009ccb10 100644
              pipeline,
          };
 diff --git a/native/crates/livi-video-player/src/url_player.rs b/native/crates/livi-video-player/src/url_player.rs
-index 175eb17c..b23de87d 100644
+index f8607d37..3cc92e3f 100644
 --- a/native/crates/livi-video-player/src/url_player.rs
 +++ b/native/crates/livi-video-player/src/url_player.rs
-@@ -20,6 +20,27 @@ pub struct UrlPlayer {
+@@ -20,6 +20,17 @@ pub struct UrlPlayer {
      heard: Arc<Mutex<Heard>>,
      view: crate::WindowView,
      say: Say,
@@ -971,20 +971,10 @@ index 175eb17c..b23de87d 100644
 +    return crate::arkfb::chosen();
 +    #[cfg(not(feature = "arkfb-sink"))]
 +    false
-+}
-+
-+/// OpenP2000: a file on the layer needs no buffering against a network, and `native-video`
-+/// keeps playbin3's converters (system memory) out of the way between decoder and layer.
-+fn flags(on_layer: bool, url: &str) -> &'static str {
-+    match (on_layer, url.starts_with("file://")) {
-+        (false, _) => "video+audio+soft-volume+buffering",
-+        (true, false) => "video+audio+soft-volume+native-video+buffering",
-+        (true, true) => "video+audio+soft-volume+native-video",
-+    }
  }
  
  #[derive(Default)]
-@@ -27,6 +48,7 @@ struct Heard {
+@@ -27,6 +38,7 @@ struct Heard {
      buffered_percent: Option<u8>,
      ended: bool,
      failed: bool,
@@ -992,12 +982,12 @@ index 175eb17c..b23de87d 100644
      hold: Hold,
      start_at: Option<f64>,
      tags: FileTags,
-@@ -76,7 +98,16 @@ impl UrlPlayer {
+@@ -76,7 +88,16 @@ impl UrlPlayer {
              .build()
              .inspect_err(|e| say(&format!("[gst_video] no playbin3: {e}")))
              .ok()?;
--        playbin.set_property_from_str("flags", "video+audio+soft-volume+buffering");
-+        playbin.set_property_from_str("flags", flags(on_layer(), url));
+-        playbin.set_property_from_str("flags", &flags(url));
++        playbin.set_property_from_str("flags", &flags(on_layer(), url));
 +        #[cfg(feature = "arkfb-sink")]
 +        let (video, layer) = if on_layer() {
 +            crate::hw_only::no_software_decoders();
@@ -1008,9 +998,9 @@ index 175eb17c..b23de87d 100644
 +        };
 +        #[cfg(not(feature = "arkfb-sink"))]
          let video = video_sink(&say)?;
-         let view = crate::WindowView::new();
-         view.attach(window, crate::RANK_URL, Some(&video));
-@@ -99,6 +130,8 @@ impl UrlPlayer {
+         if cfg!(livi_os) {
+             video.set_property("sync", true);
+@@ -102,6 +123,8 @@ impl UrlPlayer {
              heard,
              view,
              say,
@@ -1019,7 +1009,7 @@ index 175eb17c..b23de87d 100644
          })
      }
  
-@@ -119,6 +152,10 @@ impl UrlPlayer {
+@@ -122,6 +145,10 @@ impl UrlPlayer {
      pub fn stop(&self) {
          (self.say)("[gst_video] stop, everything it held goes");
          let _ = self.playbin.set_state(gst::State::Null);
@@ -1030,7 +1020,7 @@ index 175eb17c..b23de87d 100644
          self.view.remove();
      }
  
-@@ -195,7 +232,8 @@ impl UrlPlayer {
+@@ -198,7 +225,8 @@ impl UrlPlayer {
              .playbin
              .property::<Option<String>>("uri")
              .unwrap_or_default();
@@ -1040,7 +1030,7 @@ index 175eb17c..b23de87d 100644
              return;
          }
          let at = self
-@@ -227,6 +265,7 @@ impl UrlPlayer {
+@@ -230,6 +258,7 @@ impl UrlPlayer {
              buffered_percent: heard.buffered_percent,
              ended: heard.ended,
              failed: heard.failed,
@@ -1048,7 +1038,25 @@ index 175eb17c..b23de87d 100644
          }
      }
  }
-@@ -359,6 +398,8 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say:
+@@ -300,13 +329,15 @@ fn still(uri: &str, at: gst::ClockTime) -> Option<Vec<u8>> {
+     shot
+ }
+ 
+-fn flags(url: &str) -> String {
++/// OpenP2000: on the layer `native-video` keeps playbin3's converters (system memory) out of the
++/// way between decoder and layer.
++fn flags(on_layer: bool, url: &str) -> String {
+     let flags = if url.starts_with("file://") || url.starts_with("fd://") {
+         "video+audio+soft-volume"
+     } else {
+         "video+audio+soft-volume+buffering"
+     };
+-    if cfg!(livi_os) {
++    if on_layer || cfg!(livi_os) {
+         format!("native-video+{flags}")
+     } else {
+         flags.to_owned()
+@@ -375,6 +406,8 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say:
      let Some(bus) = playbin.bus() else { return };
      let player = playbin.downgrade();
      let own_name = playbin.name().to_string();
@@ -1057,7 +1065,7 @@ index 175eb17c..b23de87d 100644
      bus.set_sync_handler(move |_, msg| {
          crate::name_window(msg, plane);
          let src = msg.src().map(|s| s.name().to_string()).unwrap_or_default();
-@@ -417,7 +458,25 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say:
+@@ -433,7 +466,25 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say:
                      w.debug().unwrap_or_default()
                  ));
              }
@@ -1083,7 +1091,7 @@ index 175eb17c..b23de87d 100644
                  for stream in c.stream_collection().iter() {
                      let caps = stream.caps();
                      let what = caps
-@@ -470,6 +529,31 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say:
+@@ -486,6 +537,31 @@ fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say:
      });
  }
  
@@ -1115,7 +1123,7 @@ index 175eb17c..b23de87d 100644
  fn seek_to(playbin: &gst::Element, seconds: f64, say: &Say) {
      let to = gst::ClockTime::from_nseconds((seconds.max(0.0) * 1e9) as u64);
      let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT;
-@@ -501,6 +585,16 @@ fn seekable(playbin: &gst::Element) -> Option<(f64, f64)> {
+@@ -517,6 +593,16 @@ fn seekable(playbin: &gst::Element) -> Option<(f64, f64)> {
  mod tests {
      use super::*;
  
@@ -1123,9 +1131,9 @@ index 175eb17c..b23de87d 100644
 +    fn only_the_layer_changes_the_flags() {
 +        assert_eq!(
 +            flags(false, "file:///a.mp4"),
-+            "video+audio+soft-volume+buffering"
++            "video+audio+soft-volume"
 +        );
-+        assert!(flags(true, "file:///a.mp4").ends_with("native-video"));
++        assert!(flags(true, "file:///a.mp4").starts_with("native-video+"));
 +        assert!(flags(true, "http://a/b").contains("buffering"));
 +    }
 +

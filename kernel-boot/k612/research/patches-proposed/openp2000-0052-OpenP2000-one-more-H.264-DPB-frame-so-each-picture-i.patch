@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 20:42:41 +1100
-Subject: [PATCH 052/116] OpenP2000: one more H.264 DPB frame so each picture
+Subject: [PATCH 052/175] OpenP2000: one more H.264 DPB frame so each picture
  is shown at once
 
 The player rewrites the SPS in an H.264 stream's avcC codec_data (and
@@ -24,10 +24,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 48 insertions(+), 1 deletion(-)
 
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 59372001..94780926 100644
+index d6c940ce..7ab4a70c 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -393,6 +393,9 @@ pub struct Player {
+@@ -406,6 +406,9 @@ pub struct Player {
      decoder: String,
      handle: usize,
      codec_data: Vec<u8>,
@@ -37,7 +37,7 @@ index 59372001..94780926 100644
      decoding: Mutex<Option<Decoding>>,
      to_keyframe: AtomicBool,
      started: AtomicBool,
-@@ -497,13 +500,20 @@ impl Player {
+@@ -510,13 +513,20 @@ impl Player {
                  stamped(&format!("[gst_video] player {id} sps {facts}"))
              );
          }
@@ -59,7 +59,7 @@ index 59372001..94780926 100644
              decoding: Mutex::new(None),
              to_keyframe: AtomicBool::new(false),
              started: AtomicBool::new(false),
-@@ -847,6 +857,11 @@ impl Player {
+@@ -860,6 +870,11 @@ impl Player {
          {
              t.fed(fed_kind(self.codec, data));
          }
@@ -71,7 +71,7 @@ index 59372001..94780926 100644
          let mut bytes = self
              .spare
              .lock()
-@@ -896,6 +911,38 @@ impl Player {
+@@ -909,6 +924,38 @@ impl Player {
      }
  }
  

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 12:07:27 +1100
-Subject: [PATCH 018/116] OpenP2000: pair from the screen, keep a pairing
+Subject: [PATCH 018/175] OpenP2000: pair from the screen, keep a pairing
  phone, unblock SSH
 
 The P2000 UI had no pairing prompt: a phone's pairing request reached core
@@ -48,7 +48,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 native/crates/livi-ui/examples/openp2000/pairing.rs
 
 diff --git a/native/crates/livi-helper-stack/src/pairing.rs b/native/crates/livi-helper-stack/src/pairing.rs
-index cf60c5ab..8770d86b 100644
+index c954d029..abcc2021 100644
 --- a/native/crates/livi-helper-stack/src/pairing.rs
 +++ b/native/crates/livi-helper-stack/src/pairing.rs
 @@ -10,7 +10,10 @@ use livi_core_proto::aa_events::AaHelperEvent;
@@ -60,20 +60,20 @@ index cf60c5ab..8770d86b 100644
 +/// find the prompt on the car's screen and the code on the phone, and BlueZ waits longer than
 +/// this for its agent. (OpenP2000.)
 +pub const ANSWER_WAIT: Duration = Duration::from_secs(25);
+ const PIN_WAIT: Duration = Duration::from_secs(50);
  
  type Answer = Box<dyn FnOnce(bool) + Send>;
- 
-@@ -23,7 +26,8 @@ pub struct Pairing {
+@@ -24,7 +27,8 @@ pub struct Pairing {
  #[derive(Default)]
  struct Inner {
      next: u32,
 -    waiting: HashMap<u32, Answer>,
 +    /// The open requests: the phone's address and what answers it.
 +    waiting: HashMap<u32, (String, Answer)>,
+     dialing: Option<String>,
+     pin: Option<tokio::sync::oneshot::Sender<String>>,
  }
- 
- impl Pairing {
-@@ -49,7 +53,7 @@ impl Pairing {
+@@ -52,7 +56,7 @@ impl Pairing {
              let mut inner = self.inner.lock().unwrap();
              inner.next = inner.next.wrapping_add(1);
              let id = inner.next;
@@ -82,7 +82,7 @@ index cf60c5ab..8770d86b 100644
              id
          };
          println!("[pairing] {mac} asks to pair, waiting for the user");
-@@ -79,8 +83,20 @@ impl Pairing {
+@@ -82,8 +86,20 @@ impl Pairing {
          }
      }
  
@@ -104,8 +104,8 @@ index cf60c5ab..8770d86b 100644
              return false;
          };
          println!(
-@@ -119,6 +135,27 @@ mod tests {
-         assert_eq!(done, AaHelperEvent::PairingDone { id });
+@@ -201,6 +217,27 @@ mod tests {
+         );
      }
  
 +    #[tokio::test]
@@ -133,10 +133,10 @@ index cf60c5ab..8770d86b 100644
      async fn no_answer_declines() {
          let pairing = Pairing::default();
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index 8537ed6a..b6e2bf3a 100644
+index 9d681e72..d894fc68 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -15,6 +15,22 @@ pub const PING_TIMEOUT: Duration = Duration::from_secs(1);
+@@ -16,6 +16,22 @@ pub const PING_TIMEOUT: Duration = Duration::from_secs(1);
  const FAST_INTERVAL: Duration = Duration::from_secs(1);
  const FAST_ATTEMPTS: u32 = 15;
  const SLOW_INTERVAL: Duration = Duration::from_secs(30);
@@ -159,7 +159,7 @@ index 8537ed6a..b6e2bf3a 100644
  const STALE: Duration = Duration::from_secs(10);
  
  /// `LIVI_BT_PAGE_AT_ONCE=1`: page the first reconnect target as soon as the adapter is up
-@@ -123,6 +139,12 @@ pub trait Paging {
+@@ -128,6 +144,12 @@ pub trait Paging {
      fn disconnect(&self, _mac: &str) -> impl Future<Output = ()> + Send {
          async {}
      }
@@ -172,7 +172,7 @@ index 8537ed6a..b6e2bf3a 100644
  }
  
  pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
-@@ -168,6 +190,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -173,6 +195,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              stale_since.remove(mac);
              continue;
          }
@@ -183,7 +183,7 @@ index 8537ed6a..b6e2bf3a 100644
          match radio.link(mac).await {
              Link::Unknown => {
                  if pace.not_ready(NotReady::UnknownDevice) {
-@@ -216,7 +242,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -225,7 +251,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          let n = attempts.entry(mac.clone()).or_insert(0);
          *n += 1;
          if *n >= FAST_ATTEMPTS {
@@ -192,7 +192,7 @@ index 8537ed6a..b6e2bf3a 100644
          }
      }
  }
-@@ -226,6 +252,8 @@ pub struct Bluez {
+@@ -235,6 +261,8 @@ pub struct Bluez {
      pub conn: Connection,
      pub adapter: String,
      pub ap_iface: String,
@@ -201,7 +201,7 @@ index 8537ed6a..b6e2bf3a 100644
  }
  
  #[cfg(feature = "bluez")]
-@@ -268,6 +296,10 @@ impl Paging for Bluez {
+@@ -282,6 +310,10 @@ impl Paging for Bluez {
      async fn disconnect(&self, mac: &str) {
          let _ = disconnect(&self.conn, &device_path(&self.adapter, mac)).await;
      }
@@ -212,9 +212,9 @@ index 8537ed6a..b6e2bf3a 100644
  }
  
  #[cfg(feature = "bluez")]
-@@ -338,6 +370,93 @@ async fn disconnect(conn: &Connection, path: &str) -> Result<(), zbus::Error> {
- #[cfg(test)]
- mod tests {
+@@ -354,6 +386,93 @@ mod tests {
+     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+ 
      use super::*;
 +    use std::sync::Mutex;
 +    use std::sync::atomic::{AtomicU32, Ordering};
@@ -304,13 +304,13 @@ index 8537ed6a..b6e2bf3a 100644
 +        assert_eq!(looks(true).await, (0, 0));
 +    }
  
-     #[test]
-     fn paging_at_once_is_asked_for_with_one() {
+     #[derive(Clone, Default)]
+     struct Radio {
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index 150b045b..23cb2bd6 100644
+index aa70d1da..86c5883b 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
-@@ -124,6 +124,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -129,6 +129,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
              conn: conn.clone(),
              adapter: adapter.clone(),
              ap_iface: b.cp.wifi_iface.clone(),

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 09:15:10 +1100
-Subject: [PATCH 026/116] OpenP2000: the media host logs its start, registry
+Subject: [PATCH 026/175] OpenP2000: the media host logs its start, registry
  and first answers
 
 livi-gst-host initialises GStreamer (the plugin registry) before it
@@ -28,7 +28,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-output/src/startlog.rs
 
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 5fed75f1..11e73ad8 100644
+index 46e13419..df9542ca 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -29,6 +29,7 @@ pub mod process;
@@ -40,10 +40,10 @@ index 5fed75f1..11e73ad8 100644
  mod video;
  
 diff --git a/native/crates/livi-output/src/process.rs b/native/crates/livi-output/src/process.rs
-index 3a1ef2c0..87c92f1f 100644
+index 9ae8a542..5ecf433e 100644
 --- a/native/crates/livi-output/src/process.rs
 +++ b/native/crates/livi-output/src/process.rs
-@@ -37,14 +37,32 @@ impl Wire for SocketWire {
+@@ -45,16 +45,34 @@ impl Wire for SocketWire {
  }
  
  pub fn run(sock_path: &str, crash_log: &str) {
@@ -53,6 +53,8 @@ index 3a1ef2c0..87c92f1f 100644
 +        uptime(),
 +        std::process::id()
 +    );
+     #[cfg(target_os = "linux")]
+     livi_netstack::client::from_env();
      glib::set_prgname(Some(livi_output_proto::VIDEO_APP_ID));
 +    // OpenP2000: GStreamer's start (the plugin registry) comes before the connection to core, so
 +    // every answer core waits for comes after it; say how long it took and what it did.
@@ -254,7 +256,7 @@ index 57e5dce1..f81681ae 100644
  
      pub(super) fn route_feed(&mut self, id: u32, rest: &[u8]) {
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index e49eb6b7..7e659bb7 100644
+index 6dfce326..230ab23c 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -67,6 +67,26 @@ pub fn ensure_init() {
@@ -284,7 +286,7 @@ index e49eb6b7..7e659bb7 100644
  static NAMING: Mutex<bool> = Mutex::new(false);
  static NAMED: Condvar = Condvar::new();
  const NAMING_WAIT: Duration = Duration::from_secs(1);
-@@ -571,13 +591,17 @@ impl Player {
+@@ -584,13 +604,17 @@ impl Player {
          };
  
          let desc = describe(with_cal);

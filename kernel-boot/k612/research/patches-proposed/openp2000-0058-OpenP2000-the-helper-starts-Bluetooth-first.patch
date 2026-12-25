@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 08:26:01 +1100
-Subject: [PATCH 058/116] OpenP2000: the helper starts Bluetooth first
+Subject: [PATCH 058/175] OpenP2000: the helper starts Bluetooth first
 
 On the car the adapter was powered 3.4 s after the helper started,
 and the BlueZ start only began after the MFi probe, the sockets and
@@ -23,14 +23,14 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
  native/crates/livi-helper-stack/src/bt.rs   |  22 ++++-
  native/crates/livi-helper/src/bluez.rs      | 100 +++++++++++++++++++-
- native/crates/livi-helper/src/in_process.rs |  24 ++++-
- 3 files changed, 138 insertions(+), 8 deletions(-)
+ native/crates/livi-helper/src/in_process.rs |  28 ++++--
+ 3 files changed, 140 insertions(+), 10 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index eee43055..a5d4f9b1 100644
+index 383f2a0f..d1b2853d 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -383,8 +383,21 @@ async fn unblock_radio() {
+@@ -415,8 +415,21 @@ async fn unblock_radio() {
          .await;
  }
  
@@ -52,7 +52,7 @@ index eee43055..a5d4f9b1 100644
      set_prop(conn, adapter_path, "Powered", Variant::from(true)).await
  }
  
-@@ -522,7 +535,7 @@ async fn settle(
+@@ -554,7 +567,7 @@ async fn settle(
      }
      if power {
          power_up(conn, &adapter_path).await?;
@@ -61,7 +61,7 @@ index eee43055..a5d4f9b1 100644
      }
      set_prop(
          conn,
-@@ -1115,6 +1128,13 @@ pub fn on_cable(
+@@ -1191,6 +1204,13 @@ pub fn on_cable(
  mod tests {
      use super::*;
  
@@ -76,19 +76,19 @@ index eee43055..a5d4f9b1 100644
      fn rfkill_runs_only_for_a_blocked_or_unknown_bluetooth_radio() {
          let root = std::env::temp_dir().join(format!("livi-rfkill-{}", std::process::id()));
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index 5aaf6d98..225d5d33 100644
+index c809b7eb..e98b8c6d 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
 @@ -41,6 +41,8 @@ pub struct Bluetooth {
-     pub wired_phones: WiredPhones,
      pub sco_sink: ScoSink,
      pub pairing: Pairing,
+     pub network: watch::Receiver<bool>,
 +    /// OpenP2000: the BlueZ start already under way (`start_early`), or `None` to start it here.
 +    pub early: Option<EarlyStart>,
  }
  
  pub fn session_cp(cp: &CpConfig, dongle_ap: bool) -> CpConfig {
-@@ -141,6 +143,59 @@ type BtStarted = (
+@@ -142,6 +144,59 @@ type BtStarted = (
      bt::Held,
  );
  
@@ -148,7 +148,7 @@ index 5aaf6d98..225d5d33 100644
  /// What a bluetoothd that restarted is told again: the agent, the profiles, the adapter's
  /// state, HFP, the media player and (when on) Android Auto. The objects stay served on the
  /// same connection, so connections still arrive where they did. (OpenP2000.)
-@@ -195,15 +250,22 @@ impl Again {
+@@ -196,15 +251,22 @@ impl Again {
  
  pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(), Box<dyn Error>> {
      let wireless = b.wireless;
@@ -174,7 +174,7 @@ index 5aaf6d98..225d5d33 100644
      let identity = Identity {
          bt_mac,
          ..b.identity.clone()
-@@ -400,3 +462,35 @@ impl Drop for AbortOnDrop {
+@@ -402,3 +464,35 @@ impl Drop for AbortOnDrop {
          self.0.abort();
      }
  }
@@ -211,22 +211,19 @@ index 5aaf6d98..225d5d33 100644
 +    }
 +}
 diff --git a/native/crates/livi-helper/src/in_process.rs b/native/crates/livi-helper/src/in_process.rs
-index acf39cd9..8a12261c 100644
+index 1f63df11..3d9e570c 100644
 --- a/native/crates/livi-helper/src/in_process.rs
 +++ b/native/crates/livi-helper/src/in_process.rs
-@@ -150,17 +150,32 @@ fn chip(start: &HelperStart, host: &Host) -> Option<Box<dyn AuthCoprocessor + Se
+@@ -156,6 +156,27 @@ fn chip(start: &HelperStart, host: &Host) -> Option<Box<dyn AuthCoprocessor + Se
  fn serve(start: HelperStart, host: Host) -> Held {
      #[cfg(target_os = "linux")]
      tokio::task::spawn_blocking(iap2_usbmux::drop_name_bound_profiles);
--    let chip = chip(&start, &host);
--    let own_chip = chip.is_some();
--    let link = watch_link(&host);
 +    let pairing = livi_helper_stack::pairing::Pairing::default();
-     let bt_adapter = start.settings.bt_adapter.as_str();
-     let over_dongle =
-         bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
-     let kernel_bt =
-         !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
++    let bt_adapter = start.settings.bt_adapter.as_str();
++    let over_dongle =
++        bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
++    let kernel_bt =
++        !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
 +    // OpenP2000: the adapter's start runs from here, alongside the steps below.
 +    #[cfg(all(target_os = "linux", feature = "bluez"))]
 +    let mut early_bluetooth = (kernel_bt
@@ -242,19 +239,28 @@ index acf39cd9..8a12261c 100644
 +            pairing.clone(),
 +        )
 +    });
-+    let chip = chip(&start, &host);
-+    let own_chip = chip.is_some();
-+    let link = watch_link(&host);
+     let chip = chip(&start, &host);
+     let own_chip = chip.is_some();
+     #[cfg(target_os = "android")]
+@@ -165,14 +186,8 @@ fn serve(start: HelperStart, host: Host) -> Held {
+         #[cfg(target_os = "android")]
+         &link_net,
+     );
+-    let bt_adapter = start.settings.bt_adapter.as_str();
+-    let over_dongle =
+-        bt_adapter == livi_link_host::link::CHOICE || bt_adapter == livi_core_proto::helper::MODULE;
+-    let kernel_bt =
+-        !over_dongle && cfg!(feature = "bluez") && livi_core_proto::helper::kernel_bluetooth();
      let dongle_ap = start.settings.wifi_iface == livi_link_host::link::CHOICE;
      let dongle = crate::bt_dongle::Dongle::default();
 -    let pairing = livi_helper_stack::pairing::Pairing::default();
-     let auth = SharedCoprocessor::new(chip.unwrap_or_else(|| Box::new(NoCoprocessor)));
-     let (identity, cp) = crate::carplay(&start, Transport::Wired);
-     #[cfg(all(target_os = "linux", feature = "bluez"))]
-@@ -401,6 +416,7 @@ fn serve(start: HelperStart, host: Host) -> Held {
-             wired_phones: wired_phones.clone(),
+     let (offer, network) = watch::channel(false);
+     #[cfg(target_os = "linux")]
+     if start.settings.wireless_android_auto && bt_adapter != livi_core_proto::helper::MODULE {
+@@ -454,6 +469,7 @@ fn serve(start: HelperStart, host: Host) -> Held {
              sco_sink: sco_sink.clone(),
              pairing: pairing.clone(),
+             network,
 +            early: early_bluetooth.take(),
          };
          let shared = host.sockets.shared.clone();

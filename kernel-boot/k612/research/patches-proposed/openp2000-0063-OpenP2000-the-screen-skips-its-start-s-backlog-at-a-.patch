@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 11:14:45 +1100
-Subject: [PATCH 063/116] OpenP2000: the screen skips its start's backlog at a
+Subject: [PATCH 063/175] OpenP2000: the screen skips its start's backlog at a
  fresh keyframe
 
 On the car (2026-12-19, run17) 74 pictures queued in front of the
@@ -53,10 +53,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-video-player/src/catch_up.rs
 
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index bf67694b..440cea6c 100644
+index 6c15f778..cde87f5e 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -830,6 +830,11 @@ impl Projection {
+@@ -867,6 +867,11 @@ impl Projection {
                          println!("[core] airplay video: first frame at the decoder");
                          self.ap_video_shown();
                      }
@@ -69,7 +69,7 @@ index bf67694b..440cea6c 100644
                      Err(broadcast::error::RecvError::Lagged(n)) => {
                          eprintln!("[core] missed {n} output events");
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index d1f702ab..feab32bf 100644
+index c0d7205d..a6b50dd8 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -59,6 +59,10 @@ pub enum OutputEvent {
@@ -142,7 +142,7 @@ index 8c3cb25c..a79a4e3c 100644
  
  impl UrlPlay for UrlPlayer {
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index c34ae615..29504e4e 100644
+index 4206e01f..0f8c8080 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -100,6 +100,10 @@ pub trait Plane: 'static {
@@ -763,7 +763,7 @@ index 00000000..c5fe9867
 +    }
 +}
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index d0d12e41..6d347086 100644
+index 1b796544..05ca16fb 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -15,6 +15,7 @@ use std::time::Duration;
@@ -774,7 +774,7 @@ index d0d12e41..6d347086 100644
  mod hold_trace; // OpenP2000: which element holds a picture until the next one
  #[cfg(in_process)]
  mod in_process_view;
-@@ -533,6 +534,12 @@ pub struct Player {
+@@ -546,6 +547,12 @@ pub struct Player {
      spare: Spare,
      /// The sender gives the next keyframe only with the next format.
      held: Mutex<Vec<Vec<u8>>>,
@@ -787,7 +787,7 @@ index d0d12e41..6d347086 100644
  }
  
  struct Decoding {
-@@ -543,6 +550,8 @@ struct Decoding {
+@@ -556,6 +563,8 @@ struct Decoding {
      arkfb: Option<arkfb::ArkFb>,
      /// OpenP2000: start-up timing lines (`LIVI_GST_START_TRACE=0` turns them off).
      trace: Option<Arc<start_trace::StartTrace>>,
@@ -796,7 +796,7 @@ index d0d12e41..6d347086 100644
  }
  
  impl Decoding {
-@@ -650,6 +659,9 @@ impl Player {
+@@ -663,6 +672,9 @@ impl Player {
              view: WindowView::new(),
              spare: Spare::default(),
              held: Mutex::new(Vec::new()),
@@ -806,7 +806,7 @@ index d0d12e41..6d347086 100644
          };
          if !player.acquire()? {
              eprintln!(
-@@ -786,6 +798,7 @@ impl Player {
+@@ -799,6 +811,7 @@ impl Player {
          let pipeline = Self::parse(self.codec, &self.decoder, with_cal, self.handle)?;
          let d = Decoding {
              trace,
@@ -814,7 +814,7 @@ index d0d12e41..6d347086 100644
              appsrc: pipeline
                  .by_name("src")
                  .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
-@@ -815,6 +828,7 @@ impl Player {
+@@ -828,6 +841,7 @@ impl Player {
              }
              install_decoder_probes(&dec, &self.decoder, &to_stderr());
              start_trace::count_first_picture(&dec); // OpenP2000
@@ -822,7 +822,7 @@ index d0d12e41..6d347086 100644
              // OpenP2000: the parser (the element in front of the queue before the decoder)
              let parser = d
                  .pipeline
-@@ -932,11 +946,108 @@ impl Player {
+@@ -945,11 +959,108 @@ impl Player {
              }
          }
          match &*locked(&self.decoding) {
@@ -932,7 +932,7 @@ index d0d12e41..6d347086 100644
      fn hold(&self, data: &[u8]) {
          let Some(cp) = cp_codec(self.codec) else {
              return;
-@@ -986,6 +1097,12 @@ impl Player {
+@@ -999,6 +1110,12 @@ impl Player {
          {
              t.fed(fed_kind(self.codec, data));
          }
@@ -945,7 +945,7 @@ index d0d12e41..6d347086 100644
          // OpenP2000: an SPS in the stream gets the DPB frame its codec_data copy got
          let rewritten = self
              .dpb_inband
-@@ -1027,6 +1144,7 @@ impl Player {
+@@ -1040,6 +1157,7 @@ impl Player {
      pub fn flush(&self) {
          if let Some(d) = &*locked(&self.decoding) {
              d.flush();
@@ -953,7 +953,7 @@ index d0d12e41..6d347086 100644
              self.to_keyframe.store(true, Ordering::Relaxed);
          }
      }
-@@ -1109,6 +1227,16 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
+@@ -1122,6 +1240,16 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
  }
  
  /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.

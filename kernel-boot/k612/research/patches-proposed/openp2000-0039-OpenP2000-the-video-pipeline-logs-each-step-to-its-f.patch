@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 17:05:25 +1100
-Subject: [PATCH 039/116] OpenP2000: the video pipeline logs each step to its
+Subject: [PATCH 039/175] OpenP2000: the video pipeline logs each step to its
  first decoded picture
 
 On the car the screen SETUP is answered in 2 ms and the first picture is on
@@ -33,7 +33,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-video-player/src/start_trace.rs
 
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 8fddd5a9..1b009a99 100644
+index f1d88afd..9b6fe7c3 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -17,6 +17,7 @@ mod arkfb;
@@ -44,7 +44,7 @@ index 8fddd5a9..1b009a99 100644
  mod url_player;
  #[cfg_attr(
      all(target_os = "macos", feature = "window-view"),
-@@ -202,11 +203,28 @@ pub(crate) fn name_window(msg: &gst::MessageRef, plane: u32) {
+@@ -215,11 +216,28 @@ pub(crate) fn name_window(msg: &gst::MessageRef, plane: u32) {
  }
  
  pub fn log_bus_messages(pipeline: &gst::Pipeline, plane: u32) {
@@ -73,7 +73,7 @@ index 8fddd5a9..1b009a99 100644
              gst::MessageView::Error(e) => {
                  eprintln!(
                      "[gst_video] ERROR from {src}: {} | {}",
-@@ -391,6 +409,8 @@ struct Decoding {
+@@ -404,6 +422,8 @@ struct Decoding {
      glshader: Option<gst::Element>,
      #[cfg(feature = "arkfb-sink")]
      arkfb: Option<arkfb::ArkFb>,
@@ -82,7 +82,7 @@ index 8fddd5a9..1b009a99 100644
  }
  
  impl Decoding {
-@@ -560,7 +580,7 @@ impl Player {
+@@ -573,7 +593,7 @@ impl Player {
              d.pipeline.by_name("sink").as_ref(),
          );
          if self.started.load(Ordering::Relaxed) {
@@ -91,7 +91,7 @@ index 8fddd5a9..1b009a99 100644
          }
          self.to_keyframe.store(true, Ordering::Relaxed);
          *decoding = Some(d);
-@@ -597,9 +617,13 @@ impl Player {
+@@ -610,9 +630,13 @@ impl Player {
      }
  
      fn build(&self) -> Option<Decoding> {
@@ -105,7 +105,7 @@ index 8fddd5a9..1b009a99 100644
              appsrc: pipeline
                  .by_name("src")
                  .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
-@@ -628,8 +652,14 @@ impl Player {
+@@ -641,8 +665,14 @@ impl Player {
                  );
              }
              install_decoder_probes(&dec, &self.decoder, &to_stderr());
@@ -121,7 +121,7 @@ index 8fddd5a9..1b009a99 100644
          Some(d)
      }
  
-@@ -687,7 +717,7 @@ impl Player {
+@@ -700,7 +730,7 @@ impl Player {
      pub fn start(&self) {
          self.started.store(true, Ordering::Relaxed);
          if let Some(d) = &*locked(&self.decoding) {
@@ -130,7 +130,7 @@ index 8fddd5a9..1b009a99 100644
          }
      }
  
-@@ -765,6 +795,12 @@ impl Player {
+@@ -778,6 +808,12 @@ impl Player {
          let Some(src) = &d.appsrc else {
              return false;
          };
@@ -143,7 +143,7 @@ index 8fddd5a9..1b009a99 100644
          let mut bytes = self
              .spare
              .lock()
-@@ -814,6 +850,28 @@ impl Player {
+@@ -827,6 +863,28 @@ impl Player {
      }
  }
  

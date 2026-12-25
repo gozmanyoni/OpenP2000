@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Mon, 21 Dec 2026 16:12:20 +0100
-Subject: [PATCH 502/531] Take the MCU listener's touch lines, and show the UI
+Subject: [PATCH 135/175] Take the MCU listener's touch lines, and show the UI
  in a window
 
 The P2000 UI reads {"signal":"touch",...} lines from the listener as

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Tue, 22 Dec 2026 00:13:37 +0100
-Subject: [PATCH 513/531] Desktop UI builds again: the three new button fields
+Subject: [PATCH 146/175] Desktop UI builds again: the three new button fields
 
 The small panel's phone page gave the rows an icon button; the desktop's
 row builder did not fill it in and no longer compiled. The P2000 UI is
@@ -16,10 +16,10 @@ Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
  1 file changed, 3 insertions(+)
 
 diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
-index 7f778098..eb32142d 100644
+index 262d1f30..2d0a9923 100644
 --- a/native/crates/livi-ui/src/settings_ui/render.rs
 +++ b/native/crates/livi-ui/src/settings_ui/render.rs
-@@ -77,6 +77,9 @@ pub(super) fn row_data(r: &Row, focus_at: i32) -> RowData {
+@@ -68,6 +68,9 @@ pub(super) fn row_data(r: &Row, focus_at: i32) -> RowData {
          node: r.node as i32,
          focus_at,
          button: r.button.clone().into(),

@@ -133,9 +133,9 @@ NAND_STATE_SYNC_S=${NAND_STATE_SYNC_S:-5}
 # What LIVI's core keeps of its media sources (research/usb-media-20261223.md): files it
 # rewrites all the time, so p2000-state copies them on its own slow round (every
 # NAND_STATE_SLOW_S seconds, only when something but the time stamp changed), reduced and
-# with size limits: state/sdr.json (the DAB and FM station lists), state/media.json (where a
-# music drive stopped, without the cover picture), state/status.json (only whether the radio
-# played last), and the station logos. Copied in at start, a directory at a time.
+# with size limits: state/sdr.json (the DAB and FM station lists), state/resume.json (where a
+# music drive stopped and whether the radio played last, without the page shown), and the
+# station logos. Copied in at start, a directory at a time.
 NAND_STATE_SLOW_DIRS="root/.config/LIVI/state root/.config/LIVI/dab/logos"
 NAND_STATE_SLOW_S=${NAND_STATE_SLOW_S:-180}
 # The rename OpenMMI -> OpenP2000 (2026-12-08): files a flash state saved under the

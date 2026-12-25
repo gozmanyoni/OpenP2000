@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 08:22:32 +1100
-Subject: [PATCH 061/116] OpenP2000: the first clock sync requests go out 100
+Subject: [PATCH 061/175] OpenP2000: the first clock sync requests go out 100
  ms apart
 
 The first four requests of the timing sync are sent every 100 ms instead of every second,
@@ -30,10 +30,10 @@ index 48c36587..39791867 100644
              self.pick_rtt = rtt;
              self.pick_offset = offset;
 diff --git a/native/crates/livi-cp/src/timing_sync.rs b/native/crates/livi-cp/src/timing_sync.rs
-index 2bfa709b..1fdba937 100644
+index 29355dae..b6cf750f 100644
 --- a/native/crates/livi-cp/src/timing_sync.rs
 +++ b/native/crates/livi-cp/src/timing_sync.rs
-@@ -15,6 +15,24 @@ use crate::net;
+@@ -14,6 +14,24 @@ use tokio::time::Instant;
  use crate::timing::{PACKET_LEN, TimingClock};
  
  const REQUEST_EVERY: Duration = Duration::from_secs(1);
@@ -58,7 +58,7 @@ index 2bfa709b..1fdba937 100644
  
  pub struct TimingSync {
      clock: Arc<Mutex<TimingClock>>,
-@@ -49,14 +67,17 @@ impl TimingSync {
+@@ -48,14 +66,17 @@ impl TimingSync {
      }
  
      pub fn start(&mut self, peer: SocketAddr) {
@@ -78,8 +78,8 @@ index 2bfa709b..1fdba937 100644
              }
          }));
      }
-@@ -104,6 +125,25 @@ async fn answer(
- mod tests {
+@@ -105,6 +126,25 @@ mod tests {
+ 
      use super::*;
  
 +    #[test]

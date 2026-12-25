@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 19:43:40 +1100
-Subject: [PATCH 048/116] OpenP2000: the media host logs the phone's SPS facts
+Subject: [PATCH 048/175] OpenP2000: the media host logs the phone's SPS facts
 
 Whether the H.264 decoder may hand a picture out at once or keeps it
 until a later one arrives depends on the stream's SPS: the profile and
@@ -38,10 +38,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-video/src/sps.rs
 
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 42ca0e1b..9dfbf020 100644
+index db839513..37a658ef 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -486,8 +486,18 @@ impl Player {
+@@ -499,8 +499,18 @@ impl Player {
              return None;
          };
  

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 07:12:36 +1100
-Subject: [PATCH 021/116] OpenP2000: Bluetooth bring-up says when it is
+Subject: [PATCH 021/175] OpenP2000: Bluetooth bring-up says when it is
  registered and powered
 
 On the car the helper spends 1.6 s between "starting BlueZ profile" and
@@ -25,10 +25,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 39 insertions(+)
 
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index 3fe04da5..175dfe95 100644
+index d5f943e1..8d658204 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -354,9 +354,26 @@ fn powers_first(var: Option<String>) -> bool {
+@@ -386,9 +386,26 @@ fn powers_first(var: Option<String>) -> bool {
      var.is_some_and(|v| v.trim() == "1")
  }
  
@@ -55,7 +55,7 @@ index 3fe04da5..175dfe95 100644
      let _ = tokio::process::Command::new(livi_base::sys::tool("rfkill"))
          .args(["unblock", "bluetooth"])
          .stdin(std::process::Stdio::null())
-@@ -431,6 +448,7 @@ pub async fn start(
+@@ -463,6 +480,7 @@ pub async fn start(
          )?;
      } else {
          register(&conn, adapter, wireless, pairing, tx).await?;
@@ -63,7 +63,7 @@ index 3fe04da5..175dfe95 100644
          wait_for_adapter(&conn, &adapter_path).await?;
      }
      let held = hold(&conn, adapter, alias).await;
-@@ -446,6 +464,7 @@ pub async fn start(
+@@ -478,6 +496,7 @@ pub async fn start(
      }
      if !first {
          power_up(&conn, &adapter_path).await?;
@@ -71,7 +71,7 @@ index 3fe04da5..175dfe95 100644
      }
      set_prop(
          &conn,
-@@ -1030,6 +1049,26 @@ pub fn on_cable(
+@@ -1106,6 +1125,26 @@ pub fn on_cable(
  mod tests {
      use super::*;
  

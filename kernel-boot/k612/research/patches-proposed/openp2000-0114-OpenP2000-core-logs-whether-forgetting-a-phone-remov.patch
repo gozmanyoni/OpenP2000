@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 09:14:53 +1100
-Subject: [PATCH 114/116] OpenP2000: core logs whether forgetting a phone
+Subject: [PATCH 114/175] OpenP2000: core logs whether forgetting a phone
  removed its bond
 
 `Shared::unpair` ignored the helper's {"ok":false} answers, so the car
@@ -21,10 +21,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 96 insertions(+), 7 deletions(-)
 
 diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
-index bcbf4373..a0e4b68a 100644
+index 18f861a3..51caa743 100644
 --- a/native/crates/livi-core/src/devices.rs
 +++ b/native/crates/livi-core/src/devices.rs
-@@ -744,16 +744,30 @@ impl Shared {
+@@ -760,16 +760,30 @@ impl Shared {
          }
      }
  
@@ -61,7 +61,7 @@ index bcbf4373..a0e4b68a 100644
      }
  
      // OpenP2000: "Forget all phones". The bonds of `known` (the forgotten
-@@ -768,9 +782,15 @@ impl Shared {
+@@ -784,9 +798,15 @@ impl Shared {
          }
          macs.sort();
          macs.dedup();
@@ -78,7 +78,7 @@ index bcbf4373..a0e4b68a 100644
      }
  
      async fn paired(&self) -> Option<Vec<Value>> {
-@@ -852,6 +872,30 @@ impl Shared {
+@@ -868,6 +888,30 @@ impl Shared {
      }
  }
  
@@ -109,7 +109,7 @@ index bcbf4373..a0e4b68a 100644
  pub fn phone_like(class: u64) -> bool {
      class == 0 || (class >> 8) & 0x1f != u64::from(BT_MAJOR_AUDIO)
  }
-@@ -898,6 +942,51 @@ mod tests {
+@@ -914,6 +958,51 @@ mod tests {
          assert!(!d.ap_ready(true));
      }
  

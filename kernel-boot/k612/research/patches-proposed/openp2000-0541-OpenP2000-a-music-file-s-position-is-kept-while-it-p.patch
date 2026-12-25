@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:07:39 +1100
+Subject: [PATCH 173/175] OpenP2000: a music file's position is kept while it
+ plays
+
+LIVI 11 writes the position to resume.json only at ignition off and on
+leaving. The P2000 loses its power without either, so with the p2000
+feature the position is also written every 30 s of playing (files only).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ .../crates/livi-core/src/files/state_files.rs | 37 ++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/native/crates/livi-core/src/files/state_files.rs b/native/crates/livi-core/src/files/state_files.rs
+index 4726f03f..ebe4215d 100644
+--- a/native/crates/livi-core/src/files/state_files.rs
++++ b/native/crates/livi-core/src/files/state_files.rs
+@@ -327,10 +327,28 @@ impl Resume {
+             }
+             r
+         };
+-        still(self) != still(written)
++        still(self) != still(written) || (cfg!(feature = "p2000") && self.ran_on(written))
++    }
++
++    /// OpenP2000: a file has played on for `RAN_ON_MS`, or was wound. The unit loses its power
++    /// without a word (no ignition signal, no goodbye), so the position is kept on the way; the
++    /// file lies in RAM and the flash copy is made by the system on its own slow round.
++    fn ran_on(&self, written: &Self) -> bool {
++        let at = |r: &Self| {
++            r.media
++                .as_ref()
++                .filter(|m| m.player == Some(Player::Files))
++                .and_then(|m| m.elapsed_ms)
++        };
++        match (at(self), at(written)) {
++            (Some(now), Some(then)) => (now - then).abs() >= RAN_ON_MS,
++            _ => false,
++        }
+     }
+ }
+ 
++const RAN_ON_MS: f64 = 30_000.0;
++
+ fn ignition_off(s: &State) -> bool {
+     s.signals.text(p::LowVoltageSystemState) == Some("OFF")
+ }
+@@ -687,6 +705,23 @@ mod tests {
+         assert_eq!(now.media, None, "a phone brings its own");
+     }
+ 
++    #[test]
++    fn a_files_position_is_kept_on_the_way_on_the_p2000() {
++        let at = |ms: f64, player: Player| Resume {
++            media: Some(NowPlaying {
++                player: Some(player),
++                elapsed_ms: Some(ms),
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        let written = at(1_000.0, Player::Files);
++        assert!(!at(30_000.0, Player::Files).moved_on(&written));
++        let p2000 = cfg!(feature = "p2000");
++        assert_eq!(at(31_000.0, Player::Files).moved_on(&written), p2000);
++        assert!(!at(90_000.0, Player::Cd).moved_on(&at(1_000.0, Player::Cd)));
++    }
++
+     #[tokio::test(start_paused = true)]
+     async fn the_position_is_kept_at_ignition_off_and_on_leaving() {
+         let dir = TempDir::new();

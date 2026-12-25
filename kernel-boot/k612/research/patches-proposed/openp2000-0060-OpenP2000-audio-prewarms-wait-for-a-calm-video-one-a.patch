@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 08:27:29 +1100
-Subject: [PATCH 060/116] OpenP2000: audio prewarms wait for a calm video, one
+Subject: [PATCH 060/175] OpenP2000: audio prewarms wait for a calm video, one
  at a time
 
 On the car (2026-12-19, run16) the screen's decoder p95 rose from 27 ms
@@ -197,10 +197,10 @@ index ef860653..3429f99d 100644
          assert_eq!(ms(Some(" 0 "), DEFER), Duration::ZERO);
          assert_eq!(ms(Some("x"), PULSE_WAIT), PULSE_WAIT);
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index caea3d66..2c20a9d4 100644
+index 71129b3d..8e848883 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
-@@ -342,6 +342,12 @@ fn prewarm_after_first_media(device: Option<String>) {
+@@ -337,6 +337,12 @@ fn prewarm_after_first_media(device: Option<String>) {
      // first seconds of a session's video.
      let delay =
          crate::late::prewarm_delay(std::env::var("LIVI_AUDIO_PREWARM_DELAY_MS").ok().as_deref());
@@ -213,7 +213,7 @@ index caea3d66..2c20a9d4 100644
      PREWARM.call_once(|| {
          std::thread::spawn(move || {
              if !delay.is_zero() {
-@@ -352,7 +358,27 @@ fn prewarm_after_first_media(device: Option<String>) {
+@@ -347,7 +353,27 @@ fn prewarm_after_first_media(device: Option<String>) {
                  );
                  std::thread::sleep(delay);
              }
@@ -241,7 +241,7 @@ index caea3d66..2c20a9d4 100644
                  livi_audio::player::prewarm(&AudioPipeline {
                      codec: livi_audio::stream::Codec::Opus,
                      payload_type: 100,
-@@ -367,6 +393,7 @@ fn prewarm_after_first_media(device: Option<String>) {
+@@ -362,6 +388,7 @@ fn prewarm_after_first_media(device: Option<String>) {
                  });
              }
              if let Some(device) = mic {

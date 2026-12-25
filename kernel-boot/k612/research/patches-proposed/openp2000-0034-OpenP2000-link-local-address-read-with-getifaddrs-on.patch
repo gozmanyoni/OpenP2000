@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 16:54:31 +1100
-Subject: [PATCH 034/116] OpenP2000: link-local address read with getifaddrs on
+Subject: [PATCH 034/175] OpenP2000: link-local address read with getifaddrs on
  Linux
 
 wlan_link_local started the ip program on Linux, before the first Bluetooth
@@ -18,10 +18,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 66 insertions(+), 26 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/bringup.rs b/native/crates/livi-helper-stack/src/bringup.rs
-index 22fea456..8b18f9e6 100644
+index 0f618b0b..d8f7b602 100644
 --- a/native/crates/livi-helper-stack/src/bringup.rs
 +++ b/native/crates/livi-helper-stack/src/bringup.rs
-@@ -102,7 +102,9 @@ async fn arbitrate(cp: &CpConfig, frame: &[u8]) -> Pick {
+@@ -103,7 +103,9 @@ async fn arbitrate(cp: &CpConfig, frame: &[u8]) -> Pick {
      if !state.wired_setting_up() {
          return Pick::Start;
      }
@@ -32,7 +32,7 @@ index 22fea456..8b18f9e6 100644
      let deadline = Instant::now() + CABLE_WAIT;
      loop {
          tokio::time::sleep(CABLE_POLL).await;
-@@ -413,7 +415,7 @@ fn carplay_start_session(
+@@ -416,7 +418,7 @@ fn carplay_start_session(
      if cp.transport == Transport::Wired {
          let fe80 = match &cp.av_address {
              Some(address) => address.clone(),
@@ -41,16 +41,16 @@ index 22fea456..8b18f9e6 100644
          };
          return Some(CarPlayStartSession {
              wired_attributes: Some(CarPlayStartSessionWiredAttributes {
-@@ -430,7 +432,7 @@ fn carplay_start_session(
-             supports_mutual_authentication: mutual,
-         });
+@@ -435,7 +437,7 @@ fn carplay_start_session(
      }
--    let fe80 = net::wlan_link_local(&cp.wifi_iface)?;
-+    let fe80 = net::wlan_link_local_timed(&cp.wifi_iface)?;
+     let fe80 = match &cp.av_address {
+         Some(address) => address.clone(),
+-        None => net::wlan_link_local(&cp.wifi_iface)?,
++        None => net::wlan_link_local_timed(&cp.wifi_iface)?,
+     };
      let (ssid, channel, security) = told(cp, live.as_ref());
      Some(CarPlayStartSession {
-         wired_attributes: None,
-@@ -711,7 +713,9 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
+@@ -731,7 +733,9 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
                      match arbitrate(&cp, &frame).await {
                          Pick::Start => false,
                          Pick::Cable(phone) => {
@@ -61,7 +61,7 @@ index 22fea456..8b18f9e6 100644
                              break;
                          }
                          Pick::Hold(phone) => {
-@@ -1002,7 +1006,10 @@ mod tests {
+@@ -1018,7 +1022,10 @@ mod tests {
              arbitrate(&cp, &offer).await,
              Pick::Hold("0c:6a:c4:4e:f3:2a".into())
          );

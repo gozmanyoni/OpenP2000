@@ -314,7 +314,7 @@ class Basic(unittest.TestCase):
         # the hello is the only thing sent to core
         with open(os.path.join(self.u.dir, "core.sock.log")) as f:
             hello = json.loads(f.readline())
-        self.assertEqual(hello, {"type": "hello", "protocol": 11, "client": "openp2000-webui"})
+        self.assertEqual(hello, {"type": "hello", "protocol": 12, "client": "openp2000-webui"})
         # CPU share appears from the second sample on
         time.sleep(0.2)
         self.assertIn("busy_pct", self.u.req("GET", "/api/status")[2]["cpu"])

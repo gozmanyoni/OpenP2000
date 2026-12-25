@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:32:30 +1100
-Subject: [PATCH 118/125] OpenP2000: a thread raised for a call goes back to
+Subject: [PATCH 118/175] OpenP2000: a thread raised for a call goes back to
  the pool as it came
 
 GStreamer runs its streaming tasks on a pool of threads. The low-latency
@@ -28,7 +28,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 227 insertions(+), 21 deletions(-)
 
 diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
-index 3e0b722..dac5262 100644
+index 3e0b722a..dac52624 100644
 --- a/native/crates/livi-audio/src/player.rs
 +++ b/native/crates/livi-audio/src/player.rs
 @@ -11,7 +11,7 @@ use gst::prelude::*;
@@ -138,7 +138,7 @@ index 3e0b722..dac5262 100644
      fn the_threads_are_promoted_unless_turned_off() {
          assert!(promotes_threads(None));
 diff --git a/native/crates/livi-audio/src/player/uplink.rs b/native/crates/livi-audio/src/player/uplink.rs
-index 9bd0a64..ab4b984 100644
+index 00c9ce6c..0f03a91a 100644
 --- a/native/crates/livi-audio/src/player/uplink.rs
 +++ b/native/crates/livi-audio/src/player/uplink.rs
 @@ -189,12 +189,18 @@ fn raise_threads(pipeline: &gst::Pipeline, label: &str, prio: Option<i32>) {
@@ -166,7 +166,7 @@ index 9bd0a64..ab4b984 100644
          }
          gst::BusSyncReply::Drop
      });
-@@ -636,7 +642,10 @@ mod tests {
+@@ -631,7 +637,10 @@ mod tests {
      #[test]
      fn the_left_channel_alone_and_a_gain() {
          let front = mic_front(1, Some("left"), Some("2.0"));
@@ -179,7 +179,7 @@ index 9bd0a64..ab4b984 100644
          assert!(front.ends_with("volume volume=2 ! "), "{front}");
          assert!(mic_front(1, Some("right"), None).contains("<<(float)0.0, (float)1.0>>"));
 diff --git a/native/crates/livi-audio/src/realtime.rs b/native/crates/livi-audio/src/realtime.rs
-index 1762b23..d8fccf4 100644
+index 1762b238..d8fccf4b 100644
 --- a/native/crates/livi-audio/src/realtime.rs
 +++ b/native/crates/livi-audio/src/realtime.rs
 @@ -68,3 +68,152 @@ fn raise_nice() -> bool {

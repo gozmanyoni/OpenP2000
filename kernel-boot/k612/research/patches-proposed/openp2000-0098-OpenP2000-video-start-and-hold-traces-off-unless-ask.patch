@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 12:19:58 +1100
-Subject: [PATCH 098/116] OpenP2000: video start and hold traces off unless
+Subject: [PATCH 098/175] OpenP2000: video start and hold traces off unless
  asked for
 
 The three per-stream traces of the video player were on unless
@@ -53,10 +53,10 @@ index 3e47b993..7a10078b 100644
  
  const FIRST_REPORT: u32 = 60;
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 26393aa0..388ee76a 100644
+index a8459ec2..5f148767 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -611,7 +611,7 @@ struct Decoding {
+@@ -624,7 +624,7 @@ struct Decoding {
      glshader: Option<gst::Element>,
      #[cfg(feature = "arkfb-sink")]
      arkfb: Option<arkfb::ArkFb>,

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 11:45:58 +1100
-Subject: [PATCH 032/116] OpenP2000: the media host logs each audio stream's
+Subject: [PATCH 032/175] OpenP2000: the media host logs each audio stream's
  answer
 
 One line per audio stream on the host's stderr: codec, ports, the time
@@ -18,7 +18,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 11 insertions(+)
 
 diff --git a/native/crates/livi-output/src/audio.rs b/native/crates/livi-output/src/audio.rs
-index 4c9e2904..cd3e5578 100644
+index 2a91e653..00078e27 100644
 --- a/native/crates/livi-output/src/audio.rs
 +++ b/native/crates/livi-output/src/audio.rs
 @@ -11,6 +11,8 @@ impl<O: Outside> Host<O> {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 20:57:22 +1100
-Subject: [PATCH 019/116] OpenP2000: LIVI_CAMERAS=0 leaves the camera watch out
+Subject: [PATCH 019/175] OpenP2000: LIVI_CAMERAS=0 leaves the camera watch out
 
 Once the media host was up, core had it start GStreamer's device monitor for
 cameras and list the video devices every 3 s for as long as it ran. The P2000
@@ -32,10 +32,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 47 insertions(+)
 
 diff --git a/DEBUGGING.md b/DEBUGGING.md
-index 152f111d..a5061134 100644
+index ba32220d..ff4ce84b 100644
 --- a/DEBUGGING.md
 +++ b/DEBUGGING.md
-@@ -82,6 +82,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+@@ -84,6 +84,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
  | ----------------- | --------------------------------------------------------------- |
  | `LIVI_CP_DEBUG=1` | Verbose CarPlay and helper logging (also enabled by `DEBUG=1`). |
  | `LIVI_DONGLE=0` | No LIVI dongle: neither core (status poll every 1.5 s, radio switches, link speed) nor the helper watches for one. |
@@ -44,7 +44,7 @@ index 152f111d..a5061134 100644
  | `LIVI_WIFI_AP_EXTERNAL=1` | The access point is managed outside LIVI (an image's own hostapd): core leaves `livi-wifi-ap.service` alone and does not poll `livi-helperd --wifi-ap-status`. Keep the Wi-Fi settings equal to what it runs. |
  | `LIVI_BT_PAGE_AT_ONCE=1` | Page the first reconnect target as soon as the adapter is up (no first 1 s wait), and as soon as core names one while there is none. A look that could not page because BlueZ does not know the phone yet or the access point has no link-local address yet is repeated after 200 ms (up to 25 times in a row) and logged once per reason. The 1 s interval and the backoff between paging attempts stay. |
 diff --git a/native/crates/livi-core/src/camera.rs b/native/crates/livi-core/src/camera.rs
-index 0c34853e..43dbcc21 100644
+index 475a8ef8..3d539d44 100644
 --- a/native/crates/livi-core/src/camera.rs
 +++ b/native/crates/livi-core/src/camera.rs
 @@ -47,6 +47,13 @@ fn wanted(s: &State) -> Option<CameraOrder> {
@@ -96,7 +96,7 @@ index 0c34853e..43dbcc21 100644
      fn an_unknown_saved_camera_falls_back_to_the_first() {
          assert_eq!(fallback("", &cams(&["a", "b"])).as_deref(), Some("a"));
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index 7c8286b9..50d8f615 100644
+index 9f5deec8..8faea547 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -571,6 +571,12 @@ impl Output {

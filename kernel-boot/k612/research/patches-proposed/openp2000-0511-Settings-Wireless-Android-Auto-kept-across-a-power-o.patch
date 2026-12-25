@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Tue, 22 Dec 2026 00:02:28 +0100
-Subject: [PATCH 511/531] Settings: Wireless Android Auto, kept across a
+Subject: [PATCH 144/175] Settings: Wireless Android Auto, kept across a
  power-off
 
 On the CarPlay page after the driving side. The value joins the kept

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 09:15:39 +1100
-Subject: [PATCH 115/116] OpenP2000: the helper says why it drops a Bluetooth
+Subject: [PATCH 115/175] OpenP2000: the helper says why it drops a Bluetooth
  link
 
 For the next car log, every disconnect the helper starts gets a line
@@ -23,10 +23,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 18 insertions(+), 2 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index a58962c1..7c221491 100644
+index 98b6cd17..d71e5734 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -1123,6 +1123,8 @@ pub async fn adapter_address(conn: &Connection, adapter: &str) -> Result<[u8; 6]
+@@ -1199,6 +1199,8 @@ pub async fn adapter_address(conn: &Connection, adapter: &str) -> Result<[u8; 6]
  
  pub fn drop_link(conn: &Connection, adapter: &str, mac: String) {
      let (conn, adapter) = (conn.clone(), adapter.to_string());
@@ -36,7 +36,7 @@ index a58962c1..7c221491 100644
          if let Err(e) = crate::livi_sock::device_disconnect(&conn, &adapter, &mac).await {
              eprintln!("[helperd] {mac} stays on bluetooth: {e}");
 diff --git a/native/crates/livi-helper-stack/src/livi_sock.rs b/native/crates/livi-helper-stack/src/livi_sock.rs
-index 535e48b3..4957eae0 100644
+index cf99c98e..a4d6c77d 100644
 --- a/native/crates/livi-helper-stack/src/livi_sock.rs
 +++ b/native/crates/livi-helper-stack/src/livi_sock.rs
 @@ -175,7 +175,18 @@ where
@@ -60,10 +60,10 @@ index 535e48b3..4957eae0 100644
                  Some(drop) => match tokio::task::spawn_blocking(move || drop(mac)).await {
                      Ok(done) => action(done),
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index 628c657c..d6fef76e 100644
+index 3afe8610..fcd704c1 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -891,7 +891,10 @@ impl Paging for Bluez {
+@@ -902,7 +902,10 @@ impl Paging for Bluez {
      }
  
      async fn disconnect(&self, mac: &str) {

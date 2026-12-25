@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 21:45:30 +1100
-Subject: [PATCH 110/116] OpenP2000: forgetting a phone whose bond the
+Subject: [PATCH 110/175] OpenP2000: forgetting a phone whose bond the
  self-heal already removed
 
 The self-heal removes a phone's BlueZ bond when the phone has forgotten
@@ -27,10 +27,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  3 files changed, 152 insertions(+), 5 deletions(-)
 
 diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
-index 64d058c4..a416e9f3 100644
+index 830937d4..8a6aa0e9 100644
 --- a/native/crates/livi-core/src/projection/tests.rs
 +++ b/native/crates/livi-core/src/projection/tests.rs
-@@ -1488,6 +1488,7 @@ fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<Str
+@@ -1557,6 +1557,7 @@ fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<Str
          .map(|(mac, class)| json!({"mac": mac, "name": "Test phone", "connected": false, "class": class}))
          .collect();
      let list = json!({"ok": true, "devices": devices}).to_string();
@@ -38,7 +38,7 @@ index 64d058c4..a416e9f3 100644
      let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
      let lines = seen.clone();
      tokio::spawn(async move {
-@@ -1498,6 +1499,12 @@ fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<Str
+@@ -1567,6 +1568,12 @@ fn fake_helper(rig: &Rig, bonds: &[(&str, u32)]) -> Arc<std::sync::Mutex<Vec<Str
              let line = line.trim().to_string();
              let answer = if line == "list_paired" {
                  list.clone()
@@ -51,7 +51,7 @@ index 64d058c4..a416e9f3 100644
              } else {
                  r#"{"ok":true}"#.into()
              };
-@@ -1571,6 +1578,76 @@ async fn forgetting_a_phone_drops_it_from_the_list_and_the_paging_and_removes_it
+@@ -1640,6 +1647,76 @@ async fn forgetting_a_phone_drops_it_from_the_list_and_the_paging_and_removes_it
      );
  }
  
@@ -128,7 +128,7 @@ index 64d058c4..a416e9f3 100644
  #[tokio::test]
  async fn forgetting_the_phone_in_a_session_ends_the_session_and_removes_its_bond() {
      let mut rig = Rig::new();
-@@ -2621,9 +2698,17 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
+@@ -2755,9 +2832,17 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
  
      held.p.publish_held = Some(false);
      held.device(1, false, "02:00:00:00:00:01", "02:00:00:00:00:02");
@@ -148,7 +148,7 @@ index 64d058c4..a416e9f3 100644
      assert_eq!(held.p.publish_held, None);
  
      at_once.device(1, false, "02:00:00:00:00:01", "02:00:00:00:00:02");
-@@ -2633,9 +2718,17 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
+@@ -2767,9 +2852,17 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
      assert_eq!(a.devices, b.devices);
      assert_eq!(a.sessions, b.sessions);
      assert_eq!(a.front, b.front);
@@ -169,10 +169,10 @@ index 64d058c4..a416e9f3 100644
 +    );
  }
 diff --git a/native/crates/livi-helper-stack/src/pairing.rs b/native/crates/livi-helper-stack/src/pairing.rs
-index 7156f748..e53c5d2b 100644
+index 35195e8b..8cfc589e 100644
 --- a/native/crates/livi-helper-stack/src/pairing.rs
 +++ b/native/crates/livi-helper-stack/src/pairing.rs
-@@ -135,6 +135,12 @@ impl Pairing {
+@@ -138,6 +138,12 @@ impl Pairing {
              .any(|(m, _)| m.eq_ignore_ascii_case(mac))
      }
  
@@ -185,7 +185,7 @@ index 7156f748..e53c5d2b 100644
      /// The phone has a pairing request open or is in its pairing grace (`PAIR_GRACE`).
      /// (OpenP2000.)
      pub fn protected(&self, mac: &str) -> bool {
-@@ -280,6 +286,20 @@ mod tests {
+@@ -362,6 +368,20 @@ mod tests {
          assert!(!pairing.open(none));
      }
  
@@ -207,10 +207,10 @@ index 7156f748..e53c5d2b 100644
      async fn a_session_ends_the_grace() {
          let pairing = Pairing::default();
 diff --git a/native/crates/livi-helper-stack/src/shared_sock.rs b/native/crates/livi-helper-stack/src/shared_sock.rs
-index 0daef02e..2bd82460 100644
+index 85160b4d..159db5b5 100644
 --- a/native/crates/livi-helper-stack/src/shared_sock.rs
 +++ b/native/crates/livi-helper-stack/src/shared_sock.rs
-@@ -71,6 +71,10 @@ async fn handle(
+@@ -76,6 +76,10 @@ async fn handle(
          return run_subscriber(stream, deps.events.clone(), "shared-sock").await;
      }
  
@@ -219,9 +219,9 @@ index 0daef02e..2bd82460 100644
 +        deps.pairing.forget(arg);
 +    }
      let json = match verb {
-         "list_paired" | "connect" | "disconnect-profile" | "connect-full" | "disconnect"
-         | "remove" => match (bus.as_ref(), deps.bluetooth.clone()) {
-@@ -245,6 +249,22 @@ async fn device_call(
+         "list_paired" | "list_devices" | "scan" | "pair" | "connect" | "disconnect-profile"
+         | "connect-full" | "disconnect" | "remove" => {
+@@ -266,6 +270,22 @@ async fn device_call(
      Ok(())
  }
  
@@ -242,9 +242,9 @@ index 0daef02e..2bd82460 100644
 +}
 +
  #[cfg(feature = "bluez")]
- async fn remove_device(bus: &Bus, adapter: &str, mac: &str) -> Result<(), BtError> {
+ pub(crate) async fn remove_device(bus: &Bus, adapter: &str, mac: &str) -> Result<(), BtError> {
      if mac.is_empty() {
-@@ -390,7 +410,21 @@ async fn bluez_verb(bus: &Bus, verb: &str, arg: &str, adapter: &str) -> String {
+@@ -444,7 +464,21 @@ async fn bluez_verb(bus: &Bus, verb: &str, arg: &str, deps: &SharedSockDeps) ->
          }
          "connect-full" => action(device_call(bus, adapter, arg, "Connect", None).await),
          "disconnect" => action(device_call(bus, adapter, arg, "Disconnect", None).await),

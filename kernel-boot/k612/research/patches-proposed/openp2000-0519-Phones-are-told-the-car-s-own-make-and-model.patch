@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 13:03:24 +0100
-Subject: [PATCH 519/531] Phones are told the car's own make and model
+Subject: [PATCH 152/175] Phones are told the car's own make and model
 
 LIVI_CAR_MAKE and LIVI_CAR_MODEL replace "LIVI" and "Universal" as the
 vehicle's make and model in Android Auto's service discovery, in CarPlay's
@@ -28,10 +28,10 @@ Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
  create mode 100644 native/crates/livi-core-proto/src/vehicle.rs
 
 diff --git a/native/crates/livi-aa-stack/src/discovery.rs b/native/crates/livi-aa-stack/src/discovery.rs
-index 5eb06573..9c475636 100644
+index f8b02bdb..961e79a7 100644
 --- a/native/crates/livi-aa-stack/src/discovery.rs
 +++ b/native/crates/livi-aa-stack/src/discovery.rs
-@@ -439,8 +439,9 @@ pub fn build(cfg: &AaConfig) -> Discovery {
+@@ -444,8 +444,9 @@ pub fn build(cfg: &AaConfig) -> Discovery {
          });
      }
  
@@ -43,7 +43,7 @@ index 5eb06573..9c475636 100644
      let year = || Some("2026".to_string());
      let vehicle = || Some("livi-001".to_string());
      let hu_model = || Some("LIVI Head Unit".to_string());
-@@ -454,7 +455,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
+@@ -459,7 +460,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
          model_year: year(),
          vehicle_id: vehicle(),
          driver_position: Some(i32::from(cfg.driver_position)),
@@ -52,7 +52,7 @@ index 5eb06573..9c475636 100644
          head_unit_model: hu_model(),
          head_unit_software_build: build_no(),
          head_unit_software_version: version(),
-@@ -467,7 +468,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
+@@ -472,7 +473,7 @@ pub fn build(cfg: &AaConfig) -> Discovery {
              model: model(),
              model_year: year(),
              vehicle_id: vehicle(),
@@ -62,10 +62,10 @@ index 5eb06573..9c475636 100644
              head_unit_software_build: build_no(),
              head_unit_software_version: version(),
 diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
-index caf2ce49..baf00b90 100644
+index bfd6d7f9..2e3ef321 100644
 --- a/native/crates/livi-core-proto/src/config.rs
 +++ b/native/crates/livi-core-proto/src/config.rs
-@@ -928,6 +928,8 @@ pub fn p2000_defaults() -> Config {
+@@ -1012,6 +1012,8 @@ pub fn p2000_defaults() -> Config {
      c.car_play_hls_video = false;
      c.projection_video_codec = VideoCodecPolicy::H264;
      c.car_play_home_on_show = false;
@@ -74,7 +74,7 @@ index caf2ce49..baf00b90 100644
      // A touch panel and a rotary knob: the phone draws for touch, the knob still turns the
      // CarPlay wheel.
      c.car_play_primary_input = PrimaryInput::Touch;
-@@ -1142,6 +1144,7 @@ mod tests {
+@@ -1259,6 +1261,7 @@ mod tests {
          assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
          assert_eq!(p.car_play_primary_input, PrimaryInput::Touch);
          assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
@@ -82,7 +82,7 @@ index caf2ce49..baf00b90 100644
          let mut same = p.clone();
          same.dashboard = stock.dashboard;
          same.projection_width = stock.projection_width;
-@@ -1151,6 +1154,7 @@ mod tests {
+@@ -1268,6 +1271,7 @@ mod tests {
          same.car_play_hls_video = true;
          same.projection_video_codec = VideoCodecPolicy::Auto;
          same.car_play_home_on_show = true;
@@ -91,16 +91,16 @@ index caf2ce49..baf00b90 100644
          same.bindings.knob_right = String::new();
          assert_eq!(same, stock);
 diff --git a/native/crates/livi-core-proto/src/lib.rs b/native/crates/livi-core-proto/src/lib.rs
-index f9cc752e..b2051e16 100644
+index 8e357a2b..8be77ea9 100644
 --- a/native/crates/livi-core-proto/src/lib.rs
 +++ b/native/crates/livi-core-proto/src/lib.rs
-@@ -23,6 +23,7 @@ pub mod telemetry;
- #[cfg(test)]
- mod telemetry_doc;
+@@ -26,6 +26,7 @@ pub mod state;
  pub mod theme;
+ pub mod units;
+ pub mod vss;
 +pub mod vehicle;
  
- pub const PROTOCOL: u32 = 11;
+ pub const PROTOCOL: u32 = 12;
  
 diff --git a/native/crates/livi-core-proto/src/vehicle.rs b/native/crates/livi-core-proto/src/vehicle.rs
 new file mode 100644

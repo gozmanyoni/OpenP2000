@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 13:46:14 +0100
-Subject: [PATCH 522/531] Phones on Bluetooth alone are listed
+Subject: [PATCH 154/175] Phones on Bluetooth alone are listed
 
 A paired phone came into the list only with its first CarPlay or Android Auto session, so a
 phone whose session does not start could not be seen or forgotten. Its hands-free link now
@@ -17,10 +17,10 @@ Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
  4 files changed, 111 insertions(+), 6 deletions(-)
 
 diff --git a/native/crates/livi-core/src/devices.rs b/native/crates/livi-core/src/devices.rs
-index a0e4b68a..7e0ba8b3 100644
+index 51caa743..1c774bf9 100644
 --- a/native/crates/livi-core/src/devices.rs
 +++ b/native/crates/livi-core/src/devices.rs
-@@ -477,10 +477,44 @@ impl Registry {
+@@ -483,10 +483,44 @@ impl Registry {
      pub fn clear_presence(&mut self, ids: &Ids) {
          let Some(i) = self.find(ids) else { return };
          let e = &mut self.entries[i];
@@ -66,7 +66,7 @@ index a0e4b68a..7e0ba8b3 100644
      pub fn note_status(&mut self, ids: &Ids, status: &Status) {
          let Some(i) = self.find(ids) else { return };
          let s = &mut self.entries[i].status;
-@@ -535,7 +569,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
+@@ -541,7 +575,7 @@ pub fn views(reg: &Registry, session_of: SessionOf) -> Vec<DeviceView> {
              let status = match session {
                  Some((_, true)) => DeviceStatus::Active,
                  Some((_, false)) => DeviceStatus::Available,
@@ -75,7 +75,7 @@ index a0e4b68a..7e0ba8b3 100644
                  None => DeviceStatus::Offline,
              };
              let view = DeviceView {
-@@ -1232,6 +1266,42 @@ mod tests {
+@@ -1248,6 +1282,42 @@ mod tests {
          assert!(!phone_like(0x240404));
      }
  
@@ -119,7 +119,7 @@ index a0e4b68a..7e0ba8b3 100644
      fn presence_and_status_need_a_known_phone() {
          let dir = TempDir::new();
 diff --git a/native/crates/livi-core/src/projection/aa.rs b/native/crates/livi-core/src/projection/aa.rs
-index a676c3c9..20125b4a 100644
+index d3f1deb8..754e8fcb 100644
 --- a/native/crates/livi-core/src/projection/aa.rs
 +++ b/native/crates/livi-core/src/projection/aa.rs
 @@ -114,9 +114,17 @@ impl Projection {
@@ -155,9 +155,9 @@ index a676c3c9..20125b4a 100644
              AaHelperEvent::Input { .. }
              | AaHelperEvent::AaSession { .. }
 -            | AaHelperEvent::Pairing { .. }
-             | AaHelperEvent::PairingDone { .. } => {}
-         }
-     }
+             | AaHelperEvent::PairingDone { .. }
+             | AaHelperEvent::PairingPin { .. }
+             | AaHelperEvent::PairingCode { .. } => {}
 diff --git a/native/crates/livi-core/src/projection/hands_free.rs b/native/crates/livi-core/src/projection/hands_free.rs
 index 95658ad0..b3a5dd4f 100644
 --- a/native/crates/livi-core/src/projection/hands_free.rs
@@ -172,10 +172,10 @@ index 95658ad0..b3a5dd4f 100644
      links: HashMap<String, bool>,
      kept: HashSet<String>,
 diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
-index a416e9f3..836b50d2 100644
+index 8a6aa0e9..828a1d73 100644
 --- a/native/crates/livi-core/src/projection/tests.rs
 +++ b/native/crates/livi-core/src/projection/tests.rs
-@@ -2381,6 +2381,27 @@ async fn the_helper_names_the_android_auto_phone_and_its_link_is_kept() {
+@@ -2494,6 +2494,27 @@ async fn the_helper_names_the_android_auto_phone_and_its_link_is_kept() {
      assert_eq!(rig.io_drain(), [Io::Nudge(mac.into())]);
  }
  

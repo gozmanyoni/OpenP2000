@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Thu, 24 Dec 2026 10:49:28 +0100
-Subject: [PATCH] The small panel's Now Playing is called Media again
+Subject: [PATCH 164/175] The small panel's Now Playing is called Media again
 
 With 0.8.0 the page also has USB drives, radio and AirPlay (owner). The bar on
 Home and the title of the phone's player say so.
@@ -40,10 +40,10 @@ index b6b5333b..2cc99781 100644
          font-size: 14px;
          font-weight: 600;
 diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
-index 95ca1053..bcb375c6 100644
+index 2691e7fc..9beda4a2 100644
 --- a/native/crates/livi-ui/ui/media.slint
 +++ b/native/crates/livi-ui/ui/media.slint
-@@ -571,7 +571,7 @@ export component MediaPage inherits Rectangle {
+@@ -566,7 +566,7 @@ export component MediaPage inherits Rectangle {
      if root.phone-heading && !DabState.picking && Ui.compact: CompactHeader {
          x: 0px;
          y: 0px;

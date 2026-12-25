@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 19:52:18 +1100
-Subject: [PATCH 081/116] OpenP2000: the connecting spinner is one picture a
+Subject: [PATCH 081/175] OpenP2000: the connecting spinner is one picture a
  step
 
 The ring was 32 rounded rectangles, each with its own opacity, all repainted
@@ -326,7 +326,7 @@ index 50aaaeb1..aa1d4eb5 100644
      }
  }
 diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
-index 4db4050f..d81821df 100644
+index 140800a5..2ab2489c 100644
 --- a/native/crates/livi-ui/ui/overlays.slint
 +++ b/native/crates/livi-ui/ui/overlays.slint
 @@ -17,6 +17,13 @@ export global OverlayState {
@@ -343,7 +343,7 @@ index 4db4050f..d81821df 100644
  }
  
  component Card inherits Rectangle {
-@@ -138,14 +145,21 @@ export component ConnectOverlay inherits Rectangle {
+@@ -139,14 +146,21 @@ export component ConnectOverlay inherits Rectangle {
          source: @image-url("icons/SmartphoneOutlined.svg");
          colorize: #ffffff;
      }

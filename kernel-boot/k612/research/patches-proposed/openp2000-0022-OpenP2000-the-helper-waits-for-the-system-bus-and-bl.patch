@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 08:59:59 +1100
-Subject: [PATCH 022/116] OpenP2000: the helper waits for the system bus and
+Subject: [PATCH 022/175] OpenP2000: the helper waits for the system bus and
  bluetoothd
 
 The helper registered its agent and profiles with org.bluez at once and,
@@ -48,11 +48,11 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 platform/p2000/test-helper-bus.sh
 
 diff --git a/native/Cargo.lock b/native/Cargo.lock
-index 9a0ce6d7..e8a421d9 100644
+index 8a8678ad..58951f94 100644
 --- a/native/Cargo.lock
 +++ b/native/Cargo.lock
-@@ -4410,6 +4410,7 @@ name = "livi-helper-stack"
- version = "10.7.0"
+@@ -4446,6 +4446,7 @@ name = "livi-helper-stack"
+ version = "11.0.0"
  dependencies = [
   "base64 0.23.1",
 + "futures-util",
@@ -60,7 +60,7 @@ index 9a0ce6d7..e8a421d9 100644
   "iap2-link",
   "iap2-mfi",
 diff --git a/native/crates/livi-helper-stack/Cargo.toml b/native/crates/livi-helper-stack/Cargo.toml
-index f04fe497..a6c26b0d 100644
+index 6cf7624d..153a6a55 100644
 --- a/native/crates/livi-helper-stack/Cargo.toml
 +++ b/native/crates/livi-helper-stack/Cargo.toml
 @@ -28,12 +28,13 @@ base64.workspace = true
@@ -72,12 +72,12 @@ index f04fe497..a6c26b0d 100644
  thiserror.workspace = true
  
  [features]
- default = ["bluez"]
+ default = ["bluez", "nm"]
 -bluez = ["dep:zbus"]
 +bluez = ["dep:zbus", "dep:futures-util"]
+ nm = ["dep:zbus"]
  
  [dev-dependencies]
- tokio = { workspace = true, features = ["rt", "macros", "time", "sync", "test-util"] }
 diff --git a/native/crates/livi-helper-stack/src/bluez_wait.rs b/native/crates/livi-helper-stack/src/bluez_wait.rs
 new file mode 100644
 index 00000000..6b22d0fa
@@ -250,10 +250,10 @@ index 00000000..6b22d0fa
 +    }
 +}
 diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
-index 175dfe95..eee43055 100644
+index 8d658204..383f2a0f 100644
 --- a/native/crates/livi-helper-stack/src/bt.rs
 +++ b/native/crates/livi-helper-stack/src/bt.rs
-@@ -406,7 +406,16 @@ async fn register(
+@@ -438,7 +438,16 @@ async fn register(
          )
          .await?;
      if wireless.carplay {
@@ -271,7 +271,7 @@ index 175dfe95..eee43055 100644
      }
  
      conn.call_method(
-@@ -434,7 +443,25 @@ pub async fn start(
+@@ -466,7 +475,25 @@ pub async fn start(
      wireless: Wireless,
      pairing: Pairing,
  ) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
@@ -298,7 +298,7 @@ index 175dfe95..eee43055 100644
      let (tx, rx) = mpsc::unbounded_channel();
      let adapter_path = format!("/org/bluez/{adapter}");
      let first = powers_first(std::env::var("LIVI_BT_POWER_FIRST").ok());
-@@ -452,33 +479,63 @@ pub async fn start(
+@@ -484,33 +511,63 @@ pub async fn start(
          wait_for_adapter(&conn, &adapter_path).await?;
      }
      let held = hold(&conn, adapter, alias).await;
@@ -371,7 +371,7 @@ index 175dfe95..eee43055 100644
      conn: &Connection,
      adapter: &str,
      tx: mpsc::UnboundedSender<IncomingConn>,
-@@ -511,7 +568,10 @@ async fn start_carplay(
+@@ -543,7 +600,10 @@ async fn start_carplay(
              },
          )
          .await?;
@@ -382,7 +382,7 @@ index 175dfe95..eee43055 100644
      let mut iap_opts: HashMap<&str, Variant> = HashMap::new();
      iap_opts.insert("Role", Variant::from("server"));
      iap_opts.insert("Channel", Variant::from(IAP_CHANNEL));
-@@ -645,7 +705,13 @@ pub async fn start_aa(
+@@ -662,7 +722,13 @@ pub async fn start_aa(
              },
          )
          .await?;
@@ -396,7 +396,7 @@ index 175dfe95..eee43055 100644
      let mut opts: HashMap<&str, Variant> = HashMap::new();
      opts.insert("Role", Variant::from("server"));
      opts.insert("Channel", Variant::from(AA_CHANNEL));
-@@ -654,7 +720,7 @@ pub async fn start_aa(
+@@ -671,7 +737,7 @@ pub async fn start_aa(
      opts.insert("RequireAuthorization", Variant::from(false));
      register_profile(conn, AA_PATH, AA_UUID, opts).await?;
      println!("[aa] profile registered (RFCOMM ch {AA_CHANNEL})");
@@ -404,20 +404,20 @@ index 175dfe95..eee43055 100644
 +    Ok(())
  }
  
- pub const HFP_HF_UUID: &str = "0000111e-0000-1000-8000-00805f9b34fb";
+ pub async fn offer_network(conn: Connection, adapter: String, mut offered: watch::Receiver<bool>) {
 diff --git a/native/crates/livi-helper-stack/src/lib.rs b/native/crates/livi-helper-stack/src/lib.rs
-index f224faac..529a7806 100644
+index fb1e599a..13610841 100644
 --- a/native/crates/livi-helper-stack/src/lib.rs
 +++ b/native/crates/livi-helper-stack/src/lib.rs
-@@ -27,6 +27,8 @@ pub mod state;
- pub mod vehicle;
- pub mod wifi_ap;
- 
-+#[cfg(all(target_os = "linux", feature = "bluez"))]
-+pub mod bluez_wait;
+@@ -36,6 +36,8 @@ pub mod wifi_client;
  #[cfg(all(target_os = "linux", feature = "bluez"))]
+ pub mod avrcp_keys;
+ #[cfg(all(target_os = "linux", feature = "bluez"))]
++pub mod bluez_wait;
++#[cfg(all(target_os = "linux", feature = "bluez"))]
  pub mod bt;
- pub mod mfi_async;
+ #[cfg(all(target_os = "linux", feature = "bluez"))]
+ pub mod lost_bond;
 diff --git a/native/crates/livi-helper-stack/tests/bluez_late.rs b/native/crates/livi-helper-stack/tests/bluez_late.rs
 new file mode 100644
 index 00000000..e27b673b
@@ -784,7 +784,7 @@ index 00000000..e27b673b
 +    assert!(registered(&second), "told: {:?}", second.lock().unwrap());
 +}
 diff --git a/native/crates/livi-helper/src/bluez.rs b/native/crates/livi-helper/src/bluez.rs
-index 23cb2bd6..57ffd79f 100644
+index 86c5883b..4329495d 100644
 --- a/native/crates/livi-helper/src/bluez.rs
 +++ b/native/crates/livi-helper/src/bluez.rs
 @@ -7,6 +7,7 @@ use std::sync::Arc;
@@ -795,7 +795,7 @@ index 23cb2bd6..57ffd79f 100644
  use livi_helper_stack::bringup::CpConfig;
  use livi_helper_stack::bt;
  use livi_helper_stack::driver::spawn_link;
-@@ -91,18 +92,112 @@ async fn adapter(chosen: &str) -> String {
+@@ -92,18 +93,112 @@ async fn adapter(chosen: &str) -> String {
      }
  }
  
@@ -917,7 +917,7 @@ index 23cb2bd6..57ffd79f 100644
      let bt_mac = bt::adapter_address(&conn, &adapter).await?;
      println!(
          "[helper] adapter {} up (RFCOMM ch {})",
-@@ -131,7 +226,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -136,7 +231,7 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
  
      let hfp = livi_helper_stack::hfp::Hfp::default();
      hfp.set_events(b.aa_events.clone());
@@ -926,7 +926,7 @@ index 23cb2bd6..57ffd79f 100644
          eprintln!("[hfp] profile registration failed: {e}");
      }
      livi_helper_stack::sco::serve(
-@@ -212,6 +307,19 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
+@@ -228,6 +323,19 @@ pub async fn serve(b: Bluetooth, mut stop: watch::Receiver<bool>) -> Result<(),
          });
      }
  
@@ -946,7 +946,7 @@ index 23cb2bd6..57ffd79f 100644
      let bus = conn.clone();
      loop {
          tokio::select! {
-@@ -279,3 +387,11 @@ async fn watch_android_auto(
+@@ -281,3 +389,11 @@ async fn watch_android_auto(
          });
      }
  }

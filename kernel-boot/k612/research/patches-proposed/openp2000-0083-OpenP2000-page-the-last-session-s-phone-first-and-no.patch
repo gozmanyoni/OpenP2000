@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 21:17:46 +1100
-Subject: [PATCH 083/116] OpenP2000: page the last session's phone first, and
+Subject: [PATCH 083/175] OpenP2000: page the last session's phone first, and
  no other device during a session
 
 The reconnect loop paged the paired devices round-robin. The phone of the last
@@ -21,10 +21,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  2 files changed, 153 insertions(+), 2 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index fd7760a5..a47ee2fe 100644
+index 50fe8506..1a757367 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -43,6 +43,35 @@ fn pages_at_once(var: Option<String>) -> bool {
+@@ -44,6 +44,35 @@ fn pages_at_once(var: Option<String>) -> bool {
      var.is_some_and(|v| v.trim() == "1")
  }
  
@@ -60,7 +60,7 @@ index fd7760a5..a47ee2fe 100644
  /// The wait after a look that found the phone or the access point not ready yet.
  const QUICK_INTERVAL: Duration = Duration::from_millis(200);
  /// Quick looks in a row before the loop falls back to the interval (5 s of them).
-@@ -155,6 +184,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -160,6 +189,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
      let at_once = pages_at_once(std::env::var("LIVI_BT_PAGE_AT_ONCE").ok());
      let mut pace = Pace::new(at_once);
      let mut idle = false;
@@ -71,7 +71,7 @@ index fd7760a5..a47ee2fe 100644
  
      while radio.alive() {
          match pace.wait() {
-@@ -180,8 +213,35 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -185,8 +218,35 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          if targets.is_empty() {
              continue;
          }
@@ -109,7 +109,7 @@ index fd7760a5..a47ee2fe 100644
          let wake = wake.as_deref();
  
          if state.link_active(mac) || radio.served(mac, wake) {
-@@ -220,6 +280,11 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -229,6 +289,11 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              }
          }
  
@@ -121,7 +121,7 @@ index fd7760a5..a47ee2fe 100644
          if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
              continue;
          }
-@@ -230,6 +295,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -239,6 +304,9 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
              continue;
          }
          pace.ready();
@@ -131,7 +131,7 @@ index fd7760a5..a47ee2fe 100644
          match radio.page(mac, wake).await {
              None => continue,
              Some(true) => {
-@@ -587,4 +655,69 @@ mod tests {
+@@ -648,4 +716,69 @@ mod tests {
                  .is_err()
          );
      }
@@ -202,19 +202,19 @@ index fd7760a5..a47ee2fe 100644
 +    }
  }
 diff --git a/native/crates/livi-helper-stack/src/state.rs b/native/crates/livi-helper-stack/src/state.rs
-index a0073a01..6dcd95c6 100644
+index 18938510..fdb81366 100644
 --- a/native/crates/livi-helper-stack/src/state.rs
 +++ b/native/crates/livi-helper-stack/src/state.rs
-@@ -21,6 +21,8 @@ pub struct HelperState {
+@@ -22,6 +22,8 @@ pub struct HelperState {
      redo: Mutex<HashSet<String>>,
      on_usb: Mutex<HashSet<String>>,
-     wireless: Mutex<HashMap<String, usize>>,
+     wireless_tunnels: Mutex<HashMap<String, usize>>,
 +    // OpenP2000: the phone whose wireless session came up last (upper case), for paging order.
 +    last_session: Mutex<Option<String>>,
      // OpenP2000: counts the wireless tunnels ever opened (the start watchdog's signal).
      tunnels: AtomicU64,
      tunnel_opened: Notify,
-@@ -114,6 +116,9 @@ impl HelperState {
+@@ -140,6 +142,9 @@ impl HelperState {
      pub fn wireless_up(&self, bt_mac: &str) {
          self.tunnels.fetch_add(1, Ordering::SeqCst);
          self.tunnel_opened.notify_waiters();
@@ -222,9 +222,9 @@ index a0073a01..6dcd95c6 100644
 +            *self.last_session.lock().unwrap() = Some(bt_mac.to_uppercase());
 +        }
          *self
-             .wireless
+             .wireless_tunnels
              .lock()
-@@ -170,6 +175,19 @@ impl HelperState {
+@@ -196,6 +201,19 @@ impl HelperState {
          probe.is_some_and(|p| p())
      }
  

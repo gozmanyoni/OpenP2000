@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 19:43:40 +1100
-Subject: [PATCH 049/116] OpenP2000: video traces tell which element holds a
+Subject: [PATCH 049/175] OpenP2000: video traces tell which element holds a
  picture
 
 On the car each picture's input-to-sink time is about the gap to the
@@ -352,7 +352,7 @@ index 00000000..3e47b993
 +    }
 +}
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 9dfbf020..9c372c32 100644
+index 37a658ef..0ba5ffb4 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -15,6 +15,7 @@ use std::time::Duration;
@@ -363,7 +363,7 @@ index 9dfbf020..9c372c32 100644
  #[cfg(in_process)]
  mod in_process_view;
  mod start_trace; // OpenP2000: start-up timing of the video pipeline
-@@ -675,8 +676,27 @@ impl Player {
+@@ -688,8 +689,27 @@ impl Player {
                  );
              }
              install_decoder_probes(&dec, &self.decoder, &to_stderr());

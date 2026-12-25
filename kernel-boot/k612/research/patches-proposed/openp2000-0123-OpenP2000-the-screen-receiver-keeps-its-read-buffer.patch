@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:12:48 +1100
-Subject: [PATCH 123/125] OpenP2000: the screen receiver keeps its read buffer
+Subject: [PATCH 123/175] OpenP2000: the screen receiver keeps its read buffer
 
 The 64 KiB buffer was made on the stack, and so zeroed, for every read of the
 screen's socket. The socket is read whenever a packet is there, so most reads
@@ -16,10 +16,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/native/crates/livi-screen-stream/src/lib.rs b/native/crates/livi-screen-stream/src/lib.rs
-index c8f9ba7..314b9c4 100644
+index 3238c971..3e95f092 100644
 --- a/native/crates/livi-screen-stream/src/lib.rs
 +++ b/native/crates/livi-screen-stream/src/lib.rs
-@@ -339,6 +339,9 @@ pub mod receiver {
+@@ -365,6 +365,9 @@ pub mod receiver {
          stream: Rc<RefCell<ScreenStream>>,
      ) -> glib::SourceId {
          let cond = IOCondition::IN | IOCondition::HUP | IOCondition::ERR;
@@ -29,7 +29,7 @@ index c8f9ba7..314b9c4 100644
          glib_unix::unix_fd_add_local(fd, cond, move |_, cond| {
              let drop_client = |stream: &Rc<RefCell<ScreenStream>>| {
                  client_watch.borrow_mut().take();
-@@ -350,7 +353,6 @@ pub mod receiver {
+@@ -376,7 +379,6 @@ pub mod receiver {
                  return drop_client(&stream);
              }
  

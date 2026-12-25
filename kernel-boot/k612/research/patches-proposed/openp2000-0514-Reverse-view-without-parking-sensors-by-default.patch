@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Tue, 22 Dec 2026 08:43:09 +0100
-Subject: [PATCH 514/531] Reverse view without parking sensors by default
+Subject: [PATCH 147/175] Reverse view without parking sensors by default
 
 The PCM 3.0's MCU reads no parking sensors but reports "nothing near"
 while reversing, which looked like a free path. Radar lines are ignored,

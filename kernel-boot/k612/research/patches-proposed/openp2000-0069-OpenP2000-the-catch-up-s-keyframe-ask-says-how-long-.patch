@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 12:55:13 +1100
-Subject: [PATCH 069/116] OpenP2000: the catch-up's keyframe ask says how long
+Subject: [PATCH 069/175] OpenP2000: the catch-up's keyframe ask says how long
  each hop took
 
 On the car (2026-12-19, run18) the catch-up's ask took 2.75 s from the
@@ -51,10 +51,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  12 files changed, 221 insertions(+), 18 deletions(-)
 
 diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
-index 440cea6c..6254a1f7 100644
+index cde87f5e..d1f6303c 100644
 --- a/native/crates/livi-core/src/projection.rs
 +++ b/native/crates/livi-core/src/projection.rs
-@@ -831,10 +831,11 @@ impl Projection {
+@@ -868,10 +868,11 @@ impl Projection {
                          self.ap_video_shown();
                      }
                      // OpenP2000: the player skips its backlog at the next keyframe
@@ -151,10 +151,10 @@ index ca2db7d6..31fb37bf 100644
 +    }
  }
 diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
-index 0de47024..aea6da94 100644
+index 457b3967..6d4ad3fe 100644
 --- a/native/crates/livi-core/src/projection/tests.rs
 +++ b/native/crates/livi-core/src/projection/tests.rs
-@@ -69,6 +69,27 @@ async fn a_navigation_tile_tap_opens_maps_without_a_late_home_request() {
+@@ -72,6 +72,27 @@ async fn a_navigation_tile_tap_opens_maps_without_a_late_home_request() {
      );
  }
  
@@ -183,7 +183,7 @@ index 0de47024..aea6da94 100644
  async fn showing_carplay_goes_home_only_when_asked_to() {
      let mut rig = Rig::new();
 diff --git a/native/crates/livi-cp/src/stack.rs b/native/crates/livi-cp/src/stack.rs
-index 1c28b364..e6012d2a 100644
+index 82db13b6..3590ba8e 100644
 --- a/native/crates/livi-cp/src/stack.rs
 +++ b/native/crates/livi-cp/src/stack.rs
 @@ -202,6 +202,12 @@ pub enum StackCmd {
@@ -200,10 +200,10 @@ index 1c28b364..e6012d2a 100644
      VideoActive(bool),
      AudioActive(bool),
 diff --git a/native/crates/livi-cp/src/stack/commands.rs b/native/crates/livi-cp/src/stack/commands.rs
-index b4644b96..9354fcfa 100644
+index 6b64fa10..45d24cec 100644
 --- a/native/crates/livi-cp/src/stack/commands.rs
 +++ b/native/crates/livi-cp/src/stack/commands.rs
-@@ -302,6 +302,15 @@ impl<M: Media> Conn<M> {
+@@ -303,6 +303,15 @@ impl<M: Media> Conn<M> {
                  self.send_limited_ui(limited).await;
              }
              StackCmd::VideoAllowed(allowed) => self.set_video_allowed(allowed).await,
@@ -220,7 +220,7 @@ index b4644b96..9354fcfa 100644
                  if self.event.is_none() || !self.main_stream_ready {
                      println!("[cpStack] forceMainKeyframe skipped (stream not ready)");
 diff --git a/native/crates/livi-cp/src/stack/control.rs b/native/crates/livi-cp/src/stack/control.rs
-index 0d148e48..5f631510 100644
+index 8fa014de..3cddaca0 100644
 --- a/native/crates/livi-cp/src/stack/control.rs
 +++ b/native/crates/livi-cp/src/stack/control.rs
 @@ -13,7 +13,7 @@ fn setup_sent(took: std::time::Duration, uptime: &str) -> String {
@@ -233,10 +233,10 @@ index 0d148e48..5f631510 100644
          .ok()
          .and_then(|t| t.split_whitespace().next().map(str::to_owned))
 diff --git a/native/crates/livi-cp/src/stack/tests.rs b/native/crates/livi-cp/src/stack/tests.rs
-index 531bd372..8407b742 100644
+index a803ed7c..9ed07760 100644
 --- a/native/crates/livi-cp/src/stack/tests.rs
 +++ b/native/crates/livi-cp/src/stack/tests.rs
-@@ -1454,6 +1454,12 @@ async fn a_verified_session_streams_and_takes_input() {
+@@ -1462,6 +1462,12 @@ async fn a_verified_session_streams_and_takes_input() {
          }]))
          .unwrap();
      rig.cmds.send(StackCmd::Keyframe).unwrap();
@@ -249,7 +249,7 @@ index 531bd372..8407b742 100644
      for surface in Surface::ALL {
          rig.cmds.send(StackCmd::Appearance(surface, true)).unwrap();
      }
-@@ -1488,7 +1494,7 @@ async fn a_verified_session_streams_and_takes_input() {
+@@ -1496,7 +1502,7 @@ async fn a_verified_session_streams_and_takes_input() {
      let mut plain = Vec::new();
      let mut chunk = vec![0u8; 16 * 1024];
      let mut commands = Vec::new();
@@ -258,7 +258,7 @@ index 531bd372..8407b742 100644
          let n = tokio::time::timeout(Duration::from_secs(5), event.read(&mut chunk))
              .await
              .unwrap()
-@@ -1514,6 +1520,7 @@ async fn a_verified_session_streams_and_takes_input() {
+@@ -1522,6 +1528,7 @@ async fn a_verified_session_streams_and_takes_input() {
          [
              "hidSendReport",
              "forceKeyFrame",
@@ -267,7 +267,7 @@ index 531bd372..8407b742 100644
              "setNightMode",
              "setLimitedUI",
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index feab32bf..1033a9c2 100644
+index a6b50dd8..43683667 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -59,9 +59,13 @@ pub enum OutputEvent {
@@ -387,7 +387,7 @@ index 88b4a05c..768d0825 100644
 +/// long the ask took to reach it (`keyframe_wanted_body`). Numbered away from upstream's range.
  pub const REPLY_KEYFRAME_WANTED: u8 = 0xf0;
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 29504e4e..c605cc97 100644
+index 0f8c8080..a7898635 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -243,12 +243,44 @@ impl<O: Outside> ScreenSink for Feed<O> {

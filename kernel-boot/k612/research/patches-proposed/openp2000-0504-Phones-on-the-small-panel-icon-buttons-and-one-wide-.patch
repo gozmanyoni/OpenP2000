@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Mon, 21 Dec 2026 16:59:00 +0100
-Subject: [PATCH 504/531] Phones on the small panel: icon buttons and one wide
+Subject: [PATCH 137/175] Phones on the small panel: icon buttons and one wide
  Forget all
 
 Below 600x320 each phone has a bin and the CarPlay row an open icon in
@@ -222,10 +222,10 @@ index f02f1a23..69f0bbc4 100644
          enabled: root.data.enabled;
          focused: root.focused;
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index a856e117..f7567ee9 100644
+index d0d4979b..7078f38c 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
-@@ -353,7 +353,18 @@ export component SettingsView inherits Rectangle {
+@@ -354,7 +354,18 @@ export component SettingsView inherits Rectangle {
                                      background: Theme.primary;
                                  }
                              }

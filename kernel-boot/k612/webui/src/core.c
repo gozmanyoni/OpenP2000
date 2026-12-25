@@ -1,6 +1,6 @@
 /* openp2000-webui: CarPlay state from livi-core's state socket.
  * Protocol (livi-core-proto): frames are a 4-byte little-endian length and a
- * JSON body; the client's first frame is {"type":"hello","protocol":11,
+ * JSON body; the client's first frame is {"type":"hello","protocol":12,
  * "client":...}; core answers {"type":"welcome","version",...,"state":{...}}
  * or {"type":"refused","reason"}. Core accepts only clients of its own uid.
  * We connect only while someone looks at the page (status requests), keep the
@@ -19,7 +19,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#define CORE_PROTOCOL 11
+#define CORE_PROTOCOL 12
 #define CACHE_S 3.0
 #define BUDGET_MS 800
 #define MAX_WELCOME (1 << 20)
@@ -120,7 +120,7 @@ static void query(struct sb *o, char *ver, size_t vcap)
 	sb_puts(o, "{\"reachable\":true,\"version\":");
 	sb_jstr(o, ver);
 	if (state) {
-		/* the members the page shows; the rest (config, telemetry) stays out */
+		/* the members the page shows; the rest (config, signals) stays out */
 		put_member(o, state, se, "sessions", "sessions", 4096);
 		put_member(o, state, se, "front", "front", 1024);
 		/* now playing without the artwork (a data URL can be large) */

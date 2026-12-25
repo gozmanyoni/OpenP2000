@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 19:40:21 +0100
-Subject: [PATCH 527/531] Settings > Car > Tyres chooses the picture on Home
+Subject: [PATCH 159/175] Settings > Car > Tyres chooses the picture on Home
 
 Summer or Winter, for the owner's two pictures of the car (ui/assets/local/home-summer.png and
 home-winter.png, not in the repository). The row is there only when the build has both. Kept in
@@ -25,10 +25,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 native/crates/livi-ui/ui/icons/Tyre.svg
 
 diff --git a/native/crates/livi-ui-model/src/icons.rs b/native/crates/livi-ui-model/src/icons.rs
-index aad318b1..557c21a4 100644
+index 9c7e83eb..c2aa70e3 100644
 --- a/native/crates/livi-ui-model/src/icons.rs
 +++ b/native/crates/livi-ui-model/src/icons.rs
-@@ -151,6 +151,8 @@ const SETTINGS: &[(&str, &str)] = &[
+@@ -169,6 +169,8 @@ const SETTINGS: &[(&str, &str)] = &[
      ("carRightView", "VisibilityOutlined"),
      ("carReverseGuidelines", "Route"),
      ("carReverseRadar", "SettingsInputAntennaOutlined"),
@@ -71,7 +71,7 @@ index e88b5e42..ceb037c4 100644
  }
  
 diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
-index e538f439..f0bcfcb1 100644
+index d99d0246..cefa57af 100644
 --- a/native/crates/livi-ui-model/src/settings/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/mod.rs
 @@ -17,6 +17,7 @@ pub mod sources;
@@ -83,10 +83,10 @@ index e538f439..f0bcfcb1 100644
  pub mod view;
  pub mod web_setting;
 diff --git a/native/crates/livi-ui-model/src/settings/schemas/car.rs b/native/crates/livi-ui-model/src/settings/schemas/car.rs
-index e230ede2..485ea2d5 100644
+index 98ab1d70..0e6bc9e4 100644
 --- a/native/crates/livi-ui-model/src/settings/schemas/car.rs
 +++ b/native/crates/livi-ui-model/src/settings/schemas/car.rs
-@@ -206,5 +206,9 @@ pub fn schema() -> Node {
+@@ -291,5 +291,9 @@ pub fn schema() -> Node {
      {
          children.push(setting);
      }
@@ -294,10 +294,10 @@ index 00000000..8d05c080
 +    }
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
-index 35b76dce..b63a740c 100644
+index 989c31a6..67a0de86 100644
 --- a/native/crates/livi-ui-model/src/settings/view.rs
 +++ b/native/crates/livi-ui-model/src/settings/view.rs
-@@ -10,7 +10,7 @@ use crate::icons::settings_icon;
+@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
  use crate::settings::calibration;
  use crate::settings::car_setting;
  use crate::settings::dsp_eq;
@@ -306,7 +306,7 @@ index 35b76dce..b63a740c 100644
  use crate::settings::custom::{self, rows as custom_rows};
  use crate::settings::mask;
  use crate::settings::node::{
-@@ -535,7 +535,7 @@ impl Settings {
+@@ -566,7 +566,7 @@ impl Settings {
          let equalizer = dsp_eq::is_page(node);
          let web_setting = web_setting::is_page(node);
          let shown;
@@ -315,7 +315,7 @@ index 35b76dce..b63a740c 100644
              shown = car_setting::with_values(state);
              &shown
          } else if equalizer {
-@@ -741,7 +741,7 @@ impl Settings {
+@@ -772,7 +772,7 @@ impl Settings {
              return Vec::new();
          };
          let shown;

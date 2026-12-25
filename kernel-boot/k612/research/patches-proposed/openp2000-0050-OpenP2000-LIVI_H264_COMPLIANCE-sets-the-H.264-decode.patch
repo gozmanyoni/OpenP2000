@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 19:43:40 +1100
-Subject: [PATCH 050/116] OpenP2000: LIVI_H264_COMPLIANCE sets the H.264
+Subject: [PATCH 050/175] OpenP2000: LIVI_H264_COMPLIANCE sets the H.264
  decoder's output mode
 
 GStreamer's H.264 decoder base class (GstH264Decoder, 1.20 and later;
@@ -29,10 +29,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 39 insertions(+)
 
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 9c372c32..59372001 100644
+index 0ba5ffb4..d6c940ce 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
-@@ -698,6 +698,9 @@ impl Player {
+@@ -711,6 +711,9 @@ impl Player {
              {
                  hold_trace::attach(src.upcast_ref(), p, &dec, to_stderr());
              }
@@ -42,7 +42,7 @@ index 9c372c32..59372001 100644
          }
          log_bus_messages_traced(&d.pipeline, self.plane, d.trace.clone());
          if let Some(t) = &d.trace {
-@@ -893,6 +896,42 @@ impl Player {
+@@ -906,6 +909,42 @@ impl Player {
      }
  }
  

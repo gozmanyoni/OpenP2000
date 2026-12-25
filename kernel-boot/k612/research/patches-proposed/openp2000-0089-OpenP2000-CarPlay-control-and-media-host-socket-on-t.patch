@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 09:18:15 +1100
-Subject: [PATCH 089/116] OpenP2000: CarPlay control and media host socket on
+Subject: [PATCH 089/175] OpenP2000: CarPlay control and media host socket on
  their own threads
 
 On the car (speedtest13, one core) both tokio workers sat in
@@ -35,22 +35,22 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-base/src/lane.rs
 
 diff --git a/native/Cargo.lock b/native/Cargo.lock
-index 8d8042da..771491d0 100644
+index f26f3cbe..2701c4e1 100644
 --- a/native/Cargo.lock
 +++ b/native/Cargo.lock
-@@ -4241,6 +4241,7 @@ name = "livi-base"
- version = "10.7.0"
+@@ -4264,6 +4264,7 @@ version = "11.0.0"
  dependencies = [
   "libc 1.0.0-alpha.5",
+  "rustix 1.1.7",
 + "tokio",
  ]
  
  [[package]]
 diff --git a/native/crates/livi-base/Cargo.toml b/native/crates/livi-base/Cargo.toml
-index f14d1755..e34b0267 100644
+index 70632c6d..23bb9001 100644
 --- a/native/crates/livi-base/Cargo.toml
 +++ b/native/crates/livi-base/Cargo.toml
-@@ -7,5 +7,13 @@ license.workspace = true
+@@ -10,5 +10,13 @@ rustix = { version = "1", features = ["system"] }
  [lints]
  workspace = true
  
@@ -264,7 +264,7 @@ index 00000000..17beca86
 +    }
 +}
 diff --git a/native/crates/livi-base/src/lib.rs b/native/crates/livi-base/src/lib.rs
-index f7052fe4..713080f7 100644
+index c149f552..786ba962 100644
 --- a/native/crates/livi-base/src/lib.rs
 +++ b/native/crates/livi-base/src/lib.rs
 @@ -7,6 +7,9 @@ pub mod eq;
@@ -276,9 +276,9 @@ index f7052fe4..713080f7 100644
 +pub mod lane;
  pub mod lfwb;
  pub mod num;
- // OpenP2000: which spawned task a runtime worker is polling
+ pub mod proc;
 diff --git a/native/crates/livi-cp/Cargo.toml b/native/crates/livi-cp/Cargo.toml
-index ce8a1c45..f75dfcb1 100644
+index ba1f3834..4699588f 100644
 --- a/native/crates/livi-cp/Cargo.toml
 +++ b/native/crates/livi-cp/Cargo.toml
 @@ -9,7 +9,7 @@ default = ["url-video"]
@@ -291,10 +291,10 @@ index ce8a1c45..f75dfcb1 100644
  base64.workspace = true
  # The version the openssl crate implements, its trait is where Ssl::as_ptr comes from.
 diff --git a/native/crates/livi-cp/src/manager.rs b/native/crates/livi-cp/src/manager.rs
-index 20180f5c..759a8308 100644
+index 58bed340..d750619c 100644
 --- a/native/crates/livi-cp/src/manager.rs
 +++ b/native/crates/livi-cp/src/manager.rs
-@@ -365,7 +365,9 @@ impl<M: Media> Manager<M> {
+@@ -366,7 +366,9 @@ impl<M: Media> Manager<M> {
                  }
              }
          });
@@ -305,7 +305,7 @@ index 20180f5c..759a8308 100644
      }
  
      fn register(&mut self, session: Session) -> SessionId {
-@@ -1075,6 +1077,35 @@ impl Notices {
+@@ -1081,6 +1083,35 @@ impl Notices {
      }
  }
  
@@ -355,7 +355,7 @@ index c01f9189..136539b3 100644
  livi-output-proto.workspace = true
  tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "sync", "time", "process"] }
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index e3a9ac25..a205ed18 100644
+index ec091c94..ec4fca48 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -175,6 +175,9 @@ struct Inner {

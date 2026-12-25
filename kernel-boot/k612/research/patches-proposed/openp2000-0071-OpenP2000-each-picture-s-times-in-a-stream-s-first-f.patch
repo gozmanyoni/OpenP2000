@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 13:00:17 +1100
-Subject: [PATCH 071/116] OpenP2000: each picture's times in a stream's first
+Subject: [PATCH 071/175] OpenP2000: each picture's times in a stream's first
  five seconds
 
 On the car (2026-12-19, run18) the owner saw the CarPlay video appear
@@ -39,7 +39,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  create mode 100644 native/crates/livi-video-player/src/start_pics.rs
 
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 9befe86f..c4bcc634 100644
+index 4a561367..ee0bd905 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -19,6 +19,7 @@ mod catch_up; // OpenP2000: skipping the backlog of a stream's start
@@ -50,7 +50,7 @@ index 9befe86f..c4bcc634 100644
  mod start_trace; // OpenP2000: start-up timing of the video pipeline
  mod url_player;
  #[cfg_attr(
-@@ -541,6 +542,11 @@ pub struct Player {
+@@ -554,6 +555,11 @@ pub struct Player {
      keyframe_wanted: AtomicBool,
      /// The parameter sets that came while a keyframe was awaited, fed again after the flush.
      params: Arc<Mutex<Option<Vec<u8>>>>,
@@ -62,7 +62,7 @@ index 9befe86f..c4bcc634 100644
  }
  
  struct Decoding {
-@@ -553,6 +559,8 @@ struct Decoding {
+@@ -566,6 +572,8 @@ struct Decoding {
      trace: Option<Arc<start_trace::StartTrace>>,
      /// OpenP2000: the pictures fed and not decoded yet (`catch_up`).
      backlog: Arc<catch_up::Backlog>,
@@ -71,7 +71,7 @@ index 9befe86f..c4bcc634 100644
  }
  
  impl Decoding {
-@@ -665,6 +673,8 @@ impl Player {
+@@ -678,6 +686,8 @@ impl Player {
              ))),
              keyframe_wanted: AtomicBool::new(false),
              params: Arc::new(Mutex::new(None)),
@@ -80,7 +80,7 @@ index 9befe86f..c4bcc634 100644
          };
          if !player.acquire()? {
              eprintln!(
-@@ -760,6 +770,12 @@ impl Player {
+@@ -773,6 +783,12 @@ impl Player {
              play(&d);
          }
          self.to_keyframe.store(true, Ordering::Relaxed);
@@ -93,7 +93,7 @@ index 9befe86f..c4bcc634 100644
          *decoding = Some(d);
          Some(true)
      }
-@@ -802,6 +818,7 @@ impl Player {
+@@ -815,6 +831,7 @@ impl Player {
          let d = Decoding {
              trace,
              backlog: Arc::default(),
@@ -101,7 +101,7 @@ index 9befe86f..c4bcc634 100644
              appsrc: pipeline
                  .by_name("src")
                  .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
-@@ -832,6 +849,10 @@ impl Player {
+@@ -845,6 +862,10 @@ impl Player {
              install_decoder_probes(&dec, &self.decoder, &to_stderr());
              start_trace::count_first_picture(&dec); // OpenP2000
              count_decoded(&dec, d.backlog.clone()); // OpenP2000
@@ -112,7 +112,7 @@ index 9befe86f..c4bcc634 100644
              // OpenP2000: the parser (the element in front of the queue before the decoder)
              let parser = d
                  .pipeline
-@@ -932,6 +953,17 @@ impl Player {
+@@ -945,6 +966,17 @@ impl Player {
          if data.is_empty() || self.stopped.load(Ordering::Relaxed) {
              return false;
          }
@@ -130,7 +130,7 @@ index 9befe86f..c4bcc634 100644
          if locked(&self.decoding).is_none() {
              if self.acquire() != Some(true) {
                  self.hold(data);
-@@ -1033,6 +1065,7 @@ impl Player {
+@@ -1046,6 +1078,7 @@ impl Player {
      fn watch_backlog(&self, d: &Decoding) {
          let now = std::time::Instant::now();
          let (queued, late, decoded) = d.backlog.now(now);
@@ -138,7 +138,7 @@ index 9befe86f..c4bcc634 100644
          let mut last = locked(catch_up::last_ask());
          match locked(&self.catch_up).observe(now, decoded > 0, queued, late, *last) {
              catch_up::Verdict::Nothing => {}
-@@ -1100,9 +1133,9 @@ impl Player {
+@@ -1113,9 +1146,9 @@ impl Player {
      /// OpenP2000: whether this player's decoder handed out a picture (the host says the main
      /// screen started then).
      pub fn picture_out(&self) -> bool {
@@ -151,7 +151,7 @@ index 9befe86f..c4bcc634 100644
      }
  
      fn hold(&self, data: &[u8]) {
-@@ -1158,7 +1191,11 @@ impl Player {
+@@ -1171,7 +1204,11 @@ impl Player {
          if let Some(cp) = cp_codec(self.codec)
              && livi_video::nal::classify_nal(data, cp) != CpNalKind::Params
          {
@@ -164,7 +164,7 @@ index 9befe86f..c4bcc634 100644
          }
          // OpenP2000: an SPS in the stream gets the DPB frame its codec_data copy got
          let rewritten = self
-@@ -1284,6 +1321,23 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
+@@ -1297,6 +1334,23 @@ fn set_compliance(dec: &gst::Element, decoder: &str) {
  }
  
  /// OpenP2000: `set_state(Playing)`, its synchronous part timed for the start trace.
@@ -188,7 +188,7 @@ index 9befe86f..c4bcc634 100644
  /// OpenP2000: `, uptime N` for the catch-up's lines, to line them up with core's.
  fn at_uptime() -> String {
      start_trace::uptime().map_or_else(String::new, |up| format!(" (uptime {up:.2})"))
-@@ -1334,6 +1388,16 @@ fn apply_gamma(d: &Decoding, [gamma, contrast, gain_r, gain_g, gain_b]: [f64; 5]
+@@ -1347,6 +1401,16 @@ fn apply_gamma(d: &Decoding, [gamma, contrast, gain_r, gain_g, gain_b]: [f64; 5]
  
  impl Drop for Player {
      fn drop(&mut self) {

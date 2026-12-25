@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 21:49:16 +1100
-Subject: [PATCH 012/116] OpenP2000: bounded call delay both ways, one warm
+Subject: [PATCH 012/175] OpenP2000: bounded call delay both ways, one warm
  output per shape, microphone prewarm
 
 All opt-in (unset: as before); openp2000-carplay sets them on the P2000.
@@ -776,7 +776,7 @@ index 34b9b37b..29a5212a 100644
  
      #[test]
 diff --git a/native/crates/livi-audio/src/player/uplink.rs b/native/crates/livi-audio/src/player/uplink.rs
-index 55ab2205..9bd0a643 100644
+index b6b26af9..00c9ce6c 100644
 --- a/native/crates/livi-audio/src/player/uplink.rs
 +++ b/native/crates/livi-audio/src/player/uplink.rs
 @@ -5,12 +5,16 @@
@@ -790,7 +790,7 @@ index 55ab2205..9bd0a643 100644
 +};
  use gst::prelude::*;
  use livi_crypto::ChaCha;
- use std::net::{IpAddr, SocketAddr, SocketAddrV6, UdpSocket};
+ use std::net::{IpAddr, SocketAddr, SocketAddrV6};
  use std::sync::Mutex;
 -use std::sync::atomic::{AtomicBool, Ordering};
 +use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -862,10 +862,10 @@ index 55ab2205..9bd0a643 100644
  }
  
  impl Uplink {
-@@ -182,6 +241,17 @@ impl Uplink {
-             "[::]:0"
-         })
-         .ok()?;
+@@ -177,6 +236,17 @@ impl Uplink {
+             return None;
+         };
+         let socket = livi_netstack::SyncDatagram::bind_any(0).ok()?;
 +        raise_threads(
 +            &pipeline,
 +            &cfg.label,
@@ -880,7 +880,7 @@ index 55ab2205..9bd0a643 100644
          let label = cfg.label.clone();
          let send_failed = AtomicBool::new(false);
          let send = move |pkt: &[u8]| {
-@@ -193,7 +263,15 @@ impl Uplink {
+@@ -188,7 +258,15 @@ impl Uplink {
          };
          let samples = cfg.samples_per_packet();
          let frame_bytes = (samples * u32::from(cfg.channels) * 2) as usize;
@@ -897,7 +897,7 @@ index 55ab2205..9bd0a643 100644
          let key = ChaCha::new(&cfg.key);
  
          sink.set_callbacks(
-@@ -211,7 +289,45 @@ impl Uplink {
+@@ -206,7 +284,45 @@ impl Uplink {
                      let Ok(mut guard) = state.lock() else {
                          return Ok(gst::FlowSuccess::Ok);
                      };
@@ -944,7 +944,7 @@ index 55ab2205..9bd0a643 100644
  
                      match cfg.codec {
                          UplinkCodec::Opus => {
-@@ -243,7 +359,11 @@ impl Uplink {
+@@ -238,7 +354,11 @@ impl Uplink {
                  .build(),
          );
  
@@ -957,7 +957,7 @@ index 55ab2205..9bd0a643 100644
      }
  
      pub fn start(&self) {
-@@ -254,6 +374,67 @@ impl Uplink {
+@@ -249,6 +369,67 @@ impl Uplink {
  impl Drop for Uplink {
      fn drop(&mut self) {
          let _ = self.pipeline.set_state(gst::State::Null);
@@ -1025,7 +1025,7 @@ index 55ab2205..9bd0a643 100644
      }
  }
  
-@@ -463,6 +644,29 @@ mod tests {
+@@ -458,6 +639,29 @@ mod tests {
          assert_eq!(mic_front(2, Some("left"), None), "");
      }
  
@@ -1213,7 +1213,7 @@ index 95d82bc2..63693b30 100644
      fn every_second_byte_leads_on_the_wire() {
          assert_eq!(
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 1e341c20..524300df 100644
+index 4c0f2dd2..f0568f4e 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -3,7 +3,7 @@
@@ -1225,7 +1225,7 @@ index 1e341c20..524300df 100644
  use livi_audio::player::{Config as AudioPipeline, Player as AudioPipelinePlayer};
  use livi_audio::stream::AudioSink;
  use livi_output_proto::{Decoders, Probe};
-@@ -192,6 +192,10 @@ impl Outside for Gst {
+@@ -187,6 +187,10 @@ impl Outside for Gst {
                      .as_deref(),
              );
              let device = cfg.device.clone();
@@ -1236,7 +1236,7 @@ index 1e341c20..524300df 100644
              PREWARM.call_once(|| {
                  std::thread::spawn(move || {
                      for clock_rate in rates {
-@@ -208,6 +212,13 @@ impl Outside for Gst {
+@@ -203,6 +207,13 @@ impl Outside for Gst {
                              codec_data: Vec::new(),
                          });
                      }

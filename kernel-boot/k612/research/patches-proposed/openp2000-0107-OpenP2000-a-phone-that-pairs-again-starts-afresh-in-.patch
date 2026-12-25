@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 21:24:02 +1100
-Subject: [PATCH 107/116] OpenP2000: a phone that pairs again starts afresh in
+Subject: [PATCH 107/175] OpenP2000: a phone that pairs again starts afresh in
  the reconnect loop
 
 A phone already on the reconnect list that asks to pair again (after
@@ -17,10 +17,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 23 insertions(+)
 
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index 10ad949c..ef1d4b91 100644
+index f13316f9..261515d2 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -364,6 +364,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -366,6 +366,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          }
          if radio.pairing(mac) {
              stale_since.remove(mac);
@@ -35,7 +35,7 @@ index 10ad949c..ef1d4b91 100644
              continue;
          }
          // OpenP2000: an answer to an earlier page that came late, and phones given up on.
-@@ -1136,4 +1144,19 @@ mod tests {
+@@ -1194,4 +1202,19 @@ mod tests {
              "paged again after the session"
          );
      }

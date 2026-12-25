@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Thomas Hack <mail.thomas.hack+github@gmail.com>
 Date: Wed, 23 Dec 2026 20:08:17 +0100
-Subject: [PATCH 528/531] Phone pages centred, a line as spinner, play buttons
+Subject: [PATCH 160/175] Phone pages centred, a line as spinner, play buttons
  with the red line
 
 The small panel, after the owner has seen every page:
@@ -443,7 +443,7 @@ index 824fd1b5..86ab27c0 100644
              if down {
                  unit.reverse = !unit.reverse;
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
-index 9bd3d29a..db7b2ae5 100644
+index 4049d47f..530a73dc 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
 +++ b/native/crates/livi-ui/ui/media_parts.slint
 @@ -50,6 +50,8 @@ export component RoundButton inherits Rectangle {
@@ -463,7 +463,7 @@ index 9bd3d29a..db7b2ae5 100644
          }
          if !Ui.compact: Rectangle {
              border-radius: root.size * 0.13;
-@@ -210,6 +213,7 @@ export component Transport inherits Rectangle {
+@@ -225,6 +228,7 @@ export component Transport inherits Rectangle {
              }
          }
          RoundButton {
@@ -471,7 +471,7 @@ index 9bd3d29a..db7b2ae5 100644
              focused: Focus.main(root.main);
              flash: Press.prev;
              size: root.size;
-@@ -218,6 +222,7 @@ export component Transport inherits Rectangle {
+@@ -233,6 +237,7 @@ export component Transport inherits Rectangle {
              clicked => { root.prev(); }
          }
          RoundButton {
@@ -479,7 +479,7 @@ index 9bd3d29a..db7b2ae5 100644
              focused: Focus.main(root.main + 1);
              flash: Press.play;
              size: root.size;
-@@ -226,6 +231,7 @@ export component Transport inherits Rectangle {
+@@ -241,6 +246,7 @@ export component Transport inherits Rectangle {
              clicked => { root.play-pause(); }
          }
          RoundButton {
@@ -544,10 +544,10 @@ index db6a5032..a87d7dfd 100644
      }
  }
 diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
-index 12d97247..2dad3573 100644
+index 7bc814b5..d6796f3b 100644
 --- a/native/crates/livi-ui/ui/overlays.slint
 +++ b/native/crates/livi-ui/ui/overlays.slint
-@@ -155,7 +155,8 @@ export component ConnectOverlay inherits Rectangle {
+@@ -156,7 +156,8 @@ export component ConnectOverlay inherits Rectangle {
      property <int> picture: Theme.motion ? OverlayState.connect-frame : OverlayState.connect-rings.length - 1;
      function publish() {
          OverlayState.ring-diameter = root.diameter / 1px;
@@ -599,10 +599,10 @@ index ae2c5528..8281be6a 100644
      }
  
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index efd28541..4821fdad 100644
+index af063165..b2dc9067 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
-@@ -255,11 +255,13 @@ export component SettingsView inherits Rectangle {
+@@ -256,11 +256,13 @@ export component SettingsView inherits Rectangle {
                      padding-bottom: Ui.compact ? 0px : 2px;
                      if SettingsState.kind == ScreenKind.list && SettingsState.empty-title != "": Rectangle {
                          // Where the CarPlay and Android Auto pages have theirs.

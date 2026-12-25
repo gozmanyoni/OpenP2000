@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 09:19:39 +1100
-Subject: [PATCH 027/116] OpenP2000: the media host loads a session's plugins
+Subject: [PATCH 027/175] OpenP2000: the media host loads a session's plugins
  at the control connection
 
 With the NAND root's own GStreamer registry (OpenP2000 rootfs-nand
@@ -34,7 +34,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  9 files changed, 139 insertions(+)
 
 diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
-index 34c7d2be..4d36f65b 100644
+index c75d8624..e94b3fed 100644
 --- a/native/crates/livi-core/src/projection/carplay.rs
 +++ b/native/crates/livi-core/src/projection/carplay.rs
 @@ -106,6 +106,10 @@ impl Media for GstMedia {
@@ -49,17 +49,17 @@ index 34c7d2be..4d36f65b 100644
          self.gst.close_video_receiver(receiver);
      }
 diff --git a/native/crates/livi-cp/src/manager.rs b/native/crates/livi-cp/src/manager.rs
-index 59798e3d..ca4cf607 100644
+index 30320925..c5e4f83b 100644
 --- a/native/crates/livi-cp/src/manager.rs
 +++ b/native/crates/livi-cp/src/manager.rs
-@@ -343,6 +343,7 @@ impl<M: Media> Manager<M> {
+@@ -345,6 +345,7 @@ impl<M: Media> Manager<M> {
          let peer = sock.peer_addr().map(|a| host_of(&a)).unwrap_or_default();
          let local = sock.local_addr().map(|a| host_of(&a)).unwrap_or_default();
          println!("[CpManager] control connection from {peer}");
 +        self.ctx.media.prepare();
-         let _ =
-             SockRef::from(&sock).set_tcp_keepalive(&TcpKeepalive::new().with_time(KEEPALIVE_IDLE));
+         let _ = sock.set_tcp_keepalive(&socket2::TcpKeepalive::new().with_time(KEEPALIVE_IDLE));
          if let Some(udid) = self.cable_udid(&local) {
+             self.came_over(&udid);
 diff --git a/native/crates/livi-cp/src/media.rs b/native/crates/livi-cp/src/media.rs
 index 0861e4ab..3f3bdcc9 100644
 --- a/native/crates/livi-cp/src/media.rs
@@ -73,7 +73,7 @@ index 0861e4ab..3f3bdcc9 100644
 +    fn prepare(&self) {}
  }
 diff --git a/native/crates/livi-media/src/output.rs b/native/crates/livi-media/src/output.rs
-index 97eac7eb..e5058d1b 100644
+index a7814a84..a4c3858c 100644
 --- a/native/crates/livi-media/src/output.rs
 +++ b/native/crates/livi-media/src/output.rs
 @@ -107,6 +107,7 @@ struct State {
@@ -160,7 +160,7 @@ index a36f2bea..0e6326ef 100644
  pub const REPLY_PORT: u8 = 1;
  pub const REPLY_CONFIG: u8 = 2;
 diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
-index 524300df..c1f0e70d 100644
+index f0568f4e..9820b395 100644
 --- a/native/crates/livi-output/src/gst.rs
 +++ b/native/crates/livi-output/src/gst.rs
 @@ -81,6 +81,10 @@ impl crate::FilePlay for FileDecoder {
@@ -175,7 +175,7 @@ index 524300df..c1f0e70d 100644
      type UrlPlayer = platform::Url;
      type FilePlayer = FileDecoder;
 diff --git a/native/crates/livi-output/src/lib.rs b/native/crates/livi-output/src/lib.rs
-index 11e73ad8..e5bd8f59 100644
+index df9542ca..669b189e 100644
 --- a/native/crates/livi-output/src/lib.rs
 +++ b/native/crates/livi-output/src/lib.rs
 @@ -109,6 +109,8 @@ pub trait FilePlay: 'static {
@@ -236,7 +236,7 @@ index 5add4829..6f23b55c 100644
 +    assert_eq!(f.sent.0.lock().unwrap().len(), 1);
 +}
 diff --git a/native/crates/livi-video-player/src/lib.rs b/native/crates/livi-video-player/src/lib.rs
-index 7e659bb7..8fddd5a9 100644
+index 230ab23c..f1d88afd 100644
 --- a/native/crates/livi-video-player/src/lib.rs
 +++ b/native/crates/livi-video-player/src/lib.rs
 @@ -87,6 +87,68 @@ pub fn registry_summary() -> String {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 18:04:33 +1100
-Subject: [PATCH 040/116] OpenP2000: log failed pages, rate-limited, timeouts
+Subject: [PATCH 040/175] OpenP2000: log failed pages, rate-limited, timeouts
  included
 
 A page that timed out logged nothing, and a page that was refused logged
@@ -16,10 +16,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  1 file changed, 61 insertions(+), 5 deletions(-)
 
 diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
-index b6e2bf3a..fd7760a5 100644
+index d894fc68..50fe8506 100644
 --- a/native/crates/livi-helper-stack/src/reconnect.rs
 +++ b/native/crates/livi-helper-stack/src/reconnect.rs
-@@ -233,7 +233,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -242,7 +242,10 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          match radio.page(mac, wake).await {
              None => continue,
              Some(true) => {
@@ -31,7 +31,7 @@ index b6e2bf3a..fd7760a5 100644
                  next_try.remove(mac);
                  continue;
              }
-@@ -241,12 +244,47 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+@@ -250,12 +253,47 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
          }
          let n = attempts.entry(mac.clone()).or_insert(0);
          *n += 1;
@@ -81,7 +81,7 @@ index b6e2bf3a..fd7760a5 100644
  #[cfg(feature = "bluez")]
  pub struct Bluez {
      pub conn: Connection,
-@@ -286,10 +324,13 @@ impl Paging for Bluez {
+@@ -300,10 +338,13 @@ impl Paging for Bluez {
                  Some(true)
              }
              Ok(Err(e)) => {
@@ -97,8 +97,8 @@ index b6e2bf3a..fd7760a5 100644
          }
      }
  
-@@ -458,6 +499,21 @@ mod tests {
-         assert_eq!(looks(true).await, (0, 0));
+@@ -519,6 +560,21 @@ mod tests {
+         running.abort();
      }
  
 +    #[test]
