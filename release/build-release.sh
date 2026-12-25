@@ -322,7 +322,9 @@ else
 	[ ! -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src -v "$CACHE":/c:ro p2000-k419:0.3 cp "/c/linux-$KV.tar.xz" /src/
 	run kernel-spike sh "$KS/kernel-boot/k612/build.sh"
 	check_spike "$KB"
-	[ -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src:ro -v "$CACHE":/c p2000-k419:0.3 cp "/src/linux-$KV.tar.xz" /c/
+	# written by this shell, not by the container: on Linux the container's file would be root's, and
+	# the touch below would fail
+	[ -f "$CACHE/linux-$KV.tar.xz" ] || { docker run --rm -v "$K612_SRC_VOLUME":/src:ro p2000-k419:0.3 cat "/src/linux-$KV.tar.xz" > "$CACHE/linux.part" && mv "$CACHE/linux.part" "$CACHE/linux-$KV.tar.xz"; } || die "cannot store linux-$KV.tar.xz in $CACHE"
 	touch "$CACHE/linux-$KV.tar.xz"; prune "$CACHE_KEEP" "$CACHE"/linux-*.tar.xz
 	cp "$KB/dl/"* "$CACHE/dl/"
 	run kernel-install env $KSET sh "$KS/kernel-boot/k612/install/build.sh"
