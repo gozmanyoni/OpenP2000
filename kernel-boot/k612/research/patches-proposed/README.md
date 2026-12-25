@@ -11,7 +11,7 @@ them by hand.
 <https://github.com/ThomasHack/OpenP2000> (2026-12-24), with his authorship; since 2026-12-25 fitted to LIVI 11
 where it conflicted. 0520 is left out: LIVI 11 does the same itself. `0537` to `0539` are this repository's own;
 `0538` puts the PCM 3.0's values behind a car profile. `0540` to `0543` fit the
-series to LIVI 11. New patches continue from 0546.
+series to LIVI 11. New patches continue from 0547.
 
 ```bash
 git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 85a9bd23
@@ -198,6 +198,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0543 | Link order of the UI made again |
 | 0544 | A push on Back leaves the Overall volume page; it started adjusting the level. Offline only |
 | 0545 | Settings > Car > Camera size (beside the parking display, full screen, full screen with parking on top) and Camera shape (stretched, original, cropped); needs the driver's `view` and `picture` files. Offline only |
+| 0546 | Settings > Audio > Microphone boost: +6, +12 (default), +18 or +24 dB for calls, in `/var/lib/openp2000/mic-boost.conf`, read by `openp2000-call-aec` at the next call. Offline only |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 

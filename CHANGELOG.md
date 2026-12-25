@@ -15,6 +15,7 @@ To release, add bullets under "Unreleased" and run
 
 - Settings > Car > Camera size: beside the parking display as before, full screen, or full screen with the parking display on top (*offline*).
 - Settings > Car > Camera shape: stretched as before, original, or cropped to fill (*offline*).
+- Settings > Audio > Microphone boost: how loud the other side of a call hears you, +6, +12 (as before), +18 or +24 dB (*offline*).
 
 ## 0.9.1 (2026-12-25)
 
