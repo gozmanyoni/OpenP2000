@@ -28,7 +28,11 @@ if [ "$1" = --record ]; then	# a paced 16 kHz mono recorder
 	echo $$ > "$R/tmp/parec.pid"
 	echo "$*" > "$R/tmp/parec.args"
 	[ "$(cat "$R/tmp/parec.mode" 2>/dev/null)" = fail ] && exit 1
-	while :; do head -c 3200 /dev/zero; sleep 0.1; done
+	# by the clock, as a sound card: "sleep 0.1" in a loop falls behind on a busy computer
+	exec python3 -I -c 'import os, time
+t = time.monotonic()
+while True:
+    os.write(1, bytes(3200)); t += 0.1; time.sleep(max(0, t - time.monotonic()))'
 fi
 echo $$ > "$R/tmp/pacat.pid"
 echo "$* XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_SERVER=$PULSE_SERVER" > "$R/tmp/pacat.args"
@@ -65,7 +69,7 @@ def alive(pid):
     try:
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the second: it ended between open and read
         if os.path.isdir("/proc/self"):
             return False
     try:
