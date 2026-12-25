@@ -37,11 +37,24 @@
 # Environment (all optional):
 #   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out,
 #        release/cache). The cache keeps downloads (archives, the Rust toolchain and crates,
-#        the LIVI upstream commit) and one build output: the slim FFmpeg (ffmpeg-slim.tar, about
-#        ten minutes under emulation), kept under a key of everything that goes into it
-#        (ffmpeg-slim/build.sh, the root's Debian snapshot) and reused while that key is the
-#        same; BUILDINFO says when it was. Everything else is rebuilt from scratch on every run.
-#   RELEASE_FFSLIM_REUSE=0  build the slim FFmpeg even when the cache has it for this key.
+#        the LIVI upstream commit) and three build outputs, each under a key of everything that
+#        goes into it and reused while that key is the same and the files still have the hashes
+#        recorded when they were stored:
+#          kernel-out  the kernels and their modules. Key: every file under kernel-boot/k612 and
+#                      kernel-boot/k419 but the research notes, the UI patches and Markdown
+#                      (release/cache-keys.sh; the kernel is built from a copy that holds only the
+#                      files in the key). The BASE and VERIFIED checks run on a reused kernel too.
+#          root1-out   the first Debian root, which only gives LIVI libraries to link against and
+#                      a package list to compare with. Key: rootfs/, the Debian snapshot and base,
+#                      and the built files that go into it. The root that ships is always built.
+#          ffslim-out  the slim FFmpeg. Key: ffmpeg-slim/build.sh and the root's Debian snapshot.
+#        BUILDINFO says which were reused, and from which build. Everything else (LIVI, the
+#        shipped roots, Dropbear, the web interface) is built on every run.
+#   RELEASE_REUSE=0  reuse nothing that was built before: no kernel, first root or slim FFmpeg from
+#        the cache and no saved build image. Downloads (hash-checked) and Docker's own layer cache
+#        are still used. The new outputs replace the cached ones.
+#   RELEASE_KERNEL_REUSE=0, RELEASE_ROOT1_REUSE=0, RELEASE_FFSLIM_REUSE=0, RELEASE_IMAGES_REUSE=0
+#        the same for one of them.
 #   RELEASE_IMAGE_CACHE=<dir>  keep `docker save` archives of the build images there, keyed by
 #        their Dockerfile, and load them instead of building (CI uses this; off by default).
 #   GST_REGISTRY=auto|image|<file>  which GStreamer plugin registry the NAND root carries (default: auto).
@@ -61,6 +74,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && git rev-parse --show-toplevel)
+. "$HERE/cache-keys.sh"	# sha, the keys and the cache of build outputs
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
 SHORT=$(git -C "$REPO" rev-parse --short=8 HEAD)
 WORK=${RELEASE_WORK:-$REPO/release/work}
@@ -88,8 +102,6 @@ gh_error() {	# gh_error MESSAGE [LOGFILE]
 		{ read -r m || true; printf '::error title=build-release step %s::%s\n' "${STEP:-?}" "$m"; }
 }
 die() { echo "build-release: $*" >&2; gh_error "$*"; exit 1; }
-sha_in() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-64; }
-sha() { sha_in < "$1"; }
 size() { wc -c < "$1" | tr -d ' '; }
 now() { date +%s; }
 T0=$(now)
@@ -190,8 +202,7 @@ FFS=$K/rootfs/ffmpeg-slim/build.sh
 fetch "https://ffmpeg.org/releases/ffmpeg-$(pin "$FFS" FFMPEG_VER).tar.xz" "$CACHE/ffslim/ffmpeg-$(pin "$FFS" FFMPEG_VER).tar.xz" "$(pin "$FFS" FFMPEG_SHA)"
 fetch "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-$(pin "$FFS" GSTLIBAV_VER).tar.xz" \
 	"$CACHE/ffslim/gst-libav-$(pin "$FFS" GSTLIBAV_VER).tar.xz" "$(pin "$FFS" GSTLIBAV_SHA)"
-mkdir -p "$B/dl"
-cp "$CACHE/dl/"* "$B/dl/" 2>/dev/null || true
+mkdir -p "$B"
 
 # ---------------------------------------------------------------------------- images
 step images "build images from the committed Dockerfiles"
@@ -204,7 +215,7 @@ build_image() {
 	key=$( { cat "$file"; [ -z "$parent" ] || grep "^$parent " "$WORK/images.txt" | cut -d' ' -f3; } | sha_in | cut -c1-16)
 	arc=
 	[ -z "$IMGCACHE" ] || { mkdir -p "$IMGCACHE"; arc=$IMGCACHE/$name-$key.tar.gz; }
-	if [ -n "$arc" ] && [ -f "$arc" ]; then
+	if [ -n "$arc" ] && [ -f "$arc" ] && reuse_on IMAGES; then
 		echo "   $tag: loading $(basename "$arc")"
 		run "image-$name" sh -c 'gzip -dc "$1" | docker load' sh "$arc"
 	else
@@ -232,22 +243,47 @@ sed 's/^/   /' "$WORK/images.txt"
 # ---------------------------------------------------------------------------- kernel
 step kernel "Linux $(pin "$K/build.sh" VERSION) (spike, install, NAND install)"
 KV=$(pin "$K/build.sh" VERSION)
-docker volume create "$K419_SRC_VOLUME" >/dev/null
-docker volume create "$K612_SRC_VOLUME" >/dev/null
-run k419-src docker run --rm -v "$K419_SRC_VOLUME":/src -v "$S/kernel-boot/k419":/k419:ro \
-	-e REPO="$(pin "$S/kernel-boot/k419/build.sh" REPO)" -e COMMIT="$(pin "$S/kernel-boot/k419/build.sh" COMMIT)" -e FETCH_ONLY=1 \
-	p2000-k419:0.3 sh /k419/inner.sh
-[ ! -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src -v "$CACHE":/c:ro p2000-k419:0.3 cp "/c/linux-$KV.tar.xz" /src/
-run kernel-spike sh "$K/build.sh"
-grep -qx VERIFIED "$B/verify.txt" || die "kernel-boot/k612/build.sh: verify.txt is not VERIFIED (logs/kernel-spike.log)"
-[ -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src:ro -v "$CACHE":/c p2000-k419:0.3 cp "/src/linux-$KV.tar.xz" /c/
-cp "$B/dl/"* "$CACHE/dl/"
-SPIKE=$(sha "$B/zImage-spike")
 BASE=$(pin "$K/install/build.sh" BASE)
-[ "$SPIKE" = "$BASE" ] || die "zImage-spike is $SPIKE, install/build.sh pins BASE=$BASE: the kernel did not build bit for bit as pinned (a changed kernel source needs a deliberate BASE update)"
-echo "   zImage-spike $SPIKE = BASE pinned in install/build.sh, VERIFIED"
-run kernel-install env MCU_TX=1 NAND=1 sh "$K/install/build.sh"
+KSET="MCU_TX=1 NAND=1"
+PLATFORM=$(docker image inspect -f '{{.Os}}/{{.Architecture}}' p2000-k419:0.3)
+check_spike() {	# check_spike DIR
+	grep -qx VERIFIED "$1/verify.txt" || die "kernel-boot/k612/build.sh: verify.txt is not VERIFIED (logs/kernel-spike.log)"
+	SPIKE=$(sha "$1/zImage-spike")
+	[ "$SPIKE" = "$BASE" ] || die "zImage-spike is $SPIKE, install/build.sh pins BASE=$BASE: the kernel did not build bit for bit as pinned (a changed kernel source needs a deliberate BASE update)"
+}
+KKEY=$(kernel_key "$S" "$COMMIT" "$KSET" "$PLATFORM") || die "no key for the kernel"
+KREUSED=
+if reuse_on KERNEL && cache_ok "$CACHE/kernel-out/$KKEY" $KERNEL_FILES; then
+	KREUSED=$(cat "$CACHE/kernel-out/$KKEY/built-by" 2>/dev/null || echo "an earlier build")
+	echo "   reused from the cache (key $KKEY, built by $KREUSED)"
+else
+	# Built from a copy that holds only the files in the key: a file the build reads and the key
+	# does not cover is missing here, and the build stops or is not VERIFIED.
+	KS=$WORK/kernel-src
+	kernel_tree "$S" "$COMMIT" "$S" "$KS" || die "cannot copy the kernel's files"
+	KB=$KS/kernel-boot/build/k612
+	mkdir -p "$KB/dl"
+	cp "$CACHE/dl/"* "$KB/dl/" 2>/dev/null || true
+	docker volume create "$K419_SRC_VOLUME" >/dev/null
+	docker volume create "$K612_SRC_VOLUME" >/dev/null
+	run k419-src docker run --rm -v "$K419_SRC_VOLUME":/src -v "$KS/kernel-boot/k419":/k419:ro \
+		-e REPO="$(pin "$S/kernel-boot/k419/build.sh" REPO)" -e COMMIT="$(pin "$S/kernel-boot/k419/build.sh" COMMIT)" -e FETCH_ONLY=1 \
+		p2000-k419:0.3 sh /k419/inner.sh
+	[ ! -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src -v "$CACHE":/c:ro p2000-k419:0.3 cp "/c/linux-$KV.tar.xz" /src/
+	run kernel-spike sh "$KS/kernel-boot/k612/build.sh"
+	check_spike "$KB"
+	[ -f "$CACHE/linux-$KV.tar.xz" ] || docker run --rm -v "$K612_SRC_VOLUME":/src:ro -v "$CACHE":/c p2000-k419:0.3 cp "/src/linux-$KV.tar.xz" /c/
+	for f in "$CACHE"/linux-*.tar.xz; do [ "$f" = "$CACHE/linux-$KV.tar.xz" ] || rm -f "$f"; done
+	cp "$KB/dl/"* "$CACHE/dl/"
+	run kernel-install env $KSET sh "$KS/kernel-boot/k612/install/build.sh"
+	grep -qx VERIFIED "$KB/install/verify.txt" && grep -qx VERIFIED "$KB/install/nand/verify.txt" || die "install kernels not VERIFIED"
+	cache_store "$CACHE/kernel-out" "$KKEY" "$KB" "release build of $SHORT ($FULL)" $KERNEL_FILES || die "cannot store the kernel in $CACHE/kernel-out"
+fi
+# New or reused, the later steps get the same files from the same place, and the checks run on them.
+cache_load "$CACHE/kernel-out/$KKEY" "$B" $KERNEL_FILES || die "cannot copy the kernel from $CACHE/kernel-out/$KKEY"
+check_spike "$B"
 grep -qx VERIFIED "$B/install/verify.txt" && grep -qx VERIFIED "$B/install/nand/verify.txt" || die "install kernels not VERIFIED"
+echo "   zImage-spike $SPIKE = BASE pinned in install/build.sh, VERIFIED"
 KERNEL=$B/install/nand/zImage-install-nand-mcutx
 KID=$(cat "$B/install/nand/p2000-kernel-id")
 echo "   zImage-install-nand-mcutx $(size "$KERNEL") bytes $(sha "$KERNEL"), kernel id $KID"
@@ -275,7 +311,7 @@ FFC=$CACHE/ffslim-out/$FFKEY
 FFO=$B/ffmpeg-slim
 FFFILES="ffmpeg-slim.tar ffmpeg-slim.tar.sha256 MANIFEST.txt SOURCES.sha256 configure-license.txt ffmpeg-config.h"
 FFREUSED=
-if [ "${RELEASE_FFSLIM_REUSE:-1}" != 0 ] && [ -f "$FFC/ffmpeg-slim.tar" ] && [ -f "$FFC/ffmpeg-slim.tar.sha256" ] &&
+if reuse_on FFSLIM && [ -f "$FFC/ffmpeg-slim.tar" ] && [ -f "$FFC/ffmpeg-slim.tar.sha256" ] &&
 	[ "$(sha "$FFC/ffmpeg-slim.tar")" = "$(cut -c1-64 "$FFC/ffmpeg-slim.tar.sha256")" ]; then
 	mkdir -p "$FFO"
 	for f in $FFFILES; do cp "$FFC/$f" "$FFO/" 2>/dev/null || true; done
@@ -293,9 +329,21 @@ fi
 # ---------------------------------------------------------------------------- Debian root, LIVI, root again
 ROOTENV="AAC_FFMPEG=1 SOURCE_DATE_EPOCH=$EPOCH"
 step root-pass1 "Debian root without the LIVI binaries (the libraries they link against)"
-run root-pass1 env $ROOTENV OPENP2000_BINS="$WORK/no-bins" sh "$K/rootfs/build.sh"
-mkdir -p "$WORK/root-pass1"
-mv "$B/rootfs/p2000-root.sqsh" "$B/rootfs/packages.txt" "$WORK/root-pass1/"
+# Not shipped, so it gets a fixed time (the packages' snapshot, 2026-11-24 22:00 UTC) instead of the
+# commit's: with the commit's no two commits could share it.
+R1ENV="AAC_FFMPEG=1 SOURCE_DATE_EPOCH=1795557600"
+R1KEY=$(root1_key "$S" "$COMMIT" "$R1ENV" "$PLATFORM" "$AEC" "$FFO/ffmpeg-slim.tar" \
+	"$K/webui/build/armv7/openp2000-webui" "$K/webui/build/armv7/openp2000-testsignal") || die "no key for the first root"
+R1REUSED=
+if reuse_on ROOT1 && cache_ok "$CACHE/root1-out/$R1KEY" $ROOT1_FILES; then
+	R1REUSED=$(cat "$CACHE/root1-out/$R1KEY/built-by" 2>/dev/null || echo "an earlier build")
+	echo "   reused from the cache (key $R1KEY, built by $R1REUSED)"
+else
+	run root-pass1 env $R1ENV OPENP2000_BINS="$WORK/no-bins" sh "$K/rootfs/build.sh"
+	cache_store "$CACHE/root1-out" "$R1KEY" "$B/rootfs" "release build of $SHORT ($FULL)" $ROOT1_FILES || die "cannot store the first root in $CACHE/root1-out"
+	rm -f "$B/rootfs/p2000-root.sqsh" "$B/rootfs/packages.txt"
+fi
+cache_load "$CACHE/root1-out/$R1KEY" "$WORK/root-pass1" $ROOT1_FILES || die "cannot copy the first root from $CACHE/root1-out/$R1KEY"
 
 step livi "LIVI fork $FORK: populate toolchain and crates (online), then ui and app (offline)"
 LB=$CACHE/livi-build
@@ -377,6 +425,7 @@ git -C "$REPO" archive --format=tar.gz --prefix="openp2000-$FULL/" -o "$OUT/open
 git -C "$L" archive --format=tar.gz --prefix="openp2000-livi-$FULL/" -o "$OUT/openp2000-livi-$FULL-src.tar.gz" HEAD
 cp "$B/rootfs/packages.txt" "$OUT/packages.txt"
 cp "$B/rootfs/packages-source.txt" "$OUT/packages-source.txt"
+from_cache() { if [ -n "$1" ]; then echo "reused from the cache, built by $1"; else echo "built in this run"; fi; }
 fw() { echo "$(sha "$B/dl/$1")  $1"; }
 {
 	echo "OpenP2000 $FULL"
@@ -426,6 +475,7 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo "[outputs]"
 	echo "zImage              $(size "$OUT/zImage") bytes, sha256 $(sha "$OUT/zImage") (zImage-install-nand-mcutx)"
 	echo "                    kernel id $KID; limit 4063232, $((4063232 - $(size "$OUT/zImage"))) to spare"
+	echo "kernel build        $(from_cache "$KREUSED") (key $KKEY)"
 	echo "zImage-spike        $SPIKE (= BASE in kernel-boot/k612/install/build.sh)"
 	echo "rootfs.img          $(size "$OUT/rootfs.img") bytes = $PEBS of 688 PEBs, sha256 $(sha "$OUT/rootfs.img")"
 	echo "p2000-root-nand.sqsh $(size "$NO/p2000-root-nand.sqsh") bytes, sha256 $(sha "$NO/p2000-root-nand.sqsh")"
@@ -435,6 +485,7 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo "web interface       $(sha "$K/webui/build/armv7/openp2000-webui") openp2000-webui, $(sha "$K/webui/build/armv7/openp2000-testsignal") openp2000-testsignal"
 	echo "echo canceller      $(sha "$AEC") libspa-aec-p2000.so"
 	echo "ffmpeg-slim         $(sha "$B/ffmpeg-slim/ffmpeg-slim.tar") ffmpeg-slim.tar${FFREUSED:+ (reused from the cache, key $FFKEY: built by $FFREUSED)}"
+	echo "first Debian root   $(from_cache "$R1REUSED") (key $R1KEY; only linked against, not shipped)"
 	echo "LIVI binaries       (/opt/openp2000)"
 	sed 's/^/  /' "$B/rootfs/openp2000-binaries.sha256"
 	echo

@@ -78,8 +78,27 @@ to get an image out. livi-core is built without the url-video feature (no OpenSS
 `OPENP2000_CORE_URL_VIDEO=1` is set in the environment of `release/build-release.sh`; BUILDINFO says which. Per-step times are in `release/work/times.txt`, logs in
 `release/work/logs/`.
 
-`release/cache/` keeps downloads only (source archives, the Rust toolchain and
-crates, the LIVI upstream commit); every image and output is rebuilt each run.
+`release/cache/` keeps downloads (source archives, the Rust toolchain and
+crates, the LIVI upstream commit) and three finished build outputs. An output
+is reused only when its key, a hash over everything its build can read, is the
+same and each file still has the hash recorded when it was stored:
+
+| Output | Built again when |
+| --- | --- |
+| Kernels and modules (`kernel-out`) | any file under `kernel-boot/k612/` or `kernel-boot/k419/` changed, except the notes and UI patches in `k612/research/` and Markdown files. That includes the root's scripts and the web interface: the kernel build's own checks read some of them, and one UI patch (`openp2000-0011-*`), which counts too. |
+| First Debian root (`root1-out`), only linked against and never shipped | `k612/rootfs/`, the k419 Dockerfile, the call helper, a licence notice, or a built file that goes into it changed |
+| Slim FFmpeg (`ffslim-out`) | `ffmpeg-slim/build.sh` or the root's Debian snapshot changed |
+
+So a change to UI patches alone reuses all three. The `BASE` and `VERIFIED`
+checks also run on a reused kernel, and `BUILDINFO` says what was reused and
+which build made it. The kernel is built from a copy of the repository that
+holds only the files in its key, so a file the key misses makes the build fail
+instead of being ignored. LIVI, the shipped roots, Dropbear and the web
+interface are built on every run. `RELEASE_REUSE=0 sh release/build-release.sh`
+reuses none of these outputs and no saved build image; downloads (checked by
+hash) and Docker's own layer cache are still used. The rules are in
+`release/cache-keys.sh`, their test is `release/build-cache-test.sh`.
+
 The build images are tagged with the names the scripts use
 (`p2000-k419:0.3`, `mrlivi-builder:0.1`, ...), replacing local images of those
 names. Nothing here touches a unit.
@@ -107,7 +126,7 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    kernel-boot/k612/webui test`, and the offline shell suites that need no
    build image (install `init`, `bootlog`, `wifi`, `nand`, `wifi-country`, `autostart`; the
    initramfs `autostart`; the root's web service, web outside the root and
-   CarPlay config tests; the call-audio settings test). A shell suite that
+   CarPlay config tests; the call-audio settings test; the test of the build output cache). A shell suite that
    fails is run once more; passing on the second try counts, with a warning
    on the run's page that names the suite (a timing flake to fix). Left out: the QEMU
    NAND-simulator tests (`install/nandsim-test.sh`, `nand/state-nandsim-test.sh`,
@@ -119,14 +138,16 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    `nand/write-path-test.sh` (needs flash dumps from a unit).
 2. **build** (`ubuntu-24.04-arm`, the same architecture as an Apple Silicon
    Mac): `sh release/build-release.sh`, then uploads `release/out/` and the
-   build records as workflow artifacts. Two GitHub Actions caches carry
-   over between runs: `release/cache` (downloads, the Rust toolchain and
-   crates, and the slim FFmpeg build, which is reused while
-   `ffmpeg-slim/build.sh` and the root's Debian snapshot stay the same;
-   `BUILDINFO` says when it was) and `release/image-cache` (`docker save`
+   build records as workflow artifacts. Three GitHub Actions caches carry
+   over between runs: the downloads, the finished outputs described above
+   (kernel, first root, slim FFmpeg) and `release/image-cache` (`docker save`
    archives of the build images, keyed by their Dockerfiles, loaded instead
-   of built). Everything else, the kernel, the roots and LIVI included, is
-   built from source on every run.
+   of built). `release/ci-cache-keys.sh` makes their keys, so that a UI patch
+   stores none of them again. Versioned releases reuse outputs like any other
+   build. To build one without, start the workflow by hand with **fresh**
+   ticked (or `gh workflow run release.yml -f fresh=true`). GitHub never
+   overwrites a cache whose key exists: to replace a cached output there,
+   delete its cache too (`gh cache delete`).
 3. **publish** (`main` only): if the tag `v<version>` does not exist, it tags
    the commit and publishes the release "OpenP2000 <version>" with the
    CHANGELOG section of `VERSION`, the checksums and the files above; a

@@ -14,6 +14,7 @@ To release, add bullets under "Unreleased" and run
 ## Unreleased
 
 - Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
+- Release builds reuse the finished kernel, the first Debian root and the slim FFmpeg while nothing that goes into them has changed. `BUILDINFO` says when; `RELEASE_REUSE=0` builds everything fresh (*offline*).
 
 ## 0.8.0 (2026-12-24)
 
