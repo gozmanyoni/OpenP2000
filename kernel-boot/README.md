@@ -244,9 +244,9 @@ Each on-unit step needs the user's approval first. Open risks:
 
 ## Diagnostic Linux 4.19 image (`k419/`, earlier stage)
 
-This image can no longer be built from public sources: it needs the P305
-project's copy of the ArkMicro 4.19 tree (commit `fee2b89e…`), which is no
-longer public. `k419/build.sh` now only fetches the LCD driver files that the
+This image needs the P305 project's copy of the ArkMicro 4.19 tree
+(`github.com/yogihybo/linux-arkmicro`, commit `fee2b89e…`), and nothing builds
+it any more. `k419/build.sh` now only fetches the LCD driver files that the
 6.12 build reads, from `github.com/Wh1terat/linux-arkmicro`. The rest of this
 section is the record.
 

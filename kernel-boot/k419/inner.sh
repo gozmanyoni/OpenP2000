@@ -6,8 +6,8 @@
 set -eu
 # FETCH_ONLY=1 (release/build-release.sh): only the pinned commit's LCD driver files that
 # kernel-boot/k612/inner.sh reads, into a volume of its own; no 4.19 build.
-# Everything after the fetch needs the P305 project's copy of the SDK (commit fee2b89e, no longer
-# public); it is kept as the record of how the diagnostic 4.19 image was built.
+# Everything after the fetch needs the P305 project's copy of the SDK (commit fee2b89e of
+# github.com/yogihybo/linux-arkmicro); it is kept as the record of how the diagnostic 4.19 image was built.
 if [ ! -d /src/repo ]; then
   git clone -q --filter=blob:none --sparse "$REPO" /src/repo
   if [ "${FETCH_ONLY:-0}" = 1 ]; then

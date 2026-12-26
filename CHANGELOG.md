@@ -64,7 +64,7 @@ Known issues:
 - Car profiles, so that one source serves both cars (*offline*). `cic`, the default, keeps 1280x480, 60 pictures per second, the knob and the parking sensors, and has no touch. `pcm30` has Thomas's touch, 400x240 layouts and no parking sensors. The root image's `/etc/openp2000/car-profile` names the profile. There is no PCM 3.0 image yet: the kernel's screen settings are still the CIC's.
 - Android Auto's picture fills the wide screen, without empty bands (*offline*).
 - The first tile on Home is called "Phone", and changes to "CarPlay" or "Android Auto" when one runs. The page without a phone no longer asks for an iPhone (*offline*; not in the image tested on the car).
-- Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy is no longer public. Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
+- Builds read ArkMicro's display driver from Wh1terat's SDK repository; the P305 project's copy was offline at the time (it is public again). Its changes are kept as a credited patch. The driver source is unchanged (*offline*).
 - Release builds reuse the finished kernel, the first Debian root and the slim FFmpeg while nothing that goes into them has changed. `BUILDINFO` says when; `RELEASE_REUSE=0` builds everything fresh. All worktrees share one cache. `build-release.sh --dev-ui` makes a quick image for trying UI work, marked as not a release (*offline*).
 
 Known issues:

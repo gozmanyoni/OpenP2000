@@ -6,7 +6,7 @@
 > repository; "stock" and "vendor" below mean that original firmware.
 
 Goal: replace the vendor Linux 3.4 kernel on the unit with the ArkMicro 4.19 SDK, P305 project copy
-(commit `fee2b89e`; that copy is no longer public), installed, running
+(github.com/yogihybo/linux-arkmicro, commit `fee2b89e`), installed, running
 the product userspace. A later port of the result to 6.1 is a possible follow-on,
 so our changes stay small, documented patches plus device tree.
 

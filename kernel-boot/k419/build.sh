@@ -4,7 +4,7 @@
 # Fetch the LCD driver files that kernel-boot/k612/inner.sh reads from ArkMicro's Linux 4.19
 # SDK, as published by Wh1terat and pinned to one commit, into a Docker volume.
 # The diagnostic 4.19 image of the earlier stage was built from the P305 project's copy of the
-# SDK, which is no longer public, so this script no longer builds it (../README.md).
+# SDK (github.com/yogihybo/linux-arkmicro). This script no longer builds it (../README.md).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 IMAGE=p2000-k419:0.3	# kernel-boot/k419/Dockerfile

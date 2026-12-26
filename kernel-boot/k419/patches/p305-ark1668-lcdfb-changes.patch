@@ -3,8 +3,9 @@ ark1668 lcdfb: the P305 project's changes to ArkMicro's 4.19 LCD driver
 Not written for OpenP2000. These are the changes that yogihybo's P305 project
 (https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay) made to
 three files of ArkMicro's LCD controller driver, in its copy of the SDK
-(linux-arkmicro, commit fee2b89efd2ad51269e32789dc004aad5cfc3eca). That copy
-is no longer public, so its difference from the SDK as published by Wh1terat
+(https://github.com/yogihybo/linux-arkmicro, commit
+fee2b89efd2ad51269e32789dc004aad5cfc3eca). So that the build does not depend
+on that repository, its difference from the SDK as published by Wh1terat
 (https://github.com/Wh1terat/linux-arkmicro, commit
 6a717a73bec1f0f1134d7fcf443ba71f6706cdda) is kept here, unedited. The
 documents its comments name are that project's.
