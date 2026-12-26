@@ -274,6 +274,8 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 # the Call quality settings (hands-free processing) are kept the same way
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/call-audio.conf "*) state_path_ok var/lib/openp2000/call-audio.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/call-audio.conf (allowed by state_path_ok)" || bad "call-audio.conf not in NAND_STATE_COPY"
+(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/mic-boost.conf "*) state_path_ok var/lib/openp2000/mic-boost.conf ;; *) false ;; esac) &&
+	ok "NAND_STATE_COPY keeps var/lib/openp2000/mic-boost.conf (allowed by state_path_ok)" || bad "mic-boost.conf not in NAND_STATE_COPY"
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/webui.conf "*) state_path_ok var/lib/openp2000/webui.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/webui.conf (the web interface on/off setting)" || bad "webui.conf not in NAND_STATE_COPY"
 # the owner's Wi-Fi country (research/wifi-country-20261212.md): the file the web interface

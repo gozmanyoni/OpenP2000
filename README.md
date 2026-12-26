@@ -124,7 +124,7 @@ never run on a unit.
 | iDrive knob, keys and steering wheel buttons | Confirmed on the car |
 | Call echo cancellation (WebRTC, 2024) | Confirmed on the car |
 | Reverse view with steering guide lines and parking sensors | Confirmed on the car, also when the unit starts in reverse (0.7.1) |
-| Live reverse camera picture | Driver included and on by default (0.7.1), not confirmed on the car: my car's camera gave no video, so the picture on the screen has never been seen |
+| Live reverse camera picture | Worked well on the car with a 0.9.2 test image; on by default since 0.7.1. Size and shape are in Settings (0.9.2) |
 | 16-band graphic equalizer, on the screen and in the web interface | Confirmed on the car |
 | Settings and phone pairing kept across power-offs | Confirmed on the car |
 | SSH, off by default, switched on from the screen | Confirmed on the car |

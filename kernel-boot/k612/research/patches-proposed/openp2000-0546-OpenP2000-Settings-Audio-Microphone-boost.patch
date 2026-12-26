@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:54:26 +1100
+Subject: [PATCH] OpenP2000: Settings > Audio > Microphone boost
+
+How much louder the other side of a call hears the car: +6, +12 (as before),
++18 or +24 dB, written to /var/lib/openp2000/mic-boost.conf, which
+openp2000-call-aec reads when a call starts.
+
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ .../livi-ui-model/src/settings/mic_boost.rs   | 161 ++++++++++++++++++
+ .../crates/livi-ui-model/src/settings/mod.rs  |   1 +
+ .../src/settings/schemas/audio.rs             |   6 +
+ .../crates/livi-ui-model/src/settings/view.rs |   6 +-
+ .../livi-ui/examples/openp2000_simulator.rs   |  40 ++++-
+ native/crates/livi-ui/src/settings_ui.rs      |   1 +
+ 6 files changed, 211 insertions(+), 4 deletions(-)
+ create mode 100644 native/crates/livi-ui-model/src/settings/mic_boost.rs
+
+diff --git a/native/crates/livi-ui-model/src/settings/mic_boost.rs b/native/crates/livi-ui-model/src/settings/mic_boost.rs
+new file mode 100644
+index 00000000..1a26039e
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/mic_boost.rs
+@@ -0,0 +1,161 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++//
++// OpenP2000 (fork only): Settings > Audio > Microphone boost, how much louder
++// the other side of a call hears the car: the fixed gain after the echo
++// canceller, with a limiter behind it. `openp2000-call-aec` reads it when a
++// call starts, so a choice counts from the next call.
++//
++//   /var/lib/openp2000/mic-boost.conf   `MIC_BOOST_DB=N`; kept in the NAND
++//                                       state (NAND_STATE_COPY)
++//
++// Without a file the image's 12 dB count (/etc/openp2000/call-audio.conf).
++//
++// The file's path can be moved: OPENP2000_MIC_BOOST_FILE.
++
++use std::path::PathBuf;
++
++use serde_json::{Value, json};
++
++use crate::settings::dsp_eq;
++use crate::settings::node::{Label, Node, text_choice};
++use crate::settings::view::Change;
++
++pub const FILE: &str = "/newroot/var/lib/openp2000/mic-boost.conf";
++pub const FILE_ENV: &str = "OPENP2000_MIC_BOOST_FILE";
++/// The config object of the row (never sent to core).
++pub const CONFIG_KEY: &str = "openp2000MicBoost";
++const BOOST: &str = "boost";
++const PATH: &str = "openp2000MicBoost.boost";
++/// The helper takes no more.
++const MAX_DB: u8 = 24;
++const DEFAULT_DB: u8 = 12;
++/// A file longer than this is not ours.
++const MAX_BYTES: usize = 1024;
++
++/// (gain in dB, key, label)
++const CHOICES: [(u8, &str, &str); 4] = [
++    (6, "low", "Low (+6 dB)"),
++    (DEFAULT_DB, "normal", "Normal (+12 dB)"),
++    (18, "high", "High (+18 dB)"),
++    (MAX_DB, "maximum", "Maximum (+24 dB)"),
++];
++
++pub fn file_path() -> PathBuf {
++    std::env::var_os(FILE_ENV)
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(FILE), PathBuf::from)
++}
++
++/// The last valid line counts, as in the helper.
++fn parse(text: &str) -> u8 {
++    if text.len() > MAX_BYTES {
++        return DEFAULT_DB;
++    }
++    text.lines()
++        .filter_map(|line| line.strip_prefix("MIC_BOOST_DB=")?.parse().ok())
++        .rfind(|db| *db <= MAX_DB)
++        .unwrap_or(DEFAULT_DB)
++}
++
++fn render(db: u8) -> String {
++    format!("# Written by Settings > Audio > Microphone boost; counts from the next call.\nMIC_BOOST_DB={db}\n")
++}
++
++/// The row, for the Audio section; `None` where this is not the unit.
++pub fn node() -> Option<Node> {
++    // (not in this crate's own tests: the tree they compare is LIVI's)
++    (!cfg!(test) && dsp_eq::available()).then(row)
++}
++
++fn row() -> Node {
++    Node::select(
++        Label::plain("Microphone boost"),
++        PATH,
++        CHOICES.iter().map(|(_, key, label)| text_choice(label, key)).collect(),
++    )
++    .icon("audioInput")
++    .display_value()
++    .page(Label::plain("Microphone boost (next call)"))
++}
++
++/// Whether the node is the row or a page showing it: what needs the value.
++pub fn is_page(node: &Node) -> bool {
++    node.path == PATH || node.children().iter().any(|c| c.path == PATH)
++}
++
++/// `state` with the choice under `config.<CONFIG_KEY>`; a gain that is none of
++/// the choices reads as a number.
++pub fn with_values(state: &Value) -> Value {
++    let mut out = state.clone();
++    if !out.is_object() {
++        out = json!({});
++    }
++    if !out["config"].is_object() {
++        out["config"] = json!({});
++    }
++    let db = parse(&std::fs::read_to_string(file_path()).unwrap_or_default());
++    let shown = CHOICES
++        .iter()
++        .find(|(v, ..)| *v == db)
++        .map_or_else(|| format!("+{db} dB"), |(_, key, _)| (*key).to_string());
++    out["config"][CONFIG_KEY] = json!({ BOOST: shown });
++    out
++}
++
++/// Takes the row's change out of `changes` (it is not core's) and saves it.
++pub fn take(changes: Vec<Change>) -> Vec<Change> {
++    let (rest, chosen) = split(changes);
++    if let Some(db) = chosen {
++        let path = file_path();
++        match livi_base::fs::write_atomic(&path, render(db), livi_base::fs::SHARED) {
++            Ok(()) => println!("[ui] microphone boost: wrote {} ({db} dB)", path.display()),
++            Err(e) => println!("[ui] microphone boost: cannot write {}: {e}", path.display()),
++        }
++    }
++    rest
++}
++
++fn split(changes: Vec<Change>) -> (Vec<Change>, Option<u8>) {
++    let mut chosen = None;
++    let rest = changes
++        .into_iter()
++        .filter(|change| {
++            let Change::Config(patch) = change else {
++                return true;
++            };
++            let Some(ours) = patch.get(CONFIG_KEY) else {
++                return true;
++            };
++            let key = ours.get(BOOST).and_then(Value::as_str);
++            chosen = CHOICES.iter().find(|(_, k, _)| key == Some(*k)).map(|(db, ..)| *db).or(chosen);
++            false
++        })
++        .collect();
++    (rest, chosen)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_file_says_what_was_saved() {
++        for (db, ..) in CHOICES {
++            assert_eq!(parse(&render(db)), db);
++        }
++        assert_eq!(parse(""), DEFAULT_DB);
++        assert_eq!(parse("MIC_BOOST_DB=18\nMIC_BOOST_DB=25\nMIC_BOOST_DB=x\n"), 18);
++        assert_eq!(parse(&format!("MIC_BOOST_DB=18\n{}", "#".repeat(MAX_BYTES))), DEFAULT_DB);
++    }
++
++    #[test]
++    fn the_change_is_not_passed_on() {
++        let other = Change::Config(json!({"hand": 0}));
++        let ours = |v: &str| Change::Config(json!({ CONFIG_KEY: { BOOST: v } }));
++        assert_eq!(split(vec![other.clone(), ours("high")]), (vec![other.clone()], Some(18)));
++        assert_eq!(split(vec![ours("loud"), other.clone()]), (vec![other], None));
++        assert!(is_page(&row()));
++    }
++}
+diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
+index 0d1c732d..21863b05 100644
+--- a/native/crates/livi-ui-model/src/settings/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/mod.rs
+@@ -13,6 +13,7 @@ pub mod dsp_eq;
+ pub mod first_setup;
+ pub mod kept;
+ pub mod node;
++pub mod mic_boost;
+ pub mod overall_volume;
+ pub mod profile;
+ pub mod schemas;
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/audio.rs b/native/crates/livi-ui-model/src/settings/schemas/audio.rs
+index d542e2d7..4f17d11e 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/audio.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/audio.rs
+@@ -357,6 +357,12 @@ pub fn schema() -> Node {
+     {
+         children.push(volume);
+     }
++    // How loud the other side of a call hears the car.
++    if let (Some(boost), Kind::Route { children, .. }) =
++        (crate::settings::mic_boost::node(), &mut page.kind)
++    {
++        children.push(boost);
++    }
+     if let (Some(eq), Kind::Route { children, .. }) =
+         (crate::settings::dsp_eq::node(), &mut page.kind)
+     {
+diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
+index 35a4cd13..e27e6958 100644
+--- a/native/crates/livi-ui-model/src/settings/view.rs
++++ b/native/crates/livi-ui-model/src/settings/view.rs
+@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
+ use crate::settings::calibration;
+ use crate::settings::car_setting;
+ use crate::settings::dsp_eq;
+-use crate::settings::{camera_format, camera_view, overall_volume, tyres, web_setting};
++use crate::settings::{camera_format, camera_view, mic_boost, overall_volume, tyres, web_setting};
+ use crate::settings::custom::{self, rows as custom_rows};
+ use crate::settings::mask;
+ use crate::settings::node::{
+@@ -573,8 +573,8 @@ impl Settings {
+         } else if equalizer {
+             shown = dsp_eq::with_values(state);
+             &shown
+-        } else if overall_volume::is_page(node) {
+-            shown = overall_volume::with_values(state);
++        } else if overall_volume::is_page(node) || mic_boost::is_page(node) {
++            shown = mic_boost::with_values(&overall_volume::with_values(state));
+             &shown
+         } else if web_setting {
+             shown = web_setting::with_values(state);
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 35487264..fc419d62 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
+ use livi_core_proto::message::{Action, MediaControl};
+ use livi_core_proto::state::Screen as CoreScreen;
+ use livi_ui_model::settings::{
+-    camera_format, camera_view, dsp_eq, first_setup, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
++    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+ };
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+@@ -1083,6 +1083,8 @@ impl Controller {
+         let changes = camera_format::take(changes);
+         // Its size and shape: the same file, and the running driver.
+         let changes = camera_view::take(changes);
++        // The microphone boost: a file the next call reads.
++        let changes = mic_boost::take(changes);
+         // The Web interface switch (the unit's own file and service), likewise.
+         let changes = livi_ui_model::settings::web_setting::take(changes, || {
+             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+@@ -4660,6 +4662,7 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+         std::env::set_var("OPENP2000_DSP_FILE", dir.join("state/dsp-eq.conf"));
+         std::env::set_var("OPENP2000_DSP_ENABLE", dir.join("dsp-eq.enable"));
+         std::env::set_var(overall_volume::FILE_ENV, dir.join("state/volume.conf"));
++        std::env::set_var(mic_boost::FILE_ENV, dir.join("state/mic-boost.conf"));
+         std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "100");
+     }
+     Ok(())
+@@ -4731,6 +4734,41 @@ fn volume_checks(
+         tap(ui, "Up")?;
+     }
+     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
++    mic_boost_checks(ui, c, capture)
++}
++
++/// Settings > Audio > Microphone boost, from the Audio page and back to its
++/// Back: Normal without a file; a choice is written for the next call.
++fn mic_boost_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let f = ui.global::<Focus>();
++    let title = || ui.global::<SettingsState>().get_title().to_string();
++    let file = mic_boost::file_path();
++    let row = c.borrow().rows.iter().position(|r| r.label == "Microphone boost").ok_or("no Microphone boost row")?;
++    assert_eq!(c.borrow().rows[row].value, "Normal (+12 dB)", "the image's gain without a file");
++    capture("audio-microphone-boost")?;
++    for (at, label, db) in [(2, "High (+18 dB)", 18), (3, "Maximum (+24 dB)", 24), (0, "Low (+6 dB)", 6), (1, "Normal (+12 dB)", 12)] {
++        down_enter(ui, 1 + row)?;
++        assert_eq!(title(), "Microphone boost (next call)");
++        if db == 18 {
++            assert!(!file.exists(), "nothing written before a choice");
++        }
++        if db == 24 {
++            capture("microphone-boost")?;
++        }
++        down_enter(ui, 1 + at)?; // choice 0 is the first stop after Back
++        assert!(std::fs::read_to_string(&file)?.ends_with(&format!("\nMIC_BOOST_DB={db}\n")), "{label}");
++        c.borrow_mut().redraw_settings(ui);
++        assert_eq!(title(), "Audio", "a choice goes back");
++        assert_eq!(c.borrow().rows[row].value, label);
++        for _ in 0..=row + 1 {
++            tap(ui, "Up")?;
++        }
++        assert_eq!(f.get_main_index(), 0);
++    }
+     Ok(())
+ }
+ 
+diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
+index 710815e8..987b8513 100644
+--- a/native/crates/livi-ui/src/settings_ui.rs
++++ b/native/crates/livi-ui/src/settings_ui.rs
+@@ -206,6 +206,7 @@ fn act(
+     // The camera's format is a file for the next start.
+     let changes = livi_ui_model::settings::camera_format::take(changes);
+     let changes = livi_ui_model::settings::camera_view::take(changes);
++    let changes = livi_ui_model::settings::mic_boost::take(changes);
+     // The Web interface switch is the unit's own file and service, not core's either.
+     let changes = livi_ui_model::settings::web_setting::take(changes, redraw_later(weak, client));
+     send(client, changes);

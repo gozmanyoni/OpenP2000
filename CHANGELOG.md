@@ -15,6 +15,24 @@ To release, add bullets under "Unreleased" and run
 
 Nothing yet.
 
+## 0.9.2 (2026-12-26)
+
+A test image with these changes worked well *on the car* (BMW with CIC, 26 December 2026), the live reverse camera picture included. Not every choice below was noted there.
+
+- Settings > Car > Camera size: beside the parking display as before, full screen, or full screen with the parking display on top.
+- Settings > Car > Camera shape: stretched as before, original, or cropped to fill.
+- Settings > Audio > Microphone boost: how loud the other side of a call hears you, +6, +12 (as before), +18 or +24 dB, from the next call. More boost also makes road noise and leftover echo louder.
+
+Known issues:
+
+- An install can write the kernel but not the system: CarPlay then does not connect and the screen can freeze. Seen once, cause not known; installing again with the same stick fixed it. If the stick still has a file named `update` after the unit has started, the install is not complete.
+- With an old `p2000-revcam.conf` on a stick that is plugged in at the start, that file replaces the camera choices made on the screen. Take the stick out.
+- USB drives formatted as NTFS do not work.
+- One user reports a very low volume on 0.8.0, cause not known. Settings > Audio > Overall volume may help: move it down a step, then up to 30.
+- After pairing again, CarPlay can show the connecting spinner with no picture until Bluetooth or Wi-Fi is switched off and on at the phone. Cause not known yet.
+- Music starts a few seconds after the picture, by design.
+- The connecting spinner is not perfectly steady.
+
 ## 0.9.1 (2026-12-25)
 
 - CarPlay and the interface now build on LIVI 11.0.0, by Lasse Heitgres. A test image with it worked well *on the car* (BMW with CIC, 25 December 2026); the points below were not each tried there.

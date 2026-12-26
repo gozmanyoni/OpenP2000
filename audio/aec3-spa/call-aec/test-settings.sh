@@ -10,7 +10,7 @@ H=$here/openp2000-call-aec
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export XDG_RUNTIME_DIR=$t OPENP2000_CALL_AEC_CONF=$here/call-aec.conf
-export OPENP2000_CALL_AUDIO_FILE=$t/var.conf OPENP2000_CALL_AUDIO_DEFAULT=$t/etc.conf
+export OPENP2000_CALL_AUDIO_FILE=$t/var.conf OPENP2000_CALL_AUDIO_DEFAULT=$t/etc.conf OPENP2000_MIC_BOOST_FILE=$t/boost.conf
 unset OPENP2000_CALL_AEC_PROFILE OPENP2000_CALL_AEC_GAIN_DB
 fails=0
 args() { sh "$H" conf 2>&1; }
@@ -57,6 +57,18 @@ printf 'MIC_BOOST_DB=3\nHIGH_PASS=off' > "$t/etc.conf"   # no trailing newline
 printf 'ECHO_CANCELLER=aec3-full\nVOICE_LEVEL=auto\nMIC_BOOST_DB=9\n' > "$t/var.conf"
 check "an r5 user file (aec3-full) is ignored; the image's file counts, last line without newline too" "$(args)" \
   'aec.args = { p2000.profile = aecm p2000.x.aecm_mode = 3 p2000.noise_level = 2 p2000.x.agc = fixed p2000.fixed_gain_db = 3 p2000.hpf = false }'
+
+# Settings > Audio > Microphone boost
+boosted() { args | sed 's/.*fixed_gain_db = \([0-9]*\) .*/\1/'; }
+for db in 6 12 18 24; do
+  printf '# Microphone boost\nMIC_BOOST_DB=%s\n' "$db" > "$t/boost.conf"
+  check "Microphone boost $db wins over the image's file" "$(boosted)" "$db"
+done
+printf 'NOISE_SUPPRESSION=off\nECHO_STRENGTH=strong\nVOICE_LEVEL=auto\nMIC_BOOST_DB=18\nMIC_BOOST_DB=25\n' > "$t/boost.conf"
+check "only the boost is read from that file, and only a valid one" "$(args)" \
+  'aec.args = { p2000.profile = aecm p2000.x.aecm_mode = 3 p2000.noise_level = 2 p2000.x.agc = fixed p2000.fixed_gain_db = 18 p2000.hpf = false }'
+rm -f "$t/boost.conf"
+check "without it: the image's file" "$(boosted)" 3
 
 check "OPENP2000_CALL_AEC_PROFILE is ignored; _GAIN_DB overrides the file" "$(OPENP2000_CALL_AEC_PROFILE=proven OPENP2000_CALL_AEC_GAIN_DB=12 args)" \
   'aec.args = { p2000.profile = aecm p2000.x.aecm_mode = 3 p2000.noise_level = 2 p2000.x.agc = fixed p2000.fixed_gain_db = 12 p2000.hpf = false }'

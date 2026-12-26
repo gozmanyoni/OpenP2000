@@ -139,6 +139,9 @@ MODULE_PARM_DESC(status_ms, "decoder status poll while capturing; status bit 4 (
 
 /* The camera area of the UI's reverse view (ui/reverse.slint: 1280 - 432 px sensor panel). */
 static int out_x, out_y, out_w = 848, out_h = 480;
+static int fit;
+module_param(fit, int, 0444);
+MODULE_PARM_DESC(fit, "the picture in its area: 0 (default) stretched to it, 1 its own shape with black beside it, 2 its own shape, cut at the top and bottom to fill it");
 module_param(out_x, int, 0444);
 module_param(out_y, int, 0444);
 module_param(out_w, int, 0444);
@@ -273,6 +276,7 @@ struct revcam {
 	dma_addr_t buf_dma;
 	size_t buf_size, frame_size;	/* frame_size: one frame buffer */
 	u32 crop_off;			/* display start offset into a frame */
+	int pic_x, pic_y, pic_w, pic_h;	/* the whole picture on the panel (fit 2: beyond the area) */
 	dma_addr_t field[NFIELDS], frame[NFRAMES];
 
 	spinlock_t lock;		/* IRQ state below */
@@ -479,9 +483,17 @@ static bool fmt_interlaced(int fmt)
 
 /* ---- LCD layer ------------------------------------------------------------ */
 
+/*
+ * Sizes the picture for "fit". Analogue cameras are 4:3, 720p ones 16:9,
+ * whatever their sample counts. Only rows can be cut: the layer takes its line
+ * length from the source width, so an area narrower than the picture's shape
+ * (848x480 for 16:9, by 5 pixels) is stretched instead. Runs under rc->lock.
+ */
 static void layer_setup(struct revcam *rc)
 {
 	u32 sw = rc->width, sh = rc->height, crop = 0;
+	int n = rc->interlaced ? 4 : 16, d = rc->interlaced ? 3 : 9;
+	int x = out_x, y = out_y, w = out_w, h = out_h;
 	u32 v;
 
 	/* stock crops 2 lines at the top and 4 at the bottom of a deinterlaced frame */
@@ -489,13 +501,33 @@ static void layer_setup(struct revcam *rc)
 		crop = 2;
 		sh -= 6;
 	}
+	if (fit == 1) {
+		if (w * d > h * n)
+			w = (h * n / d) & ~1;
+		else
+			h = (w * d / n) & ~1;
+		x += (out_w - w) / 2;
+		y += (out_h - h) / 2;
+	}
+	rc->pic_x = x;
+	rc->pic_y = y;
+	rc->pic_w = w;
+	rc->pic_h = h;
+	if (fit == 2 && w * d > h * n) {
+		u32 rows = (sh * h / (w * d / n)) & ~1;
+
+		rc->pic_h = w * d / n;
+		rc->pic_y = y - (rc->pic_h - h) / 2;
+		crop += (sh - rows) / 2;
+		sh = rows;
+	}
 	v = sw | sh << 16;
 	ark168vin_set_display(layer, VIN_SET_SOURCE_SIZE, &v);
-	v = out_x | out_y << 16;
+	v = x | y << 16;
 	ark168vin_set_display(layer, VIN_SET_WINDOW_POS, &v);
-	v = out_w | out_h << 16;
+	v = w | h << 16;
 	ark168vin_set_display(layer, VIN_SET_LAYER_SIZE, &v);
-	ark168vin_set_scal(layer, sw, sh, out_w, out_h);
+	ark168vin_set_scal(layer, sw, sh, w, h);
 	v = ARK_LCDC_FORMAT_VYUY;
 	ark168vin_set_display(layer, VIN_SET_WINDOW_FORMAT, &v);
 	rc->crop_off = crop * sw * 2;
@@ -570,7 +602,7 @@ static void layer_show(struct revcam *rc, dma_addr_t a)
 		ark168vin_set_display(layer, VIN_SHOW_WINDOW, NULL);
 		dev_info(rc->dev, "picture %s on layer %d (%ux%u to %dx%d at %d,%d)\n",
 			 rc->showing ? "re-enabled" : "shown", layer, rc->width, rc->height,
-			 out_w, out_h, out_x, out_y);
+			 rc->pic_w, rc->pic_h, rc->pic_x, rc->pic_y);
 		if (!rc->showing)
 			rc->n_shows++;
 		rc->showing = true;
@@ -1165,11 +1197,11 @@ static ssize_t status_show(struct device *dev, struct device_attribute *a, char 
 		       rc->lines, rc->pixels, rc->width, rc->height,
 		       rc->interlaced ? "interlaced" : "progressive", rc->n_fields, rc->n_frames,
 		       rc->n_dein_err, rc->n_dein_skip, rc->n_restart, rc->last_frame, rc->last_field);
-	n += sysfs_emit_at(buf, n, "display layer %d prio %d hide_video2 %d out %dx%d at %d,%d: lcd %d no-video %d busy %d "
+	n += sysfs_emit_at(buf, n, "display layer %d prio %d hide_video2 %d out %dx%d at %d,%d fit %d: lcd %d no-video %d busy %d "
 			   "video2-hidden %d order-swapped %d shown %lu hidden %lu lost (no frame) %lu lost (decoder) %lu "
 			   "video2 re-hidden %lu video2 left hidden %lu\n"
 			   "decoder status %02x (%s) read errors %lu\n",
-			   layer, prio, hide_video2, out_w, out_h, out_x, out_y, rc->lcd_ok, rc->no_video, rc->busy,
+			   layer, prio, hide_video2, out_w, out_h, out_x, out_y, fit, rc->lcd_ok, rc->no_video, rc->busy,
 			   rc->v2_hidden, rc->prio_set, rc->n_shows, rc->n_hides, rc->n_lost_timeout,
 			   rc->n_lost_decoder, rc->n_v2_rehide, rc->n_v2_left, rc->dec_status < 0 ? 0 : rc->dec_status,
 			   rc->dec_status < 0 ? "no answer" : rc->dec_status & 0x10 ? "no video" : "video",
@@ -1186,6 +1218,64 @@ static ssize_t showing_show(struct device *dev, struct device_attribute *a, char
 	return sysfs_emit(buf, "%d\n", READ_ONCE(rc->showing) ? 1 : 0);
 }
 static DEVICE_ATTR_RO(showing);
+
+/*
+ * The picture's area and fit, "width height x y fit", as the parameters out_*
+ * and fit. Written by Settings > Car; counts at once.
+ */
+static bool view_ok(int w, int h, int x, int y, int f)
+{
+	return w >= 16 && h >= 16 && w <= 1280 && h <= 480 && x >= 0 && y >= 0 &&
+	       x <= 1280 - w && y <= 480 - h && f >= 0 && f <= 2;
+}
+
+static ssize_t view_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	return sysfs_emit(buf, "%d %d %d %d %d\n", out_w, out_h, out_x, out_y, fit);
+}
+
+static ssize_t view_store(struct device *dev, struct device_attribute *a, const char *buf,
+			  size_t len)
+{
+	struct revcam *rc = dev_get_drvdata(dev);
+	int w, h, x, y, f;
+	unsigned long flags;
+
+	if (sscanf(buf, "%d %d %d %d %d", &w, &h, &x, &y, &f) != 5 || !view_ok(w, h, x, y, f))
+		return -EINVAL;
+	spin_lock_irqsave(&rc->lock, flags);
+	out_w = w;
+	out_h = h;
+	out_x = x;
+	out_y = y;
+	fit = f;
+	if (rc->showing)
+		layer_setup(rc);
+	spin_unlock_irqrestore(&rc->lock, flags);
+	return len;
+}
+static DEVICE_ATTR_RW(view);
+
+/*
+ * Where the whole camera picture lies on the panel, "x y width height", for the
+ * UI's guide lines; with fit 2 it reaches beyond the panel. Zeros before the
+ * first picture.
+ */
+static ssize_t picture_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	struct revcam *rc = dev_get_drvdata(dev);
+	unsigned long flags;
+	int x, y, w, h;
+
+	spin_lock_irqsave(&rc->lock, flags);
+	x = rc->pic_x;
+	y = rc->pic_y;
+	w = rc->pic_w;
+	h = rc->pic_h;
+	spin_unlock_irqrestore(&rc->lock, flags);
+	return sysfs_emit(buf, "%d %d %d %d\n", x, y, w, h);
+}
+static DEVICE_ATTR_RO(picture);
 
 static ssize_t force_store(struct device *dev, struct device_attribute *a, const char *buf,
 			   size_t len)
@@ -1207,6 +1297,8 @@ static struct attribute *revcam_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_force.attr,
 	&dev_attr_showing.attr,
+	&dev_attr_view.attr,
+	&dev_attr_picture.attr,
 	NULL
 };
 
@@ -1309,8 +1401,8 @@ static int revcam_probe(struct platform_device *pdev)
 	size_t fsz;
 	int i, ret;
 
-	if (mode < 0 || mode > 2 || (layer != 3 && layer != 4) || out_w < 16 || out_h < 16 ||
-	    out_x < 0 || out_y < 0 || out_x + out_w > 1280 || out_y + out_h > 480 || frame_timeout_ms < 60)
+	if (mode < 0 || mode > 2 || (layer != 3 && layer != 4) ||
+	    !view_ok(out_w, out_h, out_x, out_y, fit) || frame_timeout_ms < 60)
 		return -EINVAL;
 	rc = devm_kzalloc(dev, sizeof(*rc), GFP_KERNEL);
 	if (!rc)

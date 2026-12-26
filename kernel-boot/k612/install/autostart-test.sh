@@ -86,7 +86,7 @@ kmod_umount() { rec UMOUNT; rm -rf "\$KMOD_DIR" "\$U/state/mounted"; }
 fw_path_set() { rec "FWPATH \$1"; }
 mcu_ready_send() { rec MCU_SEND; return \$(cat "\$U/state/mcu-rc" 2>/dev/null || echo 0); }
 kmod_insmod() { rec "INSMOD \${1#\$U/}"; [ -f "\$1" ] || return 1; : > "\$U/state/mod-\${1##*/}"; }
-REVCAM_RC=\$U/run/revcam-rc REVCAM_ARGS=\$U/run/revcam.args REVCAM_STICK_WAIT_S=3 REVCAM_STICK_LOCK=\$U/run/revcam-stick.lock
+REVCAM_RC=\$U/run/revcam-rc REVCAM_ARGS=\$U/run/revcam.args REVCAM_VIEW=\$U/run/revcam.view REVCAM_STICK_WAIT_S=3 REVCAM_STICK_LOCK=\$U/run/revcam-stick.lock
 revcam_rmmod() { rec RMMOD; rm -f "\$U/state/mod-ark-revcam.ko"; }
 revcam_reversing() { [ -e "\$U/state/reversing" ]; }
 revcam_insmod() { f=\$1; shift; rec "REVCAM \${f#\$U/} \$*"; [ ! -e "\$U/state/revcam-fail" ] || return 1; : > "\$U/state/mod-\${f##*/}"; }
@@ -393,7 +393,7 @@ ib=$(steps_in "$K/install/p2000-autostart" '/^bt_bg_start() {/,/^}/p; /^bt_join(
 	bad "install main() and the shared main differ in their steps: $(printf '%s\n' "$sb" > "$T/sb"; printf '%s\n' "$ib" > "$T/ib"; diff "$T/sb" "$T/ib" | grep '^[<>]' | tr '\n' ' ')"
 
 # ---- reverse camera (revcam group, revcam.conf, the UI's flag) ---------------------------
-D="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 cam_mode=ntsc ahd=1 detect=1"
+D="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 fit=0 cam_mode=ntsc ahd=1 detect=1"
 fresh; run ""
 grep -q "^REVCAM kmod/revcam/ark-revcam.ko $D\$" "$U/trace" && grep -q "^INSMOD kmod/revcam/i2c-algo-bit.ko\$" "$U/trace" &&
 	grep -q "^INSMOD kmod/revcam/i2c-gpio.ko\$" "$U/trace" && [ "$(st revcam)" = "loaded ($D; settings: defaults)" ] &&
@@ -403,7 +403,7 @@ grep -q "^REVCAM kmod/revcam/ark-revcam.ko $D\$" "$U/trace" && grep -q "^INSMOD 
 fresh; printf '# test\r\nREVCAM_PRIO=0\r\nREVCAM_LAYER=5\nREVCAM_OUT=1280,480,0,0\nREVCAM_TIMEOUT_MS=abc\nREVCAM_FOO=1\nREVCAM_CAMERA=pal\nnot a pair\nREVCAM_OUT=1280,480,10,0\n' > "$U/mnt/p2000-revcam.conf"
 mkdir -p "$U/root/etc/openp2000"; echo REVCAM=0 > "$U/root/etc/openp2000/revcam.conf"
 run ""
-E="mode=2 layer=3 prio=0 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=1280 out_h=480 out_x=0 out_y=0 cam_mode=pal ahd=1 detect=1"
+E="mode=2 layer=3 prio=0 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=1280 out_h=480 out_x=0 out_y=0 fit=0 cam_mode=pal ahd=1 detect=1"
 grep -q "^REVCAM kmod/revcam/ark-revcam.ko $E\$" "$U/trace" && [ "$(st revcam)" = "loaded ($E; settings: $U/mnt/p2000-revcam.conf)" ] &&
 	grep -q "line 3: bad value for REVCAM_LAYER" "$U/out" && grep -q "line 5: bad value for REVCAM_TIMEOUT_MS" "$U/out" &&
 	grep -q "line 6: unknown key REVCAM_FOO" "$U/out" && grep -q "line 8: not KEY=value" "$U/out" && grep -q "line 9: bad value for REVCAM_OUT" "$U/out" &&
@@ -414,7 +414,7 @@ cmp -s "$U/mnt/p2000-revcam.conf" "$U/root/var/lib/openp2000/revcam.conf" && [ "
 	bad "revcam keep at start: $(ls "$U/root/var/lib/openp2000" 2>&1) / $(cat "$U/run/revcam.args" 2>&1)"
 fresh; mkdir -p "$U/root/var/lib/openp2000" "$U/root/etc/openp2000"; echo REVCAM_CAMERA=pal > "$U/root/var/lib/openp2000/revcam.conf"
 echo REVCAM=0 > "$U/root/etc/openp2000/revcam.conf"; run ""
-P="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 cam_mode=pal ahd=1 detect=1"
+P="mode=2 layer=3 prio=1 hide_video2=1 frame_timeout_ms=250 status_ms=200 out_w=848 out_h=480 out_x=0 out_y=0 fit=0 cam_mode=pal ahd=1 detect=1"
 grep -q "^REVCAM kmod/revcam/ark-revcam.ko $P\$" "$U/trace" && [ "$(st revcam)" = "loaded ($P; settings: $U/root/var/lib/openp2000/revcam.conf)" ] &&
 	ok "revcam: no stick at the start: the copy kept from an earlier stick wins over the root's" || bad "revcam kept copy: $(st revcam)"
 # Settings > Car > Camera format: the UI's four keys in the kept copy, a stick's others beside them
@@ -426,6 +426,12 @@ grep -q "^REVCAM kmod/revcam/ark-revcam.ko $F\$" "$U/trace" && ! grep -q "revcam
 fresh; mkdir -p "$U/root/var/lib/openp2000"; printf 'REVCAM_AHD=2\nREVCAM_DETECT=\n' > "$U/root/var/lib/openp2000/revcam.conf"; run ""
 grep -q "line 1: bad value for REVCAM_AHD" "$U/out" && grep -q "line 2: bad value for REVCAM_DETECT" "$U/out" && [ "$(cat "$U/run/revcam.args")" = "$D" ] &&
 	ok "revcam: bad REVCAM_AHD and REVCAM_DETECT: the defaults kept" || bad "revcam bad AHD/DETECT: $(st revcam)"
+# Settings > Car > Camera size and Camera shape
+fresh; mkdir -p "$U/root/var/lib/openp2000"
+printf 'REVCAM_FIT=crop\nREVCAM_OUT=1280,480,0,0\nREVCAM_PANEL=1\nREVCAM_PRIO=1\nREVCAM_FIT=round\nREVCAM_PANEL=2\n' > "$U/root/var/lib/openp2000/revcam.conf"; run ""
+V="${D% out_w=848*} out_w=1280 out_h=480 out_x=0 out_y=0 fit=2 cam_mode=${D#*cam_mode=}"
+[ "$(cat "$U/run/revcam.args")" = "$V" ] && grep -q "line 5: bad value for REVCAM_FIT" "$U/out" && grep -q "line 6: bad value for REVCAM_PANEL" "$U/out" &&
+	ok "revcam: the UI's camera size and shape go to the driver; bad values: the one before kept" || bad "revcam size and shape: $(cat "$U/run/revcam.args") / $(grep revcam "$U/out" | tr '\n' '|')"
 fresh; run ""
 grep -q "revcam: defaults (no p2000-revcam.conf on a stick at the start, none kept from an earlier stick, no /etc/openp2000/revcam.conf)" "$U/out" &&
 	ok "revcam: defaults say where nothing was found" || bad "revcam defaults message: $(grep revcam "$U/out" | tr '\n' '|')"
@@ -445,7 +451,8 @@ grep -q '^RMMOD$' "$U/trace" && grep -q "^REVCAM kmod/revcam/ark-revcam.ko $P\$"
 	bad "revcam-stick: $(st revcam-stick) / $(tr '\n' '|' < "$U/trace")"
 stick_hot 'REVCAM_CAMERA=pal\n' 'mkdir -p "$U/root/var/lib/openp2000"; cp "$U/hot.conf" "$U/root/var/lib/openp2000/revcam.conf"; echo "$P" > "$U/run/revcam.args"'
 ! grep -q '^RMMOD\|^REVCAM ' "$U/trace" && [ "$(st revcam-stick)" = "unchanged ($P; the same as the kept one)" ] &&
-	ok "revcam-stick: the same settings again: nothing reloaded" || bad "revcam-stick unchanged: $(st revcam-stick)"
+	[ "$(cat "$U/run/revcam.view")" = "848 480 0 0 0" ] &&
+	ok "revcam-stick: the same settings again: nothing reloaded, the picture set again" || bad "revcam-stick unchanged: $(st revcam-stick)"
 stick_hot 'REVCAM_CAMERA=pal\n' ': > "$U/state/reversing"'
 ! grep -q '^RMMOD\|^REVCAM ' "$U/trace" && [ "$(st revcam-stick)" = "not applied now (still reversing after 3 s; kept for the next starts)" ] &&
 	cmp -s "$U/hot.conf" "$U/root/var/lib/openp2000/revcam.conf" &&
