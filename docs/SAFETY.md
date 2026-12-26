@@ -82,8 +82,7 @@ unit, and a power loss during a flash has not been tested.
   asks once after each start whether the car is parked; it cannot be relied
   on to know whether the car moves, so it does not lock video while driving.
 - The reverse view, its guide lines and the parking sensor display are aids
-  only. The live camera picture has not been confirmed on a car: the camera
-  driver is included, but my car's camera gave no video. The guide lines
+  only. The live camera picture is confirmed on one car only. The guide lines
   and the sensor display have not been measured against real distances. Any
   of them can be wrong, late, frozen or missing. Do not rely on them: look
   for yourself, and use your mirrors.

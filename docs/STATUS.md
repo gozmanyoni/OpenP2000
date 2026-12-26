@@ -34,9 +34,9 @@ a release's notes say otherwise, that exact image has not been run on a car
 | Music, Siri and phone calls | Confirmed on the car | Through the car's audio and microphone. Calls and Siri keep the single CPU core close to full load. |
 | Call echo cancellation | Confirmed on the car | The `aecm` profile of [audio/aec3-spa](../audio/aec3-spa/README.md): on a test call the far end heard no echo. |
 | Reverse view | Confirmed on the car | Appears in reverse gear, guide lines follow the steering wheel, parking sensors are drawn. Since 0.7.1 it also appears when the unit starts while in reverse (confirmed on the car on 22 December 2026); a restart in reverse takes the same path but was not logged separately. |
-| Live reverse camera picture | Included, not confirmed on the car | Since 0.7.1 the camera driver (`kernel-boot/k612/src/revcam/`) is in the image and loaded at every start; `REVCAM=0` in `p2000-revcam.conf` switches it off. It never shows a frozen frame: no video or no new frame hides the picture. On the car (7 and 22 December 2026) the MCU reported reverse and the camera decoder answered and took its settings, but my car's camera gave no video (decoder status "no video"), so the picture on the screen has never been seen. |
-| Camera size and shape (Settings > Car) | Offline only | Full screen, with or without the parking display on top; stretched, original or cropped. Not in 0.9.1. |
-| Microphone boost (Settings > Audio) | Offline only | How loud the other side hears you: +6, +12 (as before), +18 or +24 dB, from the next call. Not in 0.9.1. |
+| Live reverse camera picture | Confirmed on the car as a whole (2026-12-26) | Since 0.7.1 the camera driver (`kernel-boot/k612/src/revcam/`) is in the image and loaded at every start; `REVCAM=0` in `p2000-revcam.conf` switches it off. It never shows a frozen frame: no video or no new frame hides the picture. Earlier on the car (7 and 22 December 2026) the MCU reported reverse and the camera decoder answered and took its settings, but my car's camera gave no video (decoder status "no video"). With the test image 0.9.1-alpha.cammic1 the owner reports that the camera worked well; the camera's format and which sizes and shapes were tried are not recorded. |
+| Camera size and shape (Settings > Car, 0.9.2) | Test image worked well on the car (2026-12-26), each choice not recorded | Full screen, with or without the parking display on top; stretched, original or cropped. |
+| Microphone boost (Settings > Audio, 0.9.2) | Test image worked well on the car (2026-12-26), each step not recorded | How loud the other side hears you: +6, +12 (as before), +18 or +24 dB, from the next call. |
 | Pairing a phone from the screen | Confirmed on the car (0.5.0-alpha); not working in 0.4.0-alpha | The Amber interface of 0.4.0-alpha showed no pairing prompt, so the unit declined every pairing request after 10 s (seen on 17 December 2026 with a phone that had to pair again). Builds from main show the phone's name and code with Decline and Pair (knob and touch) and keep the phone's link up while it pairs: pairing from the prompt worked on the car on 17 December 2026. In that build the prompt appeared only once Settings was opened; 0.5.0-alpha shows it over any page (confirmed on the car, 17 December 2026). See [the note](../kernel-boot/k612/research/stock-round-trip-20261217.md). |
 | Car settings kept across power-offs | Confirmed on the car | Saved in a small guarded state partition in NAND, together with the phone pairing: CarPlay reconnects after a cold start without pairing again. On in every release image. |
 | Night mode | Confirmed on the car | The UI follows the car's headlights. |
@@ -138,8 +138,8 @@ a release's notes say otherwise, that exact image has not been run on a car
   build; forgetting one phone and the automatic radio reset are tested offline
   only.
 - Touch input: not tried by me; there is no PCM 3.0 image yet (its kernel needs 400x240 screen settings).
-- The live reverse camera picture is not confirmed: the camera driver is in
-  the image since 0.7.1, but my car's camera gave no video when it was tested.
+- The live reverse camera picture is confirmed on one car only, and not for
+  each camera format, size and shape.
 - The U-Boot boot logo and over-the-air updates have never run on a unit.
 - The clock is blank after each start until CarPlay connects: the unit
   keeps no time while the car is off.
@@ -169,8 +169,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 
 **Risks of using it in the car**
 
-- The reverse view is an aid only, and it does not show the live camera
-  picture yet. The guide lines and the parking sensor display have not been
+- The reverse view and its live camera picture are an aid only. The guide lines and the parking sensor display have not been
   measured against real distances.
 - The Wi-Fi country is the owner's choice, in the first-start setup or the
   web interface; without one the access point stays on 2.4 GHz channel 6. A wrong country can break the

@@ -99,7 +99,9 @@ Camera shape write (fork patch 0545). The UI also writes the choice to the drive
 (`width height x y fit`), so it counts without a restart, and reads `picture` (`x y width height` of the
 whole picture) to place the guide lines. On top of the picture only the car and its bands are drawn, in
 solid colours: the UI writes holes or opaque pixels, and half-transparent ones are untested on this
-display. Offline only: driver compiled, sizes calculated for NTSC, PAL and 720p; not seen on a car.
+display. Checked offline: driver compiled, sizes
+calculated for NTSC, PAL and 720p. On the car (2026-12-26, test image 0.9.1-alpha.cammic1) the owner
+reports that the camera worked well; which sizes and shapes were tried is not recorded.
 
 Examples: off — `REVCAM=0`; stock layer — `REVCAM_LAYER=4`; picture on top without guides —
 `REVCAM_PRIO=0`; capture only, nothing on screen — `REVCAM_MODE=1`.

@@ -216,8 +216,7 @@ stick.
   It is kept across power-offs; `CP_HAND` on the stick is only the default.
 - SSH is off by default; see [SSH.md](SSH.md).
 - Before you drive with it, read [Driving](SAFETY.md#driving). The reverse
-  view and the parking sensor display are aids only, the live camera picture
-  is not confirmed on a car, and the screen can fail at any time. Pair the phone and
+  view, its camera picture and the parking sensor display are aids only, and the screen can fail at any time. Pair the phone and
   change settings while parked.
 
 ## Updating to a newer release

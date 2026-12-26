@@ -1236,7 +1236,7 @@ this unit. With no console, a damaged bootloader would mean opening the unit.
 | MCU ready message | After a cold start the MCU sends keys only after the SoC's ready command (13/59); the link is receive-only so far. |
 | Watchdog, restart handler | Not ported. |
 | Kernel size | 48 kB over the 4 MiB partition with the initramfs and firmware inside; fits once those move to the root filesystem. |
-| Reverse camera | Driver ported (`src/revcam/`); in the image and loaded at start since 0.7.1 (`research/revcam-build-20261222.md`); on the car up to the camera decoder, no video from the car's camera (`research/reverse-camera.md`). |
+| Reverse camera | Driver ported (`src/revcam/`); in the image and loaded at start since 0.7.1 (`research/revcam-build-20261222.md`); the picture worked on the car on 2026-12-26 (test image 0.9.1-alpha.cammic1; `research/reverse-camera.md` has the earlier tests without video). |
 
 **Order when resumed.** A soft install first (stock kernel stays in flash and
 jumps to OpenP2000 at start-up: no NAND driver needed, same flashing path and
