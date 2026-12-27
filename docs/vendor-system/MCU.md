@@ -341,22 +341,16 @@ tool that adds it to the vendor's package and the test are in
 [`mcu/PROTOCOL.md`](../../mcu/PROTOCOL.md). It only listens: nothing is added
 to or changed on the bus.
 
-| Direction | Frame | Payload |
-| --- | --- | --- |
-| Linux to MCU | `16/C0` | `n`: report every `n` x 100 ms (1..50), 0 stops; ends by itself after 30 s |
-| Linux to MCU | `16/C1` | up to 16 big-endian words, the CAN messages to pass on: bits 0-10 id, bit 15 from the CIC's side, bit 14 only those whose first byte ends in bits 11-13 |
-| MCU to Linux | `16/42` | 12 bytes, one such message (version 2, its word, its age in s, its 8 bytes): soon after it changed, and each again in turn, while `16/40` is on |
-| MCU to Linux | `16/41` | `01 f v 00`, once after each `13/59`: `f` bit 0 car data, bit 2 `16/C1`; `v` = which values (the "seen" bits of `16/40`) |
-| MCU to Linux | `16/40` | 20 bytes, laid out in `forward_car` of `kernel-boot/k419/tools/mculisten.c` |
+Build 04 (`bmwCIC_OP3804`, simulator only) is a plain relay: Linux sends a list of
+messages (`16/C1`) and for how long (`16/C0`), and the MCU passes them on
+(`16/42`) after it has said what it can do (`16/41`). The first builds, `OP3801`
+to `OP3803`, had another format, in which the MCU decoded eight values itself
+(`16/40`); what follows on the car was seen with those. The stock v3.8 application
+reports `bmwCIC_250707`, ignored `16/C0` in the simulator and is never sent any
+of it. No released image has any of this.
 
-`p2000-mcu-ready --car-data N` builds the request, and `p2000-mculisten` turns
-each report into a `{"signal":"car",...}` line that leaves out what the car did
-not send. The stock v3.8 application ignored `16/C0` in the simulator. `16/41` is
-how the UI knows: the listener passes it on as `{"signal":"mcu","car":255}`,
-and without it the test build shows no Telemetry row, sends no request and
-leaves CarPlay the whole screen. The modified copy reports the version
-`bmwCIC_OP3801` (`OP3803` with `16/C1`) plus the strap characters, where v3.8 has `bmwCIC_250707`.
-No released image has any of this.
+The MCU application's send buffer has 64 bytes, and its receive buffer lies right
+behind it, so no frame may be longer.
 
 With made-up bus traffic, a change on the bus reached the test build's gauges
 after 182 ms on average and 304 ms at most, at five reports a second. The unit
@@ -393,7 +387,7 @@ was not compared with the car's own display, and flashing back to stock was not
 tried.
 
 With `16/C1` the MCU knows nothing of what it passes on: ids are asked for and
-bytes decoded in the UI (`relay.rs` of the test build), so another message needs
+bytes decoded in the UI (`bmw.rs`), so another message needs
 neither a new MCU application nor a new kernel image. The test build asks for
 `31D`, `31C`, the first three frames of `336`, `2FC` (doors, bonnet, boot),
 `2FA` (front passenger's seat) and, from the CIC's side, `34A`. It shows `336`

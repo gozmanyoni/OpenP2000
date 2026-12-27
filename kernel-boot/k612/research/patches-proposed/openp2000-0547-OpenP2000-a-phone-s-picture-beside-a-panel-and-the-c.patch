@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 21:37:16 +1100
-Subject: [PATCH 547/548] OpenP2000: a phone's picture beside a panel, and the
+Subject: [PATCH 547/549] OpenP2000: a phone's picture beside a panel, and the
  car's signals for the phone
 
 The safe area can leave 384 or 392 pixels at one edge of the 1280x480 screen to

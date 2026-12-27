@@ -9,16 +9,17 @@
  *   p2000-mcu-ready --settings-only --send             only the six car settings, no 13/59
  *       (the Car page of the OpenP2000 settings applies a change with this)
  *
- *   p2000-mcu-ready --car-data N [--send]              only 16/c0 [N], no 13/59 and no
- *       settings: asks a modified MCU application for car data every N x 100 ms
- *       (1..50; 0 stops it). It stops by itself after 30 s, so the asker repeats
- *       it. The stock v3.8 application ignores it (simulated MCU). Nothing calls
- *       this but the test UI, after the MCU has said 16/41.
- *       --listen WORD,WORD,... (0 to 16, "" for none) sends 16/c1 before it: the
- *       messages of the car the MCU shall pass on, each as four hex digits: bits
- *       0-10 the CAN id, bit 15 from the CIC's side, bit 14 only those whose first
- *       byte ends in bits 11-13. The MCU only listens for them; nothing is sent on
- *       the car's bus. Simulator only so far.
+ *   p2000-mcu-ready --car-data S [--send]              only 16/c0, no 13/59 and no
+ *       settings: a modified MCU application passes on messages of the car for
+ *       the next S seconds (0..255; 0 stops it), so the asker repeats it. The
+ *       stock v3.8 application ignores it (simulated MCU). Nothing calls this but
+ *       the UI, after the MCU has said 16/41 with the format this tool writes.
+ *       --listen ENTRY,ENTRY,... (0 to 32, "" for none) sends 16/c1 before it:
+ *       which messages, each as 14 hex digits: key (8), the least time between two
+ *       in 0.1 s (2), mask (2) and value (2) of the first byte. The key has the id
+ *       in bits 0-28, the bus in 29-30 (0 the car's, 1 the head unit's), bit 31 for
+ *       a 29 bit id (mcu/PROTOCOL.md). The MCU only listens for them; nothing is
+ *       sent on the car's bus. Simulator only so far.
  *
  * After a cold start the MCU reports keys (13/21) and its other events only
  * once its RAM ready flag is set, and only a 13/59, a 16/70 or (in a
@@ -113,7 +114,7 @@ static void usage(void)
 	fprintf(stderr, "usage: p2000-mcu-ready [--dry-run] [--settings-file PATH]\n"
 			"       p2000-mcu-ready --send [--tty PATH] [--gate-file PATH] [--settings-file PATH]\n"
 			"       p2000-mcu-ready --settings-only [--send] [same options]\n"
-			"       p2000-mcu-ready --car-data 0..50 [--listen HEX4,...] [--send] [--tty PATH] [--gate-file PATH]\n");
+			"       p2000-mcu-ready --car-data 0..255 [--listen HEX14,...] [--send] [--tty PATH] [--gate-file PATH]\n");
 }
 
 /*
@@ -239,21 +240,25 @@ static int load_settings(const char *path)
 	return n;
 }
 
-/* "031d,4336": big-endian words into out; how many bytes, or -1. */
-static int parse_words(const char *s, unsigned char *out)
+#define CAR_FORMAT	2		/* mcu/PROTOCOL.md */
+#define ENTRY		7
+#define ENTRIES		32
+#define PER_FRAME	7		/* a frame of at most 64 bytes, as the gate allows */
+
+/* "0000031d0a0000,...": the bytes into out; how many entries, or -1. */
+static int parse_entries(const char *s, unsigned char *out)
 {
-	int n = 0;
+	int n = 0, i;
 
 	while (*s) {
-		char w[5];
-
-		if (n == 32 || strspn(s, "0123456789abcdefABCDEF") != 4)
+		if (n == ENTRIES || strspn(s, "0123456789abcdefABCDEF") != 2 * ENTRY)
 			return -1;
-		memcpy(w, s, 4);
-		w[4] = 0;
-		out[n++] = strtoul(w, NULL, 16) >> 8;
-		out[n++] = strtoul(w, NULL, 16) & 0xff;
-		s += 4;
+		for (i = 0; i < ENTRY; i++, s += 2) {
+			char b[3] = { s[0], s[1], 0 };
+
+			*out++ = strtoul(b, NULL, 16);
+		}
+		n++;
 		if (*s && (*s++ != ',' || !*s))
 			return -1;
 	}
@@ -470,13 +475,13 @@ static int send_one(int fd, const char *gate, const char *tty, const unsigned ch
 int main(int argc, char **argv)
 {
 	static const unsigned char payload[] = { 0x02, 0x00 };
-	unsigned char f[16], sf[NSETTINGS][16], words[32], lf[40];
-	size_t sl[NSETTINGS], llen = 0;
+	unsigned char f[16], sf[NSETTINGS][16], entries[ENTRIES * ENTRY], lf[ENTRIES / PER_FRAME + 1][64];
+	size_t sl[NSETTINGS], llen[ENTRIES / PER_FRAME + 1];
 	char found[64], gatebuf[PATH_MAX] = "";
 	const char *tty = NULL, *gate = NULL, *sfile = NULL;
 	struct termios tio;
 	size_t len, i;
-	int send = 0, fd, r, node, nset, rc, sent_ready = 0, only = 0, sent_any = 0, car = -1, nwords = -1;
+	int send = 0, fd, r, node, nset, rc, sent_ready = 0, only = 0, sent_any = 0, car = -1, nentries = -1, nlist = 0;
 
 	for (r = 1; r < argc; r++) {
 		if (!strcmp(argv[r], "--send"))
@@ -487,14 +492,14 @@ int main(int argc, char **argv)
 			char *end;
 			long v = strtol(argv[++r], &end, 10);
 
-			if (end == argv[r] || *end || v < 0 || v > 50) {
+			if (end == argv[r] || *end || v < 0 || v > 255) {
 				usage();
 				return 2;
 			}
 			car = v;
 		} else if (!strcmp(argv[r], "--listen") && r + 1 < argc) {
-			nwords = parse_words(argv[++r], words);
-			if (nwords < 0) {
+			nentries = parse_entries(argv[++r], entries);
+			if (nentries < 0) {
 				usage();
 				return 2;
 			}
@@ -521,22 +526,32 @@ int main(int argc, char **argv)
 		fprintf(stderr, "p2000-mcu-ready: built frame differs from the documented bytes\n");
 		return 1;
 	}
-	if (nwords >= 0) {
+	if (nentries >= 0) {
+		int at = 0;
+
 		if (car < 0) {
 			usage();
 			return 2;
 		}
-		llen = frame(lf, 0x00, 0x16, 0xc1, words, nwords);
-		print_frame("16/c1 messages", lf, llen);
+		do {		/* the list in parts, each with its place in the whole */
+			unsigned char p[3 + PER_FRAME * ENTRY] = { CAR_FORMAT, nentries, at };
+			int n = nentries - at < PER_FRAME ? nentries - at : PER_FRAME;
+
+			memcpy(p + 3, entries + at * ENTRY, n * ENTRY);
+			llen[nlist] = frame(lf[nlist], 0x00, 0x16, 0xc1, p, 3 + n * ENTRY);
+			print_frame("16/c1 messages", lf[nlist], llen[nlist]);
+			nlist++;
+			at += n;
+		} while (at < nentries);
 	}
-	if (car >= 0) {		/* this one frame in place of the ready frame, nothing after it */
-		unsigned char n = car;
+	if (car >= 0) {		/* this frame in place of the ready frame, nothing after it */
+		unsigned char p[2] = { CAR_FORMAT, car };
 
 		if (only) {
 			usage();
 			return 2;
 		}
-		len = frame(f, 0x00, 0x16, 0xc0, &n, 1);
+		len = frame(f, 0x00, 0x16, 0xc0, p, 2);
 		print_frame("16/c0 car data", f, len);
 	} else if (!only)
 		print_frame("13/59 ready", f, len);
@@ -630,8 +645,8 @@ int main(int argc, char **argv)
 	 * resumes our side's output; nothing is sent by it (no IXOFF). */
 	tcflow(fd, TCOON);
 
-	if (llen) {
-		rc = send_one(fd, gate, tty, lf, llen);
+	for (i = 0; i < (size_t)nlist; i++) {
+		rc = send_one(fd, gate, tty, lf[i], llen[i]);
 		if (rc)
 			return rc;
 		sleep_ms(SETTING_GAP_MS);

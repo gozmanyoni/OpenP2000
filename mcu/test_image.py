@@ -133,7 +133,7 @@ class Mcu:
     def __init__(self, board: Board, profile: dict):
         self.board, self.profile = board, profile
         t = profile["test"]
-        self.at = {k: mcu.number(v) for k, v in t.items() if isinstance(v, str)}
+        self.at = {k: mcu.number(v) for k, v in t.items() if str(v).startswith("0x")}
         self.calls = {c["what"]: mcu.number(c["at"]) for c in profile["calls"]}
         self.stock = {mcu.number(c["stock"]): c["what"] for c in profile["calls"]}
         self.sent: list[bytes] = []
@@ -162,8 +162,11 @@ class Mcu:
         b.set_register(SP, stack)
         b.set_register(XPSR, 1 << 24)
         b.set_register(PC, start)
-        handed = 0
+        handed = stops = 0
         while (pc := b.run()) != start + 4:
+            stops += 1
+            if stops > 50:
+                raise Failure(f"{what}: it goes round and round")
             r = b.registers()
             if pc in self.stock:
                 if self.stock[pc] != what or tuple(r[:len(args)]) != args:
@@ -191,7 +194,7 @@ class Mcu:
     is_ours = False
 
     def can(self, ident: int, data: bytes, cic: bool = False, extended: bool = False, remote: bool = False) -> None:
-        frame = struct.pack("<IIBBB", ident, 0, extended, remote, len(data)) + data.ljust(8, b"\0") + b"\0"
+        frame = struct.pack("<IIBBB", 0 if extended else ident, ident if extended else 0, extended, remote, len(data)) + data.ljust(8, b"\0") + b"\0"
         self.board.write(self.box, frame)
         self.call("CAN message from the CIC" if cic else "CAN message from the car", (self.box,))
         if self.board.read(self.box, len(frame)) != frame:
@@ -225,23 +228,47 @@ def serial(group: int, cmd: int, payload: bytes) -> bytes:
     return frame + bytes([x, 0xAF])
 
 
-def words(*ids: int) -> bytes:
-    return b"".join(i.to_bytes(2, "big") for i in ids)
+FORMAT = 2
+CIC, EXTENDED = 1 << 29, 1 << 31
 
 
-CAR = {     # what a car sends: 1500 rpm, 100 Nm, pedal 40, 80 and 90 degrees, 62.5 km/h, 14.1 V, 54 l, 418 km, 18.5 degrees
-    0x0AA: bytes([1, 2, 3, 40, 0x70, 0x17, 0, 0]), 0x0A8: bytes([1, 0x80, 0x0C, 0, 0, 0, 0, 0]),
-    0x1D0: bytes([128, 138, 0, 0xCD, 0, 0, 0, 0]), 0x1A0: bytes([0x71, 0x02, 0, 0, 0, 0, 0, 0]),
-    0x3B4: bytes([0xAC, 0xF3, 0, 0, 0, 0, 0, 0]), 0x330: bytes([0x10, 0x27, 1, 54, 27, 27, 0x20, 0x1A]),
-    0x2CA: bytes([117, 0]), 0x1D2: bytes([0x78, 0, 0, 0, 0]),
-}
-REPORT = bytes([GROUP, 0x40, 20, 1, 0, 0xFF, 0x17, 0x70, 0x0C, 0x80, 40, 128, 138, 0x02, 0x71,
-                0x03, 0xAC, 54, 117, 0x1A, 0x20, 0x78, 0])
+def asked(*slots: tuple, first: int = 0, total: int | None = None) -> bytes:
+    """The payload of 16/C1; a slot is (key, interval in 0.1 s[, mask, value])."""
+    return bytes([FORMAT, first + len(slots) if total is None else total, first]) + b"".join(
+        struct.pack(">IBBB", *(*slot, 0, 0)[:4]) for slot in slots)
+
+
+def on(seconds: int = 30) -> bytes:
+    return bytes([FORMAT, seconds])
+
+
+def passed_on(frames: list[bytes]) -> list[tuple[int, int, bytes]]:
+    """What the 16/42 frames say: key, age in s, bytes."""
+    out = []
+    for f in frames:
+        if f[1] != 0x42:
+            continue
+        expect("the format of 16/42", (f[0], f[3]), (GROUP, FORMAT))
+        if len(f) > 60:
+            raise Failure(f"a frame of {len(f) + 4} bytes: the vendor's send buffer has 64")
+        at = 4
+        while at < len(f):
+            key, age, size = struct.unpack(">IBB", f[at:at + 6].ljust(6, b"\xff"))
+            if size > 8 or at + 6 + size > len(f):
+                raise Failure(f"16/42 is cut off: {f.hex()}")
+            out.append((key, age, f[at + 6:at + 6 + size]))
+            at += 6 + size
+    return out
+
+
+CAR = {ident: bytes.fromhex(data) for ident, data in {     # what a car sends
+    0x0AA: "0102032870170000", 0x0A8: "01800c0000000000", 0x1D0: "808a00cd00000000", 0x3B4: "acf3",
+    0x330: "102701361b1b201a", 0x2CA: "7500", 0x31D: "00fe"}.items()}
 
 
 def expect(what: str, got, want) -> None:
     if got != want:
-        show = lambda v: [x.hex() for x in v] if isinstance(v, list) else v
+        show = lambda v: [x.hex() if isinstance(x, bytes) else x for x in v] if isinstance(v, list) else v
         raise Failure(f"{what}: {show(got)}, expected {show(want)}")
 
 
@@ -249,80 +276,141 @@ def test_silent_until_asked(m: Mcu) -> None:
     for ident, data in CAR.items():
         m.can(ident, data)
     expect("without a request", m.tick(15), [])
+    m.command(GROUP, 0xC1, asked(*((ident, 1) for ident in CAR)))
+    for ident, data in CAR.items():
+        m.can(ident, data)
+    expect("with a list alone", m.tick(15), [])
 
 
 def test_says_what_it_can(m: Mcu) -> None:
     m.command(0x13, 0x59, b"\2\0", ours=False)
-    expect("after 13/59", m.tick(3), [bytes([GROUP, 0x41, 4, 1, 5, 0xFF, 0])])
+    t = m.profile["test"]
+    name = t["platform"].encode()
+    want = bytes([GROUP, 0x41, 8 + len(name), FORMAT, t["minor"], *t["build"].to_bytes(2, "big"), t["slots"], t["buses"], 0, 0]) + name
+    expect("after 13/59", m.tick(3), [want])
     m.raw(serial(0x13, 0x59, b"\2\0")[:-2] + b"\0\xaf", ours=False)
     expect("after a damaged 13/59", m.tick(3), [])
 
 
-def test_reports(m: Mcu) -> None:
-    m.command(GROUP, 0xC0, b"\2")
-    for ident, data in CAR.items():
-        m.can(ident, data)
-    expect("a report every 0.2 s", m.tick(6), [REPORT] * 3)
-    m.command(GROUP, 0xC0, b"\0")
-    expect("switched off", m.tick(6), [])
-
-
-def test_old_values_go(m: Mcu) -> None:
-    m.command(GROUP, 0xC0, b"\1")
-    for ident, data in CAR.items():
-        m.can(ident, data)
-    expect("after 2.8 s all are there", m.tick(28)[-1][5], 0xFF)
-    expect("after 3.2 s battery and fuel are left", m.tick(4)[-1][5], 0x30)
-    expect("after 12.2 s only the fuel", m.tick(90)[-1][5], 0x20)
-
-
-def test_ends_by_itself(m: Mcu) -> None:
-    m.command(GROUP, 0xC0, bytes([10]))
-    expect("30 s after the request", len(m.tick(330)), 29)
-
-
-def test_bad_requests(m: Mcu) -> None:
-    good = serial(GROUP, 0xC0, b"\1")
-    m.raw(good[:-2] + bytes([good[-2] ^ 1]) + good[-1:], ours=False)
-    m.raw(good[:-1] + b"\0", ours=False)
-    m.command(GROUP, 0xC0, b"\1\1", ours=False)
-    m.command(GROUP, 0xC0, bytes([m.profile["test"]["max_period"] + 1]))
-    m.command(GROUP, 0xC1, b"\1", ours=False)
-    m.command(GROUP, 0xC1, words(*range(1, m.profile["test"]["relay_slots"] + 2)), ours=False)
-    m.can(0x0AA, CAR[0x0AA])
-    expect("no bad request is followed", m.tick(12), [])
-
-
-def passed_on(frames: list[bytes]) -> list[bytes]:
-    return [f[4:] for f in frames if f[:4] == bytes([GROUP, 0x42, 12, 2])]
-
-
-def test_passes_messages_on(m: Mcu) -> None:
-    m.command(GROUP, 0xC1, words(0x31D, 0x834A, 0x4336 | 1 << 11, 0x2FC))
-    m.command(GROUP, 0xC0, bytes([10]))
+def test_passes_on_what_was_asked_for(m: Mcu) -> None:
+    m.command(GROUP, 0xC1, asked((0x31D, 1), (CIC | 0x34A, 1), (0x336, 1, 0x0F, 1), (0x2FC, 1), (EXTENDED | 0x12345678, 1), (0x700, 1)))
+    m.command(GROUP, 0xC0, on())
     m.can(0x31D, b"\1\xfe")
-    m.can(0x34A, b"\1" * 8)                         # the wrong side
-    m.can(0x336, bytes([0x10, 9, 9, 9]))            # another part
+    m.can(0x34A, b"\1" * 8)                         # the other bus
+    m.can(0x336, bytes([0x10, 9, 9, 9]))            # another part of the list
+    m.can(0x336, b"")
     m.can(0x2FC, b"\x81" * 7, extended=True)
     m.can(0x2FC, b"\x81" * 7, remote=True)
     m.can(0x123, b"\1" * 8)
-    expect("only what was asked for", passed_on(m.tick(5)), [words(0x31D) + b"\0\1\xfe" + b"\xff" * 6])
+    expect("only what was asked for", passed_on(m.tick(5)), [(0x31D, 0, b"\1\xfe")])
     m.can(0x34A, bytes(range(8)), cic=True)
     m.can(0x336, bytes([0x11, 164, 0]))
-    expect("from the CIC's side, and a part of a list", sorted(x[:2] + x[3:] for x in passed_on(m.tick(4))),
-           sorted([words(0x834A) + bytes(range(8)), words(0x4B36) + bytes([0x11, 164, 0]) + b"\xff" * 5]))
-    m.can(0x31D, b"\1\xfe")
-    quiet = passed_on(m.tick(30))
-    expect("unchanged ones about once a second", 2 <= len(quiet) <= 4, True)
-    m.command(GROUP, 0xC1, b"")
+    m.can(0x12345678, b"\5" * 8, extended=True)
+    m.can(0x700, b"")
+    expect("the other bus, a part, a long id, no bytes", passed_on(m.tick(2)),
+           [(CIC | 0x34A, 0, bytes(range(8))), (0x336, 0, bytes([0x11, 164, 0])), (EXTENDED | 0x12345678, 0, b"\5" * 8), (0x700, 0, b"")])
+
+
+def test_keeps_to_the_interval(m: Mcu) -> None:
+    m.command(GROUP, 0xC1, asked((0x0AA, 2), (0x1D0, 10), (0x0A8, 0)))
+    m.command(GROUP, 0xC0, on())
+    got = []
+    for n in range(40):
+        for ident in (0x0AA, 0x1D0, 0x0A8):
+            m.can(ident, bytes([n]) * 8)
+        got += [(n, *x) for x in passed_on(m.tick())]
+    expect("how often each came in 4 s", [sum(x[1] == i for x in got) for i in (0x0AA, 0x1D0, 0x0A8)], [20, 4, 40])
+    expect("always the latest", [x for x in got if x[3] != bytes([x[0]]) * 8], [])
+
+
+def test_tells_the_age(m: Mcu) -> None:
+    """What does not come any more is told again every 5 s, so a reader that starts late has it."""
+    m.command(GROUP, 0xC1, asked((0x31D, 1)))
+    m.command(GROUP, 0xC0, on())
     m.can(0x31D, b"\0\xfe")
-    expect("an empty list ends it", passed_on(m.tick(15)), [])
+    expect("once, and again with its age", passed_on(m.tick(120)), [(0x31D, 0, b"\0\xfe"), (0x31D, 5, b"\0\xfe"), (0x31D, 10, b"\0\xfe")])
+    m.tick(120)
+    for _ in range(21):
+        m.command(GROUP, 0xC0, on(60))
+        last = m.tick(120)
+    expect("an age ends at 255 s", {x[1] for x in passed_on(last)}, {255})
+
+
+def test_all_slots(m: Mcu) -> None:
+    slots = m.profile["test"]["slots"]
+    keys = [(0x100 + n) | (CIC if n % 3 == 0 else 0) for n in range(slots)]
+    for first in range(0, slots, 7):
+        m.command(GROUP, 0xC1, asked(*((k, 10) for k in keys[first:first + 7]), first=first, total=slots))
+    m.command(GROUP, 0xC0, on())
+    for turn in range(3):
+        for n, key in enumerate(keys):
+            m.can(key & 0x7FF, bytes([turn, n] * 4), cic=bool(key & CIC))
+        frames = m.tick(10)
+        expect("each of them once a second", sorted(passed_on(frames)), sorted((k, 0, bytes([turn, n] * 4)) for n, k in enumerate(keys)))
+        expect("in as few frames as fit", len(frames), -(-slots // 4))
+
+
+def test_another_list(m: Mcu) -> None:
+    m.command(GROUP, 0xC1, asked((0x31D, 1), (0x2FC, 1)))
+    m.command(GROUP, 0xC0, on())
+    m.can(0x31D, b"\1\xfe")
+    m.can(0x2FC, b"\x81")
+    m.tick(2)
+    m.command(GROUP, 0xC1, asked((0x31D, 20), (0x2FA, 1)))
+    m.can(0x2FC, b"\x82")
+    m.can(0x2FA, b"\xd0")
+    m.can(0x31D, b"\0\xfe")
+    expect("the new one counts, and the old interval no more", passed_on(m.tick(10)), [(0x2FA, 0, b"\xd0")])
+    expect("what stays keeps what it heard", passed_on(m.tick(11)), [(0x31D, 1, b"\0\xfe")])
+    for other in ((0x336, 1, 0x0F, 1), (0x336, 1, 0x1F, 0), (CIC | 0x336, 1, 0x0F, 0), (0x337, 1, 0x0F, 0), (0x236, 1, 0x0F, 0), (EXTENDED | 0x336, 1, 0x0F, 0)):
+        m.command(GROUP, 0xC1, asked((0x336, 1, 0x0F, 0)))
+        m.can(0x336, b"\x10\1")
+        m.command(GROUP, 0xC1, asked(other))
+        expect("what an earlier list heard is not told as another", passed_on(m.tick(60)), [])
+    m.command(GROUP, 0xC1, asked())
+    m.can(0x31D, b"\1\xfe")
+    expect("an empty list ends it", passed_on(m.tick(60)), [])
+
+
+def test_ends_by_itself(m: Mcu) -> None:
+    m.command(GROUP, 0xC1, asked((0x0AA, 10)))
+    m.command(GROUP, 0xC0, on(30))
+    count = 0
+    for _ in range(33):
+        m.can(0x0AA, CAR[0x0AA])
+        count += len(m.tick(10))
+    expect("30 s after the request", count, 30)
+    m.command(GROUP, 0xC0, on(0xFF))
+    m.can(0x0AA, CAR[0x0AA])
+    expect("asked again", len(m.tick(1)), 1)
+    m.command(GROUP, 0xC0, on(0))
+    m.can(0x0AA, CAR[0x0AA])
+    expect("switched off", m.tick(20), [])
+
+
+def test_bad_requests(m: Mcu) -> None:
+    slots = m.profile["test"]["slots"]
+    good = serial(GROUP, 0xC0, on())
+    m.raw(good[:-2] + bytes([good[-2] ^ 1]) + good[-1:], ours=False)
+    m.raw(good[:-1] + b"\0", ours=False)
+    m.can(0x0AA, CAR[0x0AA])
+    for payload in (b"", b"\2", bytes([1, 30]), bytes([3, 30]), on() + b"\0"):
+        m.command(GROUP, 0xC0, payload)
+    expect("no bad request switches it on", m.tick(12), [])
+    m.command(GROUP, 0xC1, asked((0x31D, 1)))
+    m.command(GROUP, 0xC0, on())
+    for payload in (b"", asked((0x0AA, 1))[:-1], b"\1" + asked((0x0AA, 1))[1:], b"\3" + asked((0x0AA, 1))[1:], bytes([FORMAT, 1]),
+                    asked((0x0AA, 1), total=slots + 1), asked((0x0AA, 1), first=1, total=1), asked((0x0AA, 1), first=255, total=slots)):
+        m.command(GROUP, 0xC1, payload)
+    m.can(0x0AA, CAR[0x0AA])
+    m.can(0x31D, CAR[0x31D])
+    expect("no bad list takes the place of the good one", passed_on(m.tick(12)), [(0x31D, 0, CAR[0x31D])])
 
 
 def test_never_in_the_way(m: Mcu) -> None:
     """Not while Linux is not ready or the vendor's code is sending."""
-    m.command(GROUP, 0xC1, words(0x0AA))
-    m.command(GROUP, 0xC0, b"\1")
+    m.command(GROUP, 0xC1, asked((0x0AA, 1)))
+    m.command(GROUP, 0xC0, on())
     m.command(0x13, 0x59, b"\2\0", ours=False)
     m.can(0x0AA, CAR[0x0AA])
     m.busy(True)
@@ -331,13 +419,13 @@ def test_never_in_the_way(m: Mcu) -> None:
     m.ready(False)
     expect("while Linux is not ready", m.tick(5), [])
     m.ready(True)
-    expect("afterwards", len(m.tick(5)) >= 4, True)
+    expect("afterwards", [f[1] for f in m.tick(5)], [0x41, 0x42])
 
 
 def test_random_traffic(m: Mcu) -> None:
     """Anything goes in: well-formed frames come out and the vendor's RAM is left alone."""
     rnd = random.Random(1)
-    seen = set()
+    told = 0
     before = m.board.read(RAM + 0x20, m.at["stack_top"] - 0x400 - RAM - 0x20)
     ids = [*CAR, 0x31D, 0x336, 0x34A, 0x7FF, 0]
     for turn in range(500):
@@ -345,23 +433,22 @@ def test_random_traffic(m: Mcu) -> None:
         if kind < 5:
             m.can(rnd.choice(ids), rnd.randbytes(rnd.randrange(9)), rnd.random() < .3, rnd.random() < .1, rnd.random() < .1)
         elif kind == 5:
-            frame = bytearray(serial(GROUP, rnd.choice((0xC0, 0xC1, 0xC2)), rnd.randbytes(rnd.randrange(40))))
-            if len(frame) > 9 and rnd.random() < .5:
+            frame = bytearray(serial(GROUP, rnd.choice((0xC0, 0xC1, 0xC2)), bytes([rnd.choice((FORMAT, FORMAT, 1))]) + rnd.randbytes(rnd.randrange(56))))
+            if rnd.random() < .5:
                 frame[-2] ^= 1 + rnd.randrange(255)
-            good = frame == serial(frame[2], frame[3], bytes(frame[5:-2]))
-            size = frame[4]
-            m.raw(bytes(frame), good and (frame[3] == 0xC0 and size == 1 or frame[3] == 0xC1 and size <= 32 and size % 2 == 0))
+            m.raw(bytes(frame), frame == serial(frame[2], frame[3], bytes(frame[5:-2])) and frame[3] != 0xC2)
         elif kind == 6:
-            m.command(GROUP, 0xC1, words(*(rnd.choice(ids) | rnd.choice((0, 0x8000)) for _ in range(rnd.randrange(17)))))
-            m.command(GROUP, 0xC0, bytes([rnd.randrange(1, 4)]))
+            total = rnd.randrange(m.profile["test"]["slots"] + 1)
+            first = rnd.randrange(total + 1)
+            m.command(GROUP, 0xC1, asked(*((rnd.choice(ids) | rnd.choice((0, 0, CIC, EXTENDED)), rnd.randrange(4), rnd.choice((0, 0, 15)), rnd.randrange(16))
+                                           for _ in range(min(7, total - first))), first=first, total=total))
+            m.command(GROUP, 0xC0, on(rnd.randrange(1, 60)))
         else:
-            for f in m.tick(rnd.randrange(1, 4)):
-                seen.add(f[1])
-                expect("the form of a frame", (f[0], {0x40: (20, 1), 0x41: (4, 1), 0x42: (12, 2)}.get(f[1])), (GROUP, (f[2], f[3])))
+            told += len(passed_on(m.tick(rnd.randrange(1, 4))))
     after = m.board.read(RAM + 0x20, len(before))
     busy = m.at["tx_busy"] - RAM - 0x20
     expect("the vendor's RAM", after[:busy] + after[busy + 1:] == before[:busy] + before[busy + 1:], True)
-    expect("reports and messages were seen", {0x40, 0x42} <= seen, True)
+    expect("messages were passed on", told > 50, True)
 
 
 def check_files(vendor: bytes, patched: bytes, profile: dict, code: bytes) -> str:

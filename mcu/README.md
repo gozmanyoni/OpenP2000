@@ -9,17 +9,18 @@ package and writes a patched one.
 - **It only listens.** Our code sends nothing to the car and changes no message.
 - **There is no vendor software here,** only our code and the places it goes to.
   The patched package does contain the vendor's code: keep it to yourself.
-- **It is an experiment.** The patched application has run on **one car** (an
-  E90 M3 with CIC). Going back to the vendor's own MCU firmware afterwards has
-  not been tried.
+- **It is an experiment.** The version here (build 04) has **not run in a car
+  yet**, only in a simulator. The one before it (build 03), which hooks into the
+  same five places, ran on **one car** (an E90 M3 with CIC). Going back to the
+  vendor's own MCU firmware afterwards has not been tried.
 
 | Directory | For | State |
 | --- | --- | --- |
-| `cic-v3.8` | BMW CIC, vendor package `LP2021_bmwCIC_App_v3.8.bin` | ran on one car |
+| `cic-v3.8` | BMW CIC, vendor package `LP2021_bmwCIC_App_v3.8.bin` | build 04: simulator only; build 03 ran on one car |
 | none yet | Porsche PCM 3.x | not started, see [below](#another-platform) |
 
-The message format is in [PROTOCOL.md](PROTOCOL.md). It is a draft and will
-change; patched MCUs may then need a newer patch.
+The message format is in [PROTOCOL.md](PROTOCOL.md) and is the same for every
+platform. If it ever changes, the UI says that the MCU needs an update.
 
 ## 1. Patch
 
@@ -50,9 +51,9 @@ else. It checks that:
   behind the end;
 - our code, run out of the patched package, passes every car message and every
   command of the original system on to the vendor's code unchanged;
-- it stays silent until asked, stops by itself 30 s after the last request, and
+- it stays silent until asked, stops by itself when the time asked for is over, and
   does not get in the way while the serial line is busy;
-- the reports match the format, old values disappear, damaged commands are
+- the messages it passes on match the format, damaged commands are
   ignored, and random traffic neither crashes it nor writes to the vendor's
   memory.
 
@@ -73,20 +74,20 @@ that. Read [SAFETY.md](../docs/SAFETY.md) and
 - Keep the vendor's original package within reach.
 - Install an OpenP2000 build from this branch
   ([BUILDING.md](../docs/BUILDING.md)); 0.9.2 and earlier do not have the
-  gauges. The order of the two does not matter.
+  gauges. Both have to be of the same branch: with an MCU of build 03 this UI says
+  "Update the MCU". The order of the two does not matter.
 
 Flash the MCU the way the vendor describes for its own MCU updates, with the car
 parked and a steady supply. On the unit it was tried on, the MCU read the file
 from an SD card in the unit's own slot, with nothing else on the card. Do not cut
 the power meanwhile.
 
-The file `patch.py` writes has not itself been flashed: the application inside is
-byte for byte the one that ran on the car, but the package was prepared
-separately for that unit.
+The file `patch.py` writes has not itself been flashed. For build 03 the package
+that ran on the car was prepared separately for that unit.
 
 ## 4. In the car
 
-1. Settings > About: the MCU version starts with `bmwCIC_OP3803`.
+1. Settings > About: the MCU version starts with `bmwCIC_OP3804`.
 2. Knob, buttons, reverse camera, sound and calls work as before. If not, stop
    here.
 3. Settings > Car > Telemetry is there now; it is not with the original MCU
@@ -121,5 +122,6 @@ development.
 For the Porsche PCM 3.x this still needs: the places in its MCU firmware where
 bus messages arrive and commands are handled, a listen-only recording of a car's
 bus to learn which messages there are, and somebody with such a unit who accepts
-the risk. The screen's side needs a decoder for that car and a place for the
-gauges on the smaller panel.
+the risk. The message format stays as it is. The screen's side needs a decoder for
+that car ([PROTOCOL.md](PROTOCOL.md#the-linux-side)) and a place for the gauges on
+the smaller panel.

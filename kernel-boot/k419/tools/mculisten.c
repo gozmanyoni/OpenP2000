@@ -17,9 +17,8 @@
  * {"signal":"touch","pressed":false} (13/20, raw coordinates). Codes are two
  * hex digits. The FIFO is opened for each key without blocking, so keys
  * pressed while nothing reads it are dropped. The car signals are not: the
- * last known state (what the MCU can do, {"signal":"mcu","car":255} from 16/41,
- * with "tyres":true if it reports those,
- * then headlight, steering, radar, reverse) is written again
+ * last known state (what the MCU can do, {"signal":"mcu","format":2,...} from
+ * 16/41, then headlight, steering, radar, reverse) is written again
  * whenever a reader appears (polled every 0.1 s, 0.25 s while one reads), so
  * a UI that starts or restarts in reverse shows its reverse view at once (the
  * MCU reports reverse only on a change). Before the first 13/13 the reverse
@@ -362,12 +361,13 @@ static void forward_key(unsigned code, unsigned state)
  * before the UI runs: a line written while nothing reads the FIFO is lost.
  * So the last known state is kept here and written again, whole, when a
  * reader appears (sync_reader), and a failed write marks the reader gone. */
+#define CAR_FORMAT	2		/* mcu/PROTOCOL.md */
+#define LOG_KINDS	40
 static int reader;			/* a reader had the FIFO at the last look */
 static int sig_light = -1, sig_rev = -1, rev_mcu, sig_side = -1, sig_step = -1;
 static uint8_t sig_radar[8];
 static int sig_radar_have;
-static int sig_mcu_car;			/* values the MCU can report (16/41), 0: none */
-static int sig_mcu_relay;		/* and whether it passes on messages (16/C1, 16/42) */
+static char sig_mcu[128];		/* the line on what the MCU can do (16/41), "": nothing said */
 
 static int forward_line(const char *line, int n)
 {
@@ -407,25 +407,32 @@ static int line_radar(char *line, int size)
 			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
 }
 
-static int line_mcu(char *line, int size)
+/* 16/41: what a modified MCU application can do, once after each 13/59
+ * (mcu/PROTOCOL.md): format, its minor number, build (2), messages it can pass
+ * on, buses, 2 bytes of flags, the platform's name. The stock application never
+ * sends it, so without this line the UI does not offer the gauges. Of another
+ * format only the number is told: the UI then asks for a newer MCU application
+ * or a newer OpenP2000. */
+static void forward_mcu(const uint8_t *p, unsigned n)
 {
-	return snprintf(line, size, "{\"signal\":\"mcu\",\"car\":%d%s}\n", sig_mcu_car,
-			sig_mcu_relay ? ",\"relay\":true" : "");
-}
+	char name[25];
+	unsigned i, k = 0;
 
-/* 16/41: what a modified MCU application can do, once after each 13/59:
- * version 1, features (bit 0: car data, bit 2: messages, 16/C1), the values it knows (the "seen" bits
- * of 16/40), zero. The stock application never sends it, so without this line
- * the UI does not offer the gauges. Seen on one car (E90 M3, 2026-12-27). */
-static void forward_mcu(const uint8_t *p)
-{
-	char line[64];
-
-	if (p[0] != 1 || !(p[1] & 1) || !p[2])
+	if (n < 1)
 		return;
-	sig_mcu_car = p[2];
-	sig_mcu_relay = !!(p[1] & 4);
-	forward_line(line, line_mcu(line, sizeof line));
+	if (p[0] != CAR_FORMAT || n < 8) {
+		snprintf(sig_mcu, sizeof sig_mcu, "{\"signal\":\"mcu\",\"format\":%u}\n", p[0]);
+	} else {
+		for (i = 8; i < n && k < sizeof name - 1; i++)
+			if ((p[i] >= 'a' && p[i] <= 'z') || (p[i] >= '0' && p[i] <= '9') || p[i] == '-' || p[i] == '.')
+				name[k++] = p[i];
+		name[k] = 0;
+		snprintf(sig_mcu, sizeof sig_mcu,
+			 "{\"signal\":\"mcu\",\"format\":%u,\"minor\":%u,\"build\":%u,\"slots\":%u,\"platform\":\"%s\"}\n",
+			 p[0], p[1], (unsigned)(p[2] << 8 | p[3]), p[4], name);
+	}
+	printf("  this MCU can report car data, format %u", p[0]);
+	forward_line(sig_mcu, strlen(sig_mcu));
 }
 
 /* Headlight: written with every status frame, as before. */
@@ -479,7 +486,7 @@ static void forward_radar(const uint8_t *p)
 static void sync_reader(double t, double t0)
 {
 	static double next;
-	char all[320];
+	char all[448];
 	int fd, n = 0;
 
 	if (!key_fifo || t < next)
@@ -491,8 +498,7 @@ static void sync_reader(double t, double t0)
 		return;
 	}
 	if (!reader) {
-		if (sig_mcu_car)
-			n += line_mcu(all + n, sizeof all - n);
+		n += snprintf(all + n, sizeof all - n, "%s", sig_mcu);
 		if (sig_light >= 0)
 			n += line_signal(all + n, sizeof all - n, "headlight", sig_light);
 		if (sig_step >= 0)
@@ -536,97 +542,74 @@ static void forward_touch(const uint8_t *p)
 	forward_line(line, n);
 }
 
-/* 16/40: car data. Only a modified MCU application sends it, and only while it
- * is asked to (p2000-mcu-ready --car-data); seen on one car, an E90 M3
- * (docs/vendor-system/MCU.md, "Car data (experiment)").
+/* 16/42: messages of the car, passed on because Linux asked for them
+ * (p2000-mcu-ready --listen; mcu/PROTOCOL.md). Format, then for each: key (bits
+ * 0-28 id, 29-30 bus, 31 a 29 bit id), age in s (255: that or more), length, bytes.
  *
- *   0 version 1   1 zero   2 seen: bit 0 rpm and pedal, 1 torque, 2 coolant
- *   and oil, 3 speed, 4 battery, 5 fuel and range, 6 outside, 7 gear
- *   3-4 rpm x4   5-6 torque x2, signed, upper 12 bits   7 pedal
- *   8 coolant+48   9 oil+48   10-11 speed x10   12-13 battery / 0.015 V
- *   14 fuel l   15 outside x2 + 80   16-17 range x16   18 gear, raw   19 zero
- *
- * Every report is written, so that the reader can tell when they stop; a value
- * the car did not send is left out. Never part of the state sent to a new
- * reader: the next report is there soon enough. */
-static void forward_car(const uint8_t *p)
-{
-	char line[256];
-	unsigned seen = p[2];
-	int n, torque = (p[5] << 8 | p[6]) >> 4;
-
-	if (torque > 2047)
-		torque -= 4096;
-	n = snprintf(line, sizeof line, "{\"signal\":\"car\"");
-	if (seen & 1)
-		n += snprintf(line + n, sizeof line - n, ",\"rpm\":%u,\"pedal\":%u",
-			      (unsigned)(p[3] << 8 | p[4]) / 4, p[7]);
-	if (seen & 2)
-		n += snprintf(line + n, sizeof line - n, ",\"torque\":%.1f", torque / 2.0);
-	if (seen & 4)
-		n += snprintf(line + n, sizeof line - n, ",\"coolant\":%d,\"oil\":%d", p[8] - 48, p[9] - 48);
-	if (seen & 8)
-		n += snprintf(line + n, sizeof line - n, ",\"speed\":%.1f", (p[10] << 8 | p[11]) / 10.0);
-	if (seen & 16)
-		n += snprintf(line + n, sizeof line - n, ",\"battery\":%.2f", (p[12] << 8 | p[13]) * 0.015);
-	if (seen & 32)
-		n += snprintf(line + n, sizeof line - n, ",\"fuel\":%u,\"range\":%u",
-			      p[14], (unsigned)(p[16] << 8 | p[17]) / 16);
-	if (seen & 64)
-		n += snprintf(line + n, sizeof line - n, ",\"outside\":%.1f", p[15] / 2.0 - 40);
-	n += snprintf(line + n, sizeof line - n, "}\n");
-	forward_line(line, n);
-}
-
-/* 16/42: one message of the car, passed on because Linux asked for it by its id
- * (p2000-mcu-ready --listen). Simulator only so far.
- *
- *   0 version 2   1-2 what was asked for: bits 0-10 id, bit 15 from the CIC's side,
- *   bit 14 only messages whose first byte ends in bits 11-13
- *   3 how long ago it came, s (255: that or longer)   4-11 its bytes, FF where it has none
- *
- * Every one is written as it is; what it means is the reader's matter, so that a
- * new use needs neither this program (it is in the kernel image) nor the MCU changed.
+ * Each is written as it is; what it means is the reader's matter, so that a new
+ * use needs neither this program (it is in the kernel image) nor the MCU changed.
  * The MCU says each again in turn, so none is kept here for a new reader. */
-static void forward_message(const uint8_t *p)
+static void forward_messages(const uint8_t *p, unsigned n, double t)
 {
-	char line[128];
-	unsigned w = p[1] << 8 | p[2];
-	int n;
-
-	n = snprintf(line, sizeof line, "{\"signal\":\"can\",\"id\":%u,\"cic\":%s", w & 0x7ff, w & 0x8000 ? "true" : "false");
-	if (w & 0x4000)
-		n += snprintf(line + n, sizeof line - n, ",\"part\":%u", w >> 11 & 7);
-	n += snprintf(line + n, sizeof line - n, ",\"age\":%u,\"d\":[%u,%u,%u,%u,%u,%u,%u,%u]}\n",
-		      p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
-	forward_line(line, n);
-}
-
-/* The log has a message of the car's side when it differs from the last one of its kind.
- * One of the CIC's side is never in it: the car's position is among them (34A). */
-static int message_is_news(const uint8_t *p)
-{
-	static struct { uint8_t w[2], d[8]; } last[16];
+	static struct { uint32_t key; uint8_t used, len, credit, d[8]; double said; } last[LOG_KINDS];
 	static unsigned next;
-	unsigned i;
+	char all[512];
+	unsigned at, i, len, k;
+	uint32_t key;
+	int out = 0;
 
-	if (p[1] & 0x80)
-		return 0;
-	for (i = 0; i < 16; i++)
-		if ((last[i].w[0] | last[i].w[1]) && !memcmp(last[i].w, p + 1, 2)) {
-			if (!memcmp(last[i].d, p + 4, 8))
-				return 0;
-			memcpy(last[i].d, p + 4, 8);
-			return 1;
+	for (at = 1; at + 6 <= n; at += 6 + len) {
+		key = (uint32_t)p[at] << 24 | p[at + 1] << 16 | p[at + 2] << 8 | p[at + 3];
+		len = p[at + 5];
+		if (len > 8 || at + 6 + len > n)
+			break;
+		if (out > (int)sizeof all - 128) {
+			forward_line(all, out);
+			out = 0;
 		}
-	memcpy(last[next].w, p + 1, 2);
-	memcpy(last[next].d, p + 4, 8);
-	next = (next + 1) % 16;
-	return 1;
-}
+		out += snprintf(all + out, sizeof all - out, "{\"signal\":\"can\",\"bus\":%u,\"id\":%u%s,\"age\":%u,\"d\":[",
+				(unsigned)(key >> 29 & 3), (unsigned)(key & 0x1fffffff), key >> 31 ? ",\"ext\":true" : "", p[at + 4]);
+		for (i = 0; i < len; i++)
+			out += snprintf(all + out, sizeof all - out, "%s%u", i ? "," : "", p[at + 6 + i]);
+		out += snprintf(all + out, sizeof all - out, "]}\n");
 
-/* Several car data reports a second would fill the log: one in this many. */
-#define CAR_LOG_EVERY	300
+		/* The log has a message when it differs from the last one of its kind,
+		 * four at once and then one every 30 s: the engine's change all the
+		 * time. One of another bus than the car's is never in it: the car's
+		 * position is among them. */
+		if (key >> 29 & 3)
+			continue;
+		for (k = 0; k < LOG_KINDS && !(last[k].used && last[k].key == key); k++)
+			;
+		if (k == LOG_KINDS) {
+			k = next;
+			next = (next + 1) % LOG_KINDS;
+			last[k].used = 1;
+			last[k].key = key;
+			last[k].credit = 4;
+			last[k].len = 255;
+			last[k].said = t;
+		}
+		while (last[k].credit < 4 && t - last[k].said >= 30) {
+			last[k].credit++;
+			last[k].said += 30;
+		}
+		if (last[k].len == len && !memcmp(last[k].d, p + at + 6, len))
+			continue;
+		last[k].len = len;
+		memcpy(last[k].d, p + at + 6, len);
+		if (!last[k].credit)
+			continue;
+		if (last[k].credit-- == 4)
+			last[k].said = t;
+		printf("%9.3f message %03x, %u s old:", t, (unsigned)(key & 0x1fffffff), p[at + 4]);
+		for (i = 0; i < len; i++)
+			printf(" %02x", p[at + 6 + i]);
+		printf("\n");
+	}
+	if (out)
+		forward_line(all, out);
+}
 
 static void decode(const uint8_t *f, unsigned len)
 {
@@ -661,16 +644,8 @@ static void decode(const uint8_t *f, unsigned len)
 		if (n >= 3)
 			forward_steering(p);
 	}
-	else if (grp == 0x16 && cmd == 0x41 && n >= 4) {
-		printf("  this MCU can report car data (values %02x%s)", p[2], p[1] & 4 ? ", and pass on messages" : "");
-		forward_mcu(p);
-	}
-	else if (grp == 0x16 && cmd == 0x40 && n >= 20 && p[0] == 1)
-		forward_car(p);
-	else if (grp == 0x16 && cmd == 0x42 && n >= 12 && p[0] == 2) {
-		printf("  message %03x", (p[1] << 8 | p[2]) & 0x7ff);
-		forward_message(p);
-	}
+	else if (grp == 0x16 && cmd == 0x41)
+		forward_mcu(p, n);
 	else if (grp == 0x13 && cmd == 0x20 && n >= 5) {
 		printf("  touch state=%u x=%u y=%u", p[0], p[1] << 8 | p[2], p[3] << 8 | p[4]);
 		forward_touch(p);
@@ -692,7 +667,7 @@ int main(int argc, char **argv)
 	struct pollfd pfd;
 	uint8_t buf[512], c;
 	unsigned have = 0, need, i, x;
-	unsigned long frames = 0, bad = 0, skipped = 0, bytes = 0, car = 0;
+	unsigned long frames = 0, bad = 0, skipped = 0, bytes = 0;
 	volatile uint32_t *gpio = NULL;
 	int fd, mfd, rev = -1, r;
 	void *map;
@@ -793,13 +768,9 @@ int main(int argc, char **argv)
 					x ^= buf[i];
 				if (buf[need - 1] == 0xaf && buf[need - 2] == x) {
 					frames++;
-					/* the car's messages: in the log only when they are news */
-					x = buf[2] == 0x16 && buf[3] == 0x42 && buf[4] >= 12 && buf[5] == 2 && !message_is_news(buf + 5);
-					if (x)
-						forward_message(buf + 5);
-					if (x || (buf[2] == 0x16 && buf[3] == 0x40 && car++ % CAR_LOG_EVERY)) {
-						if (!x)
-							decode(buf, need);
+					if (buf[2] == 0x16 && buf[3] == 0x42) {	/* writes its own lines */
+						if (buf[4] && buf[5] == CAR_FORMAT)
+							forward_messages(buf + 5, buf[4], now() - t0);
 						i = need;
 						memmove(buf, buf + i, have - i);
 						have -= i;

@@ -41,9 +41,10 @@ messages do on another MCU firmware version or another car platform is not
 known.
 
 With an MCU that its owner has patched for car data ([mcu/](../mcu/README.md),
-an experiment) and Settings > Car > Telemetry switched on, the unit also asks
-the MCU for car values and for a list of bus messages to pass on. The patched
-MCU only listens to the car. An MCU without the patch is never sent these.
+an experiment) the unit also asks the MCU to pass on a list of bus messages, for
+the gauges, the phone and the car's warnings, whether or not Settings > Car >
+Telemetry is switched on. The patched MCU only listens to the car. An MCU without
+the patch is never sent these.
 Patching the MCU is a risk of its own that OpenP2000 never takes for you: an MCU
 that does not start may not be recoverable, and going back to the vendor's
 MCU firmware has not been tried.

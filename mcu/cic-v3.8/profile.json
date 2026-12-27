@@ -1,22 +1,22 @@
 {
   "platform": "BMW CIC, vendor application v3.8",
-  "state": "this application has run on one car (E90 M3 with CIC, 2026-12-27)",
+  "state": "build 04 has run in the simulator only; build 03, with the format before this one, has run on one car (E90 M3 with CIC, 2026-12-27)",
   "package": {
     "file": "LP2021_bmwCIC_App_v3.8.bin",
     "header": "2021_bmwCIC_v3.8",
     "size": 84340,
     "sha256": "b3933a63c1c7a22c9f79e47c7583f2cb4b3d543c7f14e80c154aa059c1099bcc"
   },
-  "patched_sha256": "a37664d38f47967c5acf077f2043ba25b53d3d3819130934d49b2a384b4255b8",
+  "patched_sha256": "dcac8322bb7f599e7ce8e0be880b13b544ec34085d8968e3bc9240be21cf1517",
   "base": "0x08004000",
   "flash_page": 2048,
   "code_at": "0x08018970",
   "code": "hook.hex",
-  "code_sha256": "c89d7fd37e48b809bf6358d30911e86522a3f80004d908f6ae35a6486a6e4f85",
+  "code_sha256": "84f093bdb5b3ef624e4c4f1f7ce78137ce6de782ee221ec6a4c3ddc2fb96e400",
   "version": {
     "at": "0x08017e53",
     "stock": "bmwCIC_250707",
-    "patched": "bmwCIC_OP3803"
+    "patched": "bmwCIC_OP3804"
   },
   "calls": [
     {
@@ -35,19 +35,19 @@
       "what": "CAN message from the CIC",
       "at": "0x08005250",
       "stock": "0x08006f7a",
-      "hook": "0x08018a7e"
+      "hook": "0x080189aa"
     },
     {
       "what": "main loop",
       "at": "0x080072ec",
       "stock": "0x08005fa4",
-      "hook": "0x08018a9c"
+      "hook": "0x080189c4"
     },
     {
       "what": "serial command",
       "at": "0x0800656e",
       "stock": "0x0800618c",
-      "hook": "0x08018cd0"
+      "hook": "0x08018b5a"
     }
   ],
   "test": {
@@ -58,7 +58,10 @@
     "tick": "0x2000000d",
     "state": "0x20004000",
     "stack_top": "0x20003ff8",
-    "max_period": 50,
-    "relay_slots": 16
+    "platform": "bmw-cic",
+    "minor": 0,
+    "build": 4,
+    "slots": 32,
+    "buses": 2
   }
 }
