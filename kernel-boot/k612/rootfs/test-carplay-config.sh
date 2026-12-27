@@ -57,7 +57,7 @@ BR=$K/branding	# real pictures of the three sizes: the default ring
 # config in $T/config.json, messages in $T/out, the notes in $T/log, exit status in $rc
 run() {
 	rm -f "$T/config.json" "$T/out" "$T/log"
-	env -i "PATH=$T/bin" "HOSTAPD_CONFS=$T/hostapd.conf" "OUT=$T/config.json" "UI_SETTINGS=$S" "UI_SETTINGS_LOG=$T/log" "CARPLAY_BUTTON_DIR=$B" \
+	env -i "PATH=$T/bin" "HOSTAPD_CONFS=$T/hostapd.conf" "OUT=$T/config.json" "UI_SETTINGS=$S" "UI_SETTINGS_LOG=$T/log" "CARPLAY_BUTTON_DIR=$B" "TELEMETRY_CONF=$T/telemetry.conf" \
 		CP_HAND=rhd CP_DPI=134 CP_SAFE=1,2,3,4 "$@" "$T/bin/sh" "$CC" > "$T/out" 2>&1
 	rc=$?
 }
@@ -377,6 +377,18 @@ env -i "PATH=$T/bin" "$T/bin/sh" "$T/caller.sh" > "$T/caller.out" 2>&1
 [ $? != 0 ] && ! grep -q 'is off' "$T/caller.out" &&
 	[ "$(head -n 1 "$T/caller.out")" = "keep keep keep keep keep keep keep keep 0" ] && [ "$(sed -n 2p "$T/caller.out")" = '  "autoConn": false,' ] &&
 	ok "sourced and called: the caller's n, line, k, v, size and its set -eu are untouched, no helper function is left behind" || bad "leak: $(tr '\n' '|' < "$T/caller.out")"
+
+echo "== the gauges' room on the driver's side (telemetry.conf)"
+sides() { grep -E '"projectionSafeArea(Left|Right)"' "$T/config.json" | tr -dc '0-9,'; }
+tele() { printf "$1" > "$T/telemetry.conf"; run; [ "$rc" = 0 ] && [ "$(sides)" = "$2" ] && ok "telemetry.conf $3: left and right safe area $2" || bad "telemetry.conf $3: $(sides), status $rc"; }
+tele '# x\nbeside=right\ntelemetry=on\n' 0,384, "at the right"
+tele '# x\nbeside=left\ntelemetry=on\n' 384,0, "at the left"
+tele 'beside=none\ntelemetry=on\n' 3,4, "on, but an MCU without car data"
+tele 'telemetry=on\n' 3,4, "of the first test build"
+tele 'beside=left\nbeside=none\n' 3,4, "off on its last line"
+tele 'beside=up\n' 3,4, "with another word"
+tele '' 3,4, "empty"
+rm -f "$T/telemetry.conf"
 
 echo "== the UI writes the same list"
 # (the fork's settings/kept.rs, as proposed in research/patches-proposed: the file is made by

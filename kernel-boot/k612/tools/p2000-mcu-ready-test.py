@@ -303,6 +303,36 @@ def main():
     os.close(master)
     os.close(slave)
 
+    # 5b the car data request: this one frame alone, with or without the gate
+    master, slave, name = new_pty()
+    ask = bytes.fromhex("fa 00 16 c0 01 02 2f af")
+    rc, out, err, got = run_reading(tool, ["--car-data", "2", "--tty", name], master)
+    check(rc == 0 and got == b"" and ask.hex(" ") in out, "--car-data dry run: printed, nothing written")
+    rc, out, err, got = run_reading(tool, ["--car-data", "2", "--send", "--tty", name], master)
+    check(rc == 0 and got == ask, "--car-data 2 writes exactly %s (got %s)" % (ask.hex(" "), got.hex(" ")))
+    words = bytes.fromhex("fa 00 16 c1 04 83 4a 03 1d fe af")
+    x = 0
+    for b in words[:-2]:
+        x ^= b
+    words = words[:-2] + bytes([x, 0xaf])
+    rc, out, err, got = run_reading(tool, ["--car-data", "2", "--listen", "834A,031d", "--send", "--tty", name], master)
+    check(rc == 0 and got == words + ask, "--listen writes the list, then the request (got %s)" % got.hex(" "))
+    rc, out, err, got = run_reading(tool, ["--car-data", "2", "--listen", "", "--send", "--tty", name], master)
+    check(rc == 0 and got == bytes.fromhex("fa 00 16 c1 00 2d af") + ask, "--listen with nothing: an empty list (got %s)" % got.hex(" "))
+    rc, out, err, got = run_reading(tool, ["--car-data", "2", "--listen", ",".join(["07ff"] * 16), "--send", "--tty", name], master)
+    check(rc == 0 and len(got) == 39 + 8, "--listen takes 16 words (%d bytes, the gate allows 64)" % len(got))
+    for bad in ("31d", "031d,", ",031d", "031dd", "031d;0336", "031g", "0x31", ",".join(["07ff"] * 17)):
+        rc, out, err, got = run_reading(tool, ["--car-data", "2", "--listen", bad, "--send", "--tty", name], master)
+        check(rc == 2 and got == b"", "--listen %s: usage error, nothing written (rc %d)" % (bad[:12], rc))
+    rc, out, err, got = run_reading(tool, ["--listen", "031d", "--send", "--tty", name], master)
+    check(rc == 2 and got == b"", "--listen without --car-data: usage error, nothing written")
+    for args in (["--car-data", "51"], ["--car-data", "-1"], ["--car-data", "2x"], ["--car-data", ""],
+                 ["--car-data"], ["--car-data", "2", "--settings-only"]):
+        rc, out, err, got = run_reading(tool, [*args, "--send", "--tty", name] if len(args) > 1 else ["--send", *args], master)
+        check(rc == 2 and got == b"", "%s: usage error, nothing written (rc %d)" % (args, rc))
+    os.close(master)
+    os.close(slave)
+
     # 6 boot car settings
     SIX = {
         0x83: "fa 00 16 83 01 01 6f af", 0x8a: "fa 00 16 8a 01 02 65 af",

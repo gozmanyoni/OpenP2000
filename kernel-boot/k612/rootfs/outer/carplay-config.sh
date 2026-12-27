@@ -188,6 +188,16 @@ carplay_button() (
 )
 num "$CP_DPI" CP_DPI
 four CP_SAFE "$CP_SAFE"; st=$a sb=$b sl=$c sr=$d
+# Settings > Car > Telemetry (test build): the gauges take 384 pixels on the driver's side, which
+# the phone is told to keep free. The UI writes where (beside=left|right|none, none also when the
+# MCU has no car data) and puts it right later if that has changed; the last valid line counts.
+TELEMETRY_CONF=${TELEMETRY_CONF:-/newroot/var/lib/openp2000/telemetry.conf}
+if [ -f "$TELEMETRY_CONF" ]; then
+	case "$(head -c 1024 "$TELEMETRY_CONF" 2> /dev/null | tr -d '\r' | grep -E '^beside=(left|right|none)$' | tail -n 1)" in
+	beside=left) sl=384 sr=0; echo "carplay-config: telemetry panel: left safe area 384" >&2 ;;
+	beside=right) sl=0 sr=384; echo "carplay-config: telemetry panel: right safe area 384" >&2 ;;
+	esac
+fi
 four CP_VIEW "$CP_VIEW"; vt=$a vb=$b vl=$c vr=$d
 umask 077
 src=
