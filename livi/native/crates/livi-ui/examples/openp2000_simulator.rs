@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, raw_schema, schema, ssh_access, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, raw_schema, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -86,6 +86,16 @@ mod media_demo;
 // `--core`: the top bar's clock, from the phone's time and offset.
 #[path = "openp2000/clock.rs"]
 mod clock;
+// `--core`: the demo gauges on a display layer of their own.
+#[path = "openp2000/telemetry.rs"]
+mod telemetry;
+// `--core`: the car's own messages, and its warnings over the phone's picture.
+#[path = "openp2000/engine.rs"]
+mod engine;
+#[path = "openp2000/relay.rs"]
+mod relay;
+#[path = "openp2000/notice.rs"]
+mod notice;
 // OpenP2000: the media host's first-picture mark
 #[path = "openp2000/picture_mark.rs"]
 mod picture_mark;
@@ -1060,6 +1070,23 @@ impl Controller {
         self.settings.get_or_init(|| Settings::new(schema()).with_facts(about_facts()))
     }
 
+    /// The MCU has said what it can do: the pages are built with the gauges' row.
+    fn telemetry_fitted(&mut self, ui: &AppWindow) {
+        self.settings = std::cell::OnceCell::new();
+        self.redraw_settings(ui);
+    }
+
+    /// The gauges' room beside CarPlay, as the switch, the MCU and the driving
+    /// side want it. `sure`: an MCU that has not spoken by now has no car data.
+    fn arrange_telemetry(&mut self, sure: bool) {
+        if self.core.is_some() && (sure || telemetry_setting::on() || !telemetry_setting::wished()) {
+            let changes = telemetry_setting::arrange(&self.state["config"]);
+            if !changes.is_empty() {
+                self.change(changes);
+            }
+        }
+    }
+
     fn change(&mut self, changes: impl IntoIterator<Item = Change>) {
         // The Car Setting page (vehicle settings file + MCU), not core's configuration.
         let changes = livi_ui_model::settings::car_setting::take(changes.into_iter().collect(), || {
@@ -1085,6 +1112,8 @@ impl Controller {
         let changes = camera_view::take(changes);
         // The microphone boost: a file the next call reads.
         let changes = mic_boost::take(changes);
+        // Settings > Car > Telemetry: a file; core hears of it in `arrange_telemetry`.
+        let changes = telemetry_setting::take(changes);
         // The Web interface switch (the unit's own file and service), likewise.
         let changes = livi_ui_model::settings::web_setting::take(changes, || {
             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
@@ -4295,6 +4324,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
         std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
+        std::env::set_var(telemetry_setting::FILE_ENV, dir.join("state/telemetry.conf"));
         std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
         std::env::set_var(camera_view::DRIVER_ENV, dir.join("revcam-view"));
     }
@@ -4463,8 +4493,17 @@ fn car_rows_checks(
         c.borrow_mut().redraw_settings(ui);
         Ok(())
     };
+    // The gauges' row: only once the MCU has said that it has car data.
+    assert!(c.borrow().rows.iter().all(|r| !r.label.starts_with("Telemetry")), "no row for any other MCU");
+    assert!(!telemetry_setting::set_fitted(0) && telemetry_setting::set_fitted(255));
+    c.borrow_mut().telemetry_fitted(ui);
     let mut labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
     let stops = labels.len() as i32;
+    for (row, value) in [("Maximum boost", "6 psi"), ("Supercharger", "None"), ("Engine", "Not chosen")] {
+        assert_eq!(labels.pop().as_deref(), Some(row));
+        assert_eq!(value_of(row).as_deref(), Some(value), "the choice without a file");
+    }
+    assert_eq!(labels.pop().as_deref(), Some("Telemetry"));
     if tyres::available() {
         assert_eq!(labels.pop().as_deref(), Some("Tyres"));
         assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
@@ -4496,6 +4535,70 @@ fn car_rows_checks(
     tap(ui, "Down")?;
     assert_eq!(ui.global::<Focus>().get_main_index(), stops);
     capture("car-setting-last-row")?;
+    // The demo gauges: a switch and its file.
+    assert!(!telemetry_setting::on(), "off without a file");
+    for _ in 0..3 {
+        tap(ui, "Up")?; // Maximum boost, Supercharger, Engine
+    }
+    let switch = || c.borrow().rows.iter().find(|r| r.label == "Telemetry").map(|r| r.checked);
+    for on in [true, false] {
+        tap(ui, "Enter")?;
+        assert_eq!(telemetry_setting::on(), on);
+        let text = std::fs::read_to_string(telemetry_setting::file_path())?;
+        assert!(text.ends_with(if on { "telemetry=on\n" } else { "telemetry=off\n" }), "{text}");
+        assert_eq!(switch(), Some(on), "the switch is drawn as it is");
+        if on {
+            capture("car-setting-telemetry-on")?;
+        }
+    }
+    for (row, at, name, line) in [
+        ("Supercharger", 2, "Rising with revs (ESS VT, Vortech)", "blower=rising\n"),
+        ("Supercharger", 1, "Even boost (Harrop, twin screw)", "blower=flat\n"),
+        ("Maximum boost", 3, "8 psi", "boost=8\n"),
+        ("Supercharger", 0, "None", "blower=off\n"),
+    ] {
+        choose(row, at)?;
+        assert_eq!(value_of(row).as_deref(), Some(name));
+        let text = std::fs::read_to_string(telemetry_setting::file_path())?;
+        assert!(text.contains(line) && text.contains("panel=glass\n"), "{text}");
+    }
+    // The engine: a list for each kind, all of them one choice.
+    let node = c.borrow().rows.iter().find(|r| r.label == "Engine").ok_or("Engine")?.node;
+    c.borrow_mut().open_touch(ui, node);
+    assert_eq!(title(), "Engine");
+    capture("telemetry-engine")?;
+    let lists: Vec<(String, String)> = c.borrow().rows.iter().map(|r| (r.label.clone(), r.value.clone())).collect();
+    assert!(lists.len() > 2 && lists.iter().all(|(_, value)| value == "Not chosen"), "{lists:?}");
+    for (list, _) in lists.iter().rev() {
+        choose(list, 1)?;
+        let text = std::fs::read_to_string(telemetry_setting::file_path())?;
+        let key = telemetry_setting::engine().ok_or("no engine")?;
+        assert!(text.contains(&format!("engine={}\n", key.key)), "{text}");
+        let shown: Vec<String> = c.borrow().rows.iter().filter(|r| !r.value.is_empty()).map(|r| format!("{}: {}", r.label, r.value)).collect();
+        assert_eq!(shown, [format!("{list}: {}", key.name)], "only the list that has it says so");
+    }
+    capture("telemetry-engine-chosen")?;
+    // The last list is the diesels: no supercharger rows with one of them.
+    let there = || [value_of("Supercharger").is_some(), value_of("Maximum boost").is_some()];
+    let engines_page = || -> Result<(), Box<dyn std::error::Error>> {
+        let node = c.borrow().rows.iter().find(|r| r.label == "Engine").ok_or("Engine")?.node;
+        c.borrow_mut().open_touch(ui, node);
+        Ok(())
+    };
+    tap(ui, "Escape")?;
+    assert_eq!(there(), [true, true]);
+    engines_page()?;
+    choose(&lists.last().ok_or("lists")?.0, 1)?;
+    assert!(telemetry_setting::engine().is_some_and(|e| e.forced()));
+    tap(ui, "Escape")?;
+    assert_eq!((title().as_str(), there()), ("Car", [false, false]), "no supercharger for an engine with a turbo");
+    capture("telemetry-rows-turbo")?;
+    engines_page()?;
+    choose(&lists[0].0, 0)?;
+    assert!(telemetry_setting::engine().is_none());
+    tap(ui, "Escape")?;
+    assert_eq!(value_of("Engine").as_deref(), Some("Not chosen"));
+    assert_eq!(there(), [true, true]);
     if tyres::available() {
         let home = || ui.global::<Art>().get_home().to_rgba8().map(|p| p.as_bytes().to_vec());
         let winter = home();
@@ -4517,6 +4620,24 @@ fn car_rows_checks(
         }
         assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
     }
+    // The warnings: a row only once the MCU has said that it passes on the car's messages.
+    assert!(value_of("Car warnings").is_none());
+    assert!(telemetry_setting::set_relay(true));
+    c.borrow_mut().telemetry_fitted(ui);
+    {
+        let last = c.borrow().rows.len() as i32;
+        while ui.global::<Focus>().get_main_index() < last {
+            tap(ui, "Down")?;
+        }
+        assert_eq!(c.borrow().rows.last().map(|r| (r.label.to_string(), r.checked)), Some(("Car warnings".into(), true)), "on without a choice");
+        for on in [false, true] {
+            tap(ui, "Enter")?;
+            assert_eq!((telemetry_setting::warnings(), c.borrow().rows.last().map(|r| r.checked)), (on, Some(on)));
+            assert!(std::fs::read_to_string(telemetry_setting::file_path())?.contains(if on { "warnings=on\n" } else { "warnings=off\n" }));
+        }
+    }
+    assert!(!file.exists() && calls().is_empty(), "the warnings are not the car's");
+    capture("telemetry-rows")?;
     // The camera's format: a stick's own setting stays, nothing goes to the car.
     let camera = camera_format::file_path();
     if let Some(dir) = camera.parent() {
@@ -6534,6 +6655,26 @@ fn run_with_core(
     // (`core_link::waiting`), so that queued knob steps cost one frame.
     let mut owed = false;
     let mut taken = 0;
+    let mut gauges = telemetry::Panel::default();
+    let mut car_feed = telemetry::Feed::default();
+    let mut car = relay::Relay::default();
+    let mut engine = engine::Engine::default();
+    let mut asker = relay::Asker::default();
+    let mut car_data = false;
+    let mut warnings = notice::Notice::default();
+    // The MCU says what it can do when the unit starts, and the listener again to
+    // each UI; one that has not by then has no car data.
+    const MCU_SPEAKS: Duration = Duration::from_secs(8);
+    let begun = std::time::Instant::now();
+    if telemetry_setting::wished() {
+        gauges.clear();
+        std::thread::spawn(|| {
+            std::thread::sleep(MCU_SPEAKS);
+            if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                let _ = tx.send(core_link::Msg::Redraw);
+            }
+        });
+    }
     loop {
         let waited_from = std::time::Instant::now();
         // How long the connecting overlay's wait was meant to be (frame log).
@@ -6546,8 +6687,10 @@ fn run_with_core(
                 None => {
                     owed = false;
                     if flip_blank(ui, &controller.borrow(), reversing.on()) {
+                        show_warnings(&mut warnings, &controller.borrow());
                         continue;
                     }
+                    warnings.covered(std::time::Instant::now());
                     snapshot(
                         ui,
                         window,
@@ -6629,6 +6772,7 @@ fn run_with_core(
                 calibration_wait(&controller, &touch, waited_from)
                     .into_iter()
                     .chain(controller.media_wait())
+                    .chain(warnings.wait(waited_from))
                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
             }) {
                 Ok(msg) => msg,
@@ -6721,6 +6865,7 @@ fn run_with_core(
                 }
                 client = None;
                 welcomed = false;
+                car_feed.forget();
                 let mut c = controller.borrow_mut();
                 c.core = None;
                 c.core_state_changed(ui);
@@ -6744,6 +6889,64 @@ fn run_with_core(
                     tell_night(&client, night.heard(on));
                     continue;
                 }
+                if let Some(values) = telemetry::fitted(&event) {
+                    // (the panel is drawn for the wide screen only)
+                    // (nor may a made-up panel stand on an MCU that knows nothing of this)
+                    car_data |= values != 0 && !telemetry_setting::demo();
+                    let relay = telemetry_setting::set_relay(event["relay"] == true);
+                    if ui.window().size().width == 1280 && (telemetry_setting::set_fitted(values) || relay) {
+                        println!("[ui] telemetry: this MCU can report car data ({values:#04x})");
+                        controller.borrow_mut().telemetry_fitted(ui);
+                        if welcomed {
+                            controller.borrow_mut().arrange_telemetry(false);
+                        }
+                    }
+                    if car_data {
+                        asker.follow(gauges.wanted(), telemetry_setting::relay(), engine.wants(std::time::Instant::now()));
+                    }
+                    continue;
+                }
+                // The gauges draw it on their own layer: no frame here.
+                if let Some(values) = telemetry::signal(&event) {
+                    gauges.hear(values);
+                    let now = std::time::Instant::now();
+                    engine.car(&event, now);
+                    if car_data {
+                        asker.follow(gauges.wanted(), telemetry_setting::relay(), engine.wants(now));
+                    }
+                    if welcomed
+                        && let Some(core) = &client
+                        && let Some(values) = car_feed.changed(&event)
+                    {
+                        core.act(livi_core_proto::message::Action::CarSignals { values });
+                    }
+                    continue;
+                }
+                if let Some(news) = engine.hear(&event, std::time::Instant::now()) {
+                    if let Some(news) = news {
+                        println!("[car] {news}");
+                    }
+                    continue;
+                }
+                if car.hear(&event, std::time::Instant::now()) {
+                    let now = std::time::Instant::now();
+                    gauges.hear_tyres(car.tyres(now));
+                    if welcomed && let Some(core) = &client {
+                        let clock = Some(clock::now_ms()).filter(|ms| *ms >= clock::PLAUSIBLE * 1000);
+                        if let Some(values) = car_feed.offer(car.phone(now, clock)) {
+                            core.act(livi_core_proto::message::Action::CarSignals { values });
+                        }
+                    }
+                    let new = car.warnings(now).is_some_and(|codes| warnings.hear(&codes, now));
+                    if !telemetry_setting::warnings() {
+                        warnings.quiet();
+                        continue;
+                    }
+                    if !new {
+                        continue;
+                    }
+                    // (a new warning: on to the frame)
+                } else
                 // The window's `--demo`: what only a phone brings up.
                 if client.is_none() && Controller::demo_state().is_some()
                     && let Some(what) = event["demo"].as_str()
@@ -6907,6 +7110,15 @@ fn run_with_core(
         } else {
             on_projection || controller.borrow().media_through(ui)
         });
+        // The gauges lie above this UI: down before it draws anything.
+        if welcomed {
+            controller.borrow_mut().arrange_telemetry(begun.elapsed() >= MCU_SPEAKS);
+        }
+        make_room(ui, gauges.usable());
+        gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
+        if car_data {
+            asker.follow(gauges.wanted(), telemetry_setting::relay(), engine.wants(std::time::Instant::now()));
+        }
         emit_pass(core_time);
         // A touch that went to the phone changed nothing here, unless it
         // rested long enough to open the calibration.
@@ -7022,10 +7234,22 @@ fn seams(
 /// (alpha 0, which `write_rect` writes as zeros). Conservative: anything that
 /// could draw a pixel says no, and then the page is rendered as always.
 fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
-    let o = ui.global::<OverlayState>();
     ui.get_page() == Page::Projection
         && ui.get_phone() == PhoneState::Streaming
-        && !ui.get_simulator_replay_active()
+        && nothing_over_page(ui, c, reversing)
+        // A fade still running is a frame still owed.
+        && !ui.window().has_active_animations()
+}
+
+/// Home is up and nothing lies over it. (Its own animations are at the left.)
+fn home_is_clear(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+    ui.get_page() == Page::Home && !ui.global::<Ui>().get_compact() && nothing_over_page(ui, c, reversing)
+}
+
+/// None of what can lie over a page is up.
+fn nothing_over_page(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+    let o = ui.global::<OverlayState>();
+    !ui.get_simulator_replay_active()
         && !ui.get_main_mask().shown
         && !ui.get_held()
         && !ui.get_video_shown()
@@ -7038,8 +7262,32 @@ fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
         && !o.get_phone_shown()
         && o.get_connect_alpha() == 0.0
         && c.pairing.is_none()
-        // A fade still running is a frame still owed.
-        && !ui.window().has_active_animations()
+}
+
+/// Where the gauges are to be: beside CarPlay or Android Auto on the driver's side, on Home at
+/// the right, once it has made room for them ([`make_room`]).
+fn telemetry_wanted(ui: &AppWindow, c: &Controller, reversing: bool) -> Option<telemetry_setting::Side> {
+    if !telemetry_setting::on() || HOLD.with(Cell::get) {
+        return None;
+    }
+    if home_is_clear(ui, c, reversing) {
+        return (ui.get_home_gauges() > 0.0).then_some(telemetry_setting::Side::Right);
+    }
+    // Android Auto is told of the panel's room too (`content_insets`, livi-aa-stack).
+    let phone = matches!(c.state["sessions"]["active"].as_str(), Some("carplay" | "androidauto"));
+    let beside = phone && page_is_blank(ui, c, reversing);
+    beside.then(|| telemetry_setting::room(&c.state["config"])).flatten()
+}
+
+/// Home keeps the gauges' room free for as long as they are switched on, also
+/// while something lies over it. Only on the wide screen.
+fn make_room(ui: &AppWindow, usable: bool) {
+    let window = ui.window();
+    let on = usable && telemetry_setting::on() && window.size().width == 1280;
+    let room = if on { telemetry_setting::WIDTH as f32 / window.scale_factor() } else { 0.0 };
+    if ui.get_home_gauges() != room {
+        ui.set_home_gauges(room);
+    }
 }
 
 /// `--core`: the flip to the phone's picture without a full-screen software
@@ -7081,6 +7329,39 @@ fn flip_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
         }
     }
     true
+}
+
+/// The car's warnings on the blank page, beside the gauges' room if they have one.
+fn show_warnings(warnings: &mut notice::Notice, c: &Controller) {
+    use telemetry_setting::{Side, WIDTH, on, room};
+    let now = std::time::Instant::now();
+    FRAMEBUFFER.with(|fb| {
+        let fb = fb.borrow();
+        let Some(fb) = fb.as_ref() else { return };
+        let (full, panel) = (fb.var.xres as usize, WIDTH as usize);
+        let side = room(&c.state["config"]).filter(|_| on() && full > 2 * panel);
+        let area = match side {
+            Some(Side::Left) => (panel, full - panel),
+            Some(Side::Right) => (0, full - panel),
+            None => (0, full),
+        };
+        // (at most: the old one's holes, and the next one)
+        for _ in 0..2 {
+            let written = match warnings.step(area, now) {
+                None => return,
+                Some(notice::Draw::Banner((x, y, w, h), pixels)) => fb.write_block(&pixels, x, y, w, h),
+                Some(notice::Draw::Holes((x, y, w, h))) => {
+                    fb.write_block(&vec![PremultipliedRgbaColor::default(); w * h], x, y, w, h)
+                }
+            };
+            if let Err(e) = written {
+                eprintln!("openp2000-ui: a car warning: {e}");
+            }
+            if !warnings.owes() {
+                return;
+            }
+        }
+    });
 }
 
 /// `--core`: whether transparent pixels are holes for the video from now on.
@@ -7293,8 +7574,25 @@ impl LinuxFramebuffer {
         w: usize,
         h: usize,
     ) -> std::io::Result<()> {
-        use std::os::unix::fs::FileExt;
         let width = self.var.xres as usize;
+        self.write_lines(|line| &pixels[(y + line) * width + x..][..w], x, y, w, h)
+    }
+    /// The same for pixels that are the rectangle's own.
+    fn write_block(&self, pixels: &[PremultipliedRgbaColor], x: usize, y: usize, w: usize, h: usize) -> std::io::Result<()> {
+        if x + w > self.var.xres as usize || y + h > self.var.yres as usize {
+            return Err(std::io::Error::other("outside the screen"));
+        }
+        self.write_lines(|line| &pixels[line * w..][..w], x, y, w, h)
+    }
+    fn write_lines<'a>(
+        &self,
+        of: impl Fn(usize) -> &'a [PremultipliedRgbaColor],
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+    ) -> std::io::Result<()> {
+        use std::os::unix::fs::FileExt;
         let bytes = (self.var.bits_per_pixel / 8) as usize;
         let component = |v: u8, b: FbBitfield| -> u32 {
             if b.length == 0 {
@@ -7329,7 +7627,7 @@ impl LinuxFramebuffer {
         let over_video = OVER_VIDEO.with(Cell::get);
         let mut row = vec![0u8; w * bytes];
         for line_y in y..y + h {
-            let line = &pixels[line_y * width + x..line_y * width + x + w];
+            let line = of(line_y - y);
             if bgrx {
                 for (out, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
                     *out = match visible(p, holes, over_video) {
@@ -7897,6 +8195,25 @@ mod list_render_tests {
         ui.set_phone(PhoneState::Connected);
         assert!(!page_is_blank(&ui, &c, false), "a phone without a picture draws its page");
         ui.set_phone(PhoneState::Streaming);
+        // Home has the gauges at the right, but not under anything.
+        ui.set_page(Page::Home);
+        assert!(home_is_clear(&ui, &c, false) && !home_is_clear(&ui, &c, true) && !page_is_blank(&ui, &c, false));
+        ui.global::<OverlayState>().set_level_shown(true);
+        assert!(!home_is_clear(&ui, &c, false), "the volume");
+        ui.global::<OverlayState>().set_level_shown(false);
+        ui.set_page(Page::Settings);
+        assert!(!home_is_clear(&ui, &c, false) && telemetry_wanted(&ui, &c, false).is_none());
+        ui.set_page(Page::Home);
+        frame(&window, &mut pixels);
+        let used = |pixels: &[PremultipliedRgbaColor]| (0..H).any(|y| pixels[y * W + W - 384..][..384].iter().any(|p| p.red.max(p.green).max(p.blue) > 40));
+        assert!(used(&whole(&window)), "the picture and the clock");
+        ui.set_home_gauges(384.0 / ui.window().scale_factor());
+        for index in 0..3 {
+            ui.global::<Focus>().set_main_index(index);
+            assert!(!used(&whole(&window)), "nothing is drawn where the gauges are: tile {index}");
+        }
+        ui.set_home_gauges(0.0);
+        ui.set_page(Page::Projection);
         // Leaving the blank page: the ordinary frame, written whole.
         ui.set_page(Page::Home);
         UNWRITTEN.with(|u| u.set(false));

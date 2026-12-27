@@ -556,8 +556,9 @@ mod tests {
         });
         let s = state(Some(&png(64, 64)));
         l.update(&s, ArtKey::of(&s), false);
-        l.step(true);
+        // (a quick worker may have it ready within the first look)
+        let first = l.step(true);
         rx.recv_timeout(std::time::Duration::from_secs(5)).expect("woken");
-        assert!(matches!(l.step(true), Some((Update::Show(_), _))));
+        assert!(matches!(first.or_else(|| l.step(true)), Some((Update::Show(_), _))));
     }
 }

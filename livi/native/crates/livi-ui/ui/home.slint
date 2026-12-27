@@ -80,6 +80,8 @@ export component HomePage inherits Rectangle {
     in property <image> artwork;
     in property <bool> has-artwork;
     in property <bool> media-enabled: true;
+    // The gauges' panel lies over this much at the right (a display layer of its own).
+    in property <length> gauges;
     callback open(HomeTile);
     property <int> hovered-tile: -1;
     property <float> s: Ui.nbt-scale;
@@ -88,13 +90,13 @@ export component HomePage inherits Rectangle {
     property <HomeTile> active: tiles.length > 0 ? tiles[current] : HomeTile.carplay;
     property <length> rail: root.width * (root.width < 600px ? 0.48 : Amber.rail);
     property <length> row-h: root.height * Amber.row-fraction / max(1, tiles.length);
-    property <length> cover: min(250px * root.s, min(root.height * 0.54, (root.width - rail) * 0.32));
+    property <length> cover: min(250px * root.s, min(root.height * 0.54, (root.width - root.gauges - rail) * 0.32));
     out property <length> media-note-size: 147.5px * root.s;
     changed interactive => { root.hovered-tile = -1; }
     clip: true;
     background: Theme.background;
 
-    if root.active == HomeTile.carplay && Theme.dark: Image {
+    if root.active == HomeTile.carplay && Theme.dark && root.gauges == 0px: Image {
         x: root.rail;
         width: root.width - self.x;
         height: min(parent.height * 0.76, self.width * 5 / 12);
@@ -120,7 +122,7 @@ export component HomePage inherits Rectangle {
     }
     preview := Rectangle {
         x: root.rail;
-        width: root.width - self.x;
+        width: root.width - root.gauges - self.x;
         height: root.height;
         clip: true;
         if root.active == HomeTile.carplay: Image {

@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::car_setting;
 use crate::settings::dsp_eq;
-use crate::settings::{camera_format, camera_view, mic_boost, overall_volume, tyres, web_setting};
+use crate::settings::{camera_format, camera_view, mic_boost, overall_volume, telemetry, tyres, web_setting};
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -441,7 +441,8 @@ fn display(node: &Node, state: &Value, t: &Strings) -> String {
             None => match raw.as_bool() {
                 Some(true) => t.t("settings.eqOn", "On"),
                 Some(false) => t.t("settings.eqOff", "Off"),
-                None => String::new(),
+                // OpenP2000: the engine's name.
+                None => raw.as_str().unwrap_or_default().to_string(),
             },
         },
         Kind::Text { .. } | Kind::Color | Kind::KeyBinding { .. } => {
@@ -567,7 +568,7 @@ impl Settings {
         let equalizer = dsp_eq::is_page(node);
         let web_setting = web_setting::is_page(node);
         let shown;
-        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) {
+        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || telemetry::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if equalizer {
@@ -755,6 +756,9 @@ impl Settings {
         let state = if web_setting::is_page(node) {
             shown = web_setting::with_values(state);
             &shown
+        } else if telemetry::is_row(node) {
+            shown = telemetry::with_values(state);
+            &shown
         } else {
             state
         };
@@ -789,7 +793,7 @@ impl Settings {
             return Vec::new();
         };
         let shown;
-        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) {
+        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || telemetry::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if dsp_eq::is_page(node) {

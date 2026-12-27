@@ -207,6 +207,7 @@ fn act(
     let changes = livi_ui_model::settings::camera_format::take(changes);
     let changes = livi_ui_model::settings::camera_view::take(changes);
     let changes = livi_ui_model::settings::mic_boost::take(changes);
+    let changes = livi_ui_model::settings::telemetry::take(changes);
     // The Web interface switch is the unit's own file and service, not core's either.
     let changes = livi_ui_model::settings::web_setting::take(changes, redraw_later(weak, client));
     send(client, changes);

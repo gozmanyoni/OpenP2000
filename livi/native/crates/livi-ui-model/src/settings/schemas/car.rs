@@ -303,5 +303,9 @@ pub fn schema() -> Node {
     if let (Some(row), Kind::Route { children, .. }) = (crate::settings::tyres::node(), &mut page.kind) {
         children.push(row);
     }
+    // The gauges next to CarPlay: only on the unit.
+    if let Kind::Route { children, .. } = &mut page.kind {
+        children.extend(crate::settings::telemetry::nodes());
+    }
     page
 }

@@ -1,0 +1,399 @@
+# The numbers of BMW check control messages (E8x, E9x, E6x, E7x), with a short title each: number, C(ritical),
+# W(arning) or A(dvisory), title. From check-control.json of Klemme15 (https://github.com/Expos-AI/Klemme15,
+# GPL-3.0), in that project's own words, not BMW's. Not checked on a car here.
+1	A	Active cruise off: poor conditions
+2	A	Active cruise off: radar can't see
+3	W	Active cruise control failed
+4	A	Trailer left parking light out
+5	A	Trailer right parking light out
+6	A	Trailer left indicator out
+7	A	Trailer right indicator out
+8	W	Trailer brake lights out
+9	A	Trailer fog light out
+10	W	Roll stabilisation fault
+11	W	Steering fault
+12	W	Dynamic Drive failed
+13	A	Key left in the lock
+14	A	Door open (front right)
+15	A	Door open (front left)
+16	A	Door open (rear left)
+17	A	Door open (rear right)
+18	A	Bonnet open
+19	A	Boot open
+21	C	Ignition problem, stop carefully
+22	W	Starter problem: engine may not restart
+24	W	Dynamic Brake Control failed
+25	A	Glow plugs preheating, wait
+26	W	Cruise control faulty
+27	W	Engine oil at minimum
+28	C	Engine oil below minimum
+29	W	Engine fault, reduced power
+30	C	Engine fault, stop carefully
+31	W	Increased emissions
+32	A	Fuel cap not closed
+33	W	Engine fault, drive moderately
+35	W	DSC failed
+36	A	DSC switched off
+38	W	Wrong key
+39	C	Engine overheated, stop carefully
+40	A	Press the brake to start
+41	A	Service due
+42	W	Brake and stability control failed
+43	W	Adaptive dampers failed
+45	W	Self-levelling suspension failed
+46	A	Fasten seat belt
+48	W	Electric parking brake
+49	W	Particulate filter fault
+50	W	Flat tyre monitor failed
+51	W	Parking brake overheated
+52	C	Parking brake failed
+53	W	Auto Hold fault
+54	W	Parking brake fault
+55	A	Parking brake on / release it
+56	W	Parking brake message
+57	W	Parking brake message
+58	W	Parking brake message
+59	A	Active cruise off: parking brake on
+60	W	Speedometer fault
+62	A	Speed limit exceeded
+63	C	Flat tyre
+65	A	Charge the key
+66	W	Key / remote fault
+67	A	Key battery low
+68	A	Key battery low (standby functions)
+69	A	Active cruise off: speed too low
+70	W	Servotronic failed
+71	W	Replace brake pads
+73	C	Electric power steering failed
+74	C	Brake fluid low, stop carefully
+75	W	Trailer electrics failed
+76	W	Crash safety module fault
+78	A	Speed limit exceeded
+79	A	Low outside temperature
+85	A	Active cruise off: hill descent active
+87	A	Right rear light out
+88	A	Left low beam out
+89	A	Right low beam out
+90	A	Trailer reversing light out
+91	A	Fasten seat belt
+94	W	Rear left belt tensioner fault
+95	W	Rear right belt tensioner fault
+97	W	Airbag system fault
+103	W	Gearbox hot, drive gently
+104	W	Gearbox hot, power reduced
+105	C	Gearbox overheated, stop
+106	W	Rear left side airbag fault
+107	W	Rear right side airbag fault
+108	W	Driver airbag fault
+109	W	Passenger airbag fault
+111	A	Left number plate light out
+113	A	Parking lights on
+114	A	Left rear fog light out
+115	A	Right reversing light out
+116	A	Left rear indicator out
+117	A	Left reversing light out
+118	A	Right rear light out
+119	A	Right front indicator out
+120	A	Left low beam out
+121	A	Right low beam out
+122	A	Right front indicator out
+123	A	Left rear light out
+124	A	Right indicator out
+125	A	Right rear indicator out
+126	A	Right front fog light out
+127	A	Left side repeater out
+128	A	Left high beam out
+129	A	Right rear fog light out
+130	A	Right high beam out
+131	A	Left front parking light out
+132	A	Right front parking light out
+133	A	Left rear light out
+134	W	Right brake light out
+135	W	Centre brake light out
+136	W	Left brake light out
+137	A	Right number plate light out
+138	A	Left front fog light out
+139	C	Flat tyre (front left)
+140	C	Rear right tyre pressure
+141	C	Rear left tyre pressure
+142	W	Check tyre pressures
+143	C	Flat tyre (front right)
+144	W	Tyre pressure monitor fault
+145	A	Tyre pressure monitor off
+147	C	Flat tyre
+148	W	Brake light control failed
+149	W	Tyre pressure monitor failed
+158	W	Active cruise off: sensor fault
+164	A	Washer fluid low
+165	A	Low outside temperature
+166	W	Coolant level low
+167	A	Set the clock
+168	W	Transmission fault, drive moderately
+169	A	Gearbox in neutral
+170	W	Gearbox fault, reset
+171	W	Gearbox in limp mode
+172	W	Gearbox fault
+173	W	Gearbox: only D available
+174	W	Gearbox: only P available
+175	W	Gearbox fault, in P
+176	W	Active cruise off: sensor fault
+177	W	Active cruise control fault
+178	A	In neutral: apply parking brake
+179	W	Gearbox fault
+180	W	Adaptive damper fault
+181	W	Airbag self-test failed
+182	A	Oil level sensor fault
+183	W	Wiper fault
+184	A	Dynamic Traction Control on
+185	A	Gear display failed
+186	C	Steering lock fault: may not restart
+187	A	Steering lock engaged: move the wheel
+192	A	Tyre pressure monitor initialising
+195	A	Parking sensors failed
+196	A	Right front indicator out
+197	A	Left front indicator out
+199	W	Cruise control failed
+201	A	Auto Hold off
+203	A	Gearbox in neutral
+204	W	Dynamic Drive off
+205	A	Key not in the car
+206	A	Engine starts on next press
+207	C	Central electronics failure, stop
+208	A	Comfort Access off
+209	A	Key inside: car won't lock
+210	C	Parking brake failed
+211	C	Parking brake failed
+212	C	Oil pressure low, stop carefully
+213	C	Alternator fault
+215	W	Stability control message
+216	W	Fuel pump fault, drive moderately
+217	A	No key detected
+220	W	Battery draining fast
+229	W	Charge the battery
+230	W	Battery flat, emergency charging
+231	W	Lighting system failed
+236	C	Brake and stability systems failed
+237	W	Stability systems failed
+238	A	Active cruise off: hill descent
+239	C	Parking brake failed
+240	C	Parking brake failed
+241	C	Parking brake failed
+242	C	Parking brake failed
+243	C	Parking brake failed
+245	W	Self-levelling suspension failed
+246	A	Active cruise off: speed too low
+247	W	Battery management module failed
+248	C	Brake signal fault: gear can engage without brake
+250	C	Brake signal fault: gear can engage without brake
+251	A	Gearbox in P
+252	W	Gearbox fault
+253	C	Parking brake failed
+254	W	Gearbox emergency program
+255	W	Gearbox: R/N/D only with engine running
+256	W	Headlight levelling failed
+257	W	Engine running hot, drive moderately
+259	W	Windows not initialised (anti-trap off)
+260	W	Sunroof not initialised (anti-trap off)
+261	W	Window anti-trap failed
+262	W	Sunroof anti-trap failed
+265	W	Tyre pressures don't match
+266	W	Rollover protection fault
+267	W	Convertible top: rear window
+268	A	Convertible top: boot not in position
+270	W	Convertible top not locked
+271	A	Convertible top: too fast to move it
+272	W	Convertible top failed
+273	C	Active steering fault
+275	A	Fuel low
+276	A	Engine speed too high
+277	A	Active cruise off: gear selection
+278	A	Engine speed too low
+279	C	Driver's seat not locked in place
+280	C	Passenger's seat not locked in place
+281	A	Service due
+282	W	Instrument cluster message
+283	W	Instrument cluster message
+284	A	Service overdue
+285	A	Service OK
+286	A	Fuel low
+287	C	Clutch overheated
+288	W	Gearbox limp mode
+289	W	Gearbox limp mode
+290	W	Gearbox fault: continue carefully
+291	W	Gearbox limp mode
+292	W	Gearbox fault: select the gear again
+293	A	Press brake and select N to start
+295	W	Adaptive headlights failed
+296	W	Emergency call off: check phone
+297	A	Emergency call not activated
+298	A	BMW Assist unavailable
+299	W	Emergency call system failed
+300	A	BMW Assist off: check the SIM
+301	W	Seat backrest monitoring failed
+302	W	Park not engaged
+303	A	Press the clutch to start
+304	W	Check the battery
+305	W	Check the battery terminals
+306	W	Battery charge low
+307	W	Gearbox fault: several failures
+308	A	Parking brake applied
+309	W	Fuel pump fault
+321	W	Active steering off
+322	A	Gearbox learning in progress
+323	A	Clutch learning in progress
+325	A	Gearbox in neutral
+326	A	Gearbox in drive
+327	A	Tyre pressure monitor initialising
+328	W	Brake pad wear sensor
+330	A	Hill descent control unavailable
+331	A	Hill descent control on
+332	A	Hill descent control off
+333	A	Hill descent control not possible
+334	A	Flat tyre monitor needs resetting
+335	A	Ignition is on
+336	W	Stability control message
+337	W	Cruise control failed
+338	A	Cruise off: parking brake on
+339	A	Cruise off: heavy braking
+340	A	Cruise off: poor conditions
+341	A	Cruise off: gear selection
+342	A	Cruise off: speed too low
+345	W	Right brake/tail light out
+346	W	Left brake/tail light out
+347	W	Can't select R/N/D
+348	A	Select P before leaving the car
+349	A	Select P before switching off
+350	W	xDrive failed
+351	W	xDrive and DSC failed
+352	W	Brakes very hot
+353	C	Brakes overheated
+354	A	Hill start assist off
+356	A	Night vision failed
+363	W	Gearbox overloaded
+364	A	Flat tyre monitor initialising
+365	W	Gearbox limp mode
+366	W	Gearbox fault, limp mode
+367	C	Engine temperature too high
+368	W	Gearbox limp mode
+369	C	xDrive, DSC and ABS failed
+370	C	xDrive, DSC, ABS and brake distribution failed
+371	A	Number plate light out
+372	A	Left adaptive brake light out
+373	A	Right adaptive brake light out
+374	A	High beam assistant faulty
+375	A	High beam assistant off
+376	A	High beam assistant off
+377	A	High beam assistant sensitivity
+378	A	Left parking/daytime light out
+379	A	Right parking/daytime light out
+380	A	Left indicators out
+381	A	Right indicators out
+382	W	DSC limited: brake pressure sensor
+384	C	Puncture detected
+385	C	Steering assistance failed
+389	A	Fasten driver's seat belt
+390	A	Fasten passenger's seat belt
+391	W	Airbag system message
+392	A	Fasten seat belt
+393	A	Gear selector position
+394	W	Gear selector lever
+395	W	Parking brake fault
+398	A	Engine bay cover open
+399	W	SMG state unknown
+400	W	Engine oil level too high
+401	W	Convertible top mechanism failed
+402	A	Press the foot brake
+403	A	Trailer rear/plate light out
+404	W	Trailer left indicator/brake light out
+405	W	Trailer right indicator/brake light out
+406	C	Trailer electric brake failed
+410	W	Parking brake fault
+413	A	Steering column unlocked
+415	W	Battery draining fast
+416	A	Boot partition not in place
+419	W	Drive fault
+420	W	Gearbox fault
+422	A	Lower tailgate open
+423	C	Tow bar not locked
+424	A	Reversing camera dirty
+425	A	Reversing camera failed
+427	C	Engine oil pressure low
+428	A	Side camera faulty
+430	A	Transport mode on
+431	W	Brakes under heavy load
+432	W	Convertible top drive overloaded
+434	W	Seat occupancy calibration needed
+435	A	Lane departure warning fault
+436	W	Seat position detection fault
+437	A	Parking lights on
+439	W	Parking brake overloaded
+441	A	Cruise control off
+442	C	Car may roll away
+443	C	Car is rolling
+445	A	Car not level: top can't move
+446	A	Launch control
+448	W	Fuel filter
+449	W	Tow bar electrics failed
+450	A	Auto start-stop off
+452	A	Release Auto Hold
+453	A	Cruise: short-range sensors off
+454	A	Cruise: short-range sensors dirty
+465	C	Parking brake failed
+467	W	Gear selector fault / locked
+469	A	Cruise off: sensors dirty
+474	W	Driving dynamics control failed
+478	A	Cruise off: radar paused near a radio observatory
+480	W	Parking brake fault
+481	W	Parking brake fault
+482	C	Parking brake failed
+483	A	Active cruise temporarily off
+490	A	Parking assistant failed
+492	W	AdBlue running low
+493	C	AdBlue empty
+506	C	Wrong fluid in AdBlue tank
+516	A	Convertible top movement cancelled
+518	W	Convertible top not locked
+519	A	Convertible top can't move
+538	W	Gearbox fault
+539	W	Gearbox fault: gears 5-7
+540	W	Gearbox fault: park
+541	C	Gearbox fault: release park lock by hand
+557	C	Car can roll: secure it
+558	W	Convertible top position unknown
+559	A	Convertible top drive overheated
+560	A	Convertible top can't move
+561	W	Convertible top emergency operation
+562	W	Convertible top unlocked
+565	A	P only when stopped
+569	C	Hybrid drive fault: stop
+570	A	Hybrid range low
+571	C	Hybrid fault: crawl forward only
+572	C	Hybrid fault: crawl speed only
+573	W	Hybrid gearbox fault
+574	A	No brake energy recovery
+575	A	Refuelling: wait
+576	A	Refuel only when stopped
+577	A	Refuelling possible
+578	A	Fuel flap open
+579	W	Fuel system fault
+584	A	Transport mode on
+585	C	High-voltage system fault
+586	C	High-voltage system fault
+587	W	High-voltage battery low
+588	A	High-voltage battery: switch ignition on to charge
+589	A	High-voltage battery charging
+590	A	Ready to drive
+591	W	High-voltage charging stopped
+601	C	Brake system fault
+602	C	Brake system fault
+603	W	Brake system sensor fault
+604	C	Brake system failed
+606	W	High-voltage battery power limited
+607	W	High-voltage battery needs regenerating
+608	C	Front left tyre losing pressure
+609	C	Front right tyre losing pressure
+610	C	Rear right tyre losing pressure
+611	C	Rear left tyre losing pressure
+612	W	Airbag acceleration sensors
+811	W	Bonnet open or not latched
+999	W	Instrument cluster fault

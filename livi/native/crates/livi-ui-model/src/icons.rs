@@ -175,6 +175,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("carCameraShape", "AspectRatioOutlined"),
     // OpenP2000: the picture on Home (settings::tyres).
     ("tyres", "Tyre"),
+    ("telemetry", "SpeedOutlined"),
 ];
 
 pub fn settings_icon(key: &str) -> Option<&'static str> {
