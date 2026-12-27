@@ -73,6 +73,8 @@ pub struct Core {
     pub wifi_asks: std::sync::OnceLock<
         tokio::sync::mpsc::UnboundedSender<crate::system::wifi_client::WifiAsk>,
     >,
+    /// OpenP2000: takes values of the car (`Action::CarSignals`).
+    pub car: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<Value>>,
     asks: UiSenders,
     uid: u32,
     mfi_dir: PathBuf,
@@ -102,6 +104,7 @@ impl Core {
             quit_asked: AtomicBool::new(false),
             relaunch: std::sync::Mutex::new(None),
             wifi_asks: std::sync::OnceLock::new(),
+            car: std::sync::OnceLock::new(),
             ui_path: watch::channel(String::new()).0,
             open_page: asks.pages.clone(),
             #[cfg(feature = "kuksa")]
@@ -515,6 +518,10 @@ impl Core {
                 let _ = self.asks.commands.send(UiCommand::ForgetDevice(id));
                 Ok(())
             }
+            Action::CarSignals { values } => match self.car.get() {
+                Some(car) if car.send(values).is_ok() => Ok(()),
+                _ => Err("nothing takes the car's values".into()),
+            },
             Action::ForgetAllDevices => {
                 let _ = self.asks.commands.send(UiCommand::ForgetAllDevices);
                 Ok(())

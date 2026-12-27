@@ -376,6 +376,40 @@ pub fn centre(g: &Geometry, screen: Option<(u32, u32)>) -> Result<Window, Format
     })
 }
 
+/// The UI's file about the telemetry panel (livi-ui-model, settings/telemetry.rs).
+const PANEL_FILE: &str = "/var/lib/openp2000/telemetry.conf";
+
+/// Whether the telemetry panel is at the left edge. Read for each stream: the UI writes the
+/// file before it has core reconnect the phone.
+pub fn panel_at_left() -> bool {
+    let path = std::env::var_os("OPENP2000_TELEMETRY_FILE").unwrap_or_else(|| PANEL_FILE.into());
+    std::fs::read_to_string(path).is_ok_and(|text| at_left(&text))
+}
+
+/// The last valid line counts.
+fn at_left(text: &str) -> bool {
+    text.len() <= 1024
+        && text
+            .lines()
+            .filter_map(|line| match line {
+                "beside=left" => Some(true),
+                "beside=right" | "beside=none" => Some(false),
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or(false)
+}
+
+/// A phone's picture that is not scaled: centred, but at the edge away from the telemetry panel
+/// where it is the one asked for beside it (livi-core's `beside_panel`; test build).
+pub fn phone_window(g: &Geometry, screen: Option<(u32, u32)>, panel_at_left: bool) -> Result<Window, FormatError> {
+    let mut window = centre(g, screen)?;
+    if screen == Some((1280, 480)) && (g.width, g.height) == (896, 480) {
+        window.x = if panel_at_left { 1280 - 896 } else { 0 };
+    }
+    Ok(window)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,6 +626,20 @@ mod tests {
                 height: 360
             }
         );
+    }
+
+    #[test]
+    fn beside_the_telemetry_panel_a_phone_is_at_the_other_edge() {
+        let x = |w, h, screen| phone_window(&g(w, h), Some(screen), false).unwrap().x;
+        let y = |w, h, screen| phone_window(&g(w, h), Some(screen), true).unwrap().x;
+        assert_eq!((y(896, 480, (1280, 480)), y(1280, 480, (1280, 480)), y(800, 480, (1280, 480))), (384, 0, 240));
+        assert!(at_left("# x\nbeside=left\ntelemetry=on\n"));
+        assert!(!at_left("beside=left\nbeside=none\n") && !at_left("beside=right\n") && !at_left("telemetry=on\n"));
+        assert_eq!(x(896, 480, (1280, 480)), 0);
+        assert_eq!(centre(&g(896, 480), Some((1280, 480))).unwrap().x, 192, "a film stays centred");
+        assert_eq!(x(800, 480, (1280, 480)), 240);
+        assert_eq!(x(1280, 480, (1280, 480)), 0);
+        assert_eq!(x(896, 480, (1920, 720)), 512);
     }
 
     #[test]

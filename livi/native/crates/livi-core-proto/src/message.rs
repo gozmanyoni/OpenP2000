@@ -94,6 +94,10 @@ pub enum Action {
     ForgetDevice {
         id: String,
     },
+    // OpenP2000: values from the car, as VSS paths; as if from a car bridge
+    CarSignals {
+        values: Value,
+    },
     // OpenP2000: every phone the unit knows (its list and its Bluetooth bonds)
     ForgetAllDevices,
     ConnectDevice {

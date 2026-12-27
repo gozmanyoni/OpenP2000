@@ -10,7 +10,7 @@
 //! vsyncs, then drop every held picture. Any device error: logged once, the
 //! layer is hidden, and frames are dropped until the stream changes.
 
-use crate::format::{Crop, Geometry, Placement, Planes, Window, centre, fit};
+use crate::format::{Crop, Geometry, Placement, Planes, Window, centre, fit, panel_at_left, phone_window};
 use crate::hold::HoldQueue;
 use crate::vstats::{self, Clocks, Report, VideoStats};
 use std::io;
@@ -393,7 +393,11 @@ impl<D: Device, T> Presenter<D, T> {
             ));
             return Ok(());
         }
-        let window = centre(g, self.screen).map_err(|e| e.to_string())?;
+        let window = match self.source {
+            Some(_) => centre(g, self.screen),
+            None => phone_window(g, self.screen, panel_at_left()),
+        }
+        .map_err(|e| e.to_string())?;
         if let Some(d) = self.device.as_mut() {
             d.init(&window).map_err(init)?;
         }

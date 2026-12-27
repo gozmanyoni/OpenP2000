@@ -254,6 +254,7 @@ pub async fn run(
         saved,
         user_data.join("api"),
     ));
+    let _ = core.car.set(outside.clone());
     tokio::spawn(gnss::run(core.clone(), inside.clone()));
     #[cfg(in_process)]
     tokio::spawn(vehicle::api::forward_host(inside.clone()));

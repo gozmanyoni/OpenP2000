@@ -312,6 +312,18 @@ pub(super) fn main_size(cfg: &Config) -> (u32, u32) {
     )
 }
 
+/// OpenP2000 test build: the telemetry panel's 384 pixels at one edge of a 1280x480 screen are
+/// left out of CarPlay's picture, not only kept free by it, so that the phone sends and the
+/// decoder decodes 896x480. The video layer puts a picture of
+/// this size at the other edge (openp2000-arkfb, `phone_window`). AirPlay and Android Auto keep
+/// the whole screen.
+fn beside_panel(cfg: &Config) -> Option<(u32, u32)> {
+    (cfg!(feature = "p2000")
+        && main_size(cfg) == (1280, 480)
+        && matches!((cfg.projection_safe_area_left, cfg.projection_safe_area_right), (0, 384) | (384, 0)))
+        .then_some((896, 480))
+}
+
 pub(super) fn main_fps(cfg: &Config) -> u32 {
     if cfg.projection_fps == 0 {
         60
@@ -405,10 +417,18 @@ pub fn stack_config(
 ) -> StackConfig {
     let or = |v: u32, d: u32| if v == 0 { d } else { v };
     let [main_ui, main_map, cluster_ui, cluster_map] = cfg.night_modes();
-    let (main_w, main_h) = main_size(cfg);
-    let main_mm = dpi_mm(cfg.projection_dpi, main_w, main_h)
-        .or_else(|| projection_mm(cfg))
-        .or_else(|| main_mm(cfg, panels, screen.as_ref()));
+    let beside = beside_panel(cfg);
+    let (full_w, _) = main_size(cfg);
+    let (main_w, main_h) = beside.unwrap_or_else(|| main_size(cfg));
+    let main_mm = dpi_mm(cfg.projection_dpi, main_w, main_h).or_else(|| {
+        // These are the whole screen's: the picture has its share of the width.
+        projection_mm(cfg)
+            .or_else(|| main_mm(cfg, panels, screen.as_ref()))
+            .map(|(w, h)| match beside {
+                Some(_) => ((w * i64::from(main_w) + i64::from(full_w) / 2) / i64::from(full_w), h),
+                None => (w, h),
+            })
+    });
     let name = if cfg.car_name.trim().is_empty() {
         "LIVI".to_string()
     } else {
@@ -481,8 +501,8 @@ pub fn stack_config(
                 safe_area: insets(
                     cfg.projection_safe_area_top,
                     cfg.projection_safe_area_bottom,
-                    cfg.projection_safe_area_left,
-                    cfg.projection_safe_area_right,
+                    if beside.is_some() { 0 } else { cfg.projection_safe_area_left },
+                    if beside.is_some() { 0 } else { cfg.projection_safe_area_right },
                 ),
                 safe_area_draw_outside: Some(cfg.projection_safe_area_draw_outside),
                 status_bar_edge: Some(status_bar_edge(cfg.car_play_dock_position)),
@@ -1368,6 +1388,44 @@ mod tests {
         cfg.projection_height_mm = 0;
         assert_eq!(aa(&cfg), (Some(10000), Some(140)));
         assert_eq!(projection_mm(&cfg), None);
+    }
+
+    #[cfg(feature = "p2000")]
+    #[test]
+    fn beside_the_telemetry_panel_the_phone_sends_a_narrower_picture() {
+        let mut cfg = livi_core_proto::config::p2000_defaults();
+        (cfg.projection_width, cfg.projection_height) = (1280, 480);
+        cfg.screen_width_mm.main = 209;
+        cfg.screen_height_mm.main = 79;
+        let main = |c: &Config| {
+            stack_config(c, &HashMap::new(), None, false, &addresses(), &livi_theme()).info.main
+        };
+        let right = |d: &DisplayConfig| d.safe_area.as_ref().map(|i| i.right);
+        let whole = main(&cfg);
+        assert_eq!((whole.width_pixels, whole.height_pixels), (1280, 480));
+        assert_eq!(whole.width_physical_mm, Some(209));
+        cfg.projection_safe_area_right = 384;
+        let beside = main(&cfg);
+        assert_eq!((beside.width_pixels, beside.height_pixels), (896, 480));
+        assert_eq!((beside.width_physical_mm, beside.height_physical_mm), (Some(146), Some(79)));
+        assert_eq!(right(&beside), Some(0));
+        assert_eq!(beside.fps, whole.fps);
+        assert_eq!(main_size(&cfg), (1280, 480), "AirPlay's is the whole screen");
+        // At the other edge it is the same picture; both edges are not the panel's.
+        let left = |c: &Config| main(c).safe_area.as_ref().map(|i| i.left);
+        (cfg.projection_safe_area_left, cfg.projection_safe_area_right) = (384, 0);
+        assert_eq!((main(&cfg).width_pixels, left(&cfg), right(&main(&cfg))), (896, Some(0), Some(0)));
+        cfg.projection_safe_area_right = 384;
+        assert_eq!((main(&cfg).width_pixels, left(&cfg)), (1280, Some(384)));
+        cfg.projection_safe_area_left = 0;
+        cfg.projection_dpi = 160;
+        assert_eq!(main(&cfg).width_physical_mm, dpi_mm(160, 896, 480).map(|m| m.0));
+        // Any other margin is a margin, also that of a panel the picture shows through (392).
+        cfg.projection_safe_area_right = 392;
+        assert_eq!((main(&cfg).width_pixels, right(&main(&cfg)), main(&cfg).safe_area_draw_outside), (1280, Some(392), Some(true)));
+        cfg.projection_safe_area_right = 200;
+        let margin = main(&cfg);
+        assert_eq!((margin.width_pixels, right(&margin)), (1280, Some(200)));
     }
 
     #[test]

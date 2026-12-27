@@ -242,6 +242,13 @@ impl ConfigFile {
                 ms(began.elapsed() - compare_ms),
             );
         }
+        // (after the file's part: this is no reason to write it at every start)
+        if cfg!(feature = "p2000") && p2000 {
+            let path = std::env::var_os("OPENP2000_TELEMETRY_FILE").unwrap_or_else(|| PANEL_FILE.into());
+            if fs::read_to_string(path).is_ok_and(|text| below_the_panel(&mut config, &text)) {
+                println!("[core] the telemetry panel is see-through: the phone's picture has the whole width");
+            }
+        }
         config
     }
 
@@ -253,6 +260,33 @@ impl ConfigFile {
         }
         Ok(())
     }
+}
+
+/// The UI's file about the telemetry panel (livi-ui-model, settings/telemetry.rs).
+const PANEL_FILE: &str = "/var/lib/openp2000/telemetry.conf";
+
+/// OpenP2000 test build: the start script keeps 384 pixels free for the telemetry panel, with
+/// which the phone's picture ends beside it (`beside_panel`). With a see-through panel it is to
+/// go on below, for which the UI asks with 392; so it is from the start, and the phone is not
+/// connected twice. The last valid line counts. Returns whether anything changed.
+fn below_the_panel(config: &mut Config, text: &str) -> bool {
+    let see_through = text.len() <= 1024
+        && text
+            .lines()
+            .filter_map(|line| match line {
+                "panel=glass" | "panel=tiles" => Some(true),
+                "panel=solid" => Some(false),
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or(false);
+    let edges = (&mut config.projection_safe_area_left, &mut config.projection_safe_area_right);
+    match edges {
+        (left @ 384, 0) if see_through => *left = 392,
+        (0, right @ 384) if see_through => *right = 392,
+        _ => return false,
+    }
+    true
 }
 
 /// Whether the config file is written after loading, and the reason in a few words.
@@ -628,6 +662,26 @@ pub mod tests {
         assert_eq!(config.wifi_channel, 36);
         // The same settings come out of the next load.
         assert_eq!(file.load_with(&HostFacts::default(), true), config);
+    }
+
+    #[test]
+    fn below_a_see_through_panel_the_picture_has_the_whole_width() {
+        let after = |left, right, text: &str| {
+            let mut c = p2000_defaults();
+            (c.projection_safe_area_left, c.projection_safe_area_right) = (left, right);
+            let changed = below_the_panel(&mut c, text);
+            let now = (c.projection_safe_area_left, c.projection_safe_area_right);
+            assert_eq!(changed, now != (left, right));
+            now
+        };
+        assert_eq!(after(0, 384, "beside=right\npanel=glass\ntelemetry=on\n"), (0, 392));
+        assert_eq!(after(384, 0, "panel=solid\npanel=tiles\n"), (392, 0));
+        for text in ["", "beside=right\n", "panel=glass\npanel=solid\npanel=x\n", &format!("panel=glass\n{}", "#".repeat(1024))] {
+            assert_eq!(after(0, 384, text), (0, 384));
+        }
+        for (left, right) in [(0, 0), (3, 4), (384, 384), (0, 392)] {
+            assert_eq!(after(left, right, "panel=glass\n"), (left, right));
+        }
     }
 
     #[test]

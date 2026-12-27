@@ -1006,6 +1006,41 @@ pub(crate) mod tests {
         Api::new(core.clone(), Board::default(), saved)
     }
 
+    #[tokio::test]
+    async fn the_uis_car_values_become_signals_without_the_api() {
+        let dir = TempDir::new();
+        let core = core(&dir, defaults());
+        let car = |values: Value| livi_core_proto::message::Action::CarSignals { values };
+        assert!(core.act(car(json!({}))).await.is_err(), "nothing takes them yet");
+        let (outside, outside_rx) = mpsc::unbounded_channel();
+        let (_inside, inside_rx) = mpsc::unbounded_channel();
+        let (_phone, phone_rx) = mpsc::unbounded_channel();
+        core.car.set(outside).unwrap();
+        let from = Sources {
+            inside: inside_rx,
+            outside: outside_rx,
+            phone: phone_rx,
+        };
+        tokio::spawn(serve(core.clone(), from, Saved::default(), dir.0.join("api"), false));
+        let values = json!({
+            "Vehicle.Powertrain.Range": 307_000, "Vehicle.Powertrain.FuelSystem.RelativeLevel": 77,
+            "Vehicle.Exterior.AirTemperature": 26, "Vehicle.NoSuchThing": 1
+        });
+        core.act(car(values.clone())).await.unwrap();
+        let mut state = core.hub.watch();
+        let took = state.wait_for(|s| s.signals.get(p::Powertrain::Range).is_some());
+        let signals = tokio::time::timeout(std::time::Duration::from_secs(5), took)
+            .await
+            .unwrap()
+            .unwrap()
+            .signals
+            .clone();
+        for path in ["Vehicle.Powertrain.Range", "Vehicle.Powertrain.FuelSystem.RelativeLevel", "Vehicle.Exterior.AirTemperature"] {
+            assert_eq!(signals.get(path), values.get(path), "{path}");
+        }
+        assert!(signals.get("Vehicle.NoSuchThing").is_none());
+    }
+
     #[test]
     fn a_publish_takes_each_valid_path_and_names_the_rest() {
         let mut snap = obj(json!({ p::Speed: 10.0 }));

@@ -228,7 +228,9 @@ fn climate_of(state: &State) -> Option<Value> {
 }
 
 fn gps_of(state: &State) -> Option<Value> {
-    let fix = fix_of(&state.signals).map(Value::Object);
+    // OpenP2000: only LIVI's own receiver's; where the car says it is stays out of files.
+    let own = !cfg!(feature = "p2000") || state.config.gps_enabled;
+    let fix = fix_of(&state.signals).filter(|_| own).map(Value::Object);
     let mut receiver = (!state.gnss.is_null()).then(|| state.gnss.clone());
     if let Some(Value::Object(fields)) = &mut receiver {
         fields.remove("satellites");
@@ -590,7 +592,7 @@ mod tests {
         assert_eq!(climate_of(&empty), None);
         assert_eq!(gps_of(&empty), None);
 
-        let full = with_gnss(
+        let mut full = with_gnss(
             json!({
                 p::Cabin::HVAC::IsAuto: true,
                 p::Speed: 50,
@@ -599,6 +601,7 @@ mod tests {
             }),
             json!({ "connected": true, "satellites": [{ "id": 4 }] }),
         );
+        full.config.gps_enabled = true;
         assert_eq!(
             climate_of(&full),
             Some(json!({ p::Cabin::HVAC::IsAuto: true }))
@@ -615,6 +618,17 @@ mod tests {
             json!({ "connected": false }),
         );
         assert_eq!(gps_of(&receiver_only).unwrap()["fix"], Value::Null);
+    }
+
+    /// OpenP2000: a position from the car (`Action::CarSignals`) is not kept.
+    #[cfg(feature = "p2000")]
+    #[test]
+    fn only_livis_own_receiver_is_kept() {
+        let mut state = with_gnss(json!({ FIX[0]: 48.1, FIX[1]: 11.5 }), Value::Null);
+        state.config.gps_enabled = false;
+        assert_eq!(gps_of(&state), None);
+        state.config.gps_enabled = true;
+        assert_eq!(gps_of(&state).unwrap()["fix"][FIX[0]], 48.1);
     }
 
     #[test]
