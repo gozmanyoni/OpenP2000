@@ -162,6 +162,16 @@ upstream LIVI and carries upstream's header (Copyright 2025-2026 Lasse
 Heitgres, GPL-3.0-or-later); OpenP2000 did not create or change the
 certificate or the key.
 
+## Klemme15
+
+The numbers, severities and short titles of the car's messages in the user
+interface (`car_messages.tsv` in the fork, added by patch `openp2000-0548`) are
+from `check-control.json` of Klemme15 (<https://github.com/Expos-AI/Klemme15>),
+GPL-3.0, in that project's own words. How the car's bus messages are laid out was
+learnt from <https://github.com/superwofy/E9X-M-CAN-Integration-Module> (MIT)
+and <https://github.com/mr-perfekt/bmw-cic-tpms> (GPL-3.0); no code of theirs is
+used.
+
 ## Roboto
 
 The letters in the boot picture and the logo files
