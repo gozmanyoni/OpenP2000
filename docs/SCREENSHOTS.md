@@ -8,6 +8,24 @@ works on the car is in [STATUS.md](STATUS.md).
 
 ## The unit's screen
 
+### Car data (experiment, not in a release)
+
+Only with a vehicle MCU patched by its owner ([mcu/](../mcu/README.md)). The
+values are made up, and the blue area stands in for the phone's picture. Boost
+is an estimate.
+
+| Beside CarPlay | Home |
+| --- | --- |
+| <img src="images/ui-telemetry-carplay.png" width="420" alt="Gauges at the right of the phone picture: engine speed, temperatures, power, torque, fuel, range, estimated boost, battery and throttle"> | <img src="images/ui-telemetry-home.png" width="420" alt="Home screen with the gauges at the right in place of the landscape"> |
+
+| A warning of the car | Choosing the engine |
+| --- | --- |
+| <img src="images/ui-telemetry-warning.png" width="420" alt="Banner over the phone picture: Washer fluid low"> | <img src="images/ui-telemetry-engine.png" width="420" alt="Engine page with petrol and diesel groups"> |
+
+| Settings, Car |
+| --- |
+| <img src="images/ui-telemetry-settings.png" width="420" alt="Car settings with Telemetry, Engine, Supercharger, Maximum boost and Car warnings"> |
+
 ### New in 0.9.0
 
 The first entry on Home is "Phone", and changes to "CarPlay" or "Android Auto"
