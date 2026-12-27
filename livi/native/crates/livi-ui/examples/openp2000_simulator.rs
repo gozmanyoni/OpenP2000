@@ -3443,12 +3443,20 @@ fn compact_checks(
     let (up, down) = ((width - 40.0 - 54.0, 18.0), (width - 40.0 - 18.0, 18.0));
     touch_at(ui, up.0, up.1);
     assert_eq!(print(capture("compact-scroll-top")?), top, "nothing above the first row");
-    touch_at(ui, down.0, down.1);
-    let end = print(capture("compact-scroll-end")?);
-    assert_ne!(end, top);
-    touch_at(ui, down.0, down.1);
-    assert_eq!(print(capture("compact-scroll-end")?), end, "nothing below the last row");
-    touch_at(ui, up.0, up.1);
+    let (mut end, mut pages) = (top.clone(), 0);
+    loop {
+        touch_at(ui, down.0, down.1);
+        let next = print(capture("compact-scroll-end")?);
+        if next == end {
+            break; // nothing below the last row
+        }
+        (end, pages) = (next, pages + 1);
+        assert!(pages < 6, "the list has an end");
+    }
+    assert!(pages > 0, "longer than the page");
+    for _ in 0..pages {
+        touch_at(ui, up.0, up.1);
+    }
     assert_eq!(print(capture("compact-scroll-top")?), top);
     assert_eq!((c.borrow().route.len(), f.get_main_index()), (1, 0));
     tap(ui, "Home")?;
