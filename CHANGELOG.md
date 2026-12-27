@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- Experimental, for units whose vehicle MCU has been patched by its owner ([mcu/](mcu/README.md)): Settings > Car > Telemetry shows gauges beside CarPlay or Android Auto and on Home, and warnings of the car over the phone's picture. Boost is an estimate, not a measurement. With the MCU firmware as it comes, the row is not there and nothing changes. An earlier test build with gauges beside CarPlay and the warnings ran on one car (BMW M3 with CIC, 27 December 2026); the gauges on Home and beside Android Auto and the engine and supercharger choices are *offline*.
 
 ## 0.9.2 (2026-12-26)
 

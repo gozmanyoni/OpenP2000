@@ -30,18 +30,28 @@ Package bytes `0x00..0x0f` contain the printable routing/version header
 analysis-only patch options are maintained in
 [`mcu_xor_decode.py`](../../scripts/mcu_xor_decode.py).
 
-Import the decoded payload into Ghidra as Raw Binary,
-`ARM:LE:32:Cortex:default`, at `0x08000000`. Its initial 128-byte block has a
-vector-table shape with unexplained metadata. Word zero is `0x55003faa`, not a
-valid initial stack pointer. The apparent reset target `0x0800422d` lies inside
-a floating-point helper; it is not a proven application entry point.
+The first 13 blocks of 128 bytes carry a second fixed mask, found on 2026-12-27.
+Block `n` has ten letters XORed in, each at `n * 128 + (base XOR n)`:
 
-`--initial-sp 0x20010000 --repair-v38-vectors` creates a disposable analysis
-copy with a provisional SP and seven repaired descriptor words. Those options
-do not recover authentic installed vectors. Never re-encode those repairs into
-an update. The descriptor schema, integrity checks, actual flash placement and
-any bootloader-applied patches remain unverified without a physical flash dump.
-Reversing the XOR transform alone does not make modified MCU updates flashable.
+| Letter | `R` | `u` | `i` | `f` | `d` | `k` | `j` | `W` | `H` | `Q` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Base | `00` | `03` | `1c` | `23` | `34` | `4e` | `52` | `68` | `75` | `7a` |
+
+With both masks removed, all 20 packages examined have a valid stack pointer
+(`0x20003ff8` for v3.8), a reset vector and handlers inside the image, and they
+encode back byte for byte. The start block was therefore never damaged, and
+the older `--initial-sp` and `--repair-v38-vectors` options of the script are
+workarounds that are no longer needed. Import the payload into Ghidra as Raw
+Binary, `ARM:LE:32:Cortex:default`, at `0x08004000`.
+
+The v3.8 application starts from its own reset vector in a simulated board
+(QEMU, 2026-12-27) and sends the version, status and announcement frames known
+from the car, with the status frame every 8.1 s as measured there. This is
+simulator only. The boot loader is not in the package. A search of the decoded
+v3.8 application found no SPI or SDIO base address, FAT text or flash unlock
+key, so reading the SD card and writing the flash appear to be the boot
+loader's work. Whether it checks an update, and whether it looks at the card at
+every power-up or only when the application asks, is still unknown.
 
 The extraction tool's legacy `platform code` label for payload-prefix bytes
 is not a confirmed semantic interpretation; only the byte values are observed.
@@ -321,6 +331,102 @@ Useful exports can be regenerated with
 [`ExportMatchedDecomp.java`](../../scripts/ghidra/ExportMatchedDecomp.java) and
 [`DumpMcuReset.java`](../../scripts/ghidra/DumpMcuReset.java).
 Function addresses refer to this decoded v3.8 import, not other releases.
+
+## Car data (experiment, 2026-12-27; first build confirmed on one car)
+
+A modified copy of the v3.8 application can report values it hears on the car
+bus. It has run on one car (below) and no release contains it. Our code, the
+tool that adds it to the vendor's package and the test are in
+[`mcu/`](../../mcu/README.md); the format is in
+[`mcu/PROTOCOL.md`](../../mcu/PROTOCOL.md). It only listens: nothing is added
+to or changed on the bus.
+
+| Direction | Frame | Payload |
+| --- | --- | --- |
+| Linux to MCU | `16/C0` | `n`: report every `n` x 100 ms (1..50), 0 stops; ends by itself after 30 s |
+| Linux to MCU | `16/C1` | up to 16 big-endian words, the CAN messages to pass on: bits 0-10 id, bit 15 from the CIC's side, bit 14 only those whose first byte ends in bits 11-13 |
+| MCU to Linux | `16/42` | 12 bytes, one such message (version 2, its word, its age in s, its 8 bytes): soon after it changed, and each again in turn, while `16/40` is on |
+| MCU to Linux | `16/41` | `01 f v 00`, once after each `13/59`: `f` bit 0 car data, bit 2 `16/C1`; `v` = which values (the "seen" bits of `16/40`) |
+| MCU to Linux | `16/40` | 20 bytes, laid out in `forward_car` of `kernel-boot/k419/tools/mculisten.c` |
+
+`p2000-mcu-ready --car-data N` builds the request, and `p2000-mculisten` turns
+each report into a `{"signal":"car",...}` line that leaves out what the car did
+not send. The stock v3.8 application ignored `16/C0` in the simulator. `16/41` is
+how the UI knows: the listener passes it on as `{"signal":"mcu","car":255}`,
+and without it the test build shows no Telemetry row, sends no request and
+leaves CarPlay the whole screen. The modified copy reports the version
+`bmwCIC_OP3801` (`OP3803` with `16/C1`) plus the strap characters, where v3.8 has `bmwCIC_250707`.
+No released image has any of this.
+
+With made-up bus traffic, a change on the bus reached the test build's gauges
+after 182 ms on average and 304 ms at most, at five reports a second. The unit
+is slower than the computer this ran on. The pedal byte's scale (254 = 100 %)
+is an assumption.
+
+A public K-CAN log of a 2008 E90 M3 (veikkos/e90-can-cluster, 115 s, up to
+16 km/h) was then replayed whole. All values the gauges use are on that bus,
+and each report matched the log. In the log, `1A0` speed fits the engine speed
+at the published first and second gear ratios. That car sends battery voltage
+(`3B4`) about every 5 s and fuel and range (`330`) every 10 s, so a listener
+must keep them that long; torque (`0A8`) reads about -85 Nm with the engine
+off, and is negative off the throttle; the test build shows no power or torque
+below 0, and `--` for all engine values at 0 rpm. The pedal byte only reached 56, so its scale is still open, as are high
+speed, high load and other cars.
+
+Tyres: `31D` (flat tyre monitor, sent by the DSC every 5 s in that log, always
+`00 FE` there) has byte 0 = 0 fine, 1 flat tyre, 3 being reset, as published by
+superwofy/E9X-M-CAN-Integration-Module. It does not say which wheel. Cars with a
+sensor in each wheel (RDC) also send `31C`; mr-perfekt/bmw-cic-tpms gives bytes
+2 to 6 as front left, front right, rear left, rear right and spare, 25 mbar a
+step, `FF` for none, seen on an E63. The recorded M3 sends no `31C`. Counting
+those bytes from 0, and how often `31C` comes, are assumptions here, so the
+listener logs the bytes as they are. Both only need listening. In the simulator
+a flat tyre reached the test build's panel after 130 ms.
+
+On the car (owner's E90 M3 with CIC, 2026-12-27): the first build
+(`bmwCIC_OP3801`, without the tyres) was flashed from the SD card and reported
+live values; music and video played as before. The log's last report, engine off,
+has all eight "seen" bits: 0 rpm, 81 °C coolant, 89 °C oil, 12.6 V, 47 l, 307 km,
+26 °C outside. So the car goes on sending after the engine stops, and the age
+limits do not clear the gauges; 0 rpm has to be read as "engine off". Each value
+was not compared with the car's own display, and flashing back to stock was not
+tried.
+
+With `16/C1` the MCU knows nothing of what it passes on: ids are asked for and
+bytes decoded in the UI (`relay.rs` of the test build), so another message needs
+neither a new MCU application nor a new kernel image. The test build asks for
+`31D`, `31C`, the first three frames of `336`, `2FC` (doors, bonnet, boot),
+`2FA` (front passenger's seat) and, from the CIC's side, `34A`. It shows `336`
+as a banner over CarPlay and tells CarPlay the rest. The position is never
+logged or saved. Whether an iPhone shows any of it is not known.
+
+On the car (2026-12-27): the owner reported that the unit image of that day and
+`bmwCIC_OP3803` work well together. No tyre pressures arrived, so that car
+probably has no wheel sensors; single messages were not checked in a log.
+
+Boost, manifold pressure, air mass and cylinder fill are in neither of two public
+message lists (superwofy's DBC, opendbc's `bmw_e9x_e8x.dbc`). `1D0`, every
+100 ms, has a count of the fuel injected (bytes 4-5, microlitres, wraps) and the
+air pressure outside (byte 3, x 2 + 598 hPa), by superwofy's DBC. In the
+recorded M3 these give 1016 to 1022 hPa and, with 0.5 l a cylinder and 14.7 : 1,
+a fill of about 22 % at a warm idle. Full throttle is not in that log, so whether
+it can give boost is open. The next test build shows an estimate from engine
+speed, pedal and torque, and logs `1D0` at full throttle (simulator only).
+
+Messages for the above and candidates (names from the DBC of
+superwofy/E9X-M-CAN-Integration-Module unless said otherwise):
+
+| ID | Content | State |
+| --- | --- | --- |
+| `336` | the instrument cluster's list of active check control messages, up to three numbers a frame | in the recorded M3 (number 164, washer fluid low). Texts: 396 numbers for E8x/E9x/E6x/E7x in their own words in Expos-AI/Klemme15 (GPL-3.0, `check-control.json`), not checked on a car here |
+| `388` | the car's type, from the CAS: model, body, cylinders, gears, fuel, steering side, gearbox, power class, country, engine size | not in the recorded M3; asked for by the next test build, to tell cars apart |
+| `338`, `592`, `5C0` | check control: dialog, and messages of single units | `592` and `5C0` in the recorded M3, `338` not |
+| `34A` | position from the CIC's navigation, longitude and latitude, 180/2^31 degrees a step | not in the recorded M3; needs a CIC with navigation |
+
+`34A` comes from the CIC's side, which the application receives in another
+place than the car's side (calls at `0x08005250` and `0x0800521A`); since build
+03 the car data patch can pass on messages of both. A position must stay out of the logs.
+Stored fault codes are not broadcast: reading them means sending requests.
 
 ## MOST microphone capture: remaining gates
 

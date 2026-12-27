@@ -27,6 +27,7 @@ tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 | [Installer stick](../kernel-boot/k612/install/README-stick.md) | How to install on a unit and how to go back to the original system. |
 | [The operating system tree](../kernel-boot/README.md) | Kernel, initramfs, root images, OTA tool, web interface, branding. |
 | [NAND driver and root image](../kernel-boot/k612/nand/README.md) | The NAND driver, its write guards and the root image in flash. |
+| [Car data from the MCU](../mcu/README.md) | An experiment: adding listen-only car data to the vehicle MCU's own firmware, the message format and how to test an image. |
 | [Call echo cancellation](../audio/aec3-spa/README.md) | The PipeWire echo cancellation module used in calls. |
 
 Dated research notes, one per topic, are in `kernel-boot/k612/research/`.
