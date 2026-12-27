@@ -42,6 +42,14 @@ impl Car {
         self == Self::Pcm30
     }
 
+    /// The panel in pixels, width and height.
+    pub fn panel(self) -> (i32, i32) {
+        match self {
+            Self::Cic => (1280, 480),
+            Self::Pcm30 => (400, 240),
+        }
+    }
+
     /// The MCU reads parking sensors. The PCM 3.0's reads none but reports "nothing near".
     pub fn parking_sensors(self) -> bool {
         self == Self::Cic

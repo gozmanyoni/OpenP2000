@@ -4683,7 +4683,8 @@ fn car_rows_checks(
         }
     }
     choose("Camera shape", 0)?;
-    assert_eq!(std::fs::read_to_string(&driver)?, "848 480 0 0 0\n");
+    let line = if car::current().parking_sensors() { "848 480 0 0 0\n" } else { "400 240 0 0 0\n" };
+    assert_eq!(std::fs::read_to_string(&driver)?, line);
     assert_eq!(value_of("Camera format").as_deref(), Some("Auto"), "the format stays");
     assert!(!file.exists() && calls().is_empty(), "the camera's picture is not the car's");
     capture("camera-view")?;
