@@ -92,8 +92,10 @@ mod telemetry;
 // `--core`: the car's own messages, and its warnings over the phone's picture.
 #[path = "openp2000/engine.rs"]
 mod engine;
-#[path = "openp2000/relay.rs"]
-mod relay;
+#[path = "openp2000/cardata.rs"]
+mod cardata;
+#[path = "openp2000/bmw.rs"]
+mod bmw;
 #[path = "openp2000/notice.rs"]
 mod notice;
 // OpenP2000: the media host's first-picture mark
@@ -4495,10 +4497,24 @@ fn car_rows_checks(
     };
     // The gauges' row: only once the MCU has said that it has car data.
     assert!(c.borrow().rows.iter().all(|r| !r.label.starts_with("Telemetry")), "no row for any other MCU");
-    assert!(!telemetry_setting::set_fitted(0) && telemetry_setting::set_fitted(255));
+    // One that speaks another format: a line that says what to do about it, and no more.
+    for (mcu, note) in [
+        (telemetry_setting::Mcu::OtherCar, "Not for this car yet"),
+        (telemetry_setting::Mcu::TooNew, "Update OpenP2000"),
+        (telemetry_setting::Mcu::TooOld, "Update the MCU"),
+    ] {
+        assert!(telemetry_setting::set_mcu(mcu));
+        c.borrow_mut().telemetry_fitted(ui);
+        assert_eq!(c.borrow().rows.last().map(|r| r.label.to_string()).as_deref(), Some("Telemetry"));
+        assert_eq!(value_of("Telemetry").as_deref(), Some(note));
+        assert!(!telemetry_setting::on() && value_of("Engine").is_none());
+    }
+    capture("telemetry-old-mcu")?;
+    assert!(telemetry_setting::set_mcu(telemetry_setting::Mcu::Ready));
     c.borrow_mut().telemetry_fitted(ui);
     let mut labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
     let stops = labels.len() as i32;
+    assert_eq!(labels.pop().as_deref(), Some("Car warnings"));
     for (row, value) in [("Maximum boost", "6 psi"), ("Supercharger", "None"), ("Engine", "Not chosen")] {
         assert_eq!(labels.pop().as_deref(), Some(row));
         assert_eq!(value_of(row).as_deref(), Some(value), "the choice without a file");
@@ -4537,8 +4553,8 @@ fn car_rows_checks(
     capture("car-setting-last-row")?;
     // The demo gauges: a switch and its file.
     assert!(!telemetry_setting::on(), "off without a file");
-    for _ in 0..3 {
-        tap(ui, "Up")?; // Maximum boost, Supercharger, Engine
+    for _ in 0..4 {
+        tap(ui, "Up")?; // Car warnings, Maximum boost, Supercharger, Engine
     }
     let switch = || c.borrow().rows.iter().find(|r| r.label == "Telemetry").map(|r| r.checked);
     for on in [true, false] {
@@ -4620,10 +4636,7 @@ fn car_rows_checks(
         }
         assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
     }
-    // The warnings: a row only once the MCU has said that it passes on the car's messages.
-    assert!(value_of("Car warnings").is_none());
-    assert!(telemetry_setting::set_relay(true));
-    c.borrow_mut().telemetry_fitted(ui);
+    // The warnings.
     {
         let last = c.borrow().rows.len() as i32;
         while ui.global::<Focus>().get_main_index() < last {
@@ -6657,10 +6670,9 @@ fn run_with_core(
     let mut taken = 0;
     let mut gauges = telemetry::Panel::default();
     let mut car_feed = telemetry::Feed::default();
-    let mut car = relay::Relay::default();
-    let mut engine = engine::Engine::default();
-    let mut asker = relay::Asker::default();
-    let mut car_data = false;
+    // What the car's messages mean, once the MCU has said which car it is.
+    let mut car: Option<Box<dyn cardata::Decoder>> = None;
+    let mut asker = cardata::Asker::default();
     let mut warnings = notice::Notice::default();
     // The MCU says what it can do when the unit starts, and the listener again to
     // each UI; one that has not by then has no car data.
@@ -6889,51 +6901,45 @@ fn run_with_core(
                     tell_night(&client, night.heard(on));
                     continue;
                 }
-                if let Some(values) = telemetry::fitted(&event) {
+                if let Some((mcu, decoder)) = cardata::mcu(&event) {
+                    // (one that says it again: what is known stays)
+                    if car.is_none() || decoder.is_none() {
+                        car = decoder;
+                    }
                     // (the panel is drawn for the wide screen only)
-                    // (nor may a made-up panel stand on an MCU that knows nothing of this)
-                    car_data |= values != 0 && !telemetry_setting::demo();
-                    let relay = telemetry_setting::set_relay(event["relay"] == true);
-                    if ui.window().size().width == 1280 && (telemetry_setting::set_fitted(values) || relay) {
-                        println!("[ui] telemetry: this MCU can report car data ({values:#04x})");
+                    if ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu) {
+                        println!("[ui] telemetry: the MCU and the car's messages: {mcu:?} ({event})");
                         controller.borrow_mut().telemetry_fitted(ui);
                         if welcomed {
                             controller.borrow_mut().arrange_telemetry(false);
                         }
                     }
-                    if car_data {
-                        asker.follow(gauges.wanted(), telemetry_setting::relay(), engine.wants(std::time::Instant::now()));
-                    }
+                    ask_car(&mut asker, &car, &gauges);
                     continue;
                 }
-                // The gauges draw it on their own layer: no frame here.
-                if let Some(values) = telemetry::signal(&event) {
-                    gauges.hear(values);
-                    let now = std::time::Instant::now();
-                    engine.car(&event, now);
-                    if car_data {
-                        asker.follow(gauges.wanted(), telemetry_setting::relay(), engine.wants(now));
+                let now = std::time::Instant::now();
+                if let Some(message) = cardata::Message::read(&event, now) {
+                    let (Some(decoder), Some(message)) = (&mut car, message) else {
+                        continue;
+                    };
+                    let news = decoder.hear(&message, now);
+                    // (what it needs next may follow from what it heard)
+                    ask_car(&mut asker, &car, &gauges);
+                    let Some(car) = &car else {
+                        continue;
+                    };
+                    if news == cardata::News::Nothing {
+                        continue;
                     }
-                    if welcomed
-                        && let Some(core) = &client
-                        && let Some(values) = car_feed.changed(&event)
-                    {
-                        core.act(livi_core_proto::message::Action::CarSignals { values });
+                    // The gauges draw it on their own layer: no frame here.
+                    gauges.hear(car.readings());
+                    if news == cardata::News::Gauges {
+                        continue;
                     }
-                    continue;
-                }
-                if let Some(news) = engine.hear(&event, std::time::Instant::now()) {
-                    if let Some(news) = news {
-                        println!("[car] {news}");
-                    }
-                    continue;
-                }
-                if car.hear(&event, std::time::Instant::now()) {
-                    let now = std::time::Instant::now();
-                    gauges.hear_tyres(car.tyres(now));
                     if welcomed && let Some(core) = &client {
                         let clock = Some(clock::now_ms()).filter(|ms| *ms >= clock::PLAUSIBLE * 1000);
-                        if let Some(values) = car_feed.offer(car.phone(now, clock)) {
+                        let news = [car_feed.changed(&car.readings(), car.tank(), now), car_feed.offer(car.phone(now, clock))];
+                        for values in news.into_iter().flatten() {
                             core.act(livi_core_proto::message::Action::CarSignals { values });
                         }
                     }
@@ -7116,9 +7122,7 @@ fn run_with_core(
         }
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
-        if car_data {
-            asker.follow(gauges.wanted(), telemetry_setting::relay(), engine.wants(std::time::Instant::now()));
-        }
+        ask_car(&mut asker, &car, &gauges);
         emit_pass(core_time);
         // A touch that went to the phone changed nothing here, unless it
         // rested long enough to open the calibration.
@@ -7262,6 +7266,16 @@ fn nothing_over_page(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
         && !o.get_phone_shown()
         && o.get_connect_alpha() == 0.0
         && c.pairing.is_none()
+}
+
+/// Asks for the messages the car's decoder needs now, if there is one.
+fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, gauges: &telemetry::Panel) {
+    // (a made-up panel may stand on an MCU that knows nothing of this)
+    if let Some(car) = car
+        && !telemetry_setting::demo()
+    {
+        asker.follow(car.list(gauges.wanted(), std::time::Instant::now()));
+    }
 }
 
 /// Where the gauges are to be: beside CarPlay or Android Auto on the driver's side, on Home at

@@ -5,13 +5,9 @@
 //! Settings > Car > Telemetry: gauges beside CarPlay, on the driver's side, and
 //! at the right of Home, in its picture's place (test build).
 //!
-//! The panel is offered only once the listener has said that the MCU can report
-//! car data ({"signal":"mcu","car":255}, frame 16/41; `fitted`). Its values are
-//! the listener's lines of car data (frame 16/40):
-//!
-//! ```text
-//! {"signal":"car","rpm":1500,"pedal":40,"torque":100.0,"coolant":80,"oil":90,"battery":14.10,"fuel":47,"range":307,"outside":18.5}
-//! ```
+//! The panel is offered only once the MCU has said that it passes on the car's
+//! messages, and this build knows what they mean (`cardata.rs`). Its values are the
+//! decoder's [`Readings`].
 //!
 //! With the ignition or the engine off the car goes on sending for a while: 0 rpm
 //! and the last temperatures (seen on an E90 M3, 2026-12-27). So 0 rpm is "ENGINE
@@ -21,12 +17,11 @@
 //! What a phone can use of it goes to core as well ([`Feed`]), which tells CarPlay
 //! the range, the outside temperature and that the fuel is low.
 //!
-//! A value that is not in the last line, and every value once the lines stop
-//! ([`STALE`]), is `--`. Only a modified MCU application sends these frames, the
-//! second one only while asked (`relay::Asker`); any other MCU is never sent anything. With `OPENP2000_TELEMETRY_DEMO=1` and no
-//! car data the values are made up, and the panel says so.
+//! A value that has grown old, by its own measure, is `--`. An MCU that has not
+//! said so is never sent anything. With `OPENP2000_TELEMETRY_DEMO=1` and no car
+//! data the values are made up, and the panel says so.
 //!
-//! When the car's flat tyre monitor (`relay.rs`) reports a flat tyre the heading
+//! When the car's flat tyre monitor reports a flat tyre the heading
 //! says so for as long as it lasts. Which wheel it is the monitor does not say.
 //! The pressures of cars with a sensor in each wheel go to the phone only.
 //!
@@ -57,6 +52,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::cardata::{Readings, at};
 use livi_ui_model::settings::engines::Fuel;
 use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, engine as chosen_engine};
 
@@ -65,10 +61,6 @@ pub const H: usize = 480;
 const HZ: u32 = 10;
 /// A line about its cost in the log, every so many updates.
 const LOG_EVERY: u32 = 30 * HZ;
-/// Car data older than this is not shown: the MCU reports every 0.2 s.
-const STALE: Duration = Duration::from_secs(1);
-/// The same for the tyres, which come about once a second.
-const TYRES_STALE: Duration = Duration::from_secs(4);
 
 // ---------------------------------------------------------------- the values
 
@@ -88,45 +80,34 @@ pub struct Values {
     boost: Option<f32>,
     /// The car says that its engine stands still.
     off: bool,
+    /// The car says that a tyre is flat. Which one it does not say.
+    flat: bool,
 }
 
-/// The values the MCU can report (16/40's "seen" bits), if the line says so.
-pub fn fitted(line: &serde_json::Value) -> Option<u64> {
-    (line["signal"] == "mcu").then(|| line["car"].as_u64().unwrap_or(0))
-}
-
-/// The car data in a listener line, if it is one.
-pub fn signal(line: &serde_json::Value) -> Option<Values> {
-    if line["signal"] != "car" {
-        return None;
+impl Values {
+    /// What there is to show of the car's.
+    fn of(car: &Readings, now: Instant) -> Self {
+        let off = at(car.rpm, now) == Some(0.0);
+        let engine = |value| at(value, now).filter(|_| !off);
+        let rpm = engine(car.rpm);
+        let torque = engine(car.torque).map(|torque| torque.max(0.0));
+        Self {
+            rpm,
+            oil: engine(car.oil),
+            coolant: engine(car.coolant),
+            power: rpm.zip(torque).map(|(rpm, torque)| power(rpm, torque)),
+            torque,
+            outside: at(car.outside, now),
+            battery: at(car.battery, now),
+            throttle: engine(car.throttle),
+            fuel: at(car.fuel, now),
+            range: at(car.range, now),
+            boost: None,
+            off,
+            flat: at(car.flat, now) == Some(true),
+        }
     }
-    let value = |name: &str| line[name].as_f64().map(|v| v as f32);
-    let off = value("rpm") == Some(0.0);
-    let engine = |name: &str| value(name).filter(|_| !off);
-    // (FF, "not known", comes as 207: an engine without the sensor)
-    let warmth = |name: &str| engine(name).filter(|v| *v < 207.0);
-    let rpm = engine("rpm");
-    let torque = engine("torque").map(|torque| torque.max(0.0));
-    Some(Values {
-        rpm,
-        oil: warmth("oil"),
-        coolant: warmth("coolant"),
-        power: rpm.zip(torque).map(|(rpm, torque)| power(rpm, torque)),
-        torque,
-        outside: value("outside"),
-        battery: value("battery"),
-        // The pedal byte's full scale is taken as 254; not checked on a car.
-        throttle: engine("pedal").map(|v| (v / 2.54).min(100.0)),
-        fuel: value("fuel"),
-        range: value("range"),
-        boost: None,
-        off,
-    })
 }
-
-/// The tank of an E90 with a six cylinder engine; an M3 has 63 l. Only for "low",
-/// which LIVI says below 10 %.
-const TANK: f64 = 61.0;
 
 /// What of the car data goes to core, whenever it changes: range in m, fuel in %,
 /// outside temperature in whole degrees.
@@ -136,13 +117,13 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn changed(&mut self, line: &serde_json::Value) -> Option<serde_json::Value> {
+    /// `tank`: how much fuel it holds, in l.
+    pub fn changed(&mut self, car: &Readings, tank: f32, now: Instant) -> Option<serde_json::Value> {
         use livi_core_proto::vss::paths as p;
-        let value = |name: &str| line[name].as_f64();
         let now = [
-            (p::Powertrain::Range, value("range").map(|km| (km.round() as i64 * 1000).into())),
-            (p::Powertrain::FuelSystem::RelativeLevel, value("fuel").map(|l| ((l * 100.0 / TANK).round().min(100.0) as i64).into())),
-            (p::Exterior::AirTemperature, value("outside").map(|c| (c.round() as i64).into())),
+            (p::Powertrain::Range, at(car.range, now).map(|km| (km.round() as i64 * 1000).into())),
+            (p::Powertrain::FuelSystem::RelativeLevel, at(car.fuel, now).map(|l| ((l * 100.0 / tank).round().min(100.0) as i64).into())),
+            (p::Exterior::AirTemperature, at(car.outside, now).map(|c| (c.round() as i64).into())),
         ];
         let mut patch = serde_json::Map::new();
         for (path, value) in now {
@@ -167,18 +148,6 @@ impl Feed {
     /// Core has started again and knows none of it.
     pub fn forget(&mut self) {
         self.sent.clear();
-    }
-}
-
-/// What the car's flat tyre monitor says.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Tyres {
-    pub monitor: Option<u64>,
-}
-
-impl Tyres {
-    fn flat(self) -> bool {
-        self.monitor == Some(1)
     }
 }
 
@@ -243,23 +212,13 @@ fn power(rpm: f32, torque: f32) -> f32 {
 }
 
 /// What the car said last.
-type Heard = Arc<Mutex<Option<(Instant, Values)>>>;
-type HeardTyres = Arc<Mutex<Option<(Instant, Tyres)>>>;
-
-fn shown_tyres(heard: &HeardTyres, now: Instant, demo_time: Option<f32>) -> Tyres {
-    match (*heard.lock().unwrap_or_else(|e| e.into_inner()), demo_time) {
-        (None, Some(_)) => Tyres { monitor: Some(0) },
-        (Some((at, tyres)), _) if now.saturating_duration_since(at) < TYRES_STALE => tyres,
-        _ => Tyres::default(),
-    }
-}
+type Heard = Arc<Mutex<Option<Readings>>>;
 
 /// What to show: whether it is the car's, and the values.
 fn shown(heard: &Heard, now: Instant, demo_time: Option<f32>) -> (bool, Values) {
-    match *heard.lock().unwrap_or_else(|e| e.into_inner()) {
-        None => demo_time.map_or((true, Values::default()), |t| (false, demo(t))),
-        Some((at, v)) if now.saturating_duration_since(at) < STALE => (true, v),
-        Some(_) => (true, Values::default()),
+    match (*heard.lock().unwrap_or_else(|e| e.into_inner()), demo_time) {
+        (None, Some(t)) => (false, demo(t)),
+        (car, _) => (true, car.map_or_else(Values::default, |car| Values::of(&car, now))),
     }
 }
 
@@ -287,6 +246,7 @@ fn demo(t: f32) -> Values {
         range: Some(352.0),
         boost: None,
         off: false,
+        flat: false,
     }
 }
 
@@ -416,7 +376,7 @@ impl Art {
 
     /// Brings a page up to date; returns how many pixels were written. A change of
     /// `look` draws all of it.
-    fn draw(&self, live: bool, look: Look, v: &Values, t: Tyres, was: &mut Drawn, page: &mut impl Page) -> usize {
+    fn draw(&self, live: bool, look: Look, v: &Values, was: &mut Drawn, page: &mut impl Page) -> usize {
         let mut count = 0;
         let boosted = look.blower.is_some();
         let (rpm_full, rpm_red) = look.scale();
@@ -438,7 +398,7 @@ impl Art {
             }
         };
         let note = match () {
-            () if t.flat() => 2,
+            () if v.flat => 2,
             () if !live => 0,
             () if v.off => 3,
             () if *v == Values::default() => 4,
@@ -749,7 +709,6 @@ struct Shared {
     changed: Condvar,
     layer: Layer,
     heard: Heard,
-    tyres: HeardTyres,
 }
 
 impl Shared {
@@ -764,25 +723,19 @@ pub struct Panel {
     shared: Option<Arc<Shared>>,
     failed: bool,
     heard: Heard,
-    tyres: HeardTyres,
 }
 
 impl Panel {
-    /// Car data from the listener; the panel's thread shows it at its next step.
-    pub fn hear(&mut self, values: Values) {
-        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), values));
-    }
-
-    /// The tyres, likewise.
-    pub fn hear_tyres(&mut self, tyres: Tyres) {
-        *self.tyres.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), tyres));
+    /// Car data; the panel's thread shows it at its next step.
+    pub fn hear(&mut self, car: Readings) {
+        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some(car);
     }
 
     /// Where the panel shall be up, if it shall. Off, or no longer there, takes
     /// effect before this returns.
     pub fn follow(&mut self, at: Option<Side>) {
         if at.is_some() && self.shared.is_none() && !self.failed {
-            match start(self.heard.clone(), self.tyres.clone()) {
+            match start(self.heard.clone()) {
                 Ok(shared) => self.shared = Some(shared),
                 Err(e) => {
                     println!("[telemetry] no panel: {e}");
@@ -823,13 +776,13 @@ impl Panel {
     }
 }
 
-fn start(heard: Heard, tyres: HeardTyres) -> std::io::Result<Arc<Shared>> {
+fn start(heard: Heard) -> std::io::Result<Arc<Shared>> {
     let path = std::env::var_os("OPENP2000_TELEMETRY_LAYER").map_or_else(|| PathBuf::from("/dev/fb2"), PathBuf::from);
     let layer = match std::env::var_os("OPENP2000_TELEMETRY_RAW") {
         Some(raw) => Layer::open_raw(raw.as_ref())?,
         None => Layer::open(&path)?,
     };
-    let shared = Arc::new(Shared { want: Mutex::default(), changed: Condvar::new(), layer, heard, tyres });
+    let shared = Arc::new(Shared { want: Mutex::default(), changed: Condvar::new(), layer, heard });
     let ours = shared.clone();
     std::thread::Builder::new().name("telemetry".into()).spawn(move || run(&ours))?;
     Ok(shared)
@@ -882,10 +835,9 @@ fn run(shared: &Shared) {
         page ^= 1;
         let demo_time = made_up().then(|| begun.elapsed().as_secs_f32());
         let (live, values) = shown(&shared.heard, from, demo_time);
-        let tyres = shown_tyres(&shared.tyres, from, demo_time);
         let look = Look::chosen();
         let values = values.with_boost(look);
-        pixels += art.draw(live, look, &values, tyres, &mut drawn[page], &mut Through(&mut Mapped(&shared.layer, page)));
+        pixels += art.draw(live, look, &values, &mut drawn[page], &mut Through(&mut Mapped(&shared.layer, page)));
         let took = from.elapsed();
         if !shared.layer.turn_to(page) {
             println!("[telemetry] the driver refused a page: {}", std::io::Error::last_os_error());
@@ -932,6 +884,7 @@ fn run(shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cardata::Timed;
 
     struct Memory(Vec<u32>);
     impl Page for Memory {
@@ -950,7 +903,7 @@ mod tests {
         let (mut total, mut most) = (0, 0);
         for step in 0..600 {
             let v = demo(step as f32 * 0.2);
-            let count = art.draw(step >= 300, Look::default(), &v, Tyres::default(), &mut drawn, &mut page);
+            let count = art.draw(step >= 300, Look::default(), &v, &mut drawn, &mut page);
             if step == 0 {
                 assert!(count >= W * H);
             } else {
@@ -958,7 +911,7 @@ mod tests {
                 most = most.max(count);
             }
             let mut fresh = Memory(vec![0; W * H]);
-            art.draw(step >= 300, Look::default(), &v, Tyres::default(), &mut Drawn::default(), &mut fresh);
+            art.draw(step >= 300, Look::default(), &v, &mut Drawn::default(), &mut fresh);
             assert!(page.0 == fresh.0, "step {step}");
             assert!(page.0.iter().all(|p| p >> 24 == 0xff && p & 0xff_ffff >= 0x04_0404));
             if step == 12
@@ -982,13 +935,13 @@ mod tests {
         for (most, red) in [(None, None), (Some((Blower::Flat, 6)), Some(8300)), (None, Some(5000)), (Some((Blower::Rising, 9)), Some(6800))] {
             let look = Look { blower: most, red, ..Look::default() };
             for step in 0..60 {
-                let v = if step % 20 == 19 { Values::default() } else { demo(step as f32 * 0.7) }.with_boost(look);
-                let t = Tyres { monitor: [None, Some(0), Some(1), Some(3), Some(9)][step % 5] };
-                art.draw(true, look, &v, t, &mut drawn, &mut Through(&mut page));
+                let v = if step % 20 == 19 { Values::default() } else { demo(step as f32 * 0.7) };
+                let v = Values { flat: step % 5 == 2, ..v.with_boost(look) };
+                art.draw(true, look, &v, &mut drawn, &mut Through(&mut page));
                 let mut fresh = Memory(vec![0; W * H]);
-                art.draw(true, look, &v, t, &mut Drawn::default(), &mut Through(&mut fresh));
+                art.draw(true, look, &v, &mut Drawn::default(), &mut Through(&mut fresh));
                 assert!(page.0 == fresh.0, "{most:?} {step}");
-                assert_eq!(page.0[(NOTE.1 + 3) * W + NOTE.0 + 200] == argb(200, 38, 30), t.flat());
+                assert_eq!(page.0[(NOTE.1 + 3) * W + NOTE.0 + 200] == argb(200, 38, 30), v.flat);
                 assert!(page.0.iter().all(|p| p >> 24 > 0 && p & 0xff_ffff >= 0x04_0404));
                 if step == 43
                     && let Some(dir) = std::env::var_os("TELEMETRY_THROUGH")
@@ -1028,19 +981,9 @@ mod tests {
         for (red, rpm, some) in [(None, 9000.0, false), (Some(5000), 4900.0, false), (Some(5000), 5400.0, true), (Some(8300), 8600.0, true)] {
             let mut page = Memory(vec![0; W * H]);
             let v = Values { rpm: Some(rpm), ..Values::default() };
-            art.draw(true, Look { red, ..Look::default() }, &v, Tyres::default(), &mut Drawn::default(), &mut page);
+            art.draw(true, Look { red, ..Look::default() }, &v, &mut Drawn::default(), &mut page);
             assert_eq!(page.0.contains(&RED), some, "{red:?} {rpm}");
         }
-    }
-
-    #[test]
-    fn the_tyres_grow_old() {
-        let t = Tyres { monitor: Some(1) };
-        assert!(t.flat() && !Tyres::default().flat());
-        let mut panel = Panel::default();
-        panel.hear_tyres(t);
-        let now = Instant::now();
-        assert_eq!((shown_tyres(&panel.tyres, now, Some(1.0)), shown_tyres(&panel.tyres, now + TYRES_STALE, Some(1.0))), (t, Tyres::default()));
     }
 
     /// Any change of width, digits and point.
@@ -1052,57 +995,78 @@ mod tests {
             for battery in [Some(9.9), Some(14.1), None, Some(0.0), Some(111.1)] {
                 let torque = rpm.zip(battery).map(|(r, b)| b * 10.0 - r / 10.0);
                 let v = Values { rpm, battery, torque, throttle: rpm.map(|r| r / 90.0), ..Values::default() };
-                art.draw(true, Look::default(), &v, Tyres::default(), &mut drawn, &mut page);
+                art.draw(true, Look::default(), &v, &mut drawn, &mut page);
                 let mut fresh = Memory(vec![0; W * H]);
-                art.draw(true, Look::default(), &v, Tyres::default(), &mut Drawn::default(), &mut fresh);
+                art.draw(true, Look::default(), &v, &mut Drawn::default(), &mut fresh);
                 assert!(page.0 == fresh.0, "{rpm:?} {battery:?}");
             }
         }
     }
 
+    /// A value that is good for `life` seconds from `t` on.
+    fn known(value: f32, life: u64, t: Instant) -> Option<Timed<f32>> {
+        crate::cardata::tests::message(0, 0, 0, "", t).good(value, life)
+    }
+
     #[test]
-    fn the_listeners_line() {
-        let line = |text: &str| signal(&serde_json::from_str(text).unwrap());
-        let v = line(r#"{"signal":"car","rpm":1500,"pedal":127,"torque":-60.5,"coolant":-13,"battery":14.10}"#).unwrap();
-        assert_eq!((v.rpm, v.torque, v.coolant, v.battery), (Some(1500.0), Some(0.0), Some(-13.0), Some(14.1)), "drag is not shown");
-        assert_eq!((v.throttle, v.oil, v.outside), (Some(50.0), None, None));
-        assert_eq!((v.power, v.off), (Some(0.0), false));
-        let pull = line(r#"{"signal":"car","rpm":7024,"torque":400,"fuel":47,"range":307}"#).unwrap();
-        assert_eq!((pull.power, pull.torque, pull.fuel, pull.range), (Some(400.0), Some(400.0), Some(47.0), Some(307.0)));
-        assert_eq!(line(r#"{"signal":"car"}"#), Some(Values::default()));
-        assert_eq!(line(r#"{"signal":"car","rpm":900}"#).unwrap().power, None, "no torque, no power");
+    fn what_is_shown_of_the_car() {
+        let t = Instant::now();
+        let none = Readings::default();
+        let v = |car: &Readings| Values::of(car, t);
+        let drag = v(&Readings { rpm: known(1500.0, 3, t), torque: known(-60.5, 3, t), coolant: known(-13.0, 3, t), ..none });
+        assert_eq!((drag.rpm, drag.torque, drag.power, drag.coolant), (Some(1500.0), Some(0.0), Some(0.0), Some(-13.0)), "drag is not shown");
+        assert_eq!((drag.oil, drag.throttle, drag.off, drag.flat), (None, None, false, false));
+        assert_eq!(v(&Readings { rpm: known(7024.0, 3, t), torque: known(400.0, 3, t), ..none }).power, Some(400.0));
+        assert_eq!(v(&Readings { rpm: known(900.0, 3, t), ..none }).power, None, "no torque, no power");
+        assert_eq!(v(&none), Values::default());
         // the last report of the drive of 2026-12-27, engine off
-        let off = line(r#"{"signal":"car","rpm":0,"pedal":0,"torque":-85.0,"coolant":81,"oil":89,"battery":12.65,"fuel":47,"range":307,"outside":26.0}"#).unwrap();
+        let off = Readings {
+            rpm: known(0.0, 3, t),
+            throttle: known(0.0, 3, t),
+            torque: known(-85.0, 3, t),
+            coolant: known(81.0, 3, t),
+            oil: known(89.0, 3, t),
+            battery: known(12.65, 12, t),
+            fuel: known(47.0, 25, t),
+            range: known(307.0, 25, t),
+            outside: known(26.0, 12, t),
+            flat: None,
+        };
         let rest = Values { battery: Some(12.65), fuel: Some(47.0), range: Some(307.0), outside: Some(26.0), off: true, ..Values::default() };
-        assert_eq!(off, rest, "only what is not the engine's");
-        assert_eq!(line(r#"{"signal":"car","rpm":900,"coolant":81,"oil":207}"#).map(|v| (v.oil, v.coolant)), Some((None, Some(81.0))), "no such sensor");
-        let slow = line(r#"{"signal":"car","rpm":238,"torque":-80}"#).unwrap();
-        assert_eq!((slow.torque, slow.off), (Some(0.0), false), "running down");
-        assert!(!line(r#"{"signal":"car","torque":-60}"#).unwrap().off, "speed not known");
-        assert_eq!(line(r#"{"signal":"reverse","on":true}"#), None);
-        assert_eq!(line(r#"{"signal":"mcu","car":255}"#), None);
-        let able = |text: &str| fitted(&serde_json::from_str(text).unwrap());
-        assert_eq!((able(r#"{"signal":"mcu","car":255}"#), able(r#"{"signal":"mcu"}"#), able(r#"{"signal":"car"}"#)), (Some(255), Some(0), None));
-        assert_eq!(line(r#"{"key":"Right"}"#), None);
+        assert_eq!(v(&off), rest, "only what is not the engine's");
+        let later = Values::of(&off, t + Duration::from_secs(12));
+        assert_eq!(later, Values { fuel: Some(47.0), range: Some(307.0), ..Values::default() }, "each has its own time");
+        assert!(!v(&Readings { torque: known(-60.0, 3, t), ..none }).off, "speed not known");
+        for (flat, says) in [(true, true), (false, false)] {
+            let flat = crate::cardata::tests::message(0, 0, 0, "", t).good(flat, 15);
+            assert_eq!(v(&Readings { flat, ..none }).flat, says);
+        }
     }
 
     #[test]
     fn the_phone_hears_of_changes_only() {
-        let mut feed = Feed::default();
-        let mut line = |text: &str| feed.changed(&serde_json::from_str(text).unwrap());
-        assert_eq!(line(r#"{"signal":"car","rpm":900}"#), None);
+        let (t, mut feed) = (Instant::now(), Feed::default());
+        let car = |fuel: f32, range: f32, outside: f32| Readings {
+            fuel: known(fuel, 25, t),
+            range: known(range, 25, t),
+            outside: known(outside, 12, t),
+            ..Readings::default()
+        };
+        let mut tell = |car: Readings, now: Instant| feed.changed(&car, 61.0, now);
+        assert_eq!(tell(Readings { rpm: known(900.0, 3, t), ..Readings::default() }, t), None);
         assert_eq!(
-            line(r#"{"signal":"car","fuel":47,"range":307,"outside":-2.5}"#),
+            tell(car(47.0, 307.0, -2.5), t),
             Some(serde_json::json!({"Vehicle.Powertrain.Range": 307000, "Vehicle.Powertrain.FuelSystem.RelativeLevel": 77, "Vehicle.Exterior.AirTemperature": -3}))
         );
-        assert_eq!(line(r#"{"signal":"car","fuel":47,"range":307,"outside":-2.6}"#), None);
-        assert_eq!(line(r#"{"signal":"car","rpm":900}"#), None, "missing for a while");
-        assert_eq!(line(r#"{"signal":"car","fuel":6,"range":307}"#), Some(serde_json::json!({"Vehicle.Powertrain.FuelSystem.RelativeLevel": 10})));
+        assert_eq!(tell(car(47.0, 307.0, -2.6), t), None);
+        assert_eq!(tell(Readings::default(), t), None, "missing for a while");
+        assert_eq!(tell(car(6.0, 400.0, 9.0), t + Duration::from_secs(25)), None, "too old");
+        assert_eq!(tell(car(6.0, 307.0, -3.0), t), Some(serde_json::json!({"Vehicle.Powertrain.FuelSystem.RelativeLevel": 10})));
         for (path, value) in serde_json::json!({"Vehicle.Powertrain.Range": 307000, "Vehicle.Powertrain.FuelSystem.RelativeLevel": 77, "Vehicle.Exterior.AirTemperature": -3}).as_object().unwrap() {
             assert!(livi_core_proto::vss::check(path, value).is_ok(), "{path}");
         }
         feed.forget();
-        assert!(feed.changed(&serde_json::json!({"fuel": 6})).is_some());
+        assert!(feed.changed(&car(6.0, 307.0, -3.0), 61.0, t).is_some());
         let mut offer = |v: serde_json::Value| feed.offer(v.as_object().unwrap().clone());
         assert_eq!(offer(serde_json::json!({"a": null, "b": true})), Some(serde_json::json!({"b": true})), "what was never known is not news");
         assert_eq!(offer(serde_json::json!({"a": null, "b": true})), None);
@@ -1113,17 +1077,16 @@ mod tests {
     #[test]
     fn the_heading_says_what_is_known() {
         let art = Art::load().expect("the pictures");
-        let heading = |live, v: Values, t: Tyres| {
+        let heading = |live, v: Values| {
             let mut drawn = Drawn::default();
-            art.draw(live, Look::default(), &v, t, &mut drawn, &mut Memory(vec![0; W * H]));
+            art.draw(live, Look::default(), &v, &mut drawn, &mut Memory(vec![0; W * H]));
             drawn.note
         };
-        let (none, flat) = (Tyres::default(), Tyres { monitor: Some(1) });
         let off = Values { off: true, fuel: Some(47.0), ..Values::default() };
-        assert_eq!(heading(false, demo(1.0), none), Some(0));
-        assert_eq!(heading(true, demo(1.0), none), Some(1));
-        assert_eq!((heading(true, off, none), heading(true, off, flat)), (Some(3), Some(2)));
-        assert_eq!(heading(true, Values::default(), none), Some(4));
+        assert_eq!(heading(false, demo(1.0)), Some(0));
+        assert_eq!(heading(true, demo(1.0)), Some(1));
+        assert_eq!((heading(true, off), heading(true, Values { flat: true, ..off })), (Some(3), Some(2)));
+        assert_eq!(heading(true, Values::default()), Some(4));
     }
 
     /// Made-up values only until the car's first; never again after it.
@@ -1133,11 +1096,11 @@ mod tests {
         let now = Instant::now();
         assert_eq!(shown(&panel.heard, now, Some(3.0)), (false, demo(3.0)));
         assert_eq!(shown(&panel.heard, now, None), (true, Values::default()), "nor before, on a car");
-        let v = Values { rpm: Some(900.0), ..Values::default() };
-        panel.hear(v);
         let now = Instant::now();
+        panel.hear(Readings { rpm: known(900.0, 3, now), ..Readings::default() });
+        let v = Values { rpm: Some(900.0), ..Values::default() };
         assert_eq!(shown(&panel.heard, now, Some(3.0)), (true, v));
-        assert_eq!(shown(&panel.heard, now + STALE, Some(3.0)), (true, Values::default()));
+        assert_eq!(shown(&panel.heard, now + Duration::from_secs(3), Some(3.0)), (true, Values::default()));
     }
 
     #[test]
@@ -1157,7 +1120,6 @@ mod tests {
             changed: Condvar::new(),
             layer: Layer::open_raw(&path).unwrap(),
             heard: Heard::default(),
-            tyres: HeardTyres::default(),
         });
         let words = || {
             let b = std::fs::read(&path).unwrap();

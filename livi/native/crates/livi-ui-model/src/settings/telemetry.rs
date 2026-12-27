@@ -3,9 +3,10 @@
 // Additional terms: see NOTICE
 //
 // OpenP2000 (fork only, test build): Settings > Car > Telemetry, gauges beside
-// CarPlay, on the driver's side. The row is there only once the MCU has said
-// that it can report car data (`set_fitted`, from the listener's
-// {"signal":"mcu","car":255}); the vehicle maker's MCU application never does.
+// CarPlay, on the driver's side. The rows are there only once the MCU has said
+// that it passes on the car's messages, in a way this build knows (`set_mcu`);
+// with another format there is one row that says what to update. The vehicle
+// maker's MCU application says nothing, and there is no row.
 // OPENP2000_TELEMETRY_DEMO=1 (a computer, a test) shows it without, and the
 // gauges then have made-up values.
 //
@@ -28,8 +29,7 @@
 //                              used with an engine that has a turbo
 //     boost=N                  its most, in psi
 //     warnings=on|off          Car warnings, the banner over the phone's picture;
-//                              without the line: on. Only with an MCU that
-//                              passes on the car's messages (16/C1, 16/42)
+//                              without the line: on
 //     telemetry=on|off         the switch; without the file: off
 //
 // The file's path can be moved: OPENP2000_TELEMETRY_FILE.
@@ -77,6 +77,8 @@ const BOOSTS: [(u8, &str, &str); 8] = [
     (15, "15", "15 psi"),
 ];
 const USUAL_BOOST: u8 = 6;
+const NOTE: &str = "note";
+const NOTE_PATH: &str = "openp2000Telemetry.note";
 const WARNINGS: &str = "warnings";
 const WARNINGS_PATH: &str = "openp2000Telemetry.warnings";
 /// The panel's width, and what earlier test builds asked CarPlay to leave free.
@@ -86,6 +88,34 @@ pub const WIDTH: u32 = 384;
 pub const GLASS_WIDTH: u32 = 392;
 /// A file longer than this is not ours.
 const MAX_BYTES: usize = 1024;
+
+/// What the MCU says of the car's messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mcu {
+    /// Nothing: the maker's own application, as far as is known.
+    #[default]
+    Silent,
+    /// It passes them on in an older format than this build speaks.
+    TooOld,
+    /// In a newer one.
+    TooNew,
+    /// From a car this build cannot read.
+    OtherCar,
+    /// It passes them on, and this build can read them.
+    Ready,
+}
+
+impl Mcu {
+    /// Why there are no gauges, for the row in their place.
+    fn why_not(self) -> Option<&'static str> {
+        match self {
+            Self::Silent | Self::Ready => None,
+            Self::TooOld => Some("Update the MCU"),
+            Self::TooNew => Some("Update OpenP2000"),
+            Self::OtherCar => Some("Not for this car yet"),
+        }
+    }
+}
 
 /// The edge of the screen the panel is at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,16 +160,13 @@ struct State {
     boost: u8,
     /// The car's warnings are not wanted over the phone's picture.
     quiet: bool,
-    /// The MCU passes on the car's messages.
-    relay: bool,
     /// The switch, as the driver left it.
     wish: bool,
     /// What the file says about the room.
     beside: Option<Side>,
     /// The file is an earlier build's: its room has another width.
     old: bool,
-    /// The MCU can report car data.
-    fitted: bool,
+    mcu: Mcu,
     /// Asked of core and not yet in its configuration.
     asked: Option<Option<Side>>,
 }
@@ -151,11 +178,10 @@ impl Default for State {
             blower: Blower::None,
             boost: USUAL_BOOST,
             quiet: false,
-            relay: false,
             wish: false,
             beside: None,
             old: false,
-            fitted: false,
+            mcu: Mcu::Silent,
             asked: None,
         }
     }
@@ -240,26 +266,14 @@ pub fn demo() -> bool {
     std::env::var_os("OPENP2000_TELEMETRY_DEMO").is_some_and(|v| v == "1")
 }
 
-/// The MCU's word: the values it can report, 0 for none. Whether the row
-/// appears by this.
-pub fn set_fitted(values: u64) -> bool {
-    with(|s| values != 0 && !std::mem::replace(&mut s.fitted, true))
-}
-
-/// Whether the MCU passes on the car's messages; whether the row for the
-/// warnings appears by this.
-pub fn set_relay(on: bool) -> bool {
-    with(|s| on && !std::mem::replace(&mut s.relay, true))
-}
-
-/// The MCU passes on the car's messages.
-pub fn relay() -> bool {
-    with(|s| s.relay)
+/// The MCU's word. Whether that is news, and the rows change by it.
+pub fn set_mcu(mcu: Mcu) -> bool {
+    with(|s| std::mem::replace(&mut s.mcu, mcu) != mcu)
 }
 
 /// The car's warnings are to be shown over the phone's picture.
 pub fn warnings() -> bool {
-    with(|s| s.relay && !s.quiet)
+    with(|s| s.mcu == Mcu::Ready && !s.quiet)
 }
 
 /// The engine in the car, if the driver chose one.
@@ -274,7 +288,7 @@ pub fn blower() -> Option<(Blower, u8)> {
 }
 
 fn fitted(state: &State) -> bool {
-    state.fitted || demo()
+    state.mcu == Mcu::Ready || demo()
 }
 
 /// The switch, whatever the MCU can do.
@@ -327,18 +341,29 @@ pub fn arrange(config: &Value) -> Vec<Change> {
 }
 
 /// The rows, for the Car section; none where this is not the unit or its MCU
-/// has no car data.
+/// says nothing of the car.
 pub fn nodes() -> Vec<Node> {
     // (not in this crate's own tests: the tree they compare is LIVI's)
-    let (gauges, relay) = with(|s| (fitted(s), s.relay));
-    if cfg!(test) || !car_setting::available() || !gauges {
+    if cfg!(test) || !car_setting::available() {
         return Vec::new();
     }
+    rows(&with(|s| *s))
+}
+
+fn rows(state: &State) -> Vec<Node> {
+    if !fitted(state) {
+        return state.mcu.why_not().map(|_| note_row()).into_iter().collect();
+    }
     let mut out = vec![row(), engine_row(), blower_row(), boost_row()];
-    if relay {
+    if state.mcu == Mcu::Ready {
         out.push(warnings_row());
     }
     out
+}
+
+/// A value only: why there are no gauges.
+fn note_row() -> Node {
+    Node::select(Label::plain("Telemetry"), NOTE_PATH, Vec::new()).icon("telemetry").display_value()
 }
 
 fn warnings_row() -> Node {
@@ -381,7 +406,7 @@ fn boost_row() -> Node {
 
 /// Whether the node is one of the choices, or a page showing one: what needs the values.
 pub fn is_page(node: &Node) -> bool {
-    let ours = |path: &str| [ENGINE_PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH].contains(&path);
+    let ours = |path: &str| [ENGINE_PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, NOTE_PATH].contains(&path);
     ours(node.path) || node.children().iter().any(|c| ours(c.path))
 }
 
@@ -405,6 +430,7 @@ pub fn value() -> Value {
         BLOWER: state.blower.key(),
         BOOST: state.boost.to_string(),
         WARNINGS: warnings(),
+        NOTE: state.mcu.why_not().unwrap_or(""),
     })
 }
 
@@ -547,7 +573,15 @@ mod tests {
         assert_eq!(areas(arrange(&config(1, 0, 0))), None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), render(&State { wish: true, ..State::default() }), "the switch is kept");
         // It has: the driver's side, and the other when that changes.
-        assert!(!set_fitted(0) && set_fitted(255) && !set_fitted(255));
+        let labels = || rows(&with(|s| *s)).iter().map(|n| n.path).collect::<Vec<_>>();
+        assert!(labels().is_empty(), "the maker's own application");
+        for (mcu, note) in [(Mcu::TooOld, "Update the MCU"), (Mcu::TooNew, "Update OpenP2000"), (Mcu::OtherCar, "Not for this car yet")] {
+            assert!(set_mcu(mcu) && !set_mcu(mcu) && !on() && !warnings());
+            assert_eq!((labels(), super::value()[NOTE].as_str()), (vec![NOTE_PATH], Some(note)));
+            assert_eq!(areas(arrange(&config(1, 0, 0))), None, "no room either");
+        }
+        assert!(set_mcu(Mcu::Ready) && !set_mcu(Mcu::Ready));
+        assert_eq!(labels(), [PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, WARNINGS_PATH]);
         assert!(on());
         assert_eq!(areas(arrange(&config(1, 0, 384))), Some((0, 392)), "an earlier build's room is not enough");
         assert_eq!(areas(arrange(&config(1, 0, 392))), None);
@@ -572,8 +606,6 @@ mod tests {
         }
         assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { ENGINE: engines::NONE, ELSEWHERE: "S65" } }))]).is_empty());
         assert_eq!((engine(), super::value()[ENGINE_NAME].as_str()), (None, Some("Not chosen")));
-        assert!(!warnings() && !set_relay(false) && set_relay(true) && !set_relay(true));
-        assert!(on() && relay());
         assert!(warnings(), "on without a choice");
         for on in [false, true] {
             assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { WARNINGS: on } }))]).is_empty());

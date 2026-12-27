@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-//! Two of the car's messages (`relay.rs`) that nothing on the screen uses yet:
+//! Two of the car's messages (`bmw.rs`) that nothing on the screen uses yet:
 //! they are written to the log, for a boost figure from what the engine burns
 //! and for telling cars apart (test build).
 //!
@@ -18,10 +18,10 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use super::cardata::Message;
 
-/// Pedal, of 254.
-const FULL: u64 = 200;
+/// Pedal, %.
+const FULL: f32 = 78.0;
 const LINES: u32 = 300;
 /// The fuel is asked for this long after the pedal was last down: a gear change.
 const HOLD: Duration = Duration::from_secs(3);
@@ -37,7 +37,7 @@ pub struct Engine {
     /// Since the last line: tenths of a second, microlitres.
     burnt: (u32, u32),
     /// Engine speed, pedal, torque.
-    now: Option<(u64, u64, f64)>,
+    now: Option<(f32, f32, f32)>,
     /// When the pedal was last down.
     down: Option<Instant>,
     lines: u32,
@@ -45,12 +45,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// A line of car data: what the engine did meanwhile.
-    pub fn car(&mut self, line: &Value, at: Instant) {
-        self.now = match (line["rpm"].as_u64(), line["pedal"].as_u64(), line["torque"].as_f64()) {
-            (Some(rpm), Some(pedal), Some(torque)) => Some((rpm, pedal, torque)),
-            _ => None,
-        };
+    /// Engine speed, pedal and torque, if all are known: what the engine does.
+    pub fn runs(&mut self, now: Option<(f32, f32, f32)>, at: Instant) {
+        self.now = now;
         if self.now.is_some_and(|n| n.1 >= FULL) {
             self.down = Some(at);
         }
@@ -61,17 +58,14 @@ impl Engine {
         self.lines < LINES && self.down.is_some_and(|down| at.saturating_duration_since(down) < HOLD)
     }
 
-    /// Whether the line is one of the two messages, and what to log.
-    pub fn hear(&mut self, line: &Value, at: Instant) -> Option<Option<String>> {
-        if line["signal"] != "can" || line["cic"] == true {
-            return None;
-        }
-        let d = |i: usize| line["d"][i].as_u64().and_then(|v| u8::try_from(v).ok());
-        match line["id"].as_u64() {
-            Some(0x1d0) => Some(self.fuel(d(2)? % 16, u16::from_le_bytes([d(4)?, d(5)?]), 598 + 2 * u32::from(d(3)?), at)),
-            Some(0x388) => {
-                let kind = [d(0)?, d(1)?, d(2)?, d(3)?, d(4)?, d(5)?, d(6)?];
-                Some((self.kind.replace(kind) != Some(kind)).then(|| told(kind)))
+    /// What to log of a message.
+    pub fn hear(&mut self, m: &Message, at: Instant) -> Option<String> {
+        let d = m.d;
+        match (m.id, m.len) {
+            (0x1d0, 6..) => self.fuel(d[2] % 16, u16::from_le_bytes([d[4], d[5]]), 598 + 2 * u32::from(d[3]), at),
+            (0x388, 7..) => {
+                let kind = [d[0], d[1], d[2], d[3], d[4], d[5], d[6]];
+                (self.kind.replace(kind) != Some(kind)).then(|| told(kind))
             }
             _ => None,
         }
@@ -94,7 +88,7 @@ impl Engine {
         }
         self.lines += 1;
         let (tenths, ul) = std::mem::take(&mut self.burnt);
-        Some(format!("full throttle: {rpm} rpm, pedal {pedal}/254, {torque} Nm, {ul} ul of fuel in {tenths}/10 s, {hpa} hPa outside"))
+        Some(format!("full throttle: {rpm} rpm, pedal {pedal:.0} %, {torque} Nm, {ul} ul of fuel in {tenths}/10 s, {hpa} hPa outside"))
     }
 }
 
@@ -132,40 +126,43 @@ fn told(d: [u8; 7]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::cardata::tests::message;
 
-    fn message(count: u8, fuel: u16) -> Value {
+    fn burnt(count: u8, fuel: u16, at: Instant) -> Message {
         let [a, b] = fuel.to_le_bytes();
-        json!({"signal": "can", "id": 0x1d0, "cic": false, "part": 0, "age": 0, "d": [120, 110, 0x60 | count, 211, a, b, 13, 0x9c]})
+        message(0, 0x1d0, 0, &format!("786e{:02x}d3{a:02x}{b:02x}0d9c", 0x60 | count), at)
     }
 
     #[test]
     fn full_throttle_is_logged_once_a_second() {
         let (t, mut e) = (Instant::now(), Engine::default());
-        let mut run = |pedal: u64, from: u32, gap: u64| -> Vec<String> {
-            e.car(&json!({"signal": "car", "rpm": 6000, "pedal": pedal, "torque": 390.5}), t);
+        let mut run = |pedal: f32, from: u32, gap: u64| -> Vec<String> {
+            e.runs(Some((6000.0, pedal, 390.5)), t);
             (from..from + 40)
                 .step_by(2) // (every second one is lost)
-                .filter_map(|n| e.hear(&message((n % 15) as u8, (n * 3000) as u16), t + Duration::from_millis(u64::from(n) * gap)).unwrap())
+                .filter_map(|n| {
+                    let at = t + Duration::from_millis(u64::from(n) * gap);
+                    e.hear(&burnt((n % 15) as u8, (n * 3000) as u16, at), at)
+                })
                 .collect()
         };
-        assert!(run(40, 0, 100).is_empty(), "not at part throttle");
-        let lines = run(254, 40, 100);
+        assert!(run(40.0, 0, 100).is_empty(), "not at part throttle");
+        let lines = run(100.0, 40, 100);
         assert_eq!(lines.len(), 4);
-        assert!(lines.iter().all(|l| l == "full throttle: 6000 rpm, pedal 254/254, 390.5 Nm, 30000 ul of fuel in 10/10 s, 1020 hPa outside"), "{lines:?}");
-        assert!(run(254, 80, 900).is_empty(), "too far apart");
+        assert!(lines.iter().all(|l| l == "full throttle: 6000 rpm, pedal 100 %, 390.5 Nm, 30000 ul of fuel in 10/10 s, 1020 hPa outside"), "{lines:?}");
+        assert!(run(100.0, 80, 900).is_empty(), "too far apart");
         assert!(e.wants(t) && e.wants(t + HOLD / 2) && !e.wants(t + HOLD) && !Engine::default().wants(t));
     }
 
     #[test]
     fn the_car_says_what_it_is_once() {
         let (t, mut e) = (Instant::now(), Engine::default());
-        let line = json!({"signal": "can", "id": 0x388, "cic": false, "part": 0, "age": 1, "d": [8, 1, 0x78, 0x25, 0xe4, 6, 40, 0]});
-        let said = e.hear(&line, t).unwrap().unwrap();
+        let kind = message(0, 0x388, 0, "08017825e4062800", t);
+        let said = e.hear(&kind, t).unwrap();
         assert!(said.starts_with("the car says: E90, 8 cylinders, petrol, 4000 cc, power class 14, right-hand drive"), "{said}");
-        assert_eq!(e.hear(&line, t), Some(None));
-        for other in [json!({"signal": "can", "id": 0x31d, "cic": false, "d": [0, 254, 0, 0, 0, 0, 0, 0]}), json!({"signal": "car"}), json!({"signal": "can", "id": 0x1d0, "d": [1]})] {
-            assert_eq!(e.hear(&other, t), None, "not ours, or not whole");
+        assert_eq!(e.hear(&kind, t), None);
+        for (id, hex) in [(0x31d, "00fe"), (0x1d0, "01"), (0x388, "0801")] {
+            assert_eq!(e.hear(&message(0, id, 0, hex, t), t), None, "not ours, or not whole");
         }
     }
 }
