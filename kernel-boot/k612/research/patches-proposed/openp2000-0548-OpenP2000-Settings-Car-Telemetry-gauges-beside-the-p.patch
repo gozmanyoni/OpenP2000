@@ -10,6 +10,9 @@ it: the engine and supercharger choices, an estimated boost, warnings of the
 car over the phone's picture, and range, temperature, tyres, doors and position
 for CarPlay.
 
+An engine that comes with a turbo or a supercharger has no supercharger rows and
+no estimate of boost.
+
 The numbers and titles of the warnings are from Klemme15 (Expos-AI, GPL-3.0),
 the messages' layouts from superwofy/E9X-M-CAN-Integration-Module and
 mr-perfekt/bmw-cic-tpms.
@@ -19,10 +22,10 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
  native/crates/livi-ui-model/src/icons.rs      |    1 +
  .../livi-ui-model/src/settings/car_setting.rs |    3 +-
- .../livi-ui-model/src/settings/engines.rs     |  158 +++
+ .../livi-ui-model/src/settings/engines.rs     |  175 +++
  .../crates/livi-ui-model/src/settings/mod.rs  |    2 +
  .../livi-ui-model/src/settings/schemas/car.rs |    4 +
- .../livi-ui-model/src/settings/telemetry.rs   |  578 ++++++++
+ .../livi-ui-model/src/settings/telemetry.rs   |  591 ++++++++
  .../crates/livi-ui-model/src/settings/view.rs |   12 +-
  .../livi-ui/examples/openp2000/artwork.rs     |    5 +-
  .../examples/openp2000/car_messages.tsv       |  399 ++++++
@@ -30,7 +33,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  .../livi-ui/examples/openp2000/notice.rs      |  369 +++++
  .../livi-ui/examples/openp2000/relay.rs       |  488 +++++++
  .../livi-ui/examples/openp2000/telemetry.rs   | 1190 +++++++++++++++++
- .../livi-ui/examples/openp2000_simulator.rs   |  314 ++++-
+ .../livi-ui/examples/openp2000_simulator.rs   |  331 ++++-
  .../examples/p2000-art/notice-glyphs.png      |  Bin 0 -> 10102 bytes
  .../examples/p2000-art/notice-icon.png        |  Bin 0 -> 530 bytes
  .../livi-ui/examples/p2000-art/notice.py      |   37 +
@@ -42,7 +45,7 @@ Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
  native/crates/livi-ui/src/settings_ui.rs      |    1 +
  native/crates/livi-ui/ui/app.slint            |    8 +-
  native/crates/livi-ui/ui/home.slint           |    8 +-
- 25 files changed, 3843 insertions(+), 19 deletions(-)
+ 25 files changed, 3890 insertions(+), 19 deletions(-)
  create mode 100644 native/crates/livi-ui-model/src/settings/engines.rs
  create mode 100644 native/crates/livi-ui-model/src/settings/telemetry.rs
  create mode 100644 native/crates/livi-ui/examples/openp2000/car_messages.tsv
@@ -94,10 +97,10 @@ index cfab6c6..dec7727 100644
  
 diff --git a/native/crates/livi-ui-model/src/settings/engines.rs b/native/crates/livi-ui-model/src/settings/engines.rs
 new file mode 100644
-index 0000000..15b3cb2
+index 0000000..9d44a2c
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/engines.rs
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,175 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
@@ -134,6 +137,19 @@ index 0000000..15b3cb2
 +
 +const fn engine(key: &'static str, name: &'static str, fuel: Fuel, red: u16) -> Engine {
 +    Engine { key, name, fuel, red: if red == 0 { None } else { Some(red) } }
++}
++
++/// The petrol engines that come with a turbo or a supercharger (the hybrids).
++const FORCED: &[&str] = &[
++    "n20", "n54", "n55", "n63", "s63", "997t", "991t", "caye48t", "cayehy", "caye36t", "pana48t", "pana30t", "panahy", "macan20", "macan30", "macan36",
++];
++
++impl Engine {
++    /// It has boost of its own, as every diesel here. What it is cannot be told
++    /// from engine speed and pedal, so there is no supercharger to choose for it.
++    pub fn forced(&self) -> bool {
++        self.fuel == Fuel::Diesel || FORCED.contains(&self.key)
++    }
 +}
 +
 +type Groups = &'static [(&'static str, &'static [Engine])];
@@ -252,6 +268,10 @@ index 0000000..15b3cb2
 +                assert!(e.red.is_none_or(|red| range.contains(&red)), "{e:?}");
 +            }
 +        }
++        let all = || [Car::Cic, Car::Pcm30].into_iter().flat_map(|car| of(car).iter().flat_map(|g| g.1));
++        assert!(FORCED.iter().all(|key| all().any(|e| e.key == *key)));
++        assert!(all().all(|e| e.forced() || !e.name.to_lowercase().contains("turbo")));
++        assert!(["s65", "s85", "n52b30", "n62"].iter().all(|key| !find(key).unwrap().forced()));
 +        assert_eq!(find("s65").and_then(|e| e.red), Some(8400));
 +        assert!(find("997c").is_none(), "not a BMW's");
 +    }
@@ -285,10 +305,10 @@ index 4ed9339..7f71faa 100644
  }
 diff --git a/native/crates/livi-ui-model/src/settings/telemetry.rs b/native/crates/livi-ui-model/src/settings/telemetry.rs
 new file mode 100644
-index 0000000..006566c
+index 0000000..28a2c3b
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/telemetry.rs
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,591 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
@@ -315,7 +335,8 @@ index 0000000..006566c
 +//                              for a plain margin (core reads this line)
 +//     engine=KEY               the engine in the car (engines.rs); none: not chosen
 +//     blower=off|flat|rising   a supercharger, by how its boost follows the
-+//                              engine's speed: the boost tile, estimated
++//                              engine's speed: the boost tile, estimated; not
++//                              used with an engine that has a turbo
 +//     boost=N                  its most, in psi
 +//     warnings=on|off          Car warnings, the banner over the phone's picture;
 +//                              without the line: on. Only with an MCU that
@@ -331,7 +352,7 @@ index 0000000..006566c
 +use serde_json::{Value, json};
 +
 +use crate::settings::{car_setting, engines};
-+use crate::settings::node::{Kind, Label, Node, text_choice};
++use crate::settings::node::{Condition, Kind, Label, Node, text_choice};
 +use crate::settings::view::Change;
 +
 +pub const FILE: &str = "/newroot/var/lib/openp2000/telemetry.conf";
@@ -346,6 +367,9 @@ index 0000000..006566c
 +const ENGINE_NAME: &str = "engineName";
 +const ENGINE_NAME_PATH: &str = "openp2000Telemetry.engineName";
 +/// Always empty: what a list shows that does not have the chosen engine.
++/// "yes" with an engine that has boost of its own ([`engines::Engine::forced`]).
++const FORCED: &str = "forced";
++const NO_BLOWER: Condition = Condition::Matches(&[("openp2000Telemetry.forced", &["yes"])]);
 +const ELSEWHERE: &str = "elsewhere";
 +const ELSEWHERE_PATH: &str = "openp2000Telemetry.elsewhere";
 +const BLOWER: &str = "blower";
@@ -554,9 +578,10 @@ index 0000000..006566c
 +    with(|s| s.engine)
 +}
 +
-+/// The supercharger and the most it gives, in psi, if there is one.
++/// The supercharger and the most it gives, in psi, if there is one. None with an
++/// engine that has a turbo; the choice made before stays in the file.
 +pub fn blower() -> Option<(Blower, u8)> {
-+    with(|s| (s.blower != Blower::None).then_some((s.blower, s.boost)))
++    with(|s| (s.blower != Blower::None && !s.engine.is_some_and(|e| e.forced())).then_some((s.blower, s.boost)))
 +}
 +
 +fn fitted(state: &State) -> bool {
@@ -653,6 +678,7 @@ index 0000000..006566c
 +        .icon("telemetry")
 +        .display_value()
 +        .page(Label::plain("Supercharger"))
++        .hidden(NO_BLOWER)
 +}
 +
 +fn boost_row() -> Node {
@@ -661,6 +687,7 @@ index 0000000..006566c
 +        .icon("telemetry")
 +        .display_value()
 +        .page(Label::plain("Maximum boost"))
++        .hidden(NO_BLOWER)
 +}
 +
 +/// Whether the node is one of the choices, or a page showing one: what needs the values.
@@ -685,6 +712,7 @@ index 0000000..006566c
 +        ENGINE: state.engine.map_or(engines::NONE, |e| e.key),
 +        ENGINE_NAME: state.engine.map_or("Not chosen", |e| e.name),
 +        ELSEWHERE: "",
++        FORCED: if state.engine.is_some_and(|e| e.forced()) { "yes" } else { "no" },
 +        BLOWER: state.blower.key(),
 +        BOOST: state.boost.to_string(),
 +        WARNINGS: warnings(),
@@ -848,6 +876,11 @@ index 0000000..006566c
 +        assert_eq!((engine().unwrap().key, blower()), ("s65", Some((Blower::Flat, 7))));
 +        let kept = parse(&std::fs::read_to_string(&path).unwrap());
 +        assert_eq!((kept.engine, kept.blower, kept.boost), (engine(), Blower::Flat, 7));
++        // A turbo engine: no supercharger, until the engine is another again.
++        for (key, there) in [("n54", false), ("n57", false), ("n52b30", true)] {
++            assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { ENGINE: key } }))]).is_empty());
++            assert_eq!((blower().is_some(), super::value()[FORCED] == "no", super::value()[BLOWER].as_str()), (there, there, Some("flat")), "{key}");
++        }
 +        assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { ENGINE: engines::NONE, ELSEWHERE: "S65" } }))]).is_empty());
 +        assert_eq!((engine(), super::value()[ENGINE_NAME].as_str()), (None, Some("Not chosen")));
 +        assert!(!warnings() && !set_relay(false) && set_relay(true) && !set_relay(true));
@@ -3582,7 +3615,7 @@ index 0000000..05f7cfe
 +    }
 +}
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
-index fc419d6..d5af00a 100644
+index fc419d6..14ada01 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.rs
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
 @@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
@@ -3670,7 +3703,7 @@ index fc419d6..d5af00a 100644
      if tyres::available() {
          assert_eq!(labels.pop().as_deref(), Some("Tyres"));
          assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
-@@ -4496,6 +4535,53 @@ fn car_rows_checks(
+@@ -4496,6 +4535,70 @@ fn car_rows_checks(
      tap(ui, "Down")?;
      assert_eq!(ui.global::<Focus>().get_main_index(), stops);
      capture("car-setting-last-row")?;
@@ -3717,14 +3750,31 @@ index fc419d6..d5af00a 100644
 +        assert_eq!(shown, [format!("{list}: {}", key.name)], "only the list that has it says so");
 +    }
 +    capture("telemetry-engine-chosen")?;
++    // The last list is the diesels: no supercharger rows with one of them.
++    let there = || [value_of("Supercharger").is_some(), value_of("Maximum boost").is_some()];
++    let engines_page = || -> Result<(), Box<dyn std::error::Error>> {
++        let node = c.borrow().rows.iter().find(|r| r.label == "Engine").ok_or("Engine")?.node;
++        c.borrow_mut().open_touch(ui, node);
++        Ok(())
++    };
++    tap(ui, "Escape")?;
++    assert_eq!(there(), [true, true]);
++    engines_page()?;
++    choose(&lists.last().ok_or("lists")?.0, 1)?;
++    assert!(telemetry_setting::engine().is_some_and(|e| e.forced()));
++    tap(ui, "Escape")?;
++    assert_eq!((title().as_str(), there()), ("Car", [false, false]), "no supercharger for an engine with a turbo");
++    capture("telemetry-rows-turbo")?;
++    engines_page()?;
 +    choose(&lists[0].0, 0)?;
 +    assert!(telemetry_setting::engine().is_none());
 +    tap(ui, "Escape")?;
 +    assert_eq!(value_of("Engine").as_deref(), Some("Not chosen"));
++    assert_eq!(there(), [true, true]);
      if tyres::available() {
          let home = || ui.global::<Art>().get_home().to_rgba8().map(|p| p.as_bytes().to_vec());
          let winter = home();
-@@ -4517,6 +4603,24 @@ fn car_rows_checks(
+@@ -4517,6 +4620,24 @@ fn car_rows_checks(
          }
          assert!(!file.exists() && calls().is_empty(), "the tyres are not the car's");
      }
@@ -3749,7 +3799,7 @@ index fc419d6..d5af00a 100644
      // The camera's format: a stick's own setting stays, nothing goes to the car.
      let camera = camera_format::file_path();
      if let Some(dir) = camera.parent() {
-@@ -6534,6 +6638,26 @@ fn run_with_core(
+@@ -6534,6 +6655,26 @@ fn run_with_core(
      // (`core_link::waiting`), so that queued knob steps cost one frame.
      let mut owed = false;
      let mut taken = 0;
@@ -3776,7 +3826,7 @@ index fc419d6..d5af00a 100644
      loop {
          let waited_from = std::time::Instant::now();
          // How long the connecting overlay's wait was meant to be (frame log).
-@@ -6546,8 +6670,10 @@ fn run_with_core(
+@@ -6546,8 +6687,10 @@ fn run_with_core(
                  None => {
                      owed = false;
                      if flip_blank(ui, &controller.borrow(), reversing.on()) {
@@ -3787,7 +3837,7 @@ index fc419d6..d5af00a 100644
                      snapshot(
                          ui,
                          window,
-@@ -6629,6 +6755,7 @@ fn run_with_core(
+@@ -6629,6 +6772,7 @@ fn run_with_core(
                  calibration_wait(&controller, &touch, waited_from)
                      .into_iter()
                      .chain(controller.media_wait())
@@ -3795,7 +3845,7 @@ index fc419d6..d5af00a 100644
                      .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
              }) {
                  Ok(msg) => msg,
-@@ -6721,6 +6848,7 @@ fn run_with_core(
+@@ -6721,6 +6865,7 @@ fn run_with_core(
                  }
                  client = None;
                  welcomed = false;
@@ -3803,7 +3853,7 @@ index fc419d6..d5af00a 100644
                  let mut c = controller.borrow_mut();
                  c.core = None;
                  c.core_state_changed(ui);
-@@ -6744,6 +6872,64 @@ fn run_with_core(
+@@ -6744,6 +6889,64 @@ fn run_with_core(
                      tell_night(&client, night.heard(on));
                      continue;
                  }
@@ -3868,7 +3918,7 @@ index fc419d6..d5af00a 100644
                  // The window's `--demo`: what only a phone brings up.
                  if client.is_none() && Controller::demo_state().is_some()
                      && let Some(what) = event["demo"].as_str()
-@@ -6907,6 +7093,15 @@ fn run_with_core(
+@@ -6907,6 +7110,15 @@ fn run_with_core(
          } else {
              on_projection || controller.borrow().media_through(ui)
          });
@@ -3884,7 +3934,7 @@ index fc419d6..d5af00a 100644
          emit_pass(core_time);
          // A touch that went to the phone changed nothing here, unless it
          // rested long enough to open the calibration.
-@@ -7022,10 +7217,22 @@ fn seams(
+@@ -7022,10 +7234,22 @@ fn seams(
  /// (alpha 0, which `write_rect` writes as zeros). Conservative: anything that
  /// could draw a pixel says no, and then the page is rendered as always.
  fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
@@ -3909,7 +3959,7 @@ index fc419d6..d5af00a 100644
          && !ui.get_main_mask().shown
          && !ui.get_held()
          && !ui.get_video_shown()
-@@ -7038,8 +7245,32 @@ fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+@@ -7038,8 +7262,32 @@ fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
          && !o.get_phone_shown()
          && o.get_connect_alpha() == 0.0
          && c.pairing.is_none()
@@ -3944,7 +3994,7 @@ index fc419d6..d5af00a 100644
  }
  
  /// `--core`: the flip to the phone's picture without a full-screen software
-@@ -7083,6 +7314,39 @@ fn flip_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+@@ -7083,6 +7331,39 @@ fn flip_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
      true
  }
  
@@ -3984,7 +4034,7 @@ index fc419d6..d5af00a 100644
  /// `--core`: whether transparent pixels are holes for the video from now on.
  /// Only the page that shows the phone is one. Any other page is opaque as a
  /// whole, also where it draws nothing, or the video of a session running
-@@ -7293,8 +7557,25 @@ impl LinuxFramebuffer {
+@@ -7293,8 +7574,25 @@ impl LinuxFramebuffer {
          w: usize,
          h: usize,
      ) -> std::io::Result<()> {
@@ -4011,7 +4061,7 @@ index fc419d6..d5af00a 100644
          let bytes = (self.var.bits_per_pixel / 8) as usize;
          let component = |v: u8, b: FbBitfield| -> u32 {
              if b.length == 0 {
-@@ -7329,7 +7610,7 @@ impl LinuxFramebuffer {
+@@ -7329,7 +7627,7 @@ impl LinuxFramebuffer {
          let over_video = OVER_VIDEO.with(Cell::get);
          let mut row = vec![0u8; w * bytes];
          for line_y in y..y + h {
@@ -4020,7 +4070,7 @@ index fc419d6..d5af00a 100644
              if bgrx {
                  for (out, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
                      *out = match visible(p, holes, over_video) {
-@@ -7897,6 +8178,25 @@ mod list_render_tests {
+@@ -7897,6 +8195,25 @@ mod list_render_tests {
          ui.set_phone(PhoneState::Connected);
          assert!(!page_is_blank(&ui, &c, false), "a phone without a picture draws its page");
          ui.set_phone(PhoneState::Streaming);

@@ -91,9 +91,10 @@ separately for that unit.
    here.
 3. Settings > Car > Telemetry is there now; it is not with the original MCU
    firmware. Switch it on: CarPlay reconnects once and the gauges appear.
-4. Choose your engine in Settings > Car. It only sets the scale of the engine
-   speed. Boost is an **estimate** for supercharged engines, not a reading;
-   there is none for turbo engines.
+4. Choose your engine in Settings > Car. It sets the scale of the engine speed,
+   and whether a supercharger can be chosen: engines that come with a turbo or a
+   supercharger have no such rows. Boost is an **estimate** for a supercharger
+   that was added, not a reading; there is none for turbo engines.
 5. Compare the values with the car's own displays before you rely on them. The
    car's instruments always count.
 
