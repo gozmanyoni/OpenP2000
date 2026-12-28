@@ -22,6 +22,7 @@ use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
     camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
+use livi_ui_model::settings::buttons::Act;
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
 };
@@ -94,6 +95,8 @@ mod telemetry;
 mod engine;
 #[path = "openp2000/cardata.rs"]
 mod cardata;
+#[path = "openp2000/wheel.rs"]
+mod wheel;
 #[path = "openp2000/bmw.rs"]
 mod bmw;
 #[path = "openp2000/notice.rs"]
@@ -931,7 +934,7 @@ fn tell_reverse_volume(core: Option<&livi_core_client::Client>, gear: bool, told
     }
 }
 
-/// Writes the colours of the phone's and the camera's layers. Only on the real
+/// Writes the colours of all layers: the menus, the gauges, the phone and the camera. Only on the real
 /// display; one that refuses them keeps the picture it has.
 fn show_picture(picture: picture::Picture) {
     FRAMEBUFFER.with(|fb| {
@@ -1140,7 +1143,7 @@ impl Controller {
         let changes = mic_boost::take(changes);
         // Settings > Car > Music in reverse: a file; core hears of it in `tell_reverse_volume`.
         let changes = reverse_volume::take(changes);
-        // The phone's and the camera's brightness, contrast and saturation: a file and the display's registers.
+        // Settings > Screen, brightness, contrast and saturation: a file and the display's registers.
         let (changes, colours) = picture::take(changes);
         if let Some(colours) = colours {
             show_picture(colours);
@@ -1608,6 +1611,10 @@ impl Controller {
         if !self.settings().node(&self.route).is_some_and(web_setting::is_page) {
             web_setting::forget_wifi();
         }
+        // Wheel buttons: a row waits for its press only while its page is open.
+        if !self.settings().node(&self.route).is_some_and(livi_ui_model::settings::buttons::of_one) {
+            telemetry_setting::stop_learning();
+        }
         let on_phones = self.on_phones();
         let on_media = self.settings().node(&self.route).and_then(livi_ui_model::settings::node::Node::route_key)
             == Some(media_ui::SETTINGS_ROUTE);
@@ -1946,6 +1953,7 @@ impl Controller {
             // Web interface, is forgotten.
             ssh_access::forget();
             web_setting::forget_wifi();
+            telemetry_setting::stop_learning();
         }
         self.enter_main(ui);
         if page == Page::Media {
@@ -3326,7 +3334,7 @@ fn kept_checks(
     };
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    assert_eq!(labels, ["Wireless Android Auto", "Wireless CarPlay", "Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side", "Picture"]);
+    assert_eq!(labels, ["Wireless Android Auto", "Wireless CarPlay", "Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
     assert!(kept::wait_idle(Duration::from_secs(5)));
     let on = c.borrow().rows[auto].checked;
     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
@@ -3782,7 +3790,7 @@ fn profile_checks(
     let full = tree(Profile::FULL);
     let p2000 = tree(Profile { p2000: true, developer: false });
     let developer = tree(Profile { p2000: true, developer: true });
-    let sections = ["Connections", "Android Auto & Apple CarPlay", "Car", "Media", "Audio", "System"];
+    let sections = ["Connections", "Android Auto & Apple CarPlay", "Car", "Media", "Audio", "Screen", "System"];
     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
     assert!(full.find(&["general", "screenSettings"]).is_some());
     assert!(full.find(&["video", "clusterVideo"]).is_some());
@@ -3792,7 +3800,7 @@ fn profile_checks(
         assert!(p2000.find(&["carplay", key]).is_some(), "{key} is on the CarPlay page");
     }
     assert!(p2000.find(&["car", "autoSwitchOnReverse"]).is_some());
-    for at in [["carplay", picture::PHONE], ["car", picture::CAMERA], ["car", "openp2000ReverseVolume.music"]] {
+    for at in [["screen", "openp2000Picture.screenBrightness"], ["screen", picture::CAMERA], ["car", "openp2000ReverseVolume.music"]] {
         assert!(p2000.find(&at).is_some(), "{at:?}");
     }
     assert!(p2000.find(&["car", "carType"]).is_none() && p2000.find(&["car", "speedUnit"]).is_none());
@@ -3827,15 +3835,17 @@ fn profile_checks(
         ("Android Auto & Apple CarPlay", "settings-carplay"),
         ("Car", "settings-car"),
         ("Audio", "settings-audio"),
+        ("Screen", "settings-screen"),
         ("System", "settings-system"),
     ] {
         down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
         capture(name)?;
-        if label.starts_with("Android") {
-            let node = c.borrow().rows.iter().find(|r| r.label == "Picture").ok_or("no Picture row")?.node;
+        if label == "Screen" {
+            picture_page_checks(ui, c, "Screen", "SCREEN", capture)?;
+            let node = c.borrow().rows.iter().find(|r| r.label == "Camera").ok_or("no Camera row")?.node;
             c.borrow_mut().open_touch(ui, node);
-            picture_page_checks(ui, c, "Picture", "PHONE", capture)?;
+            picture_page_checks(ui, c, "Camera", "CAMERA", capture)?;
             c.borrow_mut().back(ui);
             assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
         }
@@ -4504,7 +4514,7 @@ fn car_setting_checks(
     Ok(())
 }
 
-/// The Picture page and the Camera picture page: three rows at 0 %, 5 % a detent, clamped at
+/// The page Screen and its page Camera: three rows at 0 %, 5 % a detent, clamped at
 /// 50 % either way, written to the file. Begins and ends on the page.
 fn picture_page_checks(
     ui: &AppWindow,
@@ -4520,7 +4530,11 @@ fn picture_page_checks(
     let shown = || -> Vec<(String, String)> { c.borrow().rows.iter().map(|r| (r.label.clone(), r.value.clone())).collect() };
     let row = |label: &str, value: &str| (label.to_string(), value.to_string());
     assert_eq!(title(), page);
-    assert_eq!(shown(), [row("Brightness", "0 %"), row("Contrast", "0 %"), row("Saturation", "0 %")]);
+    let mut rows = vec![row("Brightness", "0 %"), row("Contrast", "0 %"), row("Saturation", "0 %")];
+    if keys == "SCREEN" {
+        rows.push(row("Camera", ""));
+    }
+    assert_eq!(shown(), rows);
     capture(&format!("picture-{slug}"))?;
     ui.global::<Focus>().set_main_index(2);
     tap(ui, "Enter")?;
@@ -4613,6 +4627,7 @@ fn car_rows_checks(
     let mut labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
     let stops = labels.len() as i32;
     assert_eq!(labels.pop().as_deref(), Some("Car warnings"));
+    assert_eq!(labels.pop().as_deref(), Some("Wheel buttons"));
     for (row, value) in [("Maximum boost", "6 psi"), ("Supercharger", "None"), ("Engine", "Not chosen")] {
         assert_eq!(labels.pop().as_deref(), Some(row));
         assert_eq!(value_of(row).as_deref(), Some(value), "the choice without a file");
@@ -4624,7 +4639,6 @@ fn car_rows_checks(
     }
     assert_eq!(labels.pop().as_deref(), Some("Music in reverse"));
     assert_eq!(value_of("Music in reverse").as_deref(), Some("Not changed"), "the choice without a file");
-    assert_eq!(labels.pop().as_deref(), Some("Camera picture"));
     assert_eq!(labels.pop().as_deref(), Some("Camera shape"));
     assert_eq!(value_of("Camera shape").as_deref(), Some("Stretched"), "the choice without a file");
     if car::current().parking_sensors() {
@@ -4654,8 +4668,8 @@ fn car_rows_checks(
     capture("car-setting-last-row")?;
     // The demo gauges: a switch and its file.
     assert!(!telemetry_setting::on(), "off without a file");
-    for _ in 0..4 {
-        tap(ui, "Up")?; // Car warnings, Maximum boost, Supercharger, Engine
+    for _ in 0..5 {
+        tap(ui, "Up")?; // Car warnings, Wheel buttons, Maximum boost, Supercharger, Engine
     }
     let switch = || c.borrow().rows.iter().find(|r| r.label == "Telemetry").map(|r| r.checked);
     for on in [true, false] {
@@ -4686,12 +4700,63 @@ fn car_rows_checks(
         assert!(std::fs::read_to_string(reverse_volume::file_path())?.ends_with(&format!("\nvolume={percent}\n")));
         assert_eq!((reverse_volume::level(true), reverse_volume::level(false)), (f64::from(percent) / 100.0, 1.0));
     }
-    let node = c.borrow().rows.iter().find(|r| r.label == "Camera picture").ok_or("Camera picture")?.node;
-    c.borrow_mut().open_touch(ui, node);
-    picture_page_checks(ui, c, "Camera picture", "CAMERA", capture)?;
+    // The wheel's buttons: pressed for the row, then what it does.
+    let open = |label: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let node = c.borrow().rows.iter().find(|r| r.label == label).ok_or_else(|| label.to_string())?.node;
+        c.borrow_mut().open_touch(ui, node);
+        Ok(())
+    };
+    let press = livi_ui_model::settings::buttons::Button { id: 0x1d6, byte: 1, bit: 0x10 };
+    for (holds, radio) in [(false, Some("Gets it too (needs a newer MCU)")), (true, None)] {
+        telemetry_setting::set_holds(holds);
+        c.borrow_mut().telemetry_fitted(ui);
+        open("Wheel buttons")?;
+        assert_eq!(value_of("Button 1").as_deref(), Some(if holds { "Next telemetry page" } else { "Not set" }));
+        capture(if holds { "wheel-buttons-set" } else { "wheel-buttons" })?;
+        open("Button 1")?;
+        choose("Button", 0)?;
+        assert_eq!(value_of("Button").as_deref(), Some("Press the button now..."));
+        capture("wheel-button-waits")?;
+        telemetry_setting::learned(press);
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!(value_of("Button").as_deref(), Some("Button 1D6-1-10"));
+        choose("Action", 1)?;
+        assert_eq!(value_of("Action").as_deref(), Some("Next telemetry page"));
+        assert_eq!(value_of("Original radio").as_deref(), radio);
+        capture(if holds { "wheel-button-held" } else { "wheel-button-passed" })?;
+        let text = std::fs::read_to_string(telemetry_setting::file_path())?;
+        assert!(text.contains("button1=1d6:1:10:next-page\n"), "{text}");
+        // Left while it waits: the button it had stays.
+        choose("Button", 0)?;
+        assert!(telemetry_setting::wheel_buttons().learning());
+        tap(ui, "Escape")?;
+        assert!(!telemetry_setting::wheel_buttons().learning() && title() == "Wheel buttons");
+        assert_eq!(telemetry_setting::wheel_buttons().slots[0].button, Some(press));
+        tap(ui, "Escape")?;
+    }
+    // One is cleared at once, all of them on a page that asks. The rows are there only with something to clear.
+    open("Wheel buttons")?;
+    open("Button 1")?;
+    open("Clear this button")?;
+    assert_eq!((title().as_str(), value_of("Button").as_deref(), value_of("Action").as_deref()), ("Button 1", Some("Not set"), Some("Nothing")));
+    assert!(value_of("Clear this button").is_none() && ui.global::<Focus>().get_main_index() <= 3);
+    capture("wheel-button-cleared")?;
+    let saved = || std::fs::read_to_string(telemetry_setting::file_path());
+    assert!(!saved()?.contains("button1="));
+    choose("Button", 0)?;
+    telemetry_setting::learned(press);
+    c.borrow_mut().redraw_settings(ui);
     tap(ui, "Escape")?;
-    assert_eq!(title(), "Car");
-    assert!(!file.exists() && calls().is_empty(), "neither is the car's");
+    open("Clear all buttons")?;
+    capture("wheel-buttons-clear-all")?;
+    tap(ui, "Escape")?;
+    assert!(saved()?.contains("button1="), "only looked at");
+    choose("Clear all buttons", 0)?;
+    assert_eq!((title().as_str(), value_of("Button 1").as_deref()), ("Wheel buttons", Some("Not set")));
+    assert!(value_of("Clear all buttons").is_none() && !saved()?.contains("button1="));
+    tap(ui, "Escape")?;
+    telemetry_setting::set_holds(false);
+    c.borrow_mut().telemetry_fitted(ui);
     // The engine: a list for each kind, all of them one choice.
     let node = c.borrow().rows.iter().find(|r| r.label == "Engine").ok_or("Engine")?.node;
     c.borrow_mut().open_touch(ui, node);
@@ -6793,6 +6858,7 @@ fn run_with_core(
     let mut asker = cardata::Asker::default();
     // the MCU can keep a button from the car's own head unit
     let mut holds = false;
+    let mut wheel = wheel::Wheel::default();
     let mut warnings = notice::Notice::default();
     // The MCU says what it can do when the unit starts, and the listener again to
     // each UI; one that has not by then has no car data.
@@ -7031,6 +7097,9 @@ fn run_with_core(
                         car = decoder;
                     }
                     holds = cardata::holds(&event);
+                    if telemetry_setting::set_holds(holds) && mcu == telemetry_setting::Mcu::Ready {
+                        controller.borrow_mut().telemetry_fitted(ui);
+                    }
                     // (the panel is drawn for the wide screen only)
                     if ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu) {
                         println!("[ui] telemetry: the MCU and the car's messages: {mcu:?} ({event})");
@@ -7047,6 +7116,21 @@ fn run_with_core(
                     let (Some(decoder), Some(message)) = (&mut car, message) else {
                         continue;
                     };
+                    if message.bus == 0 && decoder.wheel().contains(&message.id) {
+                        match wheel.hear(&message, &telemetry_setting::wheel_buttons(), now) {
+                            wheel::Heard::Nothing => {}
+                            wheel::Heard::Learned(button) => {
+                                println!("[ui] wheel buttons: {button:x?} is chosen");
+                                telemetry_setting::learned(button);
+                                controller.borrow_mut().redraw_settings(ui);
+                            }
+                            // (the camera's picture is up: what the driver cannot see stays)
+                            wheel::Heard::Press(_) if reversing.on() => {}
+                            wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
+                        }
+                        ask_car(&mut asker, &car, &gauges, holds);
+                        continue;
+                    }
                     let news = decoder.hear(&message, now);
                     // (what it needs next may follow from what it heard)
                     ask_car(&mut asker, &car, &gauges, holds);
@@ -7057,10 +7141,6 @@ fn run_with_core(
                         continue;
                     }
                     // (which they draw themselves, if they are up)
-                    if news == cardata::News::NextPage {
-                        gauges.next();
-                        continue;
-                    }
                     // The gauges draw it on their own layer: no frame here.
                     gauges.hear(car.readings());
                     if news == cardata::News::Gauges {
@@ -7400,16 +7480,34 @@ fn nothing_over_page(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
         && c.pairing.is_none()
 }
 
+/// A button of the steering wheel, as the driver chose it.
+fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &telemetry::Panel, act: Act) {
+    println!("[ui] wheel buttons: {act:?}");
+    match act {
+        Act::Nothing => {}
+        Act::NextPage | Act::PreviousPage => gauges.turn(act == Act::NextPage),
+        Act::PlayPause => controller.borrow_mut().media(MediaControl::PlayPause),
+        Act::NextTrack => controller.borrow_mut().media(MediaControl::Next),
+        Act::PreviousTrack => controller.borrow_mut().media(MediaControl::Prev),
+        // (as the knob's own Home: what is open there decides)
+        Act::Home => {
+            if let Err(e) = tap(ui, "Home") {
+                println!("[ui] wheel buttons: {e}");
+            }
+        }
+    }
+}
+
 /// Asks for the messages the car's decoder needs now, if there is one.
 fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, gauges: &telemetry::Panel, holds: bool) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if let Some(car) = car
         && !telemetry_setting::demo()
     {
-        let up = gauges.wanted();
+        let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
         asker.follow(cardata::Wish {
-            list: car.list(up, std::time::Instant::now()),
-            button: car.next_page().filter(|_| up && holds),
+            list: car.list(up, wheel::wanted(&chosen), std::time::Instant::now()),
+            buttons: if holds { wheel::held(&chosen, up) } else { Vec::new() },
         });
     }
 }

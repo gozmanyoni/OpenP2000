@@ -1,0 +1,365 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+//
+// OpenP2000 (fork only): Settings > Car > Wheel buttons. Which buttons a car
+// has, and which its original radio has no use for, differs from car to car. So
+// none is built in: the driver chooses "Press the button now" and presses it,
+// then what it does here. A button that does something here is taken from the
+// original radio, or that would do its own thing with the press in the background.
+// Only an MCU application that can hold a button back does so (openp2000-mcu,
+// minor number 1), and only while our picture is on the screen; with another the
+// page says that the radio gets it too. No other part of the car is kept from it.
+//
+// A line for each in the telemetry settings' file (telemetry.rs):
+//
+//   button1=1d6:1:10:next-page    message, byte, the button's bit there (hex),
+//                                 action; `:pass` or `:hold` after it is a test
+//                                 build's and says nothing now
+
+use serde_json::{Map, Value, json};
+
+use crate::settings::node::{Condition, Label, Node, text_choice};
+use crate::settings::view::Change;
+
+/// The config object of the rows (never sent to core).
+pub const CONFIG_KEY: &str = "openp2000Buttons";
+pub const ROUTE: &str = "wheelButtons";
+/// As many as there are rows; the MCU takes 8.
+pub const SLOTS: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Nothing,
+    NextPage,
+    PreviousPage,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    Home,
+}
+
+const ACTS: [(Act, &str, &str); 7] = [
+    (Act::Nothing, "nothing", "Nothing"),
+    (Act::NextPage, "next-page", "Next telemetry page"),
+    (Act::PreviousPage, "previous-page", "Previous telemetry page"),
+    (Act::PlayPause, "play-pause", "Play or pause"),
+    (Act::NextTrack, "next-track", "Next track"),
+    (Act::PreviousTrack, "previous-track", "Previous track"),
+    (Act::Home, "home", "Home screen"),
+];
+
+impl Act {
+    fn key(self) -> &'static str {
+        ACTS.iter().find(|a| a.0 == self).map_or("nothing", |a| a.1)
+    }
+
+    fn name(self) -> &'static str {
+        ACTS.iter().find(|a| a.0 == self).map_or("Nothing", |a| a.2)
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        ACTS.iter().find(|a| a.1 == key).map(|a| a.0)
+    }
+
+    /// It is for the gauges: only while they are up.
+    pub fn of_gauges(self) -> bool {
+        matches!(self, Self::NextPage | Self::PreviousPage)
+    }
+}
+
+/// A button: a bit that is set in a message of the car's own bus while it is down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub id: u32,
+    pub byte: u8,
+    pub bit: u8,
+}
+
+impl Button {
+    /// Names from public lists of the BMW E series; any other goes by its place.
+    fn name(self) -> String {
+        match (self.id, self.byte, self.bit) {
+            (0x1d6, 0, 0x08) => "Volume up".into(),
+            (0x1d6, 0, 0x04) => "Volume down".into(),
+            (0x1d6, 0, 0x01) => "Phone".into(),
+            (0x1d6, 1, 0x01) => "Voice".into(),
+            (id, byte, bit) => format!("Button {id:X}-{byte}-{bit:02X}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub button: Option<Button>,
+    pub act: Act,
+}
+
+pub const EMPTY: Slot = Slot { button: None, act: Act::Nothing };
+
+/// The driver's choices, and the row that waits for a press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Buttons {
+    pub slots: [Slot; SLOTS],
+    learning: Option<usize>,
+}
+
+impl Default for Buttons {
+    fn default() -> Self {
+        Self { slots: [EMPTY; SLOTS], learning: None }
+    }
+}
+
+/// The rows' keys and paths, a set for each.
+struct Keys {
+    route: &'static str,
+    title: &'static str,
+    sum: [&'static str; 2],
+    button: [&'static str; 2],
+    act: [&'static str; 2],
+    radio: [&'static str; 2],
+    /// "no" with nothing to clear: the row is not there.
+    clear: [&'static str; 2],
+    nothing: Condition,
+}
+
+macro_rules! keys {
+    ($n:literal) => {
+        Keys {
+            route: concat!("wheelButton", $n),
+            title: concat!("Button ", $n),
+            sum: [concat!("sum", $n), concat!("openp2000Buttons.sum", $n)],
+            button: [concat!("button", $n), concat!("openp2000Buttons.button", $n)],
+            act: [concat!("act", $n), concat!("openp2000Buttons.act", $n)],
+            radio: [concat!("radio", $n), concat!("openp2000Buttons.radio", $n)],
+            clear: [concat!("clear", $n), concat!("openp2000Buttons.clear", $n)],
+            nothing: Condition::Matches(&[(concat!("openp2000Buttons.clear", $n), &["no"])]),
+        }
+    };
+}
+
+const KEYS: [Keys; SLOTS] = [keys!("1"), keys!("2"), keys!("3"), keys!("4")];
+const CLEAR_ALL: &str = "clearAll";
+const CLEAR_ALL_PATH: &str = "openp2000Buttons.clearAll";
+const NOTHING_SET: Condition = Condition::Matches(&[(CLEAR_ALL_PATH, &["no"])]);
+/// What the rows that clear read with something to clear, and send.
+const YES: &str = "yes";
+const NOW: &str = "now";
+const LEARN: &str = "learn";
+
+impl Buttons {
+    /// Takes a line of the file, if it is one of ours and whole.
+    pub fn read(&mut self, line: &str) {
+        let parse = || {
+            let (n, rest) = line.strip_prefix("button")?.split_once('=')?;
+            let slot = KEYS.iter().position(|k| k.button[0].strip_prefix("button") == Some(n))?;
+            let parts: Vec<&str> = rest.split(':').collect();
+            let ([id, byte, bit, act] | [id, byte, bit, act, "pass" | "hold"]) = parts[..] else { return None };
+            let button = Button {
+                id: u32::from_str_radix(id, 16).ok().filter(|id| *id < 0x800)?,
+                byte: byte.parse().ok().filter(|b| *b < 8)?,
+                bit: u8::from_str_radix(bit, 16).ok().filter(|b| b.is_power_of_two())?,
+            };
+            Some((slot, Slot { button: Some(button), act: Act::from_key(act)? }))
+        };
+        if let Some((slot, read)) = parse() {
+            self.slots[slot] = read;
+        }
+    }
+
+    /// The lines of the file.
+    pub fn lines(&self) -> String {
+        let line = |(keys, slot): (&Keys, &Slot)| {
+            let b = slot.button?;
+            Some(format!("{}={:x}:{}:{:02x}:{}\n", keys.button[0], b.id, b.byte, b.bit, slot.act.key()))
+        };
+        KEYS.iter().zip(&self.slots).filter_map(line).collect()
+    }
+
+    pub fn learning(&self) -> bool {
+        self.learning.is_some()
+    }
+
+    pub fn stop_learning(&mut self) -> bool {
+        self.learning.take().is_some()
+    }
+
+    /// The button the driver pressed. One that another row had moves here.
+    pub fn learned(&mut self, button: Button) {
+        let Some(slot) = self.learning.take() else { return };
+        for other in &mut self.slots {
+            if other.button == Some(button) {
+                *other = EMPTY;
+            }
+        }
+        self.slots[slot].button = Some(button);
+    }
+
+    /// What the rows read. `holds`: the MCU can keep a button from the radio.
+    pub fn value(&self, holds: bool) -> Value {
+        let mut out = Map::new();
+        for (i, (keys, slot)) in KEYS.iter().zip(&self.slots).enumerate() {
+            let waits = self.learning == Some(i);
+            let name = match slot.button {
+                _ if waits => "Press the button now...".to_string(),
+                Some(button) => button.name(),
+                None => "Not set".into(),
+            };
+            let sum = match slot.button {
+                None => "Not set",
+                Some(_) => slot.act.name(),
+            };
+            out.insert(keys.sum[0].into(), json!(sum));
+            out.insert(keys.button[0].into(), json!(name));
+            out.insert(keys.clear[0].into(), json!(if slot.button.is_some() { YES } else { "no" }));
+            out.insert(keys.act[0].into(), json!(slot.act.key()));
+            out.insert(keys.radio[0].into(), json!(if holds { "" } else { "Gets it too (needs a newer MCU)" }));
+        }
+        out.insert(CLEAR_ALL.into(), json!(if self.slots == [EMPTY; SLOTS] { "no" } else { YES }));
+        Value::Object(out)
+    }
+
+    /// Takes what the rows changed; whether that is for the file.
+    pub fn change(&mut self, ours: &Value) -> bool {
+        let before = self.slots;
+        for (i, keys) in KEYS.iter().enumerate() {
+            let text = |key: &str| ours.get(key).and_then(Value::as_str);
+            if text(keys.button[0]) == Some(LEARN) {
+                self.learning = Some(i);
+            }
+            if [keys.clear[0], CLEAR_ALL].iter().any(|key| text(key) == Some(NOW)) {
+                self.learning = None;
+                self.slots[i] = EMPTY;
+            }
+            let slot = &mut self.slots[i];
+            slot.act = text(keys.act[0]).and_then(Act::from_key).unwrap_or(slot.act);
+        }
+        before != self.slots
+    }
+}
+
+/// The page. `holds`: as for [`Buttons::value`].
+pub fn node(holds: bool) -> Node {
+    let page = |keys: &Keys| {
+        let row = |title, path, choices| {
+            Node::select(Label::plain(title), path, choices).icon("steering").display_value().page(Label::plain(title))
+        };
+        let button = vec![text_choice("Press the button now", LEARN)];
+        let acts = ACTS.iter().map(|a| text_choice(a.2, a.1)).collect();
+        let clear = Node::select(Label::plain("Clear this button"), keys.clear[1], Vec::new()).icon("steering").hidden(keys.nothing);
+        let mut rows = vec![row("Button", keys.button[1], button), row("Action", keys.act[1], acts)];
+        if !holds {
+            // (without choices: it only says so)
+            rows.push(row("Original radio", keys.radio[1], Vec::new()));
+        }
+        rows.push(clear);
+        let mut node = Node::route(keys.route, Label::plain(keys.title), rows).icon("steering").display_value();
+        node.path = keys.sum[1];
+        node
+    };
+    // (a page of its own, so that one push too many does not clear them)
+    let all = Node::select(Label::plain("Clear all buttons"), CLEAR_ALL_PATH, vec![text_choice("Clear all buttons now", NOW)])
+        .icon("steering")
+        .page(Label::plain("Clear all buttons"))
+        .hidden(NOTHING_SET);
+    Node::route(ROUTE, Label::plain("Wheel buttons"), KEYS.iter().map(page).chain([all]).collect()).icon("steering")
+}
+
+/// What a push on the row does at once, if it is one that clears its button.
+pub fn press(node: &Node) -> Option<Change> {
+    let keys = KEYS.iter().find(|k| k.clear[1] == node.path)?;
+    Some(Change::Config(json!({ CONFIG_KEY: { keys.clear[0]: NOW } })))
+}
+
+/// Whether the node is one button's page or a row's on it: where a press can be waited for.
+pub fn of_one(node: &Node) -> bool {
+    node.path.starts_with("openp2000Buttons.")
+}
+
+/// The same, or the page with all of them: what needs the values.
+pub fn is_page(node: &Node) -> bool {
+    of_one(node) || node.children().iter().any(of_one)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RECIRCULATE: Button = Button { id: 0x1d6, byte: 1, bit: 0x10 };
+
+    fn read(text: &str) -> Buttons {
+        let mut out = Buttons::default();
+        text.lines().for_each(|l| out.read(l));
+        out
+    }
+
+    #[test]
+    fn the_file_says_what_was_chosen() {
+        for (act, ..) in ACTS {
+            let mut all = Buttons::default();
+            all.slots[0] = Slot { button: Some(RECIRCULATE), act };
+            all.slots[3] = Slot { button: Some(Button { byte: 0, bit: 0x80, ..RECIRCULATE }), act };
+            assert_eq!(read(&all.lines()), all);
+        }
+        for old in ["", ":pass", ":hold"] {
+            assert_eq!(read(&format!("button1=1d6:1:10:next-page{old}")).lines(), "button1=1d6:1:10:next-page\n");
+        }
+        for bad in [
+            "button1=", "button0=1d6:1:10:home:hold", "button5=1d6:1:10:home:hold", "button1=800:1:10:home:hold", "button1=1d6:8:10:home:hold",
+            "button1=1d6:1:30:home:hold", "button1=1d6:1:00:home:hold", "button1=1d6:1:10:fly:hold", "button1=1d6:1:10:home:maybe", "button1=1d6:1:10",
+        ] {
+            assert_eq!(read(bad), Buttons::default(), "{bad}");
+        }
+        // The file as long as it can be, with the telemetry's own lines, is still read.
+        let long = "button1=7ff:7:80:previous-track\n".repeat(SLOTS);
+        assert!(long.len() < 1024 - 300);
+    }
+
+    #[test]
+    fn a_button_is_learned() {
+        let mut b = Buttons::default();
+        b.learned(RECIRCULATE);
+        assert_eq!(b, Buttons::default(), "nobody asked");
+        assert!(!b.change(&json!({"button2": "learn"})) && b.learning(), "not for the file yet");
+        assert_eq!(b.value(true)["button2"], "Press the button now...");
+        b.learned(RECIRCULATE);
+        assert!(!b.learning());
+        assert!(b.change(&json!({"act2": "next-page"})));
+        assert_eq!(b.lines(), "button2=1d6:1:10:next-page\n");
+        let v = b.value(true);
+        assert_eq!((v["sum2"].as_str(), v["button2"].as_str()), (Some("Next telemetry page"), Some("Button 1D6-1-10")));
+        assert_eq!(b.value(false)["radio2"], "Gets it too (needs a newer MCU)");
+        // Another button for the same row keeps the row's choices; the same one elsewhere moves.
+        b.change(&json!({"button1": "learn"}));
+        b.learned(RECIRCULATE);
+        assert_eq!((b.slots[0].button, b.slots[1]), (Some(RECIRCULATE), EMPTY));
+        b.change(&json!({"button1": "learn"}));
+        assert!(b.stop_learning() && !b.stop_learning() && b.slots[0].button.is_some(), "given up: as it was");
+    }
+
+    #[test]
+    fn buttons_are_cleared() {
+        let set = read("button1=1d6:1:10:next-page\nbutton3=1d6:1:40:home");
+        let shown = |b: &Buttons| ["clear1", "clear2", "clear3", "clearAll"].map(|k| b.value(true)[k] == "yes");
+        assert_eq!((shown(&set), shown(&Buttons::default())), ([true, false, true, true], [false; 4]));
+        // What the rows read is not what they send.
+        let mut b = set;
+        assert!(!b.change(&set.value(true)) && b == set);
+        let page = node(true);
+        let Some(Change::Config(one)) = press(&page.children()[0].children()[2]) else { panic!("no row that clears") };
+        assert!(b.change(&one[CONFIG_KEY]));
+        assert_eq!(b.lines(), "button3=1d6:1:40:home\n");
+        b.change(&json!({"button2": "learn"}));
+        assert!(b.change(&json!({"clearAll": "now"})));
+        assert_eq!(b, Buttons::default(), "none waits either");
+        assert!(page.children().iter().all(|c| press(c).is_none()), "all of them only on their page");
+    }
+
+    #[test]
+    fn the_page_has_a_row_for_each() {
+        let page = node(true);
+        assert_eq!(page.children().len(), SLOTS + 1, "and the one that clears them all");
+        assert_eq!([true, false].map(|holds| node(holds).children()[0].children().len()), [3, 4], "what an MCU without it cannot do is said");
+        assert!(is_page(&page) && !of_one(&page) && page.children().iter().all(|c| is_page(c) && c.children().iter().all(is_page)));
+    }
+}

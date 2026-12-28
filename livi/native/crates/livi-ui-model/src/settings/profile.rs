@@ -24,7 +24,7 @@
 // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
 // in the P2000 tree; the driving side since 2026-12-16): Connections (LIVI's Devices); CarPlay (auto
 // connect, phone appearance, four volumes, driving side); Car (camera on reverse gear, then the six rows of the stock Car
-// Setting page); Media (since 2026-12-23: the AirPlay switch); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
+// Setting page); Media (since 2026-12-23: the AirPlay switch); Audio (Equalizer, where the unit has it); Screen (brightness, contrast, saturation, and the camera's); System (About, Web interface, SSH access,
 // Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
 //
 // Everything else stays where it is. A hidden row's configuration key is
@@ -58,7 +58,7 @@ pub const DROP: &[&str] = &[
     "general/keyBindings:bindings.clusterContent",
     "video/clusterVideo",
     "general:uiZoomPercent",
-    // The panel's brightness and colour are the MCU's, not this UI's.
+    // For LIVI's own compositor; the unit has the page Screen (settings::picture).
     "appearance:displayBrightness",
     "appearance:displayBrightnessAuto",
     "appearance/display-contrast-gamma",
@@ -142,6 +142,7 @@ pub const DEVELOPER: &[&str] = &[
 pub const PAGES: &[(&str, &str, &str, &str)] = &[
     ("carplay", "Android Auto & Apple CarPlay", "wirelessCp", "devices"),
     ("media", "Media", "media", "car"),
+    ("screen", "Screen", "appearance", "audio"),
 ];
 
 /// Shown elsewhere: (row, the top-level page it goes to). The rows come first
@@ -160,7 +161,10 @@ pub const MOVE: &[(&str, &str)] = &[
     // the session (core's restart list); the phone connects again.
     ("car:hand", "carplay"),
     // OpenP2000's own (settings::picture).
-    ("appearance/phonePicture", "carplay"),
+    ("appearance:openp2000Picture.screenBrightness", "screen"),
+    ("appearance:openp2000Picture.screenContrast", "screen"),
+    ("appearance:openp2000Picture.screenSaturation", "screen"),
+    ("appearance/cameraPicture", "screen"),
     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
     // The stock Car Setting rows, all of them, in the stock order.
     ("car/carSetting:mcuCar.reverseCamera", "car"),
@@ -264,6 +268,8 @@ pub fn apply_as(mut root: Node, profile: Profile) -> Node {
                 children.insert(0, node);
             }
         }
+        // (its rows are there only on the unit)
+        children.retain(|c| c.route_key() != Some("screen") || !c.children().is_empty());
         if profile.developer && !developer.is_empty() {
             children.push(
                 Node::route(DEVELOPER_ROUTE, Label::plain("Developer"), developer)
@@ -445,7 +451,7 @@ mod tests {
         "system/restart:page=Restart",
     ];
 
-    /// LIVI's tree with the Car Setting page and the phone's Picture page (there only where the
+    /// LIVI's tree with the Car Setting page and the rows of Screen (there only where the
     /// tool is).
     fn raw_with_car_setting() -> Node {
         let mut raw = raw_schema();
@@ -460,7 +466,7 @@ mod tests {
             && let Some(look) = children.iter_mut().find(|c| c.route_key() == Some("appearance"))
             && let Kind::Route { children, .. } = &mut look.kind
         {
-            children.push(crate::settings::picture::phone_page());
+            children.extend(crate::settings::picture::rows());
         }
         raw
     }

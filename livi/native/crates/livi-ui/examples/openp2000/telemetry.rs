@@ -10,8 +10,8 @@
 //! decoder's [`Readings`].
 //!
 //! Three pages: Engine (coolant, oil, battery), Performance (load) and Trip (range,
-//! fuel, outside). The steering wheel's Source button goes to the next ([`Panel::next`];
-//! `bmw.rs` hears it); nothing changes them by itself. The engine's speed is on none: the car's own dial has it. It is
+//! fuel, outside). A button of the steering wheel, chosen in Settings > Car > Wheel
+//! buttons, goes to the next or the one before ([`Panel::turn`]); nothing changes them by itself. The engine's speed is on none: the car's own dial has it. It is
 //! what power and boost are worked out from.
 //!
 //! With the ignition or the engine off the car goes on sending for a while: 0 rpm
@@ -169,6 +169,11 @@ impl View {
             Self::Performance => Self::Trip,
             Self::Trip => Self::Engine,
         }
+    }
+
+    /// (there are three)
+    fn before(self) -> Self {
+        self.next().next()
     }
 }
 
@@ -874,13 +879,13 @@ impl Panel {
         }
     }
 
-    /// The next page, at once. Nothing happens while the panel is not up, so that
+    /// The next page, or the one before, at once. Nothing happens while the panel is not up, so that
     /// it never comes back with another page than it went with.
-    pub fn next(&self) {
+    pub fn turn(&self, on: bool) {
         if let Some(shared) = &self.shared {
             let mut want = shared.want();
             if want.wanted.is_some() {
-                want.view = want.view.next();
+                want.view = if on { want.view.next() } else { want.view.before() };
                 shared.changed.notify_one();
             }
         }
@@ -1384,9 +1389,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        for page in [1, 2, 0, 1] {
+        for (page, on) in [(1, true), (2, true), (0, true), (2, false), (1, false)] {
             let begun = Instant::now();
-            panel.next();
+            panel.turn(on);
             while mark() != Some(page) {
                 assert!(begun.elapsed() < Duration::from_secs(5), "page {page}: {:?}", mark());
                 std::thread::sleep(Duration::from_millis(1));
@@ -1394,7 +1399,7 @@ mod tests {
         }
         panel.follow(None);
         assert_eq!(words()[0], 0, "down before this returns");
-        panel.next();
+        panel.turn(true);
         assert_eq!(shared.want().view, View::Performance, "not while nobody sees it");
         let _ = std::fs::remove_file(&path);
     }

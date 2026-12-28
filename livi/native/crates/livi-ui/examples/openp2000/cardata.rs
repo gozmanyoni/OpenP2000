@@ -24,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use livi_ui_model::settings::buttons::Button;
 use livi_ui_model::settings::telemetry::Mcu;
 use serde_json::{Map, Value};
 
@@ -132,18 +133,6 @@ pub const fn of_car(id: u32, every: u8) -> Entry {
     Entry { bus: 0, id, every, mask: 0, value: 0 }
 }
 
-/// A button of the car that does something here, which the head unit shall not
-/// hear while it does: only an MCU that [`holds`] can see to that.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Button {
-    /// Of a message on the car's own bus.
-    pub id: u32,
-    /// Which of its bytes, the button's bits there, and those at rest.
-    pub byte: u8,
-    pub mask: u8,
-    pub rest: u8,
-}
-
 /// What a message changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum News {
@@ -152,17 +141,17 @@ pub enum News {
     Gauges,
     /// Something for the phone or the warnings as well.
     All,
-    /// The driver pressed the button for the gauges' next page.
-    NextPage,
 }
 
 /// What the messages of one family of cars mean.
 pub trait Decoder {
-    /// Which messages it needs now, [`Mcu`]'s slots at most. `gauges`: they are to be seen.
-    fn list(&self, gauges: bool, now: Instant) -> Vec<Entry>;
+    /// Which messages it needs now, [`Mcu`]'s slots at most. `gauges`: they are to be seen;
+    /// `wheel`: the steering wheel's as well.
+    fn list(&self, gauges: bool, wheel: bool, now: Instant) -> Vec<Entry>;
     fn hear(&mut self, message: &Message, now: Instant) -> News;
-    /// The button that is [`News::NextPage`].
-    fn next_page(&self) -> Option<Button>;
+    /// The messages with the steering wheel's buttons, a bit each that is set while
+    /// it is down, on the car's own bus and without a checksum (`wheel.rs`).
+    fn wheel(&self) -> &'static [u32];
     fn readings(&self) -> Readings;
     /// How much fuel the tank holds, in l.
     fn tank(&self) -> f32;
@@ -215,8 +204,8 @@ const HOLD_EVERY: Duration = Duration::from_secs(3);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wish {
     pub list: Vec<Entry>,
-    /// Held back from the head unit; none, or not now: `None`.
-    pub button: Option<Button>,
+    /// Held back from the head unit now; only for an MCU that [`holds`].
+    pub buttons: Vec<Button>,
 }
 
 /// Asks the MCU for the car's messages over and over, on a thread of its own.
@@ -250,16 +239,17 @@ fn words(list: &[Entry]) -> String {
     list.iter().map(word).collect::<Vec<_>>().join(",")
 }
 
-/// The button as `--rules` takes it, with the mark to hold it back.
-fn rule(b: &Button) -> String {
-    format!("{:08x}{:02x}{:02x}{:02x}", b.id, 0x80 | b.byte, b.mask, b.rest)
+/// The buttons as `--rules` takes them, with the mark to hold them back.
+fn rules(buttons: &[Button]) -> String {
+    let rule = |b: &Button| format!("{:08x}{:02x}{:02x}00", b.id, 0x80 | b.byte, b.bit);
+    buttons.iter().map(rule).collect::<Vec<_>>().join(",")
 }
 
 /// What is to be sent next, and when after that at the latest.
 #[derive(Default)]
 struct Turn {
     asked: Option<(Vec<Entry>, Instant)>,
-    held: Option<(Button, Instant)>,
+    held: Option<(Vec<Button>, Instant)>,
 }
 
 impl Turn {
@@ -271,23 +261,21 @@ impl Turn {
             out.push(line(&["--car-data", LEASE, "--listen", &words(&wish.list), "--send"]));
             self.asked = Some((wish.list.clone(), now));
         }
-        // (another button, or none: the one before is let go first)
-        if self.held.is_some_and(|(button, _)| wish.button != Some(button)) {
+        // (others, or none: the ones before are let go first)
+        if self.held.as_ref().is_some_and(|(buttons, _)| wish.buttons != *buttons) {
             out.push(line(&["--hold", "0", "--send"]));
             self.held = None;
         }
-        if let Some(button) = wish.button
-            && !self.held.is_some_and(|(_, at)| now < at + HOLD_EVERY)
-        {
-            out.push(line(&["--hold", HOLD, "--rules", &rule(&button), "--send"]));
-            self.held = Some((button, now));
+        if !wish.buttons.is_empty() && !self.held.as_ref().is_some_and(|(_, at)| now < *at + HOLD_EVERY) {
+            out.push(line(&["--hold", HOLD, "--rules", &rules(&wish.buttons), "--send"]));
+            self.held = Some((wish.buttons.clone(), now));
         }
         out
     }
 
     fn rest(&self, now: Instant) -> Duration {
         let ask = self.asked.as_ref().map(|(_, at)| *at + ASK_EVERY);
-        let hold = self.held.map(|(_, at)| at + HOLD_EVERY);
+        let hold = self.held.as_ref().map(|(_, at)| *at + HOLD_EVERY);
         ask.into_iter().chain(hold).min().map_or(Duration::ZERO, |at| at.saturating_duration_since(now))
     }
 }
@@ -373,9 +361,9 @@ pub mod tests {
     #[test]
     fn a_button_is_held_back_only_as_long_as_it_is_wished() {
         let (t, s) = (Instant::now(), Duration::from_secs);
-        let button = Button { id: 0x1d6, byte: 1, mask: 0x40, rest: 0 };
-        assert_eq!(rule(&button), "000001d6814000");
-        let (off, on) = (Wish::default(), Wish { button: Some(button), ..Wish::default() });
+        let button = Button { id: 0x1d6, byte: 1, bit: 0x40 };
+        assert_eq!(rules(&[button, Button { byte: 0, bit: 8, ..button }]), "000001d6814000,000001d6800800");
+        let (off, on) = (Wish::default(), Wish { buttons: vec![button], ..Wish::default() });
         let mut turn = Turn::default();
         let mut said = |wish: &Wish, at| turn.due(wish, t + at).iter().map(|l| l[..2].join(" ")).collect::<Vec<_>>();
         assert_eq!(said(&off, s(0)), ["--car-data 30"], "an MCU that cannot is never told of buttons");
@@ -385,7 +373,7 @@ pub mod tests {
         assert_eq!(said(&off, s(5)), ["--hold 0"], "at once");
         assert_eq!(said(&off, s(9)), [""; 0]);
         assert_eq!(said(&on, s(10)), ["--car-data 30", "--hold 6"]);
-        let other = Wish { button: Some(Button { mask: 0x10, ..button }), ..Wish::default() };
+        let other = Wish { buttons: vec![Button { bit: 0x10, ..button }], ..Wish::default() };
         assert_eq!(said(&other, s(11)), ["--hold 0", "--hold 6"]);
         assert_eq!(turn.rest(t + s(12)), s(2));
         assert!(holds(&json!({"signal": "mcu", "format": 2, "minor": 1})));

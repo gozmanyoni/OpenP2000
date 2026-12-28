@@ -30,6 +30,7 @@
 //     boost=N                  its most, in psi
 //     warnings=on|off          Car warnings, the banner over the phone's picture;
 //                              without the line: on
+//     button1= to button4=     the wheel's buttons (buttons.rs)
 //     telemetry=on|off         the switch; without the file: off
 //
 // The file's path can be moved: OPENP2000_TELEMETRY_FILE.
@@ -40,6 +41,7 @@ use std::sync::Mutex;
 use livi_core_proto::message::Action;
 use serde_json::{Value, json};
 
+use crate::settings::buttons::{self, Buttons};
 use crate::settings::{car_setting, engines};
 use crate::settings::node::{Condition, Kind, Label, Node, text_choice};
 use crate::settings::view::Change;
@@ -166,7 +168,10 @@ struct State {
     beside: Option<Side>,
     /// The file is an earlier build's: its room has another width.
     old: bool,
+    buttons: Buttons,
     mcu: Mcu,
+    /// The MCU can keep a button from the car's own radio.
+    holds: bool,
     /// Asked of core and not yet in its configuration.
     asked: Option<Option<Side>>,
 }
@@ -181,7 +186,9 @@ impl Default for State {
             wish: false,
             beside: None,
             old: false,
+            buttons: Buttons::default(),
             mcu: Mcu::Silent,
+            holds: false,
             asked: None,
         }
     }
@@ -216,6 +223,7 @@ fn parse(text: &str) -> State {
                 "beside=right" => state.beside = Some(Side::Right),
                 "beside=none" => state.beside = None,
                 _ => {
+                    state.buttons.read(line);
                     if let Some(psi) = line.strip_prefix("boost=").and_then(boost_from) {
                         state.boost = psi;
                     }
@@ -239,7 +247,7 @@ fn boost_from(text: &str) -> Option<u8> {
 
 fn render(state: &State) -> String {
     format!(
-        "# Written by Settings > Car > Telemetry.\nbeside={}\npanel=glass\nengine={}\nblower={}\nboost={}\nwarnings={}\ntelemetry={}\n",
+        "# Written by Settings > Car > Telemetry.\nbeside={}\npanel=glass\nengine={}\nblower={}\nboost={}\nwarnings={}\n{}telemetry={}\n",
         match state.beside {
             Some(Side::Left) => "left",
             Some(Side::Right) => "right",
@@ -249,6 +257,7 @@ fn render(state: &State) -> String {
         state.blower.key(),
         state.boost,
         if state.quiet { "off" } else { "on" },
+        state.buttons.lines(),
         if state.wish { "on" } else { "off" }
     )
 }
@@ -269,6 +278,29 @@ pub fn demo() -> bool {
 /// The MCU's word. Whether that is news, and the rows change by it.
 pub fn set_mcu(mcu: Mcu) -> bool {
     with(|s| std::mem::replace(&mut s.mcu, mcu) != mcu)
+}
+
+/// Whether it can keep buttons from the radio; whether that is news.
+pub fn set_holds(holds: bool) -> bool {
+    with(|s| std::mem::replace(&mut s.holds, holds) != holds)
+}
+
+/// The wheel's buttons as the driver set them.
+pub fn wheel_buttons() -> Buttons {
+    with(|s| s.buttons)
+}
+
+/// The button that was pressed for the row that waits.
+pub fn learned(button: buttons::Button) {
+    with(|s| {
+        s.buttons.learned(button);
+        save(s);
+    });
+}
+
+/// The row's page was left without a press. Whether one waited.
+pub fn stop_learning() -> bool {
+    with(|s| s.buttons.stop_learning())
 }
 
 /// The car's warnings are to be shown over the phone's picture.
@@ -356,6 +388,7 @@ fn rows(state: &State) -> Vec<Node> {
     }
     let mut out = vec![row(), engine_row(), blower_row(), boost_row()];
     if state.mcu == Mcu::Ready {
+        out.push(buttons::node(state.holds));
         out.push(warnings_row());
     }
     out
@@ -407,7 +440,7 @@ fn boost_row() -> Node {
 /// Whether the node is one of the choices, or a page showing one: what needs the values.
 pub fn is_page(node: &Node) -> bool {
     let ours = |path: &str| [ENGINE_PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, NOTE_PATH].contains(&path);
-    ours(node.path) || node.children().iter().any(|c| ours(c.path))
+    buttons::is_page(node) || ours(node.path) || node.children().iter().any(|c| ours(c.path))
 }
 
 fn row() -> Node {
@@ -434,6 +467,11 @@ pub fn value() -> Value {
     })
 }
 
+/// What the buttons' rows read, under `config.<buttons::CONFIG_KEY>`.
+pub fn buttons_value() -> Value {
+    with(|s| s.buttons.value(s.holds))
+}
+
 /// `state` with the row's value.
 pub fn with_values(state: &Value) -> Value {
     let mut out = state.clone();
@@ -450,6 +488,10 @@ pub fn take(changes: Vec<Change>) -> Vec<Change> {
     let (rest, picked) = split(changes);
     if picked != Picked::default() {
         with(|s| {
+            let pressed = picked.buttons.iter().fold(false, |new, change| s.buttons.change(change) || new);
+            if !pressed && picked.only_buttons() {
+                return; // (one waits for its press)
+            }
             s.wish = picked.shown.unwrap_or(s.wish);
             s.engine = picked.engine.unwrap_or(s.engine);
             s.blower = picked.blower.unwrap_or(s.blower);
@@ -479,6 +521,13 @@ struct Picked {
     blower: Option<Blower>,
     boost: Option<u8>,
     warnings: Option<bool>,
+    buttons: Vec<Value>,
+}
+
+impl Picked {
+    fn only_buttons(&self) -> bool {
+        Self { buttons: self.buttons.clone(), ..Self::default() } == *self
+    }
 }
 
 fn split(changes: Vec<Change>) -> (Vec<Change>, Picked) {
@@ -489,6 +538,10 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Picked) {
             let Change::Config(patch) = change else {
                 return true;
             };
+            if let Some(ours) = patch.get(buttons::CONFIG_KEY) {
+                picked.buttons.push(ours.clone());
+                return false;
+            }
             let Some(ours) = patch.get(CONFIG_KEY) else {
                 return true;
             };
@@ -581,7 +634,7 @@ mod tests {
             assert_eq!(areas(arrange(&config(1, 0, 0))), None, "no room either");
         }
         assert!(set_mcu(Mcu::Ready) && !set_mcu(Mcu::Ready));
-        assert_eq!(labels(), [PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, WARNINGS_PATH]);
+        assert_eq!(labels(), [PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, "", WARNINGS_PATH]);
         assert!(on());
         assert_eq!(areas(arrange(&config(1, 0, 384))), Some((0, 392)), "an earlier build's room is not enough");
         assert_eq!(areas(arrange(&config(1, 0, 392))), None);
@@ -611,6 +664,16 @@ mod tests {
             assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { WARNINGS: on } }))]).is_empty());
             assert_eq!((warnings(), parse(&std::fs::read_to_string(&path).unwrap()).quiet, blower()), (on, !on, Some((Blower::Flat, 7))));
         }
+        // A wheel button: written once it was pressed, and by its rows.
+        let text = || std::fs::read_to_string(&path).unwrap();
+        let pick = |key: &str, value: &str| assert!(take(vec![Change::Config(json!({ buttons::CONFIG_KEY: { key: value } }))]).is_empty());
+        pick("button1", "learn");
+        assert!(wheel_buttons().learning() && !text().contains("button"));
+        learned(buttons::Button { id: 0x1d6, byte: 1, bit: 0x10 });
+        pick("act1", "next-page");
+        assert!(text().contains("button1=1d6:1:10:next-page\n"), "{}", text());
+        assert_eq!(parse(&text()).buttons, wheel_buttons());
+        assert!(set_holds(true) && !set_holds(true) && set_holds(false));
         assert_eq!(areas(arrange(&config(0, 392, 0))), None);
         switch(false);
         assert_eq!(areas(arrange(&config(0, 392, 0))), Some((0, 0)));

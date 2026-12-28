@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::car_setting;
 use crate::settings::dsp_eq;
-use crate::settings::{camera_format, camera_view, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
+use crate::settings::{buttons, camera_format, camera_view, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -484,6 +484,9 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
         Kind::BtDeviceList => RowKind::Devices,
         _ => RowKind::Value,
     };
+    // OpenP2000: a wheel button's row that clears it acts at once.
+    let press = buttons::press(node);
+    let kind = if press.is_some() { RowKind::Button } else { kind };
     Row {
         kind,
         label: label(t, &node.label),
@@ -506,6 +509,9 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
             Kind::Custom(p) => Some(p),
             _ => None,
         },
+        button: if press.is_some() { "Clear".into() } else { String::new() },
+        outlined: press.is_some(),
+        change: press,
         ..Row::default()
     }
 }

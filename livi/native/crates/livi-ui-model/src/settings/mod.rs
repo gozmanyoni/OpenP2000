@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+pub mod buttons;
 pub mod calibration;
 pub mod camera_format;
 pub mod camera_view;

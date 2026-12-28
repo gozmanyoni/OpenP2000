@@ -2,19 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 //
-// OpenP2000 (fork only): brightness, contrast and saturation of the phone's
-// picture (Settings > Android Auto & Apple CarPlay > Picture) and of the
-// reverse camera's (Settings > Car > Camera picture). LIVI's own Contrast /
-// Gamma and Color pages are for its compositor, which the unit does not run.
+// OpenP2000 (fork only): Settings > Screen, the brightness, contrast and saturation
+// of everything on the screen, and on its page Camera those of the reverse camera's
+// picture. The camera's are on top of the screen's: the one makes up for the panel,
+// the other for the camera. LIVI's own Contrast / Gamma and Color pages are for its
+// compositor, which the unit does not run.
 //
-//   /var/lib/openp2000/picture.conf   `PHONE_BRIGHTNESS=-20` and so on, percent,
+//   /var/lib/openp2000/picture.conf   `SCREEN_BRIGHTNESS=-20` and so on, percent,
 //                                     -50 to 50; kept in the NAND state
 //                                     (NAND_STATE_COPY)
 //
-// The LCD controller has one colour register for each layer: the phone (and
-// films) are on VIDEO2, the camera is on VIDEO1. This UI's own layer is left
-// alone. 0 % is what the device tree sets. The UI writes both registers when it
-// starts and at every change (`registers`).
+// The LCD controller has one colour register for each layer: this UI is on OSD1, the
+// gauges on OSD3, the phone (and films) on VIDEO2, the camera on VIDEO1. 0 % is what the
+// device tree sets for all of them. The UI writes them when it starts and at every
+// change (`registers`). OSD2 is not used.
 //
 // The file's path can be moved: OPENP2000_PICTURE_FILE.
 
@@ -30,30 +31,29 @@ pub const FILE: &str = "/newroot/var/lib/openp2000/picture.conf";
 pub const FILE_ENV: &str = "OPENP2000_PICTURE_FILE";
 /// The config object of the rows (never sent to core).
 pub const CONFIG_KEY: &str = "openp2000Picture";
-/// The pages' route keys.
-pub const PHONE: &str = "phonePicture";
+/// The camera's page.
 pub const CAMERA: &str = "cameraPicture";
 /// Percent either way.
 pub const MOST: i8 = 50;
 /// A file longer than this is not ours.
 const MAX_BYTES: usize = 1024;
 
-/// (key in the file, key under `CONFIG_KEY`, path, label, icon); the phone's, then the
+/// (key in the file, key under `CONFIG_KEY`, path, label, icon); the screen's, then the
 /// camera's, each in the order brightness, contrast, saturation.
 const ROWS: [(&str, &str, &str, &str, &str); 6] = [
-    ("PHONE_BRIGHTNESS", "phoneBrightness", "openp2000Picture.phoneBrightness", "Brightness", "displayBrightness"),
-    ("PHONE_CONTRAST", "phoneContrast", "openp2000Picture.phoneContrast", "Contrast", "contrastGamma"),
-    ("PHONE_SATURATION", "phoneSaturation", "openp2000Picture.phoneSaturation", "Saturation", "displayColor"),
+    ("SCREEN_BRIGHTNESS", "screenBrightness", "openp2000Picture.screenBrightness", "Brightness", "displayBrightness"),
+    ("SCREEN_CONTRAST", "screenContrast", "openp2000Picture.screenContrast", "Contrast", "contrastGamma"),
+    ("SCREEN_SATURATION", "screenSaturation", "openp2000Picture.screenSaturation", "Saturation", "displayColor"),
     ("CAMERA_BRIGHTNESS", "cameraBrightness", "openp2000Picture.cameraBrightness", "Brightness", "displayBrightness"),
     ("CAMERA_CONTRAST", "cameraContrast", "openp2000Picture.cameraContrast", "Contrast", "contrastGamma"),
     ("CAMERA_SATURATION", "cameraSaturation", "openp2000Picture.cameraSaturation", "Saturation", "displayColor"),
 ];
 
-/// `ARK1668_LCDC_VIDEO2_VP_REG_1` (the phone) and `ARK1668_LCDC_VIDEO_VP_REG_1` (the camera).
-const PHONE_REGISTER: u32 = 0xe050_0134;
+/// The colour registers (`VP_REG_1`) of the layers: this UI, the gauges, the phone.
+const SCREEN_REGISTERS: [u32; 3] = [0xe050_0144, 0xe050_0154, 0xe050_0134];
 const CAMERA_REGISTER: u32 = 0xe050_01d8;
-/// `video1-vp` and `video2-vp` of the device tree, 0x0040807b: from the low byte up contrast,
-/// brightness, saturation, hue (0).
+/// `osd1-vp`, `osd3-vp`, `video1-vp` and `video2-vp` of the device tree, 0x0040807b: from the
+/// low byte up contrast, brightness, saturation, hue (0).
 const BRIGHTNESS: u32 = 0x80;
 const CONTRAST: u32 = 0x7b;
 const SATURATION: u32 = 0x40;
@@ -64,13 +64,18 @@ pub struct Picture([i8; 6]);
 
 impl Picture {
     /// The registers (physical address, value) that show it.
-    pub fn registers(&self) -> [(u32, u32); 2] {
-        let word = |[brightness, contrast, saturation]: [i8; 3]| {
-            let part = |base: u32, percent: i8| (base * (100 + i32::from(percent)) as u32 + 50) / 100;
-            part(CONTRAST, contrast) | part(BRIGHTNESS, brightness) << 8 | part(SATURATION, saturation) << 16
+    pub fn registers(&self) -> [(u32, u32); 4] {
+        // (what both together ask for may be more than a register holds)
+        let word = |camera: [i8; 3]| {
+            let part = |base: u32, i: usize| {
+                let of = |percent: i8| (100 + i32::from(percent)) as u32;
+                ((base * of(self.0[i]) * of(camera[i]) + 5000) / 10_000).min(0xff)
+            };
+            part(CONTRAST, 1) | part(BRIGHTNESS, 0) << 8 | part(SATURATION, 2) << 16
         };
-        let [a, b, c, d, e, f] = self.0;
-        [(PHONE_REGISTER, word([a, b, c])), (CAMERA_REGISTER, word([d, e, f]))]
+        let screen = word([0; 3]);
+        let [ui, gauges, phone] = SCREEN_REGISTERS.map(|r| (r, screen));
+        [ui, gauges, phone, (CAMERA_REGISTER, word([self.0[3], self.0[4], self.0[5]]))]
     }
 }
 
@@ -98,14 +103,14 @@ pub fn parse(text: &str) -> Picture {
 
 fn render(picture: Picture) -> String {
     let lines: String = ROWS.iter().zip(picture.0).map(|(r, v)| format!("{}={v}\n", r.0)).collect();
-    format!("# Written by Settings: Picture (the phone's) and Camera picture; percent, -50 to 50.\n{lines}")
+    format!("# Written by Settings > Screen; percent, -50 to 50.\n{lines}")
 }
 
 pub fn current() -> Picture {
     parse(&std::fs::read_to_string(file_path()).unwrap_or_default())
 }
 
-fn page(route: &'static str, title: &'static str, rows: std::ops::Range<usize>) -> Node {
+fn sliders(rows: std::ops::Range<usize>) -> Vec<Node> {
     let slider = |&(_, _, path, label, icon): &(&str, &str, &'static str, &'static str, &'static str)| {
         Node::slider(Label::plain(label), path)
             .icon(icon)
@@ -113,22 +118,19 @@ fn page(route: &'static str, title: &'static str, rows: std::ops::Range<usize>) 
             .shown(Shown::Around)
             .page(Label::plain(label))
     };
-    Node::route(route, Label::plain(title), ROWS[rows].iter().map(slider).collect()).icon("appearance")
+    ROWS[rows].iter().map(slider).collect()
 }
 
-/// The phone's page; `None` where this is not the unit.
-pub fn phone() -> Option<Node> {
+/// What `profile` puts on the page Screen; nothing where this is not the unit.
+pub fn nodes() -> Vec<Node> {
     // (not in this crate's own tests: the tree they compare is LIVI's)
-    (!cfg!(test) && car_setting::available()).then(phone_page)
+    if cfg!(test) || !car_setting::available() { Vec::new() } else { rows() }
 }
 
-pub(crate) fn phone_page() -> Node {
-    page(PHONE, "Picture", 0..3)
-}
-
-/// The camera's page, likewise.
-pub fn camera() -> Option<Node> {
-    (!cfg!(test) && car_setting::available()).then(|| page(CAMERA, "Camera picture", 3..6))
+pub(crate) fn rows() -> Vec<Node> {
+    let mut out = sliders(0..3);
+    out.push(Node::route(CAMERA, Label::plain("Camera"), sliders(3..6)).icon("camera"));
+    out
 }
 
 pub fn is_row(node: &Node) -> bool {
@@ -212,25 +214,24 @@ mod tests {
 
     #[test]
     fn nothing_chosen_is_the_device_trees_picture() {
-        assert_eq!(Picture::default().registers(), [(0xe050_0134, 0x0040_807b), (0xe050_01d8, 0x0040_807b)]);
+        let all = [0xe050_0144, 0xe050_0154, 0xe050_0134, 0xe050_01d8];
+        assert_eq!(Picture::default().registers(), all.map(|r| (r, 0x0040_807b)));
     }
 
     #[test]
-    fn the_phone_and_the_camera_have_their_own_register() {
-        let phone = parse("PHONE_BRIGHTNESS=-20\nPHONE_CONTRAST=20\nPHONE_SATURATION=30\n");
-        assert_eq!(phone.registers(), [(0xe050_0134, 0x0053_6694), (0xe050_01d8, 0x0040_807b)]);
-        let camera = parse("CAMERA_BRIGHTNESS=40\nCAMERA_CONTRAST=40\n");
-        assert_eq!(camera.registers(), [(0xe050_0134, 0x0040_807b), (0xe050_01d8, 0x0040_b3ac)]);
+    fn the_screens_is_for_all_and_the_cameras_on_top() {
+        let words = |text: &str| parse(text).registers().map(|r| r.1);
+        assert_eq!(words("SCREEN_BRIGHTNESS=-20\nSCREEN_CONTRAST=20\nSCREEN_SATURATION=30\n"), [0x0053_6694; 4]);
+        assert_eq!(words("CAMERA_BRIGHTNESS=40\nCAMERA_CONTRAST=40\n"), [0x0040_807b, 0x0040_807b, 0x0040_807b, 0x0040_b3ac]);
+        assert_eq!(words("SCREEN_BRIGHTNESS=-20\nCAMERA_BRIGHTNESS=25\n"), [0x0040_667b, 0x0040_667b, 0x0040_667b, 0x0040_807b]);
     }
 
     #[test]
     fn no_value_runs_into_the_next_byte() {
         for v in [-MOST, MOST] {
-            for (_, word) in Picture([v; 6]).registers() {
-                let [contrast, brightness, saturation, hue] = word.to_le_bytes();
-                assert!(contrast > 0 && brightness > 0 && saturation > 0 && hue == 0, "{word:#x}");
-                assert_eq!(brightness, if v > 0 { 0xc0 } else { 0x40 });
-            }
+            let words = Picture([v; 6]).registers().map(|r| r.1.to_le_bytes());
+            assert!(words.iter().all(|w| w[..3].iter().all(|b| *b > 0) && w[3] == 0), "{words:x?}");
+            assert_eq!((words[0][1], words[3][1]), if v > 0 { (0xc0, 0xff) } else { (0x40, 0x20) });
         }
     }
 
@@ -239,10 +240,10 @@ mod tests {
         let picture = Picture([-50, 50, 0, 5, -5, 30]);
         assert_eq!(parse(&render(picture)), picture);
         assert!(render(picture).len() < MAX_BYTES);
-        for bad in ["", "PHONE_BRIGHTNESS=51", "PHONE_BRIGHTNESS=-51", "PHONE_BRIGHTNESS=x", "BRIGHTNESS=5"] {
+        for bad in ["", "SCREEN_BRIGHTNESS=51", "SCREEN_BRIGHTNESS=-51", "SCREEN_BRIGHTNESS=x", "BRIGHTNESS=5"] {
             assert_eq!(parse(bad), Picture::default(), "{bad}");
         }
-        assert_eq!(parse("PHONE_CONTRAST=5\r\nPHONE_CONTRAST=90\r\n").0[1], 5, "a bad line does not undo a good one");
+        assert_eq!(parse("SCREEN_CONTRAST=5\r\nSCREEN_CONTRAST=90\r\n").0[1], 5, "a bad line does not undo a good one");
     }
 
     #[test]
@@ -259,6 +260,7 @@ mod tests {
         let ours = Change::Config(json!({ CONFIG_KEY: { "cameraContrast": 0.9 } }));
         let (rest, picture) = split(vec![other.clone(), ours], Picture([1, 2, 3, 4, 5, 6]));
         assert_eq!((rest, picture), (vec![other], Picture([1, 2, 3, 4, 40, 6])));
-        assert!(is_page(&page(PHONE, "Picture", 0..3)) && !is_row(&page(PHONE, "Picture", 0..3)));
+let rows = rows();
+        assert!(rows[..3].iter().all(is_row) && is_page(&rows[3]) && !is_row(&rows[3]));
     }
 }

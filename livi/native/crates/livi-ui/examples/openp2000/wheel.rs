@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+//! Settings > Car > Wheel buttons: hears the presses. The decoder of the car says
+//! which messages have buttons; what each does is the driver's choice.
+
+use std::time::{Duration, Instant};
+
+use livi_ui_model::settings::buttons::{Act, Button, Buttons, Slot};
+
+use super::cardata::Message;
+
+/// A press that is older when it gets here is not one any more.
+const PRESS_LIFE: Duration = Duration::from_secs(2);
+/// The car repeats the message at rest. After a longer silence it is not known what
+/// was down before, so what is down then is not a press.
+const SILENCE: Duration = Duration::from_secs(12);
+
+/// What a message of the wheel is to this program.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heard {
+    Nothing,
+    /// The row that waits for a button has it.
+    Learned(Button),
+    Press(Act),
+}
+
+#[derive(Default)]
+pub struct Wheel {
+    /// The last of each, and when it was heard: the MCU says again what stays as it
+    /// is, with the age of what the car sent.
+    last: Vec<(Message, Instant)>,
+}
+
+impl Wheel {
+    pub fn hear(&mut self, m: &Message, chosen: &Buttons, now: Instant) -> Heard {
+        let (before, heard) = match self.last.iter_mut().find(|b| b.0.id == m.id) {
+            Some(b) => std::mem::replace(b, (*m, now)),
+            None => {
+                self.last.push((*m, now));
+                return Heard::Nothing;
+            }
+        };
+        let since = |at: Instant| now.saturating_duration_since(at);
+        if since(heard) >= SILENCE || since(m.sent) >= PRESS_LIFE || before.len != m.len {
+            return Heard::Nothing;
+        }
+        // (a byte the message does not have is FF in both)
+        let gone_down = |byte: usize| m.d[byte] & !before.d[byte];
+        if chosen.learning() {
+            let bits: u32 = (0..8).map(|byte| gone_down(byte).count_ones()).sum();
+            let byte = (0..8).find(|byte| gone_down(*byte) != 0);
+            return match byte {
+                Some(byte) if bits == 1 => Heard::Learned(Button { id: m.id, byte: byte as u8, bit: gone_down(byte) }),
+                _ => Heard::Nothing,
+            };
+        }
+        let pressed = |s: &&Slot| {
+            s.act != Act::Nothing && s.button.is_some_and(|b| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0)
+        };
+        chosen.slots.iter().find(pressed).map_or(Heard::Nothing, |s| Heard::Press(s.act))
+    }
+}
+
+/// The messages with the buttons are needed.
+pub fn wanted(chosen: &Buttons) -> bool {
+    chosen.learning() || chosen.slots.iter().any(|s| s.button.is_some() && s.act != Act::Nothing)
+}
+
+/// Those the original radio does not get now: all that do something here. `gauges`: they
+/// are up. A button that would do nothing here is left to the radio, and so is every one while a row waits.
+pub fn held(chosen: &Buttons, gauges: bool) -> Vec<Button> {
+    let now = |s: &&Slot| s.act != Act::Nothing && (gauges || !s.act.of_gauges());
+    let held = chosen.slots.iter().filter(now).filter_map(|s| s.button);
+    if chosen.learning() { Vec::new() } else { held.collect() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cardata::tests::message;
+
+    fn chosen(lines: &[&str]) -> Buttons {
+        let mut out = Buttons::default();
+        lines.iter().for_each(|l| out.read(l));
+        out
+    }
+
+    #[test]
+    fn a_press_is_heard_once() {
+        let t = Instant::now() + Duration::from_secs(1000);
+        let all = chosen(&["button1=1d6:1:10:next-page", "button3=1d6:0:01:nothing", "button4=1d6:1:40:home"]);
+        let mut wheel = Wheel::default();
+        let mut said = |hex, at: u64, age| {
+            let now = t + Duration::from_millis(at);
+            wheel.hear(&message(0, 0x1d6, age, hex, now), &all, now)
+        };
+        assert_eq!(said("c01c", 0, 0), Heard::Nothing, "down before anything was heard");
+        assert_eq!(said("c00c", 100, 0), Heard::Nothing);
+        assert_eq!(said("c01c", 200, 0), Heard::Press(Act::NextPage));
+        assert_eq!(said("c01c", 5200, 0), Heard::Nothing, "held, or said again");
+        assert_eq!(said("c81c", 5250, 0), Heard::Nothing, "another one meanwhile");
+        assert_eq!(said("c00c", 5300, 0), Heard::Nothing);
+        for other in ["c80c", "c00c", "e00c", "c00c", "c00d", "c10c", "c00c"] {
+            assert_eq!(said(other, 5400, 0), Heard::Nothing, "{other}: no purpose here");
+        }
+        assert_eq!(said("c04c", 5500, 0), Heard::Press(Act::Home));
+        assert_eq!(said("c00c", 5600, 0), Heard::Nothing);
+        assert_eq!(said("c01c", 5700, 3), Heard::Nothing, "long ago");
+        assert_eq!(said("c00c", 5800, 0), Heard::Nothing);
+        assert_eq!(said("c01c", 60_000, 0), Heard::Nothing, "nothing was heard for long");
+        assert_eq!(said("c0", 60_100, 0), Heard::Nothing, "too short");
+        assert_eq!(said("c00c", 60_200, 200), Heard::Nothing, "at rest for minutes, said again");
+        assert_eq!(said("c01c", 61_000, 0), Heard::Press(Act::NextPage));
+    }
+
+    #[test]
+    fn the_row_that_waits_gets_the_button() {
+        let t = Instant::now() + Duration::from_secs(1000);
+        let mut all = chosen(&["button1=1d6:1:10:home"]);
+        all.change(&serde_json::json!({"button2": "learn"}));
+        let mut wheel = Wheel::default();
+        let mut said = |hex| wheel.hear(&message(0, 0x1d6, 0, hex, t), &all, t);
+        assert_eq!(said("c04c"), Heard::Nothing, "held as the row was opened");
+        assert_eq!(said("c00c"), Heard::Nothing, "let go");
+        assert_eq!(said("c90c"), Heard::Nothing, "two at once");
+        assert_eq!(said("c00c"), Heard::Nothing);
+        assert_eq!(said("c01c"), Heard::Learned(Button { id: 0x1d6, byte: 1, bit: 0x10 }), "not what it did before");
+    }
+
+    #[test]
+    fn only_what_does_something_is_held() {
+        let all = chosen(&["button1=1d6:1:10:next-page", "button2=1d6:1:40:next-track", "button3=1d6:0:08:nothing", "button4=1d6:0:04:home"]);
+        let bits = |b: Vec<Button>| b.iter().map(|b| b.bit).collect::<Vec<_>>();
+        assert_eq!((bits(held(&all, true)), bits(held(&all, false))), (vec![0x10, 0x40, 0x04], vec![0x40, 0x04]));
+        assert!(wanted(&all) && !wanted(&Buttons::default()) && !wanted(&chosen(&["button3=1d6:0:08:nothing"])));
+        let mut learning = all;
+        learning.change(&serde_json::json!({"button4": "learn"}));
+        assert!(held(&learning, true).is_empty() && wanted(&learning));
+    }
+}

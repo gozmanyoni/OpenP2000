@@ -135,9 +135,9 @@ pub fn schema() -> Node {
         ],
     )
     .icon("appearance");
-    // The colours of the phone's picture: only on the unit, whose tree has it on the CarPlay page.
+    // The screen's colours: only on the unit, whose tree has them on the page Screen.
     if let Kind::Route { children, .. } = &mut page.kind {
-        children.extend(crate::settings::picture::phone());
+        children.extend(crate::settings::picture::nodes());
     }
     page
 }
