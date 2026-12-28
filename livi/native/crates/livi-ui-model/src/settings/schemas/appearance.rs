@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-use crate::settings::node::{CustomPage, Label, Node, OptionValue, Shown, choice};
+use crate::settings::node::{CustomPage, Kind, Label, Node, OptionValue, Shown, choice};
 
 fn color(key: &'static str, text: &'static str, path: &'static str) -> Node {
     Node::color(Label::new(key, text), path)
@@ -11,7 +11,7 @@ fn color(key: &'static str, text: &'static str, path: &'static str) -> Node {
 }
 
 pub fn schema() -> Node {
-    Node::route(
+    let mut page = Node::route(
         "appearance",
         Label::new("settings.appearance", "Appearance"),
         vec![
@@ -134,5 +134,10 @@ pub fn schema() -> Node {
             .icon("uiIcon"),
         ],
     )
-    .icon("appearance")
+    .icon("appearance");
+    // The colours of the phone's picture: only on the unit, whose tree has it on the CarPlay page.
+    if let Kind::Route { children, .. } = &mut page.kind {
+        children.extend(crate::settings::picture::phone());
+    }
+    page
 }

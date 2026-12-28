@@ -7,7 +7,7 @@ use super::*;
 impl Projection {
     pub(super) fn level(&self, kind: AudioKind) -> f64 {
         let duck = if kind == AudioKind::Media {
-            self.duck_level
+            self.duck_level * self.reverse_level
         } else {
             1.0
         };
@@ -40,7 +40,20 @@ impl Projection {
         self.duck_beside(self.duck_level, ramp_ms);
     }
 
+    /// OpenP2000: beside a duck of the phone's, which goes on under it.
+    pub(super) fn reverse_volume(&mut self, level: f64) {
+        if level == self.reverse_level {
+            return;
+        }
+        let ramp_ms = if level < self.reverse_level { RAMP_DOWN_MS } else { RAMP_UP_MS };
+        self.reverse_level = level;
+        println!("[core] music at {:.0} % (reverse gear)", level * 100.0);
+        self.push_level(AudioKind::Media, ramp_ms);
+        self.duck_beside(self.duck_level, ramp_ms);
+    }
+
     pub(super) fn duck_beside(&self, level: f64, ramp_ms: u32) {
+        let level = level * self.reverse_level;
         self.router.duck(level, ramp_ms);
         if let Some(airplay) = &self.ap_audio {
             airplay.duck(level, ramp_ms);

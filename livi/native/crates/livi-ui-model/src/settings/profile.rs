@@ -159,6 +159,8 @@ pub const MOVE: &[(&str, &str)] = &[
     // Where the phone puts its side dock (the driver's side). A change ends
     // the session (core's restart list); the phone connects again.
     ("car:hand", "carplay"),
+    // OpenP2000's own (settings::picture).
+    ("appearance/phonePicture", "carplay"),
     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
     // The stock Car Setting rows, all of them, in the stock order.
     ("car/carSetting:mcuCar.reverseCamera", "car"),
@@ -443,7 +445,8 @@ mod tests {
         "system/restart:page=Restart",
     ];
 
-    /// LIVI's tree with the Car Setting page (there only where the tool is).
+    /// LIVI's tree with the Car Setting page and the phone's Picture page (there only where the
+    /// tool is).
     fn raw_with_car_setting() -> Node {
         let mut raw = raw_schema();
         if let Kind::Route { children, .. } = &mut raw.kind
@@ -452,6 +455,12 @@ mod tests {
             && !children.iter().any(|c| c.route_key() == Some(crate::settings::car_setting::ROUTE))
         {
             children.push(crate::settings::car_setting::page());
+        }
+        if let Kind::Route { children, .. } = &mut raw.kind
+            && let Some(look) = children.iter_mut().find(|c| c.route_key() == Some("appearance"))
+            && let Kind::Route { children, .. } = &mut look.kind
+        {
+            children.push(crate::settings::picture::phone_page());
         }
         raw
     }

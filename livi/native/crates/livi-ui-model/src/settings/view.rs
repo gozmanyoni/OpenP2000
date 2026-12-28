@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::car_setting;
 use crate::settings::dsp_eq;
-use crate::settings::{camera_format, camera_view, mic_boost, overall_volume, telemetry, tyres, web_setting};
+use crate::settings::{camera_format, camera_view, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -400,6 +400,10 @@ fn shown_text(shown: Shown, v: f64) -> String {
     match shown {
         Shown::Plain => number_text(v),
         Shown::Percent => format!("{} %", (v * 100.0).round() as i64),
+        Shown::Around => match ((v - 0.5) * 100.0).round() as i64 {
+            0 => "0 %".into(),
+            percent => format!("{percent:+} %"),
+        },
         Shown::Of(steps) => format!("{}", (v * f64::from(steps)).round() as i64),
         Shown::Suffix(s) => format!("{}{s}", number_text(v)),
         Shown::Fixed(s) => format!("{:.2}{s}", unsigned_zero(v)),
@@ -568,7 +572,7 @@ impl Settings {
         let equalizer = dsp_eq::is_page(node);
         let web_setting = web_setting::is_page(node);
         let shown;
-        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || telemetry::is_page(node) {
+        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || reverse_volume::is_page(node) || telemetry::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if equalizer {
@@ -576,6 +580,9 @@ impl Settings {
             &shown
         } else if overall_volume::is_page(node) || mic_boost::is_page(node) {
             shown = mic_boost::with_values(&overall_volume::with_values(state));
+            &shown
+        } else if picture::is_page(node) {
+            shown = picture::with_values(state);
             &shown
         } else if web_setting {
             shown = web_setting::with_values(state);
@@ -773,6 +780,7 @@ impl Settings {
     pub fn level_step(&self, stack: &[usize]) -> f32 {
         match self.node(stack) {
             Some(node) if overall_volume::is_row(node) => overall_volume::step(),
+            Some(node) if picture::is_row(node) => picture::step(),
             _ => 0.01,
         }
     }
@@ -793,7 +801,7 @@ impl Settings {
             return Vec::new();
         };
         let shown;
-        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || telemetry::is_page(node) {
+        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || reverse_volume::is_page(node) || telemetry::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if dsp_eq::is_page(node) {

@@ -460,6 +460,8 @@ pub struct Projection {
     // state due and the turn ends with one publish (a Presence event published 2-3 times).
     publish_held: Option<bool>,
     levels: Levels,
+    /// OpenP2000: what music is multiplied by while the car is in reverse.
+    reverse_level: f64,
     duck_level: f64,
     duck_ramp_ms: u32,
     wants: PerScreen<Front>,
@@ -511,6 +513,7 @@ pub enum UiCommand {
     SelectDevice(String),
     ForgetDevice(String),
     ForgetAllDevices,
+    ReverseVolume(f64),
     CameraFound(bool),
     OpenApp(String),
     PressKey(String),
@@ -701,6 +704,7 @@ impl Projection {
             video_owner: None,
             publish_held: None,
             levels: Levels::from(&cfg),
+            reverse_level: 1.0,
             duck_level: 1.0,
             duck_ramp_ms: RAMP_UP_MS,
             wants,
@@ -839,6 +843,7 @@ impl Projection {
                         self.arrange_dashboard(self.cluster.switched(&layout, on));
                     }
                     UiCommand::ApplySettings => self.apply_settings(),
+                    UiCommand::ReverseVolume(level) => self.reverse_volume(level),
                     UiCommand::HoldClock(pick) => self.hold_clock(pick),
                     UiCommand::SelectDevice(id) => self.select_device(&id),
                     UiCommand::ForgetDevice(id) => self.forget_device(&id),

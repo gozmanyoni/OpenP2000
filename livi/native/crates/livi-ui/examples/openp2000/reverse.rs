@@ -433,6 +433,11 @@ impl Reverse {
         self.auto_off = !on;
     }
 
+    /// The car is in reverse, whether the view is shown or not.
+    pub fn gear(&self) -> bool {
+        self.gear
+    }
+
     /// The view is to be shown: reverse gear, and the automatic switch on.
     pub fn on(&self) -> bool {
         self.gear && !self.auto_off

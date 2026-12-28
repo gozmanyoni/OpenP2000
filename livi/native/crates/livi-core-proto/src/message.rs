@@ -98,6 +98,10 @@ pub enum Action {
     CarSignals {
         values: Value,
     },
+    // OpenP2000: music is played this loud (0 to 1) of its volume: the car is in reverse
+    ReverseVolume {
+        level: f64,
+    },
     // OpenP2000: every phone the unit knows (its list and its Bluetooth bonds)
     ForgetAllDevices,
     ConnectDevice {

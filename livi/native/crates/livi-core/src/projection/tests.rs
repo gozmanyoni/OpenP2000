@@ -680,6 +680,34 @@ async fn buttons_and_touch_go_to_the_active_phone() {
     assert_eq!(rig.drain(), [stack(1, StackCmd::Keyframe)]);
 }
 
+/// OpenP2000: in reverse, music is down under the phone's own duck, and nothing else is.
+#[tokio::test]
+async fn reverse_gear_turns_only_music_down_and_back() {
+    let mut rig = Rig::new();
+    let mut radio = rig.p.router.register(crate::media::Kind::Radio);
+    rig.p.reverse_volume(0.5);
+    rig.connect(1, true);
+    rig.drain();
+    let near = |p: &Projection, kind, level: f64| (p.level(kind) - level).abs() < 1e-9;
+    assert!(near(&rig.p, AudioKind::Media, 0.475), "a phone that comes in reverse");
+    for kind in [AudioKind::Alert, AudioKind::Speech, AudioKind::Call] {
+        assert!(near(&rig.p, kind, rig.p.levels.get(kind)));
+    }
+    let duck = |level| CpEvent::Duck { id: 1, level, duration_ms: 300 };
+    rig.p.on_event(duck(0.5));
+    assert!(near(&rig.p, AudioKind::Media, 0.2375));
+    rig.drain();
+    while radio.try_recv().is_ok() {}
+    rig.p.reverse_volume(1.0);
+    assert_eq!(rig.drain(), [volume(1, AudioKind::Media, 0.475, RAMP_UP_MS)], "the phone's duck goes on");
+    assert_eq!(radio.try_recv(), Ok(crate::media::Command::Duck { level: 0.5, ramp_ms: RAMP_UP_MS }));
+    rig.p.on_event(duck(1.0));
+    assert!(near(&rig.p, AudioKind::Media, 0.95));
+    rig.drain();
+    rig.p.reverse_volume(1.0);
+    assert!(rig.drain().is_empty(), "said twice, done once");
+}
+
 #[tokio::test]
 async fn the_phone_ducks_the_radio_too() {
     let mut rig = Rig::new();

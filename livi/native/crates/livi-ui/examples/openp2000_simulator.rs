@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, raw_schema, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
@@ -919,6 +919,30 @@ fn merge(into: &mut Value, patch: Value) {
 /// "Automatic on reverse gear" (core's `autoSwitchOnReverse`, as the
 /// settings pages show it: core's configuration, or what was changed here
 /// without a core). On when nothing says otherwise, as core's default.
+/// Music down in reverse gear (Settings > Car > Music in reverse), whether the
+/// reverse view is shown or not. `told` is what this core was last told: a new
+/// one hears it again, also that the car is not in reverse.
+fn tell_reverse_volume(core: Option<&livi_core_client::Client>, gear: bool, told: &mut Option<f64>) {
+    let Some(core) = core else { return };
+    let level = reverse_volume::level(gear);
+    if *told != Some(level) {
+        core.act(Action::ReverseVolume { level });
+        *told = Some(level);
+    }
+}
+
+/// Writes the colours of the phone's and the camera's layers. Only on the real
+/// display; one that refuses them keeps the picture it has.
+fn show_picture(picture: picture::Picture) {
+    FRAMEBUFFER.with(|fb| {
+        if let Some(fb) = fb.borrow().as_ref()
+            && let Err(e) = fb.set_registers(&picture.registers())
+        {
+            println!("[ui] picture: the display refused it: {e}");
+        }
+    });
+}
+
 fn reverse_auto(c: &Controller) -> bool {
     c.state["config"]["autoSwitchOnReverse"].as_bool().unwrap_or(true)
 }
@@ -1114,6 +1138,13 @@ impl Controller {
         let changes = camera_view::take(changes);
         // The microphone boost: a file the next call reads.
         let changes = mic_boost::take(changes);
+        // Settings > Car > Music in reverse: a file; core hears of it in `tell_reverse_volume`.
+        let changes = reverse_volume::take(changes);
+        // The phone's and the camera's brightness, contrast and saturation: a file and the display's registers.
+        let (changes, colours) = picture::take(changes);
+        if let Some(colours) = colours {
+            show_picture(colours);
+        }
         // Settings > Car > Telemetry: a file; core hears of it in `arrange_telemetry`.
         let changes = telemetry_setting::take(changes);
         // The Web interface switch (the unit's own file and service), likewise.
@@ -3295,7 +3326,7 @@ fn kept_checks(
     };
     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    assert_eq!(labels, ["Wireless Android Auto", "Wireless CarPlay", "Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side"]);
+    assert_eq!(labels, ["Wireless Android Auto", "Wireless CarPlay", "Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume", "Driving side", "Picture"]);
     assert!(kept::wait_idle(Duration::from_secs(5)));
     let on = c.borrow().rows[auto].checked;
     assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
@@ -3761,6 +3792,9 @@ fn profile_checks(
         assert!(p2000.find(&["carplay", key]).is_some(), "{key} is on the CarPlay page");
     }
     assert!(p2000.find(&["car", "autoSwitchOnReverse"]).is_some());
+    for at in [["carplay", picture::PHONE], ["car", picture::CAMERA], ["car", "openp2000ReverseVolume.music"]] {
+        assert!(p2000.find(&at).is_some(), "{at:?}");
+    }
     assert!(p2000.find(&["car", "carType"]).is_none() && p2000.find(&["car", "speedUnit"]).is_none());
     let system = match p2000.find(&["system"]).and_then(|at| p2000.screen(&at, &Controller::stand_alone_state(), &Strings::new("en"))) {
         Some(Screen::List { rows, .. }) => rows.into_iter().map(|r| r.label).collect(),
@@ -3798,6 +3832,13 @@ fn profile_checks(
         down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
         capture(name)?;
+        if label.starts_with("Android") {
+            let node = c.borrow().rows.iter().find(|r| r.label == "Picture").ok_or("no Picture row")?.node;
+            c.borrow_mut().open_touch(ui, node);
+            picture_page_checks(ui, c, "Picture", "PHONE", capture)?;
+            c.borrow_mut().back(ui);
+            assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
+        }
         // Visit read-only choice and level pages without activating any option.
         if matches!(label, "Car" | "Android Auto & Apple CarPlay") {
             let children: Vec<_> = c.borrow().rows.iter().enumerate()
@@ -4337,6 +4378,8 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var(telemetry_setting::FILE_ENV, dir.join("state/telemetry.conf"));
         std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
         std::env::set_var(camera_view::DRIVER_ENV, dir.join("revcam-view"));
+        std::env::set_var(picture::FILE_ENV, dir.join("state/picture.conf"));
+        std::env::set_var(reverse_volume::FILE_ENV, dir.join("state/reverse-volume.conf"));
     }
     Ok(())
 }
@@ -4461,6 +4504,53 @@ fn car_setting_checks(
     Ok(())
 }
 
+/// The Picture page and the Camera picture page: three rows at 0 %, 5 % a detent, clamped at
+/// 50 % either way, written to the file. Begins and ends on the page.
+fn picture_page_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    page: &str,
+    keys: &str,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let s = ui.global::<SettingsState>();
+    let slug = keys.to_ascii_lowercase();
+    let text = || ui.global::<SettingsState>().get_level_text().to_string();
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let shown = || -> Vec<(String, String)> { c.borrow().rows.iter().map(|r| (r.label.clone(), r.value.clone())).collect() };
+    let row = |label: &str, value: &str| (label.to_string(), value.to_string());
+    assert_eq!(title(), page);
+    assert_eq!(shown(), [row("Brightness", "0 %"), row("Contrast", "0 %"), row("Saturation", "0 %")]);
+    capture(&format!("picture-{slug}"))?;
+    ui.global::<Focus>().set_main_index(2);
+    tap(ui, "Enter")?;
+    assert_eq!((s.get_kind(), title(), text()), (ScreenKind::Slider, "Contrast".into(), "0 %".into()));
+    tap(ui, "Down")?;
+    tap(ui, "Enter")?;
+    assert!(ui.global::<Focus>().get_editing());
+    for want in ["+5 %", "+10 %"] {
+        tap(ui, "Right")?;
+        assert_eq!(text(), want, "one detent");
+    }
+    capture(&format!("picture-{slug}-contrast"))?;
+    assert!(std::fs::read_to_string(picture::file_path())?.contains(&format!("{keys}_CONTRAST=10\n")));
+    for _ in 0..25 {
+        tap(ui, "Left")?;
+    }
+    assert_eq!(text(), "-50 %", "clamped");
+    for _ in 0..10 {
+        tap(ui, "Right")?;
+    }
+    assert_eq!(text(), "0 %");
+    assert_eq!(picture::current(), picture::Picture::default());
+    c.borrow_mut().back(ui);
+    if title() != page {
+        c.borrow_mut().back(ui);
+    }
+    assert_eq!(title(), page);
+    Ok(())
+}
+
 /// The P2000 tree, on Settings > Car: the camera's automatic switch and all
 /// six MCU rows with the image's values, no Car Setting page. The knob goes
 /// through the seven rows in order and stops on the last. Reverse condition,
@@ -4532,6 +4622,9 @@ fn car_rows_checks(
         assert_eq!(labels.pop().as_deref(), Some("Tyres"));
         assert_eq!(value_of("Tyres").as_deref(), Some("Winter"), "the choice without a file");
     }
+    assert_eq!(labels.pop().as_deref(), Some("Music in reverse"));
+    assert_eq!(value_of("Music in reverse").as_deref(), Some("Not changed"), "the choice without a file");
+    assert_eq!(labels.pop().as_deref(), Some("Camera picture"));
     assert_eq!(labels.pop().as_deref(), Some("Camera shape"));
     assert_eq!(value_of("Camera shape").as_deref(), Some("Stretched"), "the choice without a file");
     if car::current().parking_sensors() {
@@ -4586,6 +4679,19 @@ fn car_rows_checks(
         let text = std::fs::read_to_string(telemetry_setting::file_path())?;
         assert!(text.contains(line) && text.contains("panel=glass\n"), "{text}");
     }
+    // Music in reverse: a file, and what core is to be told.
+    for (at, name, percent) in [(1, "Lower", 50u8), (2, "Much lower", 25), (3, "Off", 0), (0, "Not changed", 100)] {
+        choose("Music in reverse", at)?;
+        assert_eq!(value_of("Music in reverse").as_deref(), Some(name));
+        assert!(std::fs::read_to_string(reverse_volume::file_path())?.ends_with(&format!("\nvolume={percent}\n")));
+        assert_eq!((reverse_volume::level(true), reverse_volume::level(false)), (f64::from(percent) / 100.0, 1.0));
+    }
+    let node = c.borrow().rows.iter().find(|r| r.label == "Camera picture").ok_or("Camera picture")?.node;
+    c.borrow_mut().open_touch(ui, node);
+    picture_page_checks(ui, c, "Camera picture", "CAMERA", capture)?;
+    tap(ui, "Escape")?;
+    assert_eq!(title(), "Car");
+    assert!(!file.exists() && calls().is_empty(), "neither is the car's");
     // The engine: a list for each kind, all of them one choice.
     let node = c.borrow().rows.iter().find(|r| r.label == "Engine").ok_or("Engine")?.node;
     c.borrow_mut().open_touch(ui, node);
@@ -4880,7 +4986,7 @@ fn volume_checks(
     mic_boost_checks(ui, c, capture)
 }
 
-/// Settings > Audio > Microphone boost, from the Audio page and back to its
+/// Settings > Audio > Call microphone boost, from the Audio page and back to its
 /// Back: Normal without a file; a choice is written for the next call.
 fn mic_boost_checks(
     ui: &AppWindow,
@@ -4890,12 +4996,12 @@ fn mic_boost_checks(
     let f = ui.global::<Focus>();
     let title = || ui.global::<SettingsState>().get_title().to_string();
     let file = mic_boost::file_path();
-    let row = c.borrow().rows.iter().position(|r| r.label == "Microphone boost").ok_or("no Microphone boost row")?;
+    let row = c.borrow().rows.iter().position(|r| r.label == "Call microphone boost").ok_or("no Call microphone boost row")?;
     assert_eq!(c.borrow().rows[row].value, "Normal (+12 dB)", "the image's gain without a file");
     capture("audio-microphone-boost")?;
     for (at, label, db) in [(2, "High (+18 dB)", 18), (3, "Maximum (+24 dB)", 24), (0, "Low (+6 dB)", 6), (1, "Normal (+12 dB)", 12)] {
         down_enter(ui, 1 + row)?;
-        assert_eq!(title(), "Microphone boost (next call)");
+        assert_eq!(title(), "Call microphone boost (next call)");
         if db == 18 {
             assert!(!file.exists(), "nothing written before a choice");
         }
@@ -6109,6 +6215,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         })?;
         trace::mark("framebuffer opened");
+        // (the driver starts with the device tree's colours)
+        show_picture(picture::current());
     } else if let Some(path) = raw_framebuffer {
         FRAMEBUFFER.with(|fb| -> std::io::Result<()> {
             *fb.borrow_mut() = Some(LinuxFramebuffer::raw(&path, width, height)?);
@@ -6672,6 +6780,7 @@ fn run_with_core(
     // projection that was in front before the UI started.
     let mut welcomed = false;
     let mut shown: Option<Front> = None;
+    let mut reverse_told = None;
     let mut last_loss = String::new();
     // A frame is owed for what was applied; it is drawn once no message waits
     // (`core_link::waiting`), so that queued knob steps cost one frame.
@@ -6874,6 +6983,9 @@ fn run_with_core(
             Msg::Connected(c) => {
                 eprintln!("openp2000-ui: connected to core");
                 last_loss.clear();
+                // This UI may be up before what the unit keeps is in place; core is not.
+                reverse_volume::read_again();
+                show_picture(picture::current());
                 controller.borrow_mut().core = Some(c.clone());
                 controller.borrow_mut().media_new_core();
                 client = Some(c);
@@ -6886,6 +6998,7 @@ fn run_with_core(
                 }
                 client = None;
                 welcomed = false;
+                reverse_told = None;
                 car_feed.forget();
                 let mut c = controller.borrow_mut();
                 c.core = None;
@@ -6992,6 +7105,7 @@ fn run_with_core(
                     // while reverse is off).
                     reversing.set_auto(reverse_auto(&controller.borrow()));
                     reversing.heard(signal);
+                    tell_reverse_volume(client.as_ref().filter(|_| welcomed), reversing.gear(), &mut reverse_told);
                     if !apply_reverse(ui, &mut reversing) {
                         continue;
                     }
@@ -7075,6 +7189,7 @@ fn run_with_core(
         }
         reversing.set_auto(reverse_auto(&controller.borrow()));
         apply_reverse(ui, &mut reversing);
+        tell_reverse_volume(client.as_ref().filter(|_| welcomed), reversing.gear(), &mut reverse_told);
         if reversing.on() {
             controller.borrow_mut().media_covered(ui);
         }
@@ -7533,6 +7648,28 @@ impl LinuxFramebuffer {
     #[cfg(not(target_os = "linux"))]
     fn open(_path: &Path, _width: u32, _height: u32) -> Result<Self, Box<dyn std::error::Error>> {
         Err("--framebuffer requires Linux".into())
+    }
+    /// Writes registers of the LCD controller (physical address, value) through the ARK driver.
+    /// A plain file (`raw`) has none.
+    fn set_registers(&self, values: &[(u32, u32)]) -> std::io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            /// ARKFB_SET_REG_VALUE, _IOW('O', 47, struct ark_disp_reg { u32 addr, value })
+            const SET_REG_VALUE: u32 = 0x4008_4f2f;
+            for &(addr, value) in values {
+                let mut reg = [addr, value];
+                if self.file.metadata()?.is_file() {
+                    continue;
+                }
+                if unsafe { libc::ioctl(self.file.as_raw_fd(), SET_REG_VALUE as _, reg.as_mut_ptr()) } < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = values;
+        Ok(())
     }
     /// A plain file as a 32-bit framebuffer (blue, green, red, alpha), one
     /// row after the other with no padding. Existing contents are kept.

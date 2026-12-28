@@ -41,6 +41,8 @@ pub enum Shown {
     Percent,
     /// OpenP2000: a slider's position in steps, 1 being this many.
     Of(u8),
+    /// OpenP2000: a slider with 0 % in the middle, 50 either way.
+    Around,
     Suffix(&'static str),
     Fixed(&'static str),
     DashIfNegative,

@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::settings::node::{Kind, Label, Node, number_choice};
-use crate::settings::{camera_format, camera_view, telemetry, tyres, view::Change};
+use crate::settings::{camera_format, camera_view, reverse_volume, telemetry, tyres, view::Change};
 
 pub const VAR_FILE: &str = "/var/lib/openp2000/car-settings.conf";
 pub const ETC_FILE: &str = "/etc/openp2000/car-settings.conf";
@@ -291,6 +291,7 @@ pub fn with_values(state: &Value) -> Value {
     }
     out["config"][camera_format::CONFIG_KEY] = camera_format::value();
     out["config"][camera_view::CONFIG_KEY] = camera_view::value();
+    out["config"][reverse_volume::CONFIG_KEY] = reverse_volume::value();
     out["config"][telemetry::CONFIG_KEY] = telemetry::value();
     out
 }

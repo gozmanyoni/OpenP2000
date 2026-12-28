@@ -522,6 +522,11 @@ impl Core {
                 Some(car) if car.send(values).is_ok() => Ok(()),
                 _ => Err("nothing takes the car's values".into()),
             },
+            Action::ReverseVolume { level } if (0.0..=1.0).contains(&level) => {
+                let _ = self.asks.commands.send(UiCommand::ReverseVolume(level));
+                Ok(())
+            }
+            Action::ReverseVolume { .. } => Err("a level is 0 to 1".into()),
             Action::ForgetAllDevices => {
                 let _ = self.asks.commands.send(UiCommand::ForgetAllDevices);
                 Ok(())

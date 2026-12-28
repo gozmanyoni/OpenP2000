@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 //
-// OpenP2000 (fork only): Settings > Audio > Microphone boost, how much louder
+// OpenP2000 (fork only): Settings > Audio > Call microphone boost, how much louder
 // the other side of a call hears the car: the fixed gain after the echo
 // canceller, with a limiter behind it. `openp2000-call-aec` reads it when a
-// call starts, so a choice counts from the next call.
+// call starts, so a choice counts from the next call. Only phone calls go through
+// it: Siri, dictation and voice messages take the microphone as it is.
 //
 //   /var/lib/openp2000/mic-boost.conf   `MIC_BOOST_DB=N`; kept in the NAND
 //                                       state (NAND_STATE_COPY)
@@ -60,7 +61,7 @@ fn parse(text: &str) -> u8 {
 }
 
 fn render(db: u8) -> String {
-    format!("# Written by Settings > Audio > Microphone boost; counts from the next call.\nMIC_BOOST_DB={db}\n")
+    format!("# Written by Settings > Audio > Call microphone boost; counts from the next call.\nMIC_BOOST_DB={db}\n")
 }
 
 /// The row, for the Audio section; `None` where this is not the unit.
@@ -71,13 +72,13 @@ pub fn node() -> Option<Node> {
 
 fn row() -> Node {
     Node::select(
-        Label::plain("Microphone boost"),
+        Label::plain("Call microphone boost"),
         PATH,
         CHOICES.iter().map(|(_, key, label)| text_choice(label, key)).collect(),
     )
     .icon("audioInput")
     .display_value()
-    .page(Label::plain("Microphone boost (next call)"))
+    .page(Label::plain("Call microphone boost (next call)"))
 }
 
 /// Whether the node is the row or a page showing it: what needs the value.
