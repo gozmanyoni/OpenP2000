@@ -14,6 +14,9 @@
 //!   numbers a frame: the banner (`notice.rs`);
 //! * `2FC` doors, bonnet and boot, `2FA` the front passenger's seat: the phone;
 //! * `1D0` the fuel injected, `388` the car's type: the log (`engine.rs`);
+//! * `1D6` the steering wheel's buttons, only while the gauges are up: Source goes to
+//!   their next page. The CIC hears the button as well and changes its source, unless
+//!   the MCU can hold it back (openp2000-mcu, from build 05). Which bit it is comes from a public list, not from a car;
 //! * `34A` from the CIC, where the car is: the phone. Never in a log or a file.
 //!
 //! The layouts are those published by superwofy/E9X-M-CAN-Integration-Module and
@@ -27,7 +30,7 @@ use std::time::{Duration, Instant};
 use livi_core_proto::vss::paths as p;
 use serde_json::{Map, Value, json};
 
-use super::cardata::{Decoder, Entry, Message, News, Readings, at, of_car};
+use super::cardata::{Button, Decoder, Entry, Message, News, Readings, at, of_car};
 use super::engine::Engine;
 
 /// The parts of the list of warnings that are listened for.
@@ -36,6 +39,13 @@ const PARTS: usize = 3;
 const FLAT: u16 = 63;
 /// The flat tyre monitor's message comes every 5 s.
 const MONITOR_LIFE: u64 = 15;
+
+/// The steering wheel's Source button in `1D6`: which byte, and its bit there.
+const SOURCE: (usize, u8) = (1, 0x40);
+/// A press older than this is not acted on, and what was heard longer ago than
+/// [`WHEEL_LIFE`] says nothing about now (the MCU says it again every 5 s).
+const PRESS_LIFE: Duration = Duration::from_secs(2);
+const WHEEL_LIFE: Duration = Duration::from_secs(12);
 
 /// Its bytes, unless it was sent longer than `limit` seconds ago.
 fn within(m: &Option<Message>, now: Instant, limit: u64) -> Option<[u8; 8]> {
@@ -51,6 +61,8 @@ pub struct Bmw {
     seat: Option<Message>,
     track: Track,
     engine: Engine,
+    /// Source is down, and when that was heard.
+    source: Option<(bool, Instant)>,
 }
 
 impl Bmw {
@@ -84,6 +96,14 @@ impl Bmw {
             self.engine.runs(at(r.rpm, now).zip(at(r.throttle, now)).zip(at(r.torque, now)).map(|((rpm, pedal), torque)| (rpm, pedal, torque)), now);
         }
         true
+    }
+
+    /// The wheel's buttons: Source has just gone down. One that was down when the
+    /// first message came is not a press.
+    fn pressed(&mut self, m: &Message, now: Instant) -> bool {
+        let down = m.d[SOURCE.0] & SOURCE.1 != 0;
+        let before = self.source.replace((down, now)).filter(|(_, at)| now.saturating_duration_since(*at) < WHEEL_LIFE);
+        down && before.is_some_and(|(down, _)| !down) && now.saturating_duration_since(m.sent) < PRESS_LIFE
     }
 
     fn monitor(&self, now: Instant) -> Option<bool> {
@@ -132,6 +152,10 @@ impl Decoder for Bmw {
             Entry { bus: 1, ..of_car(0x34a, 5) },
         ];
         list.extend((0..PARTS as u8).map(|part| Entry { mask: 0x0f, value: part, ..of_car(0x336, 1) }));
+        // (at the end: the others keep their places when the gauges come and go)
+        if gauges {
+            list.push(of_car(0x1d6, 1));
+        }
         list
     }
 
@@ -160,10 +184,15 @@ impl Decoder for Bmw {
             }
             (0, 0x2fc) => self.doors = Some(*m),
             (0, 0x2fa) => self.seat = Some(*m),
+            (0, 0x1d6) if m.len > SOURCE.0 && self.pressed(m, now) => return News::NextPage,
             (1, 0x34a) if m.len == 8 => self.track.hear(m, now),
             _ => return News::Nothing,
         }
         News::All
+    }
+
+    fn next_page(&self) -> Option<Button> {
+        Some(Button { id: 0x1d6, byte: SOURCE.0 as u8, mask: SOURCE.1, rest: 0 })
     }
 
     fn readings(&self) -> Readings {
@@ -361,6 +390,34 @@ mod tests {
             r.hear(&message(0, 0x336, 0, part, later), later);
         }
         assert_eq!(r.warnings(later), Some((1..=9).collect()));
+    }
+
+    #[test]
+    fn source_goes_to_the_next_page() {
+        let (t, mut r) = start();
+        let mut said = |hex, at: u64, age| {
+            let now = t + Duration::from_millis(at);
+            r.hear(&message(0, 0x1d6, age, hex, now), now)
+        };
+        assert_eq!(said("c04c", 0, 0), News::Nothing, "down before anything was heard");
+        assert_eq!(said("c00c", 100, 0), News::Nothing);
+        assert_eq!(said("c04c", 200, 0), News::NextPage);
+        assert_eq!(said("c04c", 5200, 0), News::Nothing, "held, or said again");
+        assert_eq!(said("c00c", 5300, 0), News::Nothing);
+        for other in ["c80c", "c00c", "e00c", "c00c", "c01c", "c00d", "c10c", "c00c"] {
+            assert_eq!(said(other, 5400, 0), News::Nothing, "{other}: another button");
+        }
+        assert_eq!(said("c04c", 5500, 0), News::NextPage);
+        assert_eq!(said("c00c", 5600, 0), News::Nothing);
+        assert_eq!(said("c04c", 5700, 3), News::Nothing, "long ago");
+        assert_eq!(said("c00c", 5800, 0), News::Nothing);
+        assert_eq!(said("c04c", 60_000, 0), News::Nothing, "nothing was heard for long");
+        assert_eq!(said("c0", 60_100, 0), News::Nothing, "too short");
+        // asked for only while the gauges are up, and the others keep their places
+        let (with, without) = (r.list(true, t), r.list(false, t));
+        assert!(!without.iter().any(|e| e.id == 0x1d6));
+        assert_eq!(with.last().map(|e| (e.bus, e.id)), Some((0, 0x1d6)));
+        assert_eq!(with.len(), without.len() + 1);
     }
 
     #[test]

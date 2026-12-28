@@ -1,114 +1,166 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Yoni Gozman
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rebuild telemetry-back.png (the panel without its values), telemetry-boost.png
-(the tile that takes the outside temperature's place), telemetry-note.png (the
-headings: demo, live, flat tyre, engine off, no data) and telemetry-glyphs.png
-(its digits, 8-bit coverage). Needs Pillow.
+"""Rebuild the pictures of the telemetry panel (../openp2000/telemetry.rs):
 
-The places here and in ../openp2000/telemetry.rs belong together.
+    telemetry.py <OpenP2000>/design/telemetry/instruments/metal
+
+telemetry-engine, -flat, -rising, -power and -trip.png: the pages without their
+values, as the display blends them (straight alpha: glass, and what is on it).
+telemetry-note.png: what the heading can say. telemetry-glyphs.png: the digits,
+8-bit coverage. The metal icons are only read here, and are in the pages at the
+size they have on the screen. Needs Pillow and numpy.
+
+The places here and in telemetry.rs belong together; all are the approved design's.
 """
+import sys
 from pathlib import Path
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).resolve().parent
 FONTS = HERE.parent.parent / "ui" / "fonts"
-W, H, S = 384, 480, 4
-AMBER, WHITE, GREY = (255, 154, 60), (244, 240, 236), (150, 142, 134)
-TILES = [
-    (0, 0, "Oil temp", "°C"), (1, 0, "Coolant", "°C"),
-    (0, 1, "Power", "hp"), (1, 1, "Torque", "Nm"),
-    (0, 2, "Fuel", "l"), (1, 2, "Range", "km"),
-    (0, 3, "Outside", "°C"), (1, 3, "Battery", "V"),
-]
-RED = (200, 38, 30)
-TRACK = (52, 46, 42)
+W, H, S = 384, 480, 8
+AMBER, WHITE, GREY, RED = (255, 154, 60), (244, 240, 236), (197, 196, 195), (236, 58, 46)
+MARK, UNLIT = (119, 122, 130), (83, 84, 87)
+GLASS = (8, 10, 14, 237)
+SEGMENTS, PITCH, SEGMENT = 36, 9.4, 7
+NOTE = (264, 40)
 
 
 def font(weight, size):
     return ImageFont.truetype(str(FONTS / f"Roboto-{weight}.ttf"), size)
 
 
-def not_black(img):
-    """Black is the display layer's key: scaling must not leave any."""
-    return ImageChops.lighter(img, Image.new("RGB", img.size, (6, 6, 6)))
+class Sheet:
+    """A picture on glass. The colours are not multiplied by the alpha."""
+
+    def __init__(self, w=W, h=H):
+        self.size = (w, h)
+        self.rgb = np.empty((h, w, 3))
+        self.rgb[:] = GLASS[:3]
+        self.a = np.full((h, w, 1), GLASS[3] / 255)
+
+    def over(self, rgb, cover):
+        a = cover + self.a * (1 - cover)
+        self.rgb = (rgb * cover + self.rgb * self.a * (1 - cover)) / a
+        self.a = a
+
+    def shape(self, colour, draw, opacity=1.0):
+        """`draw` gets a drawing eight times the size."""
+        w, h = self.size
+        big = Image.new("L", (w * S, h * S))
+        draw(ImageDraw.Draw(big))
+        cover = np.asarray(big).reshape(h, S, w, S).mean((1, 3)) / 255
+        self.over(np.array(colour, float), cover[..., None] * opacity)
+
+    def text(self, x, base, text, colour, weight, size, space=0.0, right=False):
+        f = font(weight, size * S)
+        if right:
+            x -= f.getlength(text) / S + space * (len(text) - 1)
+
+        def draw(d):
+            for i, c in enumerate(text):
+                # (each where the whole text has it, kerning and all)
+                d.text(((x + space * i) * S + f.getlength(text[: i + 1]) - f.getlength(c), base * S), c, font=f, fill=255, anchor="ls")
+
+        self.shape(colour, draw)
+
+    def box(self, x, y, w, h, colour, opacity=1.0, round_=0):
+        area = [x * S, y * S, (x + w) * S - 1, (y + h) * S - 1]
+        self.shape(colour, lambda d: d.rounded_rectangle(area, round_ * S, fill=255), opacity)
+
+    def icon(self, name, size, x, y):
+        """Its middle at (x, y). Scaled with the colours multiplied: no dark seam."""
+        src = np.asarray(Image.open(METAL / f"{name}.png").convert("RGBA")).astype(np.float32) / 255
+        src[..., :3] *= src[..., 3:]
+        parts = [np.asarray(Image.fromarray(src[..., i]).resize((size, size), Image.LANCZOS)) for i in range(4)]
+        a = np.clip(parts[3], 0, 1)[..., None]
+        rgb = np.clip(np.stack(parts[:3], -1) / np.maximum(a, 1e-3), 0, 1) * 255
+        left, top = x - size // 2, y - size // 2
+        cover, colour = np.zeros((*self.size[::-1], 1)), np.zeros((*self.size[::-1], 3))
+        cover[top : top + size, left : left + size] = a
+        colour[top : top + size, left : left + size] = rgb
+        self.over(colour, cover)
+
+    def picture(self):
+        """Black is the display layer's key: there is none."""
+        rgb = np.maximum(np.rint(self.rgb), 5)
+        return Image.fromarray(np.concatenate([rgb, np.rint(self.a * 255)], -1).astype(np.uint8), "RGBA")
 
 
-def card(d, x, y, w, h):
-    d.rounded_rectangle([x * S, y * S, (x + w) * S - 1, (y + h) * S - 1], 12 * S, fill=(34, 29, 26), outline=(58, 48, 41), width=S)
+def page(name, title, mark, hero, rows, bar=None):
+    """hero: (label, unit, icon, base). rows: (label, unit, icon), two or three."""
+    s = Sheet()
+    s.text(24, 42, title, WHITE, 500, 26, 0.3)
+    for i in range(3):
+        s.box(297 + 23 * i, 30, 18 if i == mark else 10, 5, AMBER if i == mark else MARK)
+    s.box(24, 62, 336, 1, WHITE, 0.2)
+    label, unit, icon, base = hero
+    s.text(24, base - 91, label, AMBER, 500, 25)
+    s.text(202, base - 1, unit, GREY, 500, 27)
+    s.icon(icon, 96, 312, base - 45)
+    first, step = (247, 78) if len(rows) == 3 else (285, 98)
+    for i, (label, unit, icon) in enumerate(rows):
+        top = first + step * i
+        middle = top + (38 if len(rows) == 3 else 48)
+        s.box(24, top - 1, 336, 1, WHITE, 0.2)
+        s.icon(icon, 46, 44, middle)
+        s.text(81, middle + 8, label, GREY, 500, 23)
+        s.text(313, middle + 12, unit, GREY, 500, 22)
+    if bar:
+        top, height = bar
+        for i in range(SEGMENTS):
+            s.box(round(24 + PITCH * i), top, SEGMENT, height, UNLIT)
+    s.picture().save(HERE / f"telemetry-{name}.png", optimize=True)
 
 
-def ground():
-    big = Image.new("RGB", (W * S, H * S))
-    d = ImageDraw.Draw(big)
-    for y in range(H * S):
-        t = y / (H * S)
-        d.line([(0, y), (W * S, y)], fill=tuple(round(a + (b - a) * t) for a, b in zip((26, 21, 18), (9, 8, 8))))
-    return big, d
-
-
-def back(tiles=TILES):
-    big, d = ground()
-    card(d, 12, 40, 360, 112)
-    for cx, cy, *_ in tiles:
-        card(d, 12 + cx * 184, 160 + cy * 64, 176, 58)
-    card(d, 12, 416, 360, 54)
-    img = big.resize((W, H), Image.LANCZOS)
-    d = ImageDraw.Draw(img)
-    d.text((14, 20), "TELEMETRY", font=font(700, 17), fill=AMBER, anchor="lm")
-    d.text((26, 60), "Engine speed", font=font(400, 17), fill=GREY, anchor="lm")
-    d.text((358, 102), "rpm", font=font(400, 18), fill=GREY, anchor="rs")
-    for cx, cy, label, unit in tiles:
-        x, y = 12 + cx * 184, 160 + cy * 64
-        d.text((x + 14, y + 15), label, font=font(400, 16), fill=GREY, anchor="lm")
-        d.text((x + 162, y + 52), unit, font=font(400, 17), fill=GREY, anchor="rs")
-    d.text((26, 431), "Throttle", font=font(400, 17), fill=GREY, anchor="lm")
-    d.text((358, 440), "%", font=font(400, 18), fill=GREY, anchor="rs")
-    d.rectangle([26, 120, 357, 137], fill=TRACK)
-    d.rectangle([26, 448, 357, 457], fill=TRACK)
-    if tiles is not TILES:
-        return img
-    img.save(HERE / "telemetry-back.png", optimize=True)
-    notes = Image.new("RGB", (232, 120))
-    for i, (text, fill) in enumerate([("DEMO DATA, NOT YOUR CAR", GREY), ("LIVE CAR DATA", AMBER)]):
-        note = img.crop((140, 8, 372, 32))
-        ImageDraw.Draw(note).text((230, 12), text, font=font(500, 13), fill=fill, anchor="rm")
-        notes.paste(note, (0, 24 * i))
-    note = img.crop((140, 8, 372, 32))
-    d = ImageDraw.Draw(note)
-    d.rounded_rectangle([128, 0, 231, 23], 6, fill=RED)
-    d.text((180, 12), "FLAT TYRE", font=font(700, 15), fill=WHITE, anchor="mm")
-    notes.paste(note, (0, 48))
-    for i, text in ((3, "ENGINE OFF"), (4, "NO CAR DATA")):
-        note = img.crop((140, 8, 372, 32))
-        ImageDraw.Draw(note).text((230, 12), text, font=font(500, 13), fill=GREY, anchor="rm")
-        notes.paste(note, (0, 24 * i))
-    not_black(notes).save(HERE / "telemetry-note.png", optimize=True)
-
-
-def boost():
-    tiles = [(0, 3, "Boost (est.)", "psi") if t[:2] == (0, 3) else t for t in TILES]
-    not_black(back(tiles).crop((12, 352, 188, 410))).save(HERE / "telemetry-boost.png", optimize=True)
+def notes():
+    """Below each other, in the title's place: a flat tyre; beside the title: demo, engine off, no data."""
+    all_ = Image.new("RGBA", (NOTE[0], 4 * NOTE[1]))
+    for i, text in enumerate(["Flat tyre", "Demo", "Engine off", "No car data"]):
+        s = Sheet(*NOTE)
+        if i == 0:
+            # (the icon's amber would be lost on the red)
+            s.icon("tyre", 40, 20, 20)
+            s.box(50, 2, 128, 36, RED, round_=6)
+            s.text(62, 28, text, WHITE, 700, 24)
+        else:
+            s.text(257, 27, text, GREY, 500, 17, right=True)
+        all_.paste(s.picture(), (0, i * NOTE[1]))
+    all_.save(HERE / "telemetry-note.png", optimize=True)
 
 
 def glyphs():
-    """Three rows, one a size: "0123456789.-", each in a cell of the widest digit."""
-    rows = [(500, 52, 30, 44), (500, 34, 20, 30), (500, 26, 16, 24)]
-    sheet = Image.new("L", (12 * 30, sum(r[3] for r in rows)))
-    d = ImageDraw.Draw(sheet)
+    """A row a size, "0123456789.-", each in a cell of a digit's width; the base is 2 above its end."""
+    rows = [(96, 55, 72), (72, 41, 55), (46, 26, 36), (41, 23, 33)]
+    sheet = Image.new("L", (12 * rows[0][1], sum(h for *_, h in rows)))
     top = 0
-    for weight, size, w, h in rows:
-        f = font(weight, size)
+    for size, w, h in rows:
+        f = font(700, size * S)
+        widths = []
         for i, c in enumerate("0123456789.-"):
-            left, up, right, down = d.textbbox((0, 0), c, font=f, anchor="ls")
-            cw = round(f.getlength(c))
-            assert cw <= w and -up <= h - 2 and down <= 2, (c, size, cw, up, down)
-            d.text((i * w, top + h - 2), c, font=f, fill=255, anchor="ls")
-        print(size, "digit", round(f.getlength("0")), "point", round(f.getlength(".")))
+            cw = {".": round(w * 0.505), "-": round(w * 0.69)}.get(c, w)
+            left, up, right, down = f.getbbox(c, anchor="ls")
+            assert up >= -(h - 2) * S and down <= 2 * S, (c, size, up, down)
+            big = Image.new("L", (cw * S, h * S))
+            ImageDraw.Draw(big).text(((cw * S - f.getlength(c)) / 2, (h - 2) * S), c, font=f, fill=255, anchor="ls")
+            sheet.paste(big.resize((cw, h), Image.BOX), (i * w, top))
+            widths.append(cw)
+        print(size, "top", top, "height", h, "digit", w, "point", widths[10], "minus", widths[11])
         top += h
     sheet.save(HERE / "telemetry-glyphs.png", optimize=True)
+    print("sheet", sheet.size)
 
 
-back()
-boost()
-glyphs()
+if __name__ == "__main__":
+    METAL = Path(sys.argv[1])
+    page("engine", "Engine", 0, ("Coolant", "°C", "coolant", 229), [("Oil", "°C", "oil"), ("Battery", "V", "battery")])
+    load = [("Power", "hp", "power"), ("Torque", "Nm", "torque"), ("Pedal", "%", "pedal")]
+    page("flat", "Performance", 1, ("Boost (est.)", "psi", "flat", 193), load, (217, 10))
+    page("rising", "Performance", 1, ("Boost (est.)", "psi", "rising", 193), load, (217, 10))
+    page("power", "Performance", 1, ("Power", "hp", "power", 229), load[1:], (464, 6))
+    page("trip", "Trip", 2, ("Range", "km", "range", 229), [("Fuel", "L", "fuel"), ("Outside", "°C", "outside")])
+    notes()
+    glyphs()

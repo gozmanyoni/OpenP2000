@@ -9,9 +9,14 @@
 //! messages, and this build knows what they mean (`cardata.rs`). Its values are the
 //! decoder's [`Readings`].
 //!
+//! Three pages: Engine (coolant, oil, battery), Performance (load) and Trip (range,
+//! fuel, outside). The steering wheel's Source button goes to the next ([`Panel::next`];
+//! `bmw.rs` hears it); nothing changes them by itself. The engine's speed is on none: the car's own dial has it. It is
+//! what power and boost are worked out from.
+//!
 //! With the ignition or the engine off the car goes on sending for a while: 0 rpm
-//! and the last temperatures (seen on an E90 M3, 2026-12-27). So 0 rpm is "ENGINE
-//! OFF", and all that belongs to the engine is `--` then. Power and torque are
+//! and the last temperatures (seen on an E90 M3, 2026-12-27). So 0 rpm is "Engine
+//! off", and all that belongs to the engine is `--` then. Power and torque are
 //! never below 0: off the throttle the car reports the engine's drag.
 //!
 //! What a phone can use of it goes to core as well ([`Feed`]), which tells CarPlay
@@ -21,14 +26,13 @@
 //! said so is never sent anything. With `OPENP2000_TELEMETRY_DEMO=1` and no car
 //! data the values are made up, and the panel says so.
 //!
-//! When the car's flat tyre monitor reports a flat tyre the heading
-//! says so for as long as it lasts. Which wheel it is the monitor does not say.
+//! When the car's flat tyre monitor reports a flat tyre the heading of every page
+//! says so, with a sign, for as long as it lasts. Which wheel it is the monitor does not say.
 //! The pressures of cars with a sensor in each wheel go to the phone only.
 //!
-//! Boost is on none of the car's messages, so its tile is an estimate from
-//! engine speed, pedal and torque ([`boost`]), for a car whose driver chose a
-//! kind of supercharger (Settings > Car), and in the outside temperature's place.
-//! The scale of the engine's speed, and its red part, are the chosen engine's.
+//! Boost is on none of the car's messages, so it is an estimate from engine speed,
+//! pedal and torque ([`boost`]), for a car whose driver chose a kind of supercharger
+//! (Settings > Car). Performance leads with it then, and with power for any other.
 //!
 //! The panel has a display layer of its own, OSD3 (`/dev/fb2`), so neither the
 //! phone's video nor Slint's screen is drawn again for it. OSD3 lies above the
@@ -36,15 +40,14 @@
 //! (`page_is_blank`), or on Home with nothing over it, which keeps the panel's
 //! room free (`home_is_clear`): the UI's thread hides it before anything else is drawn.
 //!
-//! The background is a finished picture and the digits come from a sheet
-//! (`p2000-art/telemetry.py`). A thread at the lowest priority copies what
-//! changed into the page that is not shown, `HZ` times a second at most, and
-//! the driver swaps the pages at the next refresh.
+//! A page is a finished picture (`p2000-art/telemetry.py`) of which only what is not
+//! plain glass is kept ([`Still`]); the digits come from a sheet. Nothing is decoded,
+//! scaled or blended after the start: a thread at the lowest priority copies the digits
+//! and the bar's segments that changed into the buffer that is not shown, `HZ` times a
+//! second at most, and the driver swaps the buffers at the next refresh. If nothing
+//! changed there is no swap. The display lets the phone's picture through the glass.
 //!
-//! The phone's picture goes on below the panel, and [`see_through`] makes the
-//! panel's dark pixels let it through as they are written: the display blends them.
-//!
-//! The two pages are in the display memory the kernel keeps apart (10 MiB),
+//! The two buffers are in the display memory the kernel keeps apart (10 MiB),
 //! behind the three pages of the UI's layer.
 
 use std::os::fd::AsRawFd;
@@ -53,7 +56,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::cardata::{Readings, at};
-use livi_ui_model::settings::engines::Fuel;
 use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, engine as chosen_engine};
 
 pub const W: usize = 384;
@@ -151,26 +153,45 @@ impl Feed {
     }
 }
 
-/// What the panel looks like, by the driver's choices.
+/// The pages, in the order the button goes through them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum View {
+    #[default]
+    Engine,
+    Performance,
+    Trip,
+}
+
+impl View {
+    fn next(self) -> Self {
+        match self {
+            Self::Engine => Self::Performance,
+            Self::Performance => Self::Trip,
+            Self::Trip => Self::Engine,
+        }
+    }
+}
+
+/// What the panel looks like: the page, the driver's choices and the edge it is at.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Look {
-    /// The supercharger and its most, in psi: with the tile for boost.
+    view: View,
+    side: Side,
+    /// The supercharger and its most, in psi: Performance leads with boost.
     blower: Option<(Blower, u8)>,
     /// The chosen engine's redline, rpm, if one is known.
     red: Option<u16>,
-    diesel: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { view: View::Engine, side: Side::Right, blower: None, red: None }
+    }
 }
 
 impl Look {
-    fn chosen() -> Self {
-        let engine = chosen_engine();
-        Self { blower: fitted_blower(), red: engine.and_then(|e| e.red), diesel: engine.is_some_and(|e| e.fuel == Fuel::Diesel) }
-    }
-
-    /// The end of the scale, at least 300 rpm above the redline, and where its red part starts.
-    fn scale(self) -> (f32, f32) {
-        let unknown = if self.diesel { DIESEL_FULL } else { RPM_FULL };
-        self.red.map_or((unknown, unknown), |red| (f32::from((red + 300).div_ceil(500) * 500), f32::from(red)))
+    fn chosen(view: View, side: Side) -> Self {
+        Self { view, side, blower: fitted_blower(), red: chosen_engine().and_then(|e| e.red) }
     }
 }
 
@@ -252,261 +273,354 @@ fn demo(t: f32) -> Values {
 
 // --------------------------------------------------------------- the drawing
 
-/// A row of the glyph sheet: "0123456789.-" in cells `cell` wide.
+/// A row of the glyph sheet: "0123456789.-" in cells `digit` wide. The base of the
+/// digits is 2 above its end.
 struct Size {
     top: usize,
-    cell: usize,
     height: usize,
     digit: usize,
     point: usize,
+    minus: usize,
 }
-const SIZES: [Size; 3] = [
-    Size { top: 0, cell: 30, height: 44, digit: 30, point: 14 },
-    Size { top: 44, cell: 20, height: 30, digit: 19, point: 10 },
-    Size { top: 74, cell: 16, height: 24, digit: 15, point: 7 },
+const SIZES: [Size; 4] = [
+    Size { top: 0, height: 72, digit: 55, point: 28, minus: 38 },
+    Size { top: 72, height: 55, digit: 41, point: 21, minus: 28 },
+    Size { top: 127, height: 36, digit: 26, point: 13, minus: 18 },
+    Size { top: 163, height: 33, digit: 23, point: 12, minus: 16 },
 ];
-const SHEET: (u32, u32) = (360, 98);
+/// The big number, the same where it needs more room, and the numbers of the rows below.
+const HUGE: usize = 0;
+const LARGE: usize = 1;
+const ROW: usize = 2;
+const LOAD: usize = 3;
+const SHEET: (u32, u32) = (660, 196);
+/// The right edge of the big number, and the room to the left of it.
+const HERO: (usize, usize) = (195, 171);
+/// The right edge of the numbers in the rows.
+const ROWS: usize = 304;
 
-/// (size, right edge, top) of each value, as in `p2000-art/telemetry.py`.
-const TEXTS: [(usize, usize, usize); 10] = [
-    (0, 318, 60),
-    (1, 138, 184),
-    (1, 322, 184),
-    (1, 138, 248),
-    (1, 322, 248),
-    (1, 138, 312),
-    (1, 322, 312),
-    (1, 138, 376),
-    (1, 322, 376),
-    (2, 334, 418),
-];
-/// (left, top, width, height) of the bars: engine speed, throttle.
-const BARS: [(usize, usize, usize, usize); 2] = [(26, 120, 332, 18), (26, 448, 332, 10)];
-/// The heading: (left, top, width, height), and in its picture, from the top, demo, live, flat tyre,
-/// engine off, no car data.
-const NOTE: (usize, usize, usize, usize) = (140, 8, 232, 24);
-const NOTES: usize = 5;
-/// The tile that boost takes the place of: (left, top, width, height), and which text.
-const SPARE: (usize, usize, usize, usize) = (12, 352, 176, 58);
-const SPARE_TEXT: usize = 7;
-const RPM_FULL: f32 = 9000.0;
-const DIESEL_FULL: f32 = 5500.0;
+/// The bar: its left edge, in tenths; from one segment to the next, in tenths; a segment's width.
+const BAR: (usize, usize, usize) = (240, 94, 7);
+const SEGMENTS: usize = 36;
+/// The heading: (left, top, width, height), and in its picture, from the top, a flat
+/// tyre (in the title's place), demo, engine off, no car data (beside the title).
+const NOTE: (usize, usize, usize, usize) = (24, 12, 264, 40);
+const NOTES: usize = 4;
+const FLAT_TYRE: usize = 0;
+/// The others' part of it: the title ends before.
+const BESIDE: usize = 160;
 
-const fn argb(r: u32, g: u32, b: u32) -> u32 {
-    0xff00_0000 | r << 16 | g << 8 | b
+const fn argb(a: u32, r: u32, g: u32, b: u32) -> u32 {
+    a << 24 | r << 16 | g << 8 | b
 }
-const AMBER: u32 = argb(255, 154, 60);
-const RED: u32 = argb(236, 58, 46);
+const AMBER: u32 = argb(255, 255, 154, 60);
+const UNLIT: u32 = argb(255, 83, 84, 87);
 const INK: [u32; 3] = [244, 240, 236];
+/// What the phone's picture shows through (93 % there).
+const GLASS: u32 = argb(237, 8, 10, 14);
 
-/// Where the pixels go: a page of the layer, or memory in the tests.
+/// The line at the edge towards the picture: 24 % ink.
+const EDGE: usize = 61;
+
+/// The ink on the glass where it covers `cover` of 255, as the display blends it:
+/// the colours not multiplied by the alpha.
+fn over_glass(cover: u32) -> u32 {
+    let below = (GLASS >> 24) * (255 - cover);
+    let all = 255 * cover + below;
+    let mix = |ink: u32, glass: u32| (ink * 255 * cover + (glass & 0xff) * below + all / 2) / all;
+    argb((all + 127) / 255, mix(INK[0], GLASS >> 16), mix(INK[1], GLASS >> 8), mix(INK[2], GLASS))
+}
+
+/// Where the pixels go: a buffer of the layer, or memory in the tests.
 trait Page {
     /// A run of pixels; `x + pixels.len()` is within the panel.
     fn put(&mut self, x: usize, y: usize, pixels: &[u32]);
 }
 
-/// A pixel of the pictures as the phone's picture shows through it. What is dark
-/// in them is ground (up to 26) or a card (34); the rest is text, bars and signs,
-/// which stay solid. The display blends these (not premultiplied): 70 % ground,
-/// 79 % cards, and the grey of the labels lighter, for a light map behind it.
-fn see_through(p: u32) -> u32 {
-    let [r, g, b] = [16, 8, 0].map(|s| p >> s & 0xff);
-    let most = r.max(g).max(b);
-    let alpha = match most {
-        ..=26 => 178,
-        27..=34 => 178 + (most - 26) * 3,
-        35..=109 => 202 + (most - 34) * 53 / 75,
-        _ => 255,
-    };
-    let grey = most >= 90 && most - r.min(g).min(b) < 30;
-    let [r, g, b] = [r, g, b].map(|c| if grey { (c * 7 / 5).min(244) } else { c });
-    argb(r, g, b) & 0xff_ffff | alpha << 24
+/// Left, top, width and height.
+type Area = (usize, usize, usize, usize);
+
+/// A picture on glass: its runs of pixels that are not plain glass.
+struct Still {
+    /// Row, left, and where its pixels start; the next one's start is their end.
+    runs: Vec<(u16, u16, u32)>,
+    pixels: Vec<u32>,
 }
 
-/// A page the phone's picture shows through.
-struct Through<'a, P>(&'a mut P);
-impl<P: Page> Page for Through<'_, P> {
-    fn put(&mut self, x: usize, y: usize, pixels: &[u32]) {
-        let mut row = [0u32; W];
-        for (out, &p) in row.iter_mut().zip(pixels) {
-            *out = see_through(p);
+impl Still {
+    fn read(png: &[u8]) -> Option<Self> {
+        let picture = image::load_from_memory(png).ok()?.into_rgba8();
+        let (w, h) = picture.dimensions();
+        if (w, h) != (W as u32, H as u32) {
+            return None;
         }
-        self.0.put(x, y, &row[..pixels.len()]);
+        let (mut runs, mut pixels) = (Vec::new(), Vec::new());
+        for (y, row) in (0u16..).zip(picture.rows()) {
+            let mut within = false;
+            for (x, p) in (0u16..).zip(row) {
+                let p = argb(p[3].into(), p[0].into(), p[1].into(), p[2].into());
+                if p != GLASS && !within {
+                    runs.push((y, x, pixels.len() as u32));
+                }
+                within = p != GLASS;
+                if within {
+                    pixels.push(p);
+                }
+            }
+        }
+        runs.push((u16::MAX, 0, pixels.len() as u32));
+        runs.shrink_to_fit();
+        pixels.shrink_to_fit();
+        Some(Self { runs, pixels })
+    }
+
+    /// The part of it in `area`, glass and all; returns how many pixels that is.
+    fn draw(&self, (left, top, width, height): Area, page: &mut impl Page) -> usize {
+        let first = self.runs.partition_point(|r| usize::from(r.0) < top);
+        let mut runs = self.runs[first..].windows(2).peekable();
+        for y in top..top + height {
+            let mut line = [GLASS; W];
+            while let Some(run) = runs.next_if(|r| usize::from(r[0].0) == y) {
+                let pixels = &self.pixels[run[0].2 as usize..run[1].2 as usize];
+                line[usize::from(run[0].1)..][..pixels.len()].copy_from_slice(pixels);
+            }
+            page.put(left, y, &line[left..left + width]);
+        }
+        width * height
     }
 }
 
-/// What a page shows now. The two pages differ by an update.
-#[derive(Default)]
+/// A number on a page: its size, its right edge, its base, and what it says.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Number {
+    size: usize,
+    right: usize,
+    base: usize,
+    text: String,
+}
+
+/// What of a page changes.
+struct Shown {
+    numbers: [Option<Number>; 4],
+    /// The bar's top and height, and how many of its segments are lit.
+    bar: Option<(usize, usize, usize)>,
+}
+
+fn whole(v: Option<f32>) -> String {
+    v.map_or_else(|| "--".into(), |v| format!("{}", v.round() as i32))
+}
+
+fn tenths(v: Option<f32>) -> String {
+    v.map_or_else(|| "--".into(), |v| format!("{v:.1}"))
+}
+
+/// `part` of the segments; none if it is not known.
+fn lit(part: Option<f32>) -> usize {
+    (part.unwrap_or(0.0).clamp(0.0, 1.0) * SEGMENTS as f32).round() as usize
+}
+
+/// The numbers and the bar of the page `look` is of.
+fn shown_on(look: &Look, v: &Values) -> Shown {
+    let hero = |text: String, base, size| Some(Number { size, right: HERO.0, base, text });
+    // (as big as there is room for)
+    let fitting = |text: String, base| {
+        let size = if SIZES[HUGE].width(&text) <= HERO.1 { HUGE } else { LARGE };
+        hero(text, base, size)
+    };
+    let row = |text, base, size| Some(Number { size, right: ROWS, base, text });
+    match (look.view, look.blower) {
+        (View::Engine, _) => Shown {
+            numbers: [fitting(whole(v.coolant), 229), row(whole(v.oil), 348, ROW), row(tenths(v.battery), 446, ROW), None],
+            bar: None,
+        },
+        (View::Trip, _) => Shown {
+            numbers: [fitting(whole(v.range), 229), row(whole(v.fuel), 348, ROW), row(tenths(v.outside), 446, ROW), None],
+            bar: None,
+        },
+        (View::Performance, Some((_, most))) => Shown {
+            numbers: [
+                // (one size for all it may come to)
+                hero(tenths(v.boost), 193, if most < 10 { HUGE } else { LARGE }),
+                row(whole(v.power), 300, LOAD),
+                row(whole(v.torque), 378, LOAD),
+                row(whole(v.throttle), 456, LOAD),
+            ],
+            bar: Some((217, 10, lit(v.boost.map(|psi| psi / f32::from(most))))),
+        },
+        (View::Performance, None) => Shown {
+            numbers: [fitting(whole(v.power), 229), row(whole(v.torque), 348, LOAD), row(whole(v.throttle), 446, LOAD), None],
+            bar: Some((464, 6, lit(v.throttle.map(|percent| percent / 100.0)))),
+        },
+    }
+}
+
+impl Size {
+    /// The character's column in the sheet, and its width.
+    fn cell(&self, c: u8) -> (usize, usize) {
+        match c {
+            b'.' => (10, self.point),
+            b'-' => (11, self.minus),
+            _ => (usize::from(c - b'0'), self.digit),
+        }
+    }
+
+    fn width(&self, text: &str) -> usize {
+        text.bytes().map(|c| self.cell(c).1).sum()
+    }
+}
+
+/// What a buffer shows now. The two differ by an update.
+#[derive(Clone, Default, PartialEq)]
 struct Drawn {
-    whole: bool,
-    look: Look,
+    /// None: nothing yet.
+    look: Option<Look>,
     note: Option<usize>,
-    texts: [String; TEXTS.len()],
-    bars: [usize; BARS.len()],
+    numbers: [Option<Number>; 4],
+    lit: usize,
 }
 
 struct Art {
-    /// Without values: without the boost tile, and with it.
-    backs: [Vec<u32>; 2],
+    engine: Still,
+    /// Performance: with even boost, with rising boost, without.
+    flat: Still,
+    rising: Still,
+    power: Still,
+    trip: Still,
     note: Vec<u32>,
     sheet: Vec<u8>,
+    /// The ink on the glass, by how much of a pixel it covers.
+    ink: [u32; 256],
 }
 
 impl Art {
     fn load() -> Option<Self> {
-        let back = image::load_from_memory(include_bytes!("../p2000-art/telemetry-back.png")).ok()?.into_rgb8();
-        let spare = image::load_from_memory(include_bytes!("../p2000-art/telemetry-boost.png")).ok()?.into_rgb8();
         let sheet = image::load_from_memory(include_bytes!("../p2000-art/telemetry-glyphs.png")).ok()?.into_luma8();
-        let note = image::load_from_memory(include_bytes!("../p2000-art/telemetry-note.png")).ok()?.into_rgb8();
-        let colours = |p: &image::RgbImage| p.pixels().map(|p| argb(p[0].into(), p[1].into(), p[2].into())).collect();
-        let fits = back.dimensions() == (W as u32, H as u32)
-            && spare.dimensions() == (SPARE.2 as u32, SPARE.3 as u32)
-            && sheet.dimensions() == SHEET
-            && note.dimensions() == (NOTE.2 as u32, (NOTES * NOTE.3) as u32);
-        if !fits {
+        let note = image::load_from_memory(include_bytes!("../p2000-art/telemetry-note.png")).ok()?.into_rgba8();
+        if sheet.dimensions() != SHEET || note.dimensions() != (NOTE.2 as u32, (NOTES * NOTE.3) as u32) {
             return None;
         }
-        let plain: Vec<u32> = colours(&back);
-        let (mut boosted, tile): (_, Vec<u32>) = (plain.clone(), colours(&spare));
-        for (y, row) in tile.chunks(SPARE.2).enumerate() {
-            boosted[(SPARE.1 + y) * W + SPARE.0..][..SPARE.2].copy_from_slice(row);
-        }
-        Some(Self { backs: [plain, boosted], note: colours(&note), sheet: sheet.into_raw() })
+        Some(Self {
+            engine: Still::read(include_bytes!("../p2000-art/telemetry-engine.png"))?,
+            flat: Still::read(include_bytes!("../p2000-art/telemetry-flat.png"))?,
+            rising: Still::read(include_bytes!("../p2000-art/telemetry-rising.png"))?,
+            power: Still::read(include_bytes!("../p2000-art/telemetry-power.png"))?,
+            trip: Still::read(include_bytes!("../p2000-art/telemetry-trip.png"))?,
+            note: note.pixels().map(|p| argb(p[3].into(), p[0].into(), p[1].into(), p[2].into())).collect(),
+            sheet: sheet.into_raw(),
+            ink: std::array::from_fn(|cover| over_glass(cover as u32)),
+        })
     }
 
-    /// Brings a page up to date; returns how many pixels were written. A change of
+    /// The memory it takes, in bytes.
+    fn bytes(&self) -> usize {
+        let stills = [&self.engine, &self.flat, &self.rising, &self.power, &self.trip];
+        let still = |s: &Still| size_of_val(&s.runs[..]) + size_of_val(&s.pixels[..]);
+        stills.into_iter().map(still).sum::<usize>() + size_of_val(&self.note[..]) + self.sheet.len() + size_of_val(&self.ink)
+    }
+
+    fn still(&self, look: &Look) -> &Still {
+        match (look.view, look.blower) {
+            (View::Engine, _) => &self.engine,
+            (View::Trip, _) => &self.trip,
+            (View::Performance, None) => &self.power,
+            (View::Performance, Some((Blower::Rising, _))) => &self.rising,
+            (View::Performance, Some(_)) => &self.flat,
+        }
+    }
+
+    /// Brings a buffer up to date; returns how many pixels were written. A change of
     /// `look` draws all of it.
     fn draw(&self, live: bool, look: Look, v: &Values, was: &mut Drawn, page: &mut impl Page) -> usize {
         let mut count = 0;
-        let boosted = look.blower.is_some();
-        let (rpm_full, rpm_red) = look.scale();
-        let back = &self.backs[usize::from(boosted)];
-        if !was.whole || was.look != look {
+        let still = self.still(&look);
+        if was.look != Some(look) {
+            count += still.draw((0, 0, W, H), page);
+            let edge = if look.side == Side::Right { 0 } else { W - 1 };
             for y in 0..H {
-                page.put(0, y, &back[y * W..(y + 1) * W]);
+                page.put(edge, y, &[self.ink[EDGE]]);
             }
-            *was = Drawn { whole: true, look, ..Drawn::default() };
-            count += W * H;
+            *was = Drawn { look: Some(look), ..Drawn::default() };
         }
-        // One of the pictures below each other in `from`.
-        let mut choose = |from: &[u32], (left, top, width, height): (usize, usize, usize, usize), new: usize, old: &mut Option<usize>| {
-            if old.replace(new) != Some(new) {
-                for y in 0..height {
-                    page.put(left, top + y, &from[(new * height + y) * width..][..width]);
-                }
-                count += width * height;
-            }
-        };
         let note = match () {
-            () if v.flat => 2,
-            () if !live => 0,
-            () if v.off => 3,
-            () if *v == Values::default() => 4,
-            () => 1,
+            () if v.flat => Some(FLAT_TYRE),
+            () if !live => Some(1),
+            () if v.off => Some(2),
+            () if *v == Values::default() => Some(3),
+            () => None,
         };
-        choose(&self.note, NOTE, note, &mut was.note);
-        let text = |v: Option<f32>, f: fn(f32) -> String| v.map_or_else(|| "--".into(), f);
-        let whole = |v: Option<f32>| text(v, |v| format!("{}", v.round() as i32));
-        let tenths = |v: Option<f32>| text(v, |v| format!("{v:.1}"));
-        let mut texts = [
-            text(v.rpm, |v| format!("{}", (v / 10.0).round() as i32 * 10)),
-            whole(v.oil),
-            whole(v.coolant),
-            whole(v.power),
-            whole(v.torque),
-            whole(v.fuel),
-            whole(v.range),
-            whole(v.outside),
-            tenths(v.battery),
-            whole(v.throttle),
-        ];
-        if boosted {
-            texts[SPARE_TEXT] = tenths(v.boost);
+        if was.note != note {
+            // The title first, where the last one was over it.
+            count += still.draw(NOTE, page);
+            if let Some(at) = note {
+                let skip = if at == FLAT_TYRE { 0 } else { BESIDE };
+                for y in 0..NOTE.3 {
+                    page.put(NOTE.0 + skip, NOTE.1 + y, &self.note[(at * NOTE.3 + y) * NOTE.2..][skip..NOTE.2]);
+                }
+                count += (NOTE.2 - skip) * NOTE.3;
+            }
+            was.note = note;
         }
-        for ((new, old), &(size, right, top)) in texts.into_iter().zip(&mut was.texts).zip(&TEXTS) {
+        let shown = shown_on(&look, v);
+        for (new, old) in shown.numbers.into_iter().zip(&mut was.numbers) {
             if new != *old {
-                count += self.text(back, &SIZES[size], right, top, old, &new, page);
+                count += self.number(old.as_ref(), new.as_ref(), page);
                 *old = new;
             }
         }
-        let parts = [v.rpm.unwrap_or(0.0) / rpm_full, v.throttle.unwrap_or(0.0) / 100.0];
-        for (at, (part, old)) in parts.into_iter().zip(&mut was.bars).enumerate() {
-            let (left, top, width, height) = BARS[at];
-            let new = (part.clamp(0.0, 1.0) * width as f32) as usize;
-            let (from, to) = (new.min(*old), new.max(*old));
-            if from < to {
-                let red = if at == 0 { (rpm_red / rpm_full * width as f32) as usize } else { width };
-                let mut row = [0u32; W];
+        if let Some((top, height, lit)) = shown.bar {
+            for i in was.lit.min(lit)..was.lit.max(lit) {
+                let colour = if i < lit { AMBER } else { UNLIT };
                 for y in top..top + height {
-                    for (x, out) in (from..to).zip(&mut row) {
-                        *out = match x {
-                            _ if x >= new => back[y * W + left + x],
-                            _ if x >= red => RED,
-                            _ => AMBER,
-                        };
-                    }
-                    page.put(left + from, y, &row[..to - from]);
+                    page.put((BAR.0 + BAR.1 * i + 5) / 10, y, &[colour; BAR.2]);
                 }
-                count += (to - from) * height;
+                count += BAR.2 * height;
             }
-            *old = new;
+            was.lit = lit;
         }
         count
     }
 
     /// The characters of `new` that differ from `old`, right-aligned.
-    #[allow(clippy::too_many_arguments)]
-    fn text(&self, back: &[u32], s: &Size, right: usize, top: usize, old: &str, new: &str, page: &mut impl Page) -> usize {
+    fn number(&self, old: Option<&Number>, new: Option<&Number>, page: &mut impl Page) -> usize {
         // (from the right: a place is the same as long as the widths before it are)
-        let places = |text: &str| {
-            let mut x = right;
-            text.bytes()
-                .rev()
-                .map(|c| {
-                    x -= if c == b'.' { s.point } else { s.digit };
-                    (x, c)
-                })
-                .collect::<Vec<_>>()
+        let places = |n: Option<&Number>| {
+            let Some(n) = n else { return Vec::new() };
+            let mut x = n.right;
+            let place = |c| {
+                x -= SIZES[n.size].cell(c).1;
+                (n.size, x, n.base, c)
+            };
+            n.text.bytes().rev().map(place).collect::<Vec<_>>()
         };
         let (old, new) = (places(old), places(new));
         let mut count = 0;
-        for at in 0..old.len().max(new.len()) {
-            if old.get(at) == new.get(at) {
-                continue;
-            }
-            // Cleared first where a character goes or its neighbours move.
-            if let Some(&(x, c)) = old.get(at)
-                && new.get(at).is_none_or(|n| n.0 != x)
-            {
-                count += self.cell(back, s, x, top, c, false, page);
+        // Cleared first where a character goes, or it or its neighbours move.
+        for (at, &gone) in old.iter().enumerate() {
+            if new.get(at).is_none_or(|n| (n.0, n.1) != (gone.0, gone.1)) {
+                count += self.cell(gone, false, page);
             }
         }
-        for at in 0..new.len() {
-            if old.get(at) != new.get(at) {
-                let (x, c) = new[at];
-                count += self.cell(back, s, x, top, c, true, page);
+        for (at, &come) in new.iter().enumerate() {
+            if old.get(at) != Some(&come) {
+                count += self.cell(come, true, page);
             }
         }
         count
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn cell(&self, back: &[u32], s: &Size, x: usize, top: usize, c: u8, ink: bool, page: &mut impl Page) -> usize {
-        let (index, width) = match c {
-            b'.' => (10, s.point),
-            b'-' => (11, s.digit),
-            _ => (usize::from(c - b'0'), s.digit),
-        };
-        let mut row = [0u32; 32];
+    /// There is nothing but glass below a number.
+    fn cell(&self, (size, x, base, c): (usize, usize, usize, u8), ink: bool, page: &mut impl Page) -> usize {
+        let s = &SIZES[size];
+        let (index, width) = s.cell(c);
+        let mut line = [GLASS; SIZES[HUGE].digit];
         for y in 0..s.height {
-            let back = &back[(top + y) * W + x..][..width];
-            let cover = &self.sheet[(s.top + y) * SHEET.0 as usize + index * s.cell..][..width];
-            for ((out, &b), &a) in row.iter_mut().zip(back).zip(cover) {
-                let a = if ink { u32::from(a) } else { 0 };
-                let mix = |ink: u32, shift: u32| (ink * a + (b >> shift & 0xff) * (255 - a) + 127) / 255;
-                *out = argb(mix(INK[0], 16), mix(INK[1], 8), mix(INK[2], 0));
+            if ink {
+                let cover = &self.sheet[(s.top + y) * SHEET.0 as usize + index * s.digit..][..width];
+                for (out, &a) in line.iter_mut().zip(cover) {
+                    *out = self.ink[usize::from(a)];
+                }
             }
-            page.put(x, top + y, &row[..width]);
+            page.put(x, base + 2 - s.height + y, &line[..width]);
         }
         width * s.height
     }
@@ -702,6 +816,7 @@ struct Want {
     wanted: Option<Side>,
     /// The layer is on.
     up: bool,
+    view: View,
 }
 
 struct Shared {
@@ -754,6 +869,18 @@ impl Panel {
                 want.up = false;
             }
             if at.is_some() {
+                shared.changed.notify_one();
+            }
+        }
+    }
+
+    /// The next page, at once. Nothing happens while the panel is not up, so that
+    /// it never comes back with another page than it went with.
+    pub fn next(&self) {
+        if let Some(shared) = &self.shared {
+            let mut want = shared.want();
+            if want.wanted.is_some() {
+                want.view = want.view.next();
                 shared.changed.notify_one();
             }
         }
@@ -812,72 +939,97 @@ fn run(shared: &Shared) {
         println!("[telemetry] the pictures do not fit the panel");
         return;
     };
+    println!("[telemetry] the pictures: {} KiB", art.bytes() / 1024);
     let mut drawn = [Drawn::default(), Drawn::default()];
     let mut page = 0;
     let begun = Instant::now();
     let step = Duration::from_secs(1) / HZ;
     let mut due = Instant::now();
-    let (mut updates, mut late, mut pixels) = (0u32, 0u32, 0usize);
+    let (mut updates, mut late, mut swaps, mut pixels) = (0u32, 0u32, 0u32, 0usize);
     let (mut sum, mut worst) = (Duration::ZERO, Duration::ZERO);
     let mut time = processor();
     loop {
-        {
+        let look = {
             let mut want = shared.want();
-            while want.wanted.is_none() {
+            loop {
+                if let Some(side) = want.wanted {
+                    break Look::chosen(want.view, side);
+                }
                 want = shared.changed.wait(want).unwrap_or_else(|e| e.into_inner());
                 due = Instant::now();
                 time = processor();
-                (updates, late, pixels, sum, worst) = (0, 0, 0, Duration::ZERO, Duration::ZERO);
+                (updates, late, swaps, pixels, sum, worst) = (0, 0, 0, 0, Duration::ZERO, Duration::ZERO);
             }
-        }
+        };
         let from = Instant::now();
         late += u32::from(from > due + step / 2);
-        page ^= 1;
+        let next = page ^ 1;
         let demo_time = made_up().then(|| begun.elapsed().as_secs_f32());
         let (live, values) = shown(&shared.heard, from, demo_time);
-        let look = Look::chosen();
         let values = values.with_boost(look);
-        pixels += art.draw(live, look, &values, &mut drawn[page], &mut Through(&mut Mapped(&shared.layer, page)));
+        let wrote = art.draw(live, look, &values, &mut drawn[next], &mut Mapped(&shared.layer, next));
         let took = from.elapsed();
-        if !shared.layer.turn_to(page) {
-            println!("[telemetry] the driver refused a page: {}", std::io::Error::last_os_error());
-            return;
+        if wrote >= W * H {
+            println!("[telemetry] {:?}: a whole page, {wrote} pixels, in {} us", look.view, took.as_micros());
+        } else {
+            pixels += wrote;
+            sum += took;
+            worst = worst.max(took);
+            updates += 1;
+        }
+        // The one that is shown says the same: it stays.
+        if drawn[next] != drawn[page] {
+            page = next;
+            swaps += 1;
+            if !shared.layer.turn_to(page) {
+                println!("[telemetry] the driver refused a page: {}", std::io::Error::last_os_error());
+                return;
+            }
         }
         let up = shared.want().up;
         if !up {
             // The layer's first page is in place before it goes up.
             shared.layer.plain(WAIT_VSYNC);
             let mut want = shared.want();
-            if let Some(side) = want.wanted {
+            // (at the other edge by now: drawn again first)
+            if let Some(side) = want.wanted.filter(|side| *side == look.side) {
                 match shared.layer.place(side).map(|()| shared.layer.turn_to(page)) {
                     Ok(true) => want.up = shared.layer.plain(SHOW),
                     _ => println!("[telemetry] cannot place the panel: {}", std::io::Error::last_os_error()),
                 }
             }
         }
-        updates += 1;
-        sum += took;
-        worst = worst.max(took);
-        if updates == LOG_EVERY {
+        if updates >= LOG_EVERY {
             let now = processor();
             let idle = match (time, now) {
                 (Some(a), Some(b)) if b.0 > a.0 => format!("{}%", 100 * b.1.saturating_sub(a.1) / (b.0 - a.0)),
                 _ => "?".into(),
             };
             println!(
-                "[telemetry] {updates} updates: {} us each, {} us the longest, {} pixels each, {late} late; processor idle {idle}",
+                "[telemetry] {updates} updates: {} us each, {} us the longest, {} pixels each, {swaps} shown, {late} late; processor idle {idle}",
                 sum.as_micros() / u128::from(updates),
                 worst.as_micros(),
                 pixels / updates as usize,
             );
             time = now;
-            (updates, late, pixels, sum, worst) = (0, 0, 0, Duration::ZERO, Duration::ZERO);
+            (updates, late, swaps, pixels, sum, worst) = (0, 0, 0, 0, Duration::ZERO, Duration::ZERO);
         }
-        // Behind: the next one is a whole step away, nothing is caught up.
-        // At least 50 ms, so the refresh has turned the page before it is
-        // drawn on again.
-        due = (due + step).max(Instant::now() + step / 2);
-        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        // At least 50 ms after a swap, so the refresh has turned the page before the
+        // other one is drawn on again. Behind: the next one is a whole step away,
+        // nothing is caught up.
+        let turned = Instant::now() + step / 2;
+        due = (due + step).max(turned);
+        std::thread::sleep(step / 2);
+        // The rest of the step, or until there is another page or place to show.
+        let mut want = shared.want();
+        while want.view == look.view && want.wanted == Some(look.side) {
+            let left = due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            want = shared.changed.wait_timeout(want, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        due = due.min(Instant::now());
     }
 }
 
@@ -894,65 +1046,169 @@ mod tests {
         }
     }
 
-    /// Updating a page gives the same pixels as drawing it from nothing, at a
-    /// tenth of the cost; nothing is black (the layer's key) or see-through.
+    const FLAT: Option<(Blower, u8)> = Some((Blower::Flat, 6));
+    const RISING: Option<(Blower, u8)> = Some((Blower::Rising, 12));
+
+    /// Every page as it can be.
+    fn looks() -> [Look; 5] {
+        let look = |view, side, blower| Look { view, side, blower, red: Some(8300) };
+        [
+            look(View::Engine, Side::Right, FLAT),
+            look(View::Performance, Side::Left, FLAT),
+            look(View::Performance, Side::Right, RISING),
+            look(View::Performance, Side::Right, None),
+            look(View::Trip, Side::Left, None),
+        ]
+    }
+
+    fn fresh(art: &Art, live: bool, look: Look, v: &Values) -> Memory {
+        let mut page = Memory(vec![0; W * H]);
+        assert!(art.draw(live, look, v, &mut Drawn::default(), &mut page) >= W * H);
+        page
+    }
+
+    /// Updating a buffer gives the same pixels as drawing it from nothing, at a
+    /// small part of the cost, on every page and from any page to any other. The
+    /// phone's picture shows through, but not through text, and no pixel is the
+    /// layer's key.
     #[test]
     fn an_update_is_the_whole_picture() {
         let art = Art::load().expect("the pictures");
+        println!("the pictures: {} bytes", art.bytes());
+        assert!(art.bytes() < 1 << 20, "{}", art.bytes());
         let (mut page, mut drawn) = (Memory(vec![0; W * H]), Drawn::default());
-        let (mut total, mut most) = (0, 0);
-        for step in 0..600 {
-            let v = demo(step as f32 * 0.2);
-            let count = art.draw(step >= 300, Look::default(), &v, &mut drawn, &mut page);
-            if step == 0 {
-                assert!(count >= W * H);
-            } else {
-                total += count;
-                most = most.max(count);
-            }
-            let mut fresh = Memory(vec![0; W * H]);
-            art.draw(step >= 300, Look::default(), &v, &mut Drawn::default(), &mut fresh);
-            assert!(page.0 == fresh.0, "step {step}");
-            assert!(page.0.iter().all(|p| p >> 24 == 0xff && p & 0xff_ffff >= 0x04_0404));
-            if step == 12
-                && let Some(path) = std::env::var_os("TELEMETRY_PICTURE")
-            {
-                let rgb = page.0.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
-                image::RgbImage::from_raw(W as u32, H as u32, rgb).unwrap().save(path).unwrap();
-            }
-        }
-        println!("pixels an update: {} on average, {most} at most", total / 599);
-        assert!(most < W * H / 6, "{most}");
-    }
-
-    /// The phone's picture shows through, but not through text; an update is the
-    /// whole picture there as well, with and without the boost tile, and no
-    /// pixel is the layer's key. The heading says a flat tyre.
-    #[test]
-    fn the_phones_picture_shows_through() {
-        let art = Art::load().expect("the pictures");
-        let (mut page, mut drawn) = (Memory(vec![0; W * H]), Drawn::default());
-        for (most, red) in [(None, None), (Some((Blower::Flat, 6)), Some(8300)), (None, Some(5000)), (Some((Blower::Rising, 9)), Some(6800))] {
-            let look = Look { blower: most, red, ..Look::default() };
+        for (from, look) in looks().into_iter().flat_map(|a| looks().map(|b| (a, b))) {
+            let start = demo(2.0).with_boost(from);
+            art.draw(true, from, &start, &mut drawn, &mut page);
+            let (mut total, mut most) = (0, 0);
             for step in 0..60 {
                 let v = if step % 20 == 19 { Values::default() } else { demo(step as f32 * 0.7) };
-                let v = Values { flat: step % 5 == 2, ..v.with_boost(look) };
-                art.draw(true, look, &v, &mut drawn, &mut Through(&mut page));
-                let mut fresh = Memory(vec![0; W * H]);
-                art.draw(true, look, &v, &mut Drawn::default(), &mut Through(&mut fresh));
-                assert!(page.0 == fresh.0, "{most:?} {step}");
-                assert_eq!(page.0[(NOTE.1 + 3) * W + NOTE.0 + 200] == argb(200, 38, 30), v.flat);
-                assert!(page.0.iter().all(|p| p >> 24 > 0 && p & 0xff_ffff >= 0x04_0404));
-                if step == 43
-                    && let Some(dir) = std::env::var_os("TELEMETRY_THROUGH")
-                {
-                    let rgba = page.0.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
-                    let name = std::path::Path::new(&dir).join(format!("glass-{}.png", most.map_or(0, |m| m.1)));
-                    image::RgbaImage::from_raw(W as u32, H as u32, rgba).unwrap().save(name).unwrap();
+                let v = Values { flat: step % 7 == 2, off: step % 11 == 5, ..v.with_boost(look) };
+                let count = art.draw(step % 9 != 4, look, &v, &mut drawn, &mut page);
+                if step > 0 {
+                    total += count;
+                    most = most.max(count);
+                }
+                assert!(page.0 == fresh(&art, step % 9 != 4, look, &v).0, "{look:?} {step}");
+                assert_eq!(page.0[(NOTE.1 + 20) * W + NOTE.0 + 53] == argb(255, 236, 58, 46), v.flat);
+                assert!(page.0.iter().all(|p| p >> 24 >= GLASS >> 24 && p & 0xff_ffff >= 0x04_0404));
+            }
+            art.draw(true, look, &demo(9.0), &mut drawn, &mut page);
+            assert_eq!(art.draw(true, look, &demo(9.0), &mut drawn, &mut page), 0, "nothing new, nothing written");
+            assert!(most < W * H / 4, "{look:?}: {most}, with everything new at once");
+            if from == look {
+                println!("{:?} {:?}: {} pixels on average, {most} at most", look.view, look.blower, total / 59);
+            }
+        }
+        let glass = page.0.iter().filter(|p| **p == GLASS).count() * 100 / page.0.len();
+        assert!(glass > 70 && page.0.iter().any(|p| p >> 24 == 255), "{glass} %");
+    }
+
+    /// In a drive, with the heading as it is: what an update costs, a page.
+    #[test]
+    fn an_update_is_small() {
+        let art = Art::load().expect("the pictures");
+        for look in looks() {
+            let (mut page, mut drawn, mut total, mut most) = (Memory(vec![0; W * H]), Drawn::default(), 0, 0);
+            let begun = Instant::now();
+            for step in 0..600 {
+                let count = art.draw(true, look, &demo(step as f32 * 0.1).with_boost(look), &mut drawn, &mut page);
+                if step > 0 {
+                    total += count;
+                    most = most.max(count);
                 }
             }
-            let blended = page.0.iter().filter(|p| **p >> 24 < 255).count() * 100 / page.0.len();
-            assert!(blended > 50 && page.0.iter().any(|p| p >> 24 == 255), "{blended} %");
+            println!("{:?} {:?}: {} pixels on average, {most} at most, {} ns", look.view, look.blower, total / 599, begun.elapsed().as_nanos() / 600);
+            assert!(most < W * H / 8, "{look:?}: {most}");
+        }
+    }
+
+    /// Nothing is drawn where a number goes, in none of its sizes: the numbers are
+    /// drawn on plain glass. The bar's segments are where the code has them.
+    #[test]
+    fn the_pictures_and_the_places_agree() {
+        let art = Art::load().expect("the pictures");
+        for look in looks() {
+            let mut back = Memory(vec![0; W * H]);
+            art.still(&look).draw((0, 0, W, H), &mut back);
+            let most = Values {
+                oil: Some(-188.0),
+                coolant: Some(-188.0),
+                power: Some(1999.0),
+                torque: Some(1999.0),
+                outside: Some(-40.5),
+                battery: Some(-88.8),
+                throttle: Some(100.0),
+                fuel: Some(188.0),
+                range: Some(1999.0),
+                boost: look.blower.map(|b| f32::from(b.1)),
+                ..Values::default()
+            };
+            for v in [most, Values::default(), Values { range: Some(888.0), power: Some(888.0), ..most }] {
+                let shown = shown_on(&look, &v);
+                for n in shown.numbers.iter().flatten() {
+                    let s = &SIZES[n.size];
+                    let left = n.right - s.width(&n.text);
+                    assert!(left >= if n.right == ROWS { 165 } else { 24 }, "{look:?} {n:?}");
+                    let clear = |y: usize| back.0[y * W + left..y * W + n.right].iter().all(|p| *p == GLASS);
+                    assert!((n.base + 2 - s.height..n.base + 2).all(clear), "{look:?} {n:?}");
+                }
+                if let Some((top, height, _)) = shown.bar {
+                    let grey = back.0.iter().filter(|p| **p == UNLIT).count();
+                    let (mut drawn, mut page) = (Drawn::default(), Memory(back.0.clone()));
+                    let full = Values { boost: Some(99.0), throttle: Some(100.0), ..v };
+                    art.draw(true, look, &full, &mut drawn, &mut page);
+                    assert_eq!((drawn.lit, grey), (SEGMENTS, SEGMENTS * BAR.2 * height));
+                    assert!(page.0[top * W..(top + height) * W].iter().all(|p| *p != UNLIT));
+                }
+            }
+        }
+    }
+
+    /// What each page says, and that nothing unknown is a number.
+    #[test]
+    fn what_the_pages_say() {
+        let v = Values {
+            oil: Some(97.4),
+            coolant: Some(88.0),
+            power: Some(355.3),
+            torque: Some(390.0),
+            outside: Some(-8.5),
+            battery: Some(14.12),
+            throttle: Some(78.0),
+            fuel: Some(47.0),
+            range: Some(1250.0),
+            boost: Some(4.5),
+            ..Values::default()
+        };
+        let says = |look: &Look, v: &Values| {
+            let shown = shown_on(look, v);
+            let texts: Vec<String> = shown.numbers.iter().flatten().map(|n| format!("{}/{}", n.text, n.size)).collect();
+            (texts.join(" "), shown.bar.map(|b| b.2))
+        };
+        let [engine, flat, rising, plain, trip] = looks();
+        assert_eq!(says(&engine, &v), ("88/0 97/2 14.1/2".into(), None));
+        assert_eq!(says(&flat, &v), ("4.5/0 355/3 390/3 78/3".into(), Some(27)));
+        assert_eq!(says(&rising, &v), ("4.5/1 355/3 390/3 78/3".into(), Some(14)), "room for 12.0 from the start");
+        assert_eq!(says(&plain, &v), ("355/0 390/3 78/3".into(), Some(28)));
+        assert_eq!(says(&trip, &v), ("1250/1 47/2 -8.5/2".into(), None), "four digits: the smaller ones");
+        for look in looks() {
+            let (texts, bar) = says(&look, &Values::default());
+            assert!(texts.split(' ').all(|t| t.starts_with("--/")) && bar.unwrap_or(0) == 0, "{texts}");
+        }
+    }
+
+    /// The ink on the glass is what the display would make of the two.
+    #[test]
+    fn the_ink_is_blended_as_the_display_does() {
+        assert_eq!((over_glass(0), over_glass(255)), (GLASS, argb(255, 244, 240, 236)));
+        let on = |p: u32, below: u32| (f64::from(p >> 16 & 0xff) * f64::from(p >> 24) + f64::from(below) * f64::from(255 - (p >> 24))) / 255.0;
+        for cover in 0..=255 {
+            for below in [0, 255] {
+                let part = f64::from(cover) / 255.0;
+                let want = 244.0 * part + on(GLASS, below) * (1.0 - part);
+                assert!((on(over_glass(cover), below) - want).abs() < 1.5, "{cover} {below}");
+            }
         }
     }
 
@@ -971,34 +1227,18 @@ mod tests {
         assert_eq!(Values { torque: None, ..v }.with_boost(look).boost, None, "not known");
     }
 
-    #[test]
-    fn the_scale_is_the_engines() {
-        let scale = |red| Look { red, ..Look::default() }.scale();
-        assert_eq!([None, Some(8300), Some(5000), Some(5200), Some(8250)].map(scale), [(9000.0, 9000.0), (9000.0, 8300.0), (5500.0, 5000.0), (5500.0, 5200.0), (9000.0, 8250.0)]);
-        assert_eq!(Look { diesel: true, ..Look::default() }.scale(), (5500.0, 5500.0));
-        // red from the redline on, and none without an engine
-        let art = Art::load().expect("the pictures");
-        for (red, rpm, some) in [(None, 9000.0, false), (Some(5000), 4900.0, false), (Some(5000), 5400.0, true), (Some(8300), 8600.0, true)] {
-            let mut page = Memory(vec![0; W * H]);
-            let v = Values { rpm: Some(rpm), ..Values::default() };
-            art.draw(true, Look { red, ..Look::default() }, &v, &mut Drawn::default(), &mut page);
-            assert_eq!(page.0.contains(&RED), some, "{red:?} {rpm}");
-        }
-    }
-
-    /// Any change of width, digits and point.
+    /// Any change of width, digits, point and size.
     #[test]
     fn numbers_of_any_length_follow_each_other() {
         let art = Art::load().expect("the pictures");
-        let (mut page, mut drawn) = (Memory(vec![0; W * H]), Drawn::default());
-        for rpm in [Some(0.0), Some(9990.0), None, Some(40.0), Some(850.0), Some(1000.0), Some(990.0), Some(12000.0)] {
-            for battery in [Some(9.9), Some(14.1), None, Some(0.0), Some(111.1)] {
-                let torque = rpm.zip(battery).map(|(r, b)| b * 10.0 - r / 10.0);
-                let v = Values { rpm, battery, torque, throttle: rpm.map(|r| r / 90.0), ..Values::default() };
-                art.draw(true, Look::default(), &v, &mut drawn, &mut page);
-                let mut fresh = Memory(vec![0; W * H]);
-                art.draw(true, Look::default(), &v, &mut Drawn::default(), &mut fresh);
-                assert!(page.0 == fresh.0, "{rpm:?} {battery:?}");
+        for look in looks() {
+            let (mut page, mut drawn) = (Memory(vec![0; W * H]), Drawn::default());
+            for big in [Some(0.0), Some(999.0), None, Some(40.0), Some(1850.0), Some(-13.0), Some(990.0), Some(1200.0)] {
+                for small in [Some(9.9), Some(14.1), None, Some(0.0), Some(-11.1)] {
+                    let v = Values { coolant: big, range: big, power: big, boost: small.map(f32::abs), battery: small, outside: small, torque: big, ..Values::default() };
+                    art.draw(true, look, &v, &mut drawn, &mut page);
+                    assert!(page.0 == fresh(&art, true, look, &v).0, "{look:?} {big:?} {small:?}");
+                }
             }
         }
     }
@@ -1073,20 +1313,21 @@ mod tests {
         assert_eq!(offer(serde_json::json!({"b": null})), Some(serde_json::json!({"b": null})));
     }
 
-    /// The five headings differ, and only on the page they belong to.
+    /// The heading says what is wrong, on every page; the title alone: all is well.
     #[test]
     fn the_heading_says_what_is_known() {
         let art = Art::load().expect("the pictures");
-        let heading = |live, v: Values| {
-            let mut drawn = Drawn::default();
-            art.draw(live, Look::default(), &v, &mut drawn, &mut Memory(vec![0; W * H]));
-            drawn.note
-        };
-        let off = Values { off: true, fuel: Some(47.0), ..Values::default() };
-        assert_eq!(heading(false, demo(1.0)), Some(0));
-        assert_eq!(heading(true, demo(1.0)), Some(1));
-        assert_eq!((heading(true, off), heading(true, Values { flat: true, ..off })), (Some(3), Some(2)));
-        assert_eq!(heading(true, Values::default()), Some(4));
+        for look in looks() {
+            let heading = |live, v: Values| {
+                let mut drawn = Drawn::default();
+                art.draw(live, look, &v, &mut drawn, &mut Memory(vec![0; W * H]));
+                drawn.note
+            };
+            let off = Values { off: true, fuel: Some(47.0), ..Values::default() };
+            assert_eq!((heading(true, demo(1.0)), heading(false, demo(1.0))), (None, Some(1)));
+            assert_eq!((heading(true, off), heading(true, Values { flat: true, ..off })), (Some(2), Some(FLAT_TYRE)));
+            assert_eq!(heading(true, Values::default()), Some(3));
+        }
     }
 
     /// Made-up values only until the car's first; never again after it.
@@ -1110,8 +1351,8 @@ mod tests {
         assert_eq!((SHOW, HIDE, WAIT_VSYNC, GET_LAYER_ID), (0x4f2b, 0x4f2c, 0x4f26, 0x8004_4f39));
     }
 
-    /// The panel comes up at the edge it is given, goes down before it moves,
-    /// and a file stands in for the display.
+    /// The panel comes up at the edge it is given, goes down before it moves, goes
+    /// through its pages, and a file stands in for the display.
     #[test]
     fn the_panel_changes_sides() {
         let path = std::env::temp_dir().join(format!("telemetry-raw-{}", std::process::id()));
@@ -1125,6 +1366,13 @@ mod tests {
             let b = std::fs::read(&path).unwrap();
             [1, 2].map(|i| u32::from_ne_bytes(b[2 * W * H * 4 + i * 4..][..4].try_into().unwrap()))
         };
+        // The three marks of the buffer that is shown: which one is amber.
+        let mark = || {
+            let b = std::fs::read(&path).unwrap();
+            let word = |i: usize| u32::from_ne_bytes(b[i * 4..][..4].try_into().unwrap());
+            let shown = word(2 * W * H) as usize;
+            (0..3).find(|i| word((shown * H + 32) * W + 300 + 23 * i) == AMBER)
+        };
         let ours = shared.clone();
         std::thread::spawn(move || run(&ours));
         let mut panel = Panel { shared: Some(shared.clone()), ..Panel::default() };
@@ -1136,8 +1384,18 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
+        for page in [1, 2, 0, 1] {
+            let begun = Instant::now();
+            panel.next();
+            while mark() != Some(page) {
+                assert!(begun.elapsed() < Duration::from_secs(5), "page {page}: {:?}", mark());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         panel.follow(None);
         assert_eq!(words()[0], 0, "down before this returns");
+        panel.next();
+        assert_eq!(shared.want().view, View::Performance, "not while nobody sees it");
         let _ = std::fs::remove_file(&path);
     }
 

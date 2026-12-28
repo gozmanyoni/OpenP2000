@@ -6791,6 +6791,8 @@ fn run_with_core(
     // What the car's messages mean, once the MCU has said which car it is.
     let mut car: Option<Box<dyn cardata::Decoder>> = None;
     let mut asker = cardata::Asker::default();
+    // the MCU can keep a button from the car's own head unit
+    let mut holds = false;
     let mut warnings = notice::Notice::default();
     // The MCU says what it can do when the unit starts, and the listener again to
     // each UI; one that has not by then has no car data.
@@ -7028,6 +7030,7 @@ fn run_with_core(
                     if car.is_none() || decoder.is_none() {
                         car = decoder;
                     }
+                    holds = cardata::holds(&event);
                     // (the panel is drawn for the wide screen only)
                     if ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu) {
                         println!("[ui] telemetry: the MCU and the car's messages: {mcu:?} ({event})");
@@ -7036,7 +7039,7 @@ fn run_with_core(
                             controller.borrow_mut().arrange_telemetry(false);
                         }
                     }
-                    ask_car(&mut asker, &car, &gauges);
+                    ask_car(&mut asker, &car, &gauges, holds);
                     continue;
                 }
                 let now = std::time::Instant::now();
@@ -7046,11 +7049,16 @@ fn run_with_core(
                     };
                     let news = decoder.hear(&message, now);
                     // (what it needs next may follow from what it heard)
-                    ask_car(&mut asker, &car, &gauges);
+                    ask_car(&mut asker, &car, &gauges, holds);
                     let Some(car) = &car else {
                         continue;
                     };
                     if news == cardata::News::Nothing {
+                        continue;
+                    }
+                    // (which they draw themselves, if they are up)
+                    if news == cardata::News::NextPage {
+                        gauges.next();
                         continue;
                     }
                     // The gauges draw it on their own layer: no frame here.
@@ -7246,7 +7254,7 @@ fn run_with_core(
         }
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
-        ask_car(&mut asker, &car, &gauges);
+        ask_car(&mut asker, &car, &gauges, holds);
         emit_pass(core_time);
         // A touch that went to the phone changed nothing here, unless it
         // rested long enough to open the calibration.
@@ -7393,12 +7401,16 @@ fn nothing_over_page(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
 }
 
 /// Asks for the messages the car's decoder needs now, if there is one.
-fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, gauges: &telemetry::Panel) {
+fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, gauges: &telemetry::Panel, holds: bool) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if let Some(car) = car
         && !telemetry_setting::demo()
     {
-        asker.follow(car.list(gauges.wanted(), std::time::Instant::now()));
+        let up = gauges.wanted();
+        asker.follow(cardata::Wish {
+            list: car.list(up, std::time::Instant::now()),
+            button: car.next_page().filter(|_| up && holds),
+        });
     }
 }
 
