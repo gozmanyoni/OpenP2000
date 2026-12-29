@@ -4479,6 +4479,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var(telemetry_setting::FILE_ENV, dir.join("state/telemetry.conf"));
         std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
         std::env::set_var(camera_view::DRIVER_ENV, dir.join("revcam-view"));
+        std::env::set_var(camera_view::DRIVER_SHARPNESS_ENV, dir.join("revcam-sharpness"));
         std::env::set_var(picture::FILE_ENV, dir.join("state/picture.conf"));
         std::env::set_var(reverse_volume::FILE_ENV, dir.join("state/reverse-volume.conf"));
     }
@@ -4624,6 +4625,8 @@ fn picture_page_checks(
     let mut rows = vec![row("Brightness", "0 %"), row("Contrast", "0 %"), row("Saturation", "0 %")];
     if keys == "SCREEN" {
         rows.push(row("Camera", ""));
+    } else {
+        rows.push(row("Sharpness", "0 %"));
     }
     assert_eq!(shown(), rows);
     capture(&format!("picture-{slug}"))?;
@@ -4648,11 +4651,39 @@ fn picture_page_checks(
     }
     assert_eq!(text(), "0 %");
     assert_eq!(picture::current(), picture::Picture::default());
-    c.borrow_mut().back(ui);
-    if title() != page {
+    let leave = || {
         c.borrow_mut().back(ui);
+        if title() != page {
+            c.borrow_mut().back(ui);
+        }
+        assert_eq!(title(), page);
+    };
+    leave();
+    if keys == "CAMERA" {
+        // The decoder's sharpening: kept with the camera's settings, and at once the driver's.
+        let driver = std::path::PathBuf::from(std::env::var_os(camera_view::DRIVER_SHARPNESS_ENV).ok_or("env")?);
+        std::fs::write(&driver, "0\n")?;
+        ui.global::<Focus>().set_main_index(4);
+        tap(ui, "Enter")?;
+        assert_eq!((s.get_kind(), title(), text()), (ScreenKind::Slider, "Sharpness".into(), "0 %".into()));
+        tap(ui, "Down")?;
+        tap(ui, "Enter")?;
+        for want in ["5 %", "10 %"] {
+            tap(ui, "Right")?;
+            assert_eq!(text(), want, "one detent");
+        }
+        capture("picture-camera-sharpness")?;
+        assert_eq!(std::fs::read_to_string(&driver)?, "10\n");
+        assert!(std::fs::read_to_string(camera_format::file_path())?.contains("REVCAM_SHARPNESS=10\n"));
+        assert_eq!(picture::current(), picture::Picture::default(), "not the display's");
+        for _ in 0..3 {
+            tap(ui, "Left")?;
+        }
+        assert_eq!((text().as_str(), std::fs::read_to_string(&driver)?.as_str()), ("0 %", "0\n"), "clamped");
+        leave();
+        std::fs::remove_file(&driver)?;
+        std::fs::remove_file(camera_format::file_path())?;
     }
-    assert_eq!(title(), page);
     Ok(())
 }
 

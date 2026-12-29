@@ -171,6 +171,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("carReverseRadar", "SettingsInputAntennaOutlined"),
     // OpenP2000: the camera's format (settings::camera_format).
     ("carCameraFormat", "CameraAltOutlined"),
+    ("cameraSharpness", "GrainOutlined"),
     ("carCameraSize", "FullscreenOutlined"),
     ("carCameraShape", "AspectRatioOutlined"),
     // OpenP2000: the picture on Home (settings::tyres).

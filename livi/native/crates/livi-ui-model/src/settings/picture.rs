@@ -17,13 +17,16 @@
 // device tree sets for all of them. The UI writes them when it starts and at every
 // change (`registers`). OSD2 is not used.
 //
+// The camera's page also has Sharpness, which is not the LCD controller's but the
+// camera decoder's: `camera_view` keeps it and hands it to the camera's driver.
+//
 // The file's path can be moved: OPENP2000_PICTURE_FILE.
 
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::settings::car_setting;
+use crate::settings::{camera_view, car_setting};
 use crate::settings::node::{Label, Node, Shown};
 use crate::settings::view::Change;
 
@@ -129,12 +132,14 @@ pub fn nodes() -> Vec<Node> {
 
 pub(crate) fn rows() -> Vec<Node> {
     let mut out = sliders(0..3);
-    out.push(Node::route(CAMERA, Label::plain("Camera"), sliders(3..6)).icon("camera"));
+    let mut camera = sliders(3..6);
+    camera.push(camera_view::sharpness_row());
+    out.push(Node::route(CAMERA, Label::plain("Camera"), camera).icon("camera"));
     out
 }
 
 pub fn is_row(node: &Node) -> bool {
-    ROWS.iter().any(|r| r.2 == node.path)
+    node.path == camera_view::SHARPNESS_PATH || ROWS.iter().any(|r| r.2 == node.path)
 }
 
 /// Whether the node is a row or a page showing it: what needs the values.
@@ -168,6 +173,7 @@ pub fn with_values(state: &Value) -> Value {
     let values: serde_json::Map<String, Value> =
         ROWS.iter().zip(current().0).map(|(r, v)| (r.1.to_string(), json!(level(v)))).collect();
     out["config"][CONFIG_KEY] = Value::Object(values);
+    out["config"][camera_view::CONFIG_KEY] = camera_view::value();
     out
 }
 

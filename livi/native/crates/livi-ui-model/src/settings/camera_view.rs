@@ -17,10 +17,14 @@
 //     Original                       shape         black beside the picture
 //     Cropped                        crop          cut at the top and bottom
 //
+// And the row Sharpness of Settings > Screen > Camera (its page is `picture`'s):
+// REVCAM_SHARPNESS, 0 to 100 percent of what the camera's decoder can sharpen;
+// 0, also without a file, is as the original firmware has it.
+//
 // REVCAM_PRIO=1 (the picture under the UI) counts only from the next start if
 // a stick's file had it 0.
 //
-// The driver's file can be moved: OPENP2000_REVCAM_VIEW.
+// The driver's files can be moved: OPENP2000_REVCAM_VIEW, OPENP2000_REVCAM_SHARPNESS.
 
 use std::path::PathBuf;
 
@@ -29,16 +33,21 @@ use serde_json::{Value, json};
 
 use crate::settings::camera_format::file_path;
 use crate::settings::car_setting;
-use crate::settings::node::{Label, Node, text_choice};
+use crate::settings::node::{Label, Node, Shown, text_choice};
 use crate::settings::view::Change;
 
 /// The driver's area and fit, "width height x y fit".
 pub const DRIVER: &str = "/sys/devices/platform/p2000-revcam/view";
 pub const DRIVER_ENV: &str = "OPENP2000_REVCAM_VIEW";
+/// The driver's sharpening, percent.
+pub const DRIVER_SHARPNESS: &str = "/sys/devices/platform/p2000-revcam/sharpness";
+pub const DRIVER_SHARPNESS_ENV: &str = "OPENP2000_REVCAM_SHARPNESS";
 /// The config object of the rows (never sent to core).
 pub const CONFIG_KEY: &str = "openp2000CameraView";
 const SIZE: &str = "size";
 const SHAPE: &str = "shape";
+const SHARPNESS: &str = "sharpness";
+pub const SHARPNESS_PATH: &str = "openp2000CameraView.sharpness";
 const SIZE_PATH: &str = "openp2000CameraView.size";
 const SHAPE_PATH: &str = "openp2000CameraView.shape";
 const HEADER: &str = "# REVCAM_OUT, _PANEL, _PRIO and _FIT: Settings > Car > Camera size, Camera shape";
@@ -68,6 +77,8 @@ pub struct View {
     pub panel: bool,
     /// Index into `SHAPES`.
     shape: usize,
+    /// Percent.
+    sharpness: u8,
 }
 
 impl View {
@@ -75,7 +86,7 @@ impl View {
     fn of(car: Car) -> Self {
         let (w, h) = car.panel();
         let panel = car.parking_sensors();
-        Self { out: if panel { BESIDE } else { [w, h, 0, 0] }, panel, shape: 0 }
+        Self { out: if panel { BESIDE } else { [w, h, 0, 0] }, panel, shape: 0, sharpness: 0 }
     }
 
     /// The camera has the whole width: the parking display is on top of it, or
@@ -124,6 +135,10 @@ fn parse_in(text: &str, car: Car) -> View {
             "REVCAM_PANEL" if value == "0" || value == "1" => view.panel = value == "1",
             "REVCAM_FIT" => {
                 view.shape = SHAPES.iter().position(|(k, ..)| *k == value).unwrap_or(view.shape);
+            }
+            "REVCAM_SHARPNESS" => {
+                let percent = value.bytes().all(|b| b.is_ascii_digit()).then(|| value.parse().ok()).flatten();
+                view.sharpness = percent.filter(|p| *p <= 100).unwrap_or(view.sharpness);
             }
             _ => {}
         }
@@ -185,7 +200,17 @@ fn rows() -> Vec<Node> {
     ]
 }
 
-/// Whether the node is a row or a page showing it: what needs the values.
+/// The row Sharpness, for the page `picture` makes.
+pub(crate) fn sharpness_row() -> Node {
+    Node::slider(Label::plain("Sharpness"), SHARPNESS_PATH)
+        .icon("cameraSharpness")
+        .display_value()
+        .shown(Shown::Percent)
+        .page(Label::plain("Sharpness"))
+}
+
+/// Whether the node is a row or a page showing it: what needs the values
+/// (Sharpness: `picture::is_page`).
 pub fn is_page(node: &Node) -> bool {
     let ours = |n: &Node| n.path == SIZE_PATH || n.path == SHAPE_PATH;
     ours(node) || node.children().iter().any(ours)
@@ -194,7 +219,7 @@ pub fn is_page(node: &Node) -> bool {
 /// What the rows read, under `config.<CONFIG_KEY>`.
 pub fn value() -> Value {
     let view = current();
-    json!({ SIZE: view.size().unwrap_or(OTHER), SHAPE: SHAPES[view.shape].0 })
+    json!({ SIZE: view.size().unwrap_or(OTHER), SHAPE: SHAPES[view.shape].0, SHARPNESS: f64::from(view.sharpness) / 100.0 })
 }
 
 /// Takes the rows' changes out of `changes` (they are neither core's nor the
@@ -211,17 +236,26 @@ pub fn take(changes: Vec<Change>) -> Vec<Change> {
                 return rest;
             }
         }
-        let driver = std::env::var_os(DRIVER_ENV)
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| PathBuf::from(DRIVER), PathBuf::from);
-        // No driver (off, or not loaded): the file counts at the next start.
-        if driver.exists()
-            && let Err(e) = std::fs::write(&driver, parse(&text).driver_line())
-        {
-            println!("[ui] camera view: the driver refused it: {e}");
+        let view = parse(&text);
+        let changed = |sharpness: bool| keys.iter().any(|(k, _)| (*k == "REVCAM_SHARPNESS") == sharpness);
+        if changed(false) {
+            tell_driver(DRIVER_ENV, DRIVER, &view.driver_line());
+        }
+        if changed(true) {
+            tell_driver(DRIVER_SHARPNESS_ENV, DRIVER_SHARPNESS, &format!("{}\n", view.sharpness));
         }
     }
     rest
+}
+
+/// No driver (off, or not loaded): the file counts at the next start.
+fn tell_driver(env: &str, path: &str, line: &str) {
+    let file = std::env::var_os(env).filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from(path), PathBuf::from);
+    if file.exists()
+        && let Err(e) = std::fs::write(&file, line)
+    {
+        println!("[ui] camera view: the driver refused it: {e}");
+    }
 }
 
 fn split(changes: Vec<Change>) -> (Vec<Change>, Vec<(&'static str, String)>) {
@@ -243,6 +277,9 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Vec<(&'static str, String)>) {
             }
             if let Some((key, ..)) = SHAPES.iter().find(|(k, ..)| chosen(SHAPE) == Some(*k)) {
                 keys.push(("REVCAM_FIT", (*key).into()));
+            }
+            if let Some(level) = ours.get(SHARPNESS).and_then(Value::as_f64) {
+                keys.push(("REVCAM_SHARPNESS", format!("{:.0}", level.clamp(0.0, 1.0) * 100.0)));
             }
             false
         })
@@ -285,6 +322,19 @@ mod tests {
         assert_eq!(pick(&text, SIZE, "over"), text, "nothing piles up");
         let format = crate::settings::camera_format::render(&text, crate::settings::camera_format::Format::Pal);
         assert_eq!(parse(&format), parse(&text), "the format's choice keeps it");
+    }
+
+    #[test]
+    fn the_sharpness_is_kept_in_percent() {
+        assert_eq!(parse("").sharpness, 0, "the original firmware's");
+        for percent in 0..=100u8 {
+            let change = Change::Config(json!({ CONFIG_KEY: { SHARPNESS: f64::from(percent) / 100.0 } }));
+            let text = render("REVCAM_FIT=crop\n", &split(vec![change]).1);
+            assert_eq!((parse(&text).sharpness, parse(&text).shape), (percent, 2), "{text}");
+        }
+        for bad in ["101", "-1", "+5", "x", ""] {
+            assert_eq!(parse(&format!("REVCAM_SHARPNESS=40\nREVCAM_SHARPNESS={bad}\n")).sharpness, 40, "{bad}");
+        }
     }
 
     #[test]
