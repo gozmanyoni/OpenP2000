@@ -102,6 +102,8 @@ pub enum Action {
     ReverseVolume {
         level: f64,
     },
+    // OpenP2000: a call that rings is answered, one that goes on is ended; without a call nothing
+    AnswerOrEndCall,
     // OpenP2000: every phone the unit knows (its list and its Bluetooth bonds)
     ForgetAllDevices,
     ConnectDevice {

@@ -55,6 +55,9 @@ impl Projection {
                     profile.label,
                     if active { "started" } else { "stopped" }
                 );
+                if profile.kind == AudioKind::Call {
+                    self.call_signs(Link::Cp(id), |c| c.audio = active);
+                }
                 if active && self.is_active(Link::Cp(id)) {
                     self.push_level(profile.kind, 0);
                 }
@@ -137,6 +140,7 @@ impl Projection {
             }
             CpEvent::Call { id, phase } => {
                 println!("[core] CarPlay call {phase:?}");
+                self.call_signs(Link::Cp(id), |c| c.said = call::Now::from(phase));
                 if self.is_active(Link::Cp(id)) {
                     self.attend(Attention::Call, phase != CallPhase::Ended);
                     self.activity(|a| a.phone = phase != CallPhase::Ended);

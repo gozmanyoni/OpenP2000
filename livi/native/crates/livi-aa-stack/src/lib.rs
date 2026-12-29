@@ -16,6 +16,7 @@ pub mod log;
 pub mod manager;
 pub mod media;
 pub(crate) mod protocol;
+pub use protocol::{CallState, PhoneCall};
 pub mod sensors;
 pub(crate) mod wire;
 

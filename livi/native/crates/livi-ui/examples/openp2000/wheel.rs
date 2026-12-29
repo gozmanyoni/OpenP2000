@@ -2,20 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-//! Settings > Car > Wheel buttons: hears the presses. The decoder of the car says
+//! Settings > Car > Wheel (and controller) buttons: hears the presses. The decoder of the car says
 //! which messages have buttons; what each does is the driver's choice.
 
 use std::time::{Duration, Instant};
 
-use livi_ui_model::settings::buttons::{Act, Button, Buttons, Slot};
+use livi_ui_model::settings::buttons::{Act, Button, Buttons, CONTROLLER, Holds, Slot};
 
-use super::cardata::Message;
+use super::cardata::{Knock, Message};
 
 /// A press that is older when it gets here is not one any more.
 const PRESS_LIFE: Duration = Duration::from_secs(2);
 /// The car repeats the message at rest. After a longer silence it is not known what
 /// was down before, so what is down then is not a press.
 const SILENCE: Duration = Duration::from_secs(12);
+/// The end of a press of the controller's is not heard: as long as one may take.
+const LET_GO: Duration = Duration::from_secs(3);
 
 /// What a message of the wheel is to this program.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +35,8 @@ pub struct Wheel {
     last: Vec<(Message, Instant)>,
     /// The button a row was just given, until it is let go.
     learned: Option<(Button, Instant)>,
+    /// The controller's last message, and when it was sent.
+    knock: Option<(Knock, Instant)>,
 }
 
 impl Wheel {
@@ -65,33 +69,60 @@ impl Wheel {
                 _ => Heard::Nothing,
             };
         }
-        let pressed = |s: &&Slot| {
-            s.act != Act::Nothing && s.button.is_some_and(|b| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0)
+        does(chosen, |b| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0)
+    }
+
+    /// The controller's messages are presses, so there is nothing to compare one with;
+    /// the car sends each more than once.
+    pub fn knocked(&mut self, k: Knock, sent: Instant, chosen: &Buttons, now: Instant) -> Heard {
+        let again = self.knock.is_some_and(|(b, at)| b == k && sent.saturating_duration_since(at) < PRESS_LIFE);
+        self.knock = Some((k, sent));
+        let Some(button) = k.button.filter(|_| !again && now.saturating_duration_since(sent) < PRESS_LIFE) else {
+            return Heard::Nothing;
         };
-        chosen.slots.iter().find(pressed).map_or(Heard::Nothing, |s| Heard::Press(s.act))
+        if chosen.learning() {
+            self.learned = Some((button, now));
+            return Heard::Learned(button);
+        }
+        does(chosen, |b| b == button)
     }
 
     /// A row waits for a button, or the one it was given is still down.
     fn listens(&self, chosen: &Buttons, now: Instant) -> bool {
-        chosen.learning() || self.learned.is_some_and(|(_, at)| now.saturating_duration_since(at) < SILENCE)
+        let end = |b: Button| if b.id == CONTROLLER { LET_GO } else { SILENCE };
+        chosen.learning() || self.learned.is_some_and(|(b, at)| now.saturating_duration_since(at) < end(b))
     }
 
     /// Those the original radio does not get now: all that do something here. `gauges`:
     /// they are up. A button that would do nothing here is left to the radio. While a row
     /// waits it gets none (`all`, the decoder's), or the press that is to be learned would
     /// switch to the radio; also not the rest of that press.
+    /// Those that are not among `all` the MCU cannot hold.
     pub fn held(&self, chosen: &Buttons, gauges: bool, all: &[Button], now: Instant) -> Vec<Button> {
         if self.listens(chosen, now) {
             return all.to_vec();
         }
         let does = |s: &&Slot| s.act != Act::Nothing && (gauges || !s.act.of_gauges());
-        chosen.slots.iter().filter(does).filter_map(|s| s.button).collect()
+        let can = |b: &Button| all.iter().any(|a| a.id == b.id);
+        chosen.slots.iter().filter(does).filter_map(|s| s.button).filter(can).collect()
     }
 }
 
-/// The messages with the buttons are needed.
-pub fn wanted(chosen: &Buttons) -> bool {
-    chosen.learning() || chosen.slots.iter().any(|s| s.button.is_some() && s.act != Act::Nothing)
+/// What the button that is meant does here.
+fn does(chosen: &Buttons, meant: impl Fn(Button) -> bool) -> Heard {
+    let pressed = |s: &&Slot| s.act != Act::Nothing && s.button.is_some_and(&meant);
+    chosen.slots.iter().find(pressed).map_or(Heard::Nothing, |s| Heard::Press(s.act))
+}
+
+/// The messages with the buttons that are needed: of the controller's only with an MCU
+/// that can hold them back.
+pub fn wanted(chosen: &Buttons, holds: Holds) -> Holds {
+    let used = |s: &Slot| s.act != Act::Nothing && s.button.is_some();
+    if !chosen.learning() && !chosen.slots.iter().any(used) {
+        return Holds::None;
+    }
+    let knob = chosen.learning() || chosen.slots.iter().any(|s| used(s) && s.button.is_some_and(|b| b.id == CONTROLLER));
+    if knob && holds == Holds::Controller { Holds::Controller } else { Holds::Wheel }
 }
 
 #[cfg(test)]
@@ -157,10 +188,11 @@ mod tests {
         let held = |chosen: &Buttons, gauges| wheel.held(chosen, gauges, ALL, t);
         let bits = |b: Vec<Button>| b.iter().map(|b| b.bit).collect::<Vec<_>>();
         assert_eq!((bits(held(&all, true)), bits(held(&all, false))), (vec![0x10, 0x40, 0x04], vec![0x40, 0x04]));
-        assert!(wanted(&all) && !wanted(&Buttons::default()) && !wanted(&chosen(&["button3=1d6:0:08:nothing"])));
+        let needs = |lines: &[&str]| wanted(&chosen(lines), Holds::Controller);
+        assert_eq!((wanted(&all, Holds::Controller), needs(&[]), needs(&["button3=1d6:0:08:nothing"])), (Holds::Wheel, Holds::None, Holds::None));
         let mut learning = all;
         learning.change(&serde_json::json!({"button4": "learn"}));
-        assert!(held(&learning, true) == ALL && wanted(&learning));
+        assert!(held(&learning, true) == ALL && wanted(&learning, Holds::None) == Holds::Wheel);
         // the press that is learned is held back to its end, though the row waits no more
         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &learning, t);
         assert!(matches!(wheel.hear(&message(0, 0x1d6, 0, "c01c", t), &learning, t), Heard::Learned(_)));
@@ -168,5 +200,33 @@ mod tests {
         assert_eq!(wheel.held(&all, true, ALL, t + SILENCE).len(), 3, "its end was never heard");
         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &all, t);
         assert_eq!(wheel.held(&all, true, ALL, t).len(), 3);
+    }
+
+    #[test]
+    fn a_press_of_the_controller() {
+        let t = Instant::now() + Duration::from_secs(1000);
+        let button = |bit| Button { id: CONTROLLER, byte: 5, bit };
+        let mut all = chosen(&["button1=267:5:08:call", "button2=1d6:1:10:home"]);
+        let mut wheel = Wheel::default();
+        let ms = Duration::from_millis;
+        let knock = |bit: u8, count| Knock { button: (bit != 0).then(|| button(bit)), count };
+        let mut said = |k, sent, at| wheel.knocked(k, t + ms(sent), &all, t + ms(at));
+        assert_eq!(said(knock(8, 1), 0, 10), Heard::Press(Act::Call), "the first message is a press already");
+        assert_eq!(said(knock(8, 1), 60, 70), Heard::Nothing, "the car says it twice");
+        assert_eq!(said(knock(8, 1), 0, 5000), Heard::Nothing, "the MCU says it again");
+        assert_eq!(said(knock(8, 4), 5500, 5510), Heard::Press(Act::Call));
+        assert_eq!(said(knock(0x20, 7), 6000, 6010), Heard::Nothing, "no purpose here");
+        assert_eq!(said(knock(0, 8), 6100, 6110), Heard::Nothing);
+        assert_eq!(said(knock(8, 9), 7000, 12_000), Heard::Nothing, "long ago");
+        let with = [ALL, &[button(0xfc)]].concat();
+        let held = |wheel: &Wheel, chosen: &Buttons, all: &[Button], at| wheel.held(chosen, true, all, t + ms(at));
+        assert_eq!(held(&wheel, &all, &with, 0).len(), 2);
+        assert_eq!(held(&wheel, &all, ALL, 0).len(), 1, "an MCU that would drop the whole list for it is not asked");
+        assert_eq!([Holds::Controller, Holds::Wheel].map(|h| wanted(&all, h)), [Holds::Controller, Holds::Wheel]);
+        all.change(&serde_json::json!({"button3": "learn"}));
+        assert_eq!(wheel.knocked(knock(0x10, 20), t + ms(20_000), &all, t + ms(20_010)), Heard::Learned(button(0x10)));
+        all.stop_learning();
+        assert_eq!(held(&wheel, &all, &with, 21_000), with, "to the end of the press");
+        assert_eq!(held(&wheel, &all, &with, 24_000).len(), 2);
     }
 }

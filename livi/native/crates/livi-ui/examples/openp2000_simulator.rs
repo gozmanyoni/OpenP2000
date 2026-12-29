@@ -22,7 +22,7 @@ use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
     camera_format, camera_view, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
-use livi_ui_model::settings::buttons::Act;
+use livi_ui_model::settings::buttons::{Act, Holds};
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
 };
@@ -4889,8 +4889,9 @@ fn car_rows_checks(
         Ok(())
     };
     let press = livi_ui_model::settings::buttons::Button { id: 0x1d6, byte: 1, bit: 0x10 };
-    for (holds, radio) in [(false, Some("Gets it too (needs a newer MCU)")), (true, None)] {
-        telemetry_setting::set_holds(holds);
+    for (fits, radio) in [(Holds::None, Some("Gets it too (needs a newer MCU)")), (Holds::Wheel, None)] {
+        let holds = fits != Holds::None;
+        telemetry_setting::set_holds(fits);
         c.borrow_mut().telemetry_fitted(ui);
         open("Wheel buttons")?;
         assert_eq!(value_of("Button 1").as_deref(), Some(if holds { "Next telemetry page" } else { "Not set" }));
@@ -4937,7 +4938,23 @@ fn car_rows_checks(
     assert_eq!((title().as_str(), value_of("Button 1").as_deref()), ("Wheel buttons", Some("Not set")));
     assert!(value_of("Clear all buttons").is_none() && !saved()?.contains("button1="));
     tap(ui, "Escape")?;
-    telemetry_setting::set_holds(false);
+    // One of the controller's, with an MCU that knows them: it ends a call.
+    telemetry_setting::set_holds(Holds::Controller);
+    c.borrow_mut().telemetry_fitted(ui);
+    open("Wheel and controller buttons")?;
+    open("Button 2")?;
+    choose("Button", 0)?;
+    telemetry_setting::learned(livi_ui_model::settings::buttons::Button { id: 0x267, byte: 5, bit: 8 });
+    c.borrow_mut().redraw_settings(ui);
+    choose("Action", 7)?;
+    assert_eq!((value_of("Button").as_deref(), value_of("Action").as_deref()), (Some("Controller button 08"), Some("Answer or end call")));
+    capture("controller-button-call")?;
+    assert!(saved()?.contains("button2=267:5:08:call\n"));
+    tap(ui, "Escape")?;
+    capture("controller-buttons")?;
+    choose("Clear all buttons", 0)?;
+    tap(ui, "Escape")?;
+    telemetry_setting::set_holds(Holds::None);
     c.borrow_mut().telemetry_fitted(ui);
     // The fault codes: only with an MCU that can ask the car, and only when pushed.
     // (the small panel has neither the gauges nor this)
@@ -7264,7 +7281,7 @@ fn run_with_core(
     let mut asker = cardata::Asker::default();
     let mut fault_asker = faults::Asker::default();
     // the MCU can keep a button from the car's own head unit
-    let mut holds = false;
+    let mut holds = Holds::None;
     let mut wheel = wheel::Wheel::default();
     let mut warnings = notice::Notice::default();
     // The MCU says what it can do when the unit starts, and the listener again to
@@ -7546,16 +7563,24 @@ fn run_with_core(
                     let (Some(decoder), Some(message)) = (&mut car, message) else {
                         continue;
                     };
-                    if message.bus == 0 && decoder.wheel().contains(&message.id) {
-                        match wheel.hear(&message, &telemetry_setting::wheel_buttons(), now) {
+                    let chosen = telemetry_setting::wheel_buttons();
+                    let of_controller = decoder.controller(&message).filter(|_| holds == Holds::Controller);
+                    let heard = if let Some(knock) = of_controller {
+                        Some(wheel.knocked(knock, message.sent, &chosen, now))
+                    } else {
+                        (message.bus == 0 && decoder.wheel().contains(&message.id)).then(|| wheel.hear(&message, &chosen, now))
+                    };
+                    if let Some(heard) = heard {
+                        match heard {
                             wheel::Heard::Nothing => {}
                             wheel::Heard::Learned(button) => {
                                 println!("[ui] wheel buttons: {button:x?} is chosen");
                                 telemetry_setting::learned(button);
                                 controller.borrow_mut().redraw_settings(ui);
                             }
-                            // (the camera's picture is up: what the driver cannot see stays)
-                            wheel::Heard::Press(_) if reversing.on() => {}
+                            // (the camera's picture is up: what the driver cannot see stays,
+                            // but a call is heard)
+                            wheel::Heard::Press(act) if reversing.on() && act != Act::Call => {}
                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
                         }
                         ask_car(&mut asker, &car, &wheel, &gauges, holds);
@@ -7932,7 +7957,7 @@ fn nothing_over_page(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
         && c.pairing.is_none()
 }
 
-/// A button of the steering wheel, as the driver chose it.
+/// A button of the steering wheel or the controller, as the driver chose it.
 fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &telemetry::Panel, act: Act) {
     println!("[ui] wheel buttons: {act:?}");
     match act {
@@ -7941,6 +7966,12 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
         Act::PlayPause => controller.borrow_mut().media(MediaControl::PlayPause),
         Act::NextTrack => controller.borrow_mut().media(MediaControl::Next),
         Act::PreviousTrack => controller.borrow_mut().media(MediaControl::Prev),
+        // (core knows whether one rings or goes on)
+        Act::Call => {
+            if let Some(core) = &controller.borrow().core {
+                core.act(Action::AnswerOrEndCall);
+            }
+        }
         // (as the knob's own Home: what is open there decides)
         Act::Home => {
             if let Err(e) = tap(ui, "Home") {
@@ -7951,7 +7982,7 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
 }
 
 /// Asks for the messages the car's decoder needs now, if there is one.
-fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: bool) {
+fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if telemetry_setting::demo() {
         return;
@@ -7963,8 +7994,8 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, 
         let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
         let now = std::time::Instant::now();
         asker.follow(cardata::Wish {
-            list: car.list(up, wheel::wanted(&chosen), now),
-            buttons: if holds { wheel.held(&chosen, up, car.wheel_bits(), now) } else { Vec::new() },
+            list: car.list(up, wheel::wanted(&chosen, holds), now),
+            buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, up, car.button_bits(holds), now) },
             quiet: false,
         });
     }

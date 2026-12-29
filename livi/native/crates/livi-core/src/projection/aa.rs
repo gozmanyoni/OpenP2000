@@ -94,6 +94,10 @@ impl Projection {
                 }
             }
             AaEvent::VideoCodec { .. } => {}
+            AaEvent::Calls { id, calls } => {
+                let now = call::of_android(calls.iter().map(|c| c.state));
+                self.call_signs(Link::Aa(id), |c| c.said = now);
+            }
             AaEvent::NowPlaying { id, now_playing } => self.aa_now_playing(id, now_playing),
             AaEvent::Navigation { id, navigation } => self.aa_navigation(id, navigation),
             AaEvent::NavigationImage { id, image } => {

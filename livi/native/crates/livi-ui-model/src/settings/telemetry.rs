@@ -175,7 +175,7 @@ struct State {
     buttons: Buttons,
     mcu: Mcu,
     /// The MCU can keep a button from the car's own radio.
-    holds: bool,
+    holds: buttons::Holds,
     /// Asked of core and not yet in its configuration.
     asked: Option<Option<Side>>,
 }
@@ -192,7 +192,7 @@ impl Default for State {
             old: false,
             buttons: Buttons::default(),
             mcu: Mcu::Silent,
-            holds: false,
+            holds: buttons::Holds::None,
             asked: None,
         }
     }
@@ -289,8 +289,8 @@ pub fn mcu_ready() -> bool {
     with(|s| s.mcu == Mcu::Ready)
 }
 
-/// Whether it can keep buttons from the radio; whether that is news.
-pub fn set_holds(holds: bool) -> bool {
+/// Which buttons it can keep from the radio; whether that is news.
+pub fn set_holds(holds: buttons::Holds) -> bool {
     with(|s| std::mem::replace(&mut s.holds, holds) != holds)
 }
 
@@ -704,7 +704,7 @@ mod tests {
         pick("act1", "next-page");
         assert!(text().contains("button1=1d6:1:10:next-page\n"), "{}", text());
         assert_eq!(parse(&text()).buttons, wheel_buttons());
-        assert!(set_holds(true) && !set_holds(true) && set_holds(false));
+        assert!(set_holds(buttons::Holds::Wheel) && !set_holds(buttons::Holds::Wheel) && set_holds(buttons::Holds::None));
         assert_eq!(areas(arrange(&config(0, 392, 0))), None);
         switch(false);
         assert_eq!(areas(arrange(&config(0, 392, 0))), Some((0, 0)));

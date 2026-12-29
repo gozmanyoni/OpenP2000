@@ -24,7 +24,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use livi_ui_model::settings::buttons::Button;
+use livi_ui_model::settings::buttons::{Button, Holds};
 use livi_ui_model::settings::telemetry::Mcu;
 use serde_json::{Map, Value};
 
@@ -143,17 +143,30 @@ pub enum News {
     All,
 }
 
+/// One message of the controller. Such an MCU passes on presses only, and only those
+/// made while our picture is up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Knock {
+    /// Pressed just now, if it is one that can be used here.
+    pub button: Option<Button>,
+    /// Another number than before: not the same press said once more.
+    pub count: u8,
+}
+
 /// What the messages of one family of cars mean.
 pub trait Decoder {
     /// Which messages it needs now, [`Mcu`]'s slots at most. `gauges`: they are to be seen;
-    /// `wheel`: the steering wheel's as well.
-    fn list(&self, gauges: bool, wheel: bool, now: Instant) -> Vec<Entry>;
+    /// `buttons`: those of the wheel's as well, or also of the controller's.
+    fn list(&self, gauges: bool, buttons: Holds, now: Instant) -> Vec<Entry>;
     fn hear(&mut self, message: &Message, now: Instant) -> News;
     /// The messages with the steering wheel's buttons, a bit each that is set while
     /// it is down, on the car's own bus and without a checksum (`wheel.rs`).
     fn wheel(&self) -> &'static [u32];
-    /// Every bit of those that can be a button: all that are not set at rest.
-    fn wheel_bits(&self) -> &'static [Button];
+    /// Every bit of those that can be a button: all that are not set at rest. With an
+    /// MCU that can hold the controller's back ([`Holds::Controller`]) those as well.
+    fn button_bits(&self, holds: Holds) -> &'static [Button];
+    /// What a message of the controller says; `None`: it is another message.
+    fn controller(&self, message: &Message) -> Option<Knock>;
     fn readings(&self) -> Readings;
     /// How much fuel the tank holds, in l.
     fn tank(&self) -> f32;
@@ -197,9 +210,13 @@ pub fn build(line: &Value) -> String {
     format!("{platform} {}.{}.{}", number("format"), number("minor"), number("build"))
 }
 
-/// The line above, of an MCU that can hold buttons back (minor number 1).
-pub fn holds(line: &Value) -> bool {
-    line["minor"].as_u64().is_some_and(|minor| minor >= 1)
+/// The buttons the MCU of the line above can hold back, by its minor number.
+pub fn holds(line: &Value) -> Holds {
+    match line["minor"].as_u64() {
+        None | Some(0) => Holds::None,
+        Some(1 | 2) => Holds::Wheel,
+        Some(_) => Holds::Controller,
+    }
 }
 
 // ----------------------------------------------------------- asking for it all
@@ -419,7 +436,8 @@ pub mod tests {
         assert_eq!(said(&quiet, s(13)), ["--hold 0"], "withdrawn: let go");
         assert_eq!(said(&quiet, s(60)), [""; 0], "and nothing more is asked");
         assert_eq!(said(&off, s(61)), ["--car-data 30"], "until it is accepted again");
-        assert!(holds(&json!({"signal": "mcu", "format": 2, "minor": 1})));
-        assert!(!holds(&json!({"signal": "mcu", "format": 2, "minor": 0})) && !holds(&json!({"signal": "mcu", "format": 2})));
+        let of = |minor| holds(&json!({"signal": "mcu", "format": 2, "minor": minor}));
+        assert_eq!([0, 1, 2, 3, 9].map(of), [Holds::None, Holds::Wheel, Holds::Wheel, Holds::Controller, Holds::Controller]);
+        assert_eq!(holds(&json!({"signal": "mcu", "format": 2})), Holds::None);
     }
 }

@@ -65,6 +65,7 @@ pub mod airplay;
 pub mod android_auto;
 mod ap;
 mod audio;
+mod call;
 pub mod carplay;
 mod cluster;
 mod cp;
@@ -180,6 +181,8 @@ struct Entry {
     now_playing: NowPlaying,
     video_playback: Option<VideoPlayback>,
     navigation: Navigation,
+    /// OpenP2000: its call, for a button that answers and ends it.
+    call: call::Signs,
 }
 
 impl Entry {
@@ -196,6 +199,7 @@ impl Entry {
             now_playing: NowPlaying::default(),
             video_playback: None,
             navigation: Navigation::default(),
+            call: call::Signs::default(),
         };
         entry.device.merge(device);
         entry
@@ -514,6 +518,7 @@ pub enum UiCommand {
     ForgetDevice(String),
     ForgetAllDevices,
     ReverseVolume(f64),
+    AnswerOrEndCall,
     CameraFound(bool),
     OpenApp(String),
     PressKey(String),
@@ -844,6 +849,7 @@ impl Projection {
                     }
                     UiCommand::ApplySettings => self.apply_settings(),
                     UiCommand::ReverseVolume(level) => self.reverse_volume(level),
+                    UiCommand::AnswerOrEndCall => self.answer_or_end_call(),
                     UiCommand::HoldClock(pick) => self.hold_clock(pick),
                     UiCommand::SelectDevice(id) => self.select_device(&id),
                     UiCommand::ForgetDevice(id) => self.forget_device(&id),

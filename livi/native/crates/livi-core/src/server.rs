@@ -527,6 +527,10 @@ impl Core {
                 Ok(())
             }
             Action::ReverseVolume { .. } => Err("a level is 0 to 1".into()),
+            Action::AnswerOrEndCall => {
+                let _ = self.asks.commands.send(UiCommand::AnswerOrEndCall);
+                Ok(())
+            }
             Action::ForgetAllDevices => {
                 let _ = self.asks.commands.send(UiCommand::ForgetAllDevices);
                 Ok(())

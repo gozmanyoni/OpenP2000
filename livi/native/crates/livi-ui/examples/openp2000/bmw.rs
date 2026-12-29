@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
 use livi_core_proto::vss::paths as p;
 use serde_json::{Map, Value, json};
 
-use super::cardata::{Decoder, Entry, Message, News, Readings, at, of_car};
+use super::cardata::{Decoder, Entry, Knock, Message, News, Readings, at, of_car};
 use super::engine::Engine;
-use livi_ui_model::settings::buttons::Button;
+use livi_ui_model::settings::buttons::{Button, CONTROLLER, Holds};
 
 /// The parts of the list of warnings that are listened for.
 const PARTS: usize = 3;
@@ -118,7 +118,7 @@ impl Bmw {
 }
 
 impl Decoder for Bmw {
-    fn list(&self, gauges: bool, wheel: bool, now: Instant) -> Vec<Entry> {
+    fn list(&self, gauges: bool, buttons: Holds, now: Instant) -> Vec<Entry> {
         let quick = if gauges { 2 } else { 10 };
         let fuel = if self.engine.wants(now) { 1 } else { 10 };
         let mut list = vec![
@@ -137,8 +137,11 @@ impl Decoder for Bmw {
         ];
         list.extend((0..PARTS as u8).map(|part| Entry { mask: 0x0f, value: part, ..of_car(0x336, 1) }));
         // (at the end: the others keep their places)
-        if wheel {
+        if buttons >= Holds::Wheel {
             list.extend(self.wheel().iter().map(|id| of_car(*id, 1)));
+        }
+        if buttons == Holds::Controller {
+            list.push(of_car(CONTROLLER, 1));
         }
         list
     }
@@ -178,9 +181,26 @@ impl Decoder for Bmw {
         &[0x1d6]
     }
 
-    fn wheel_bits(&self) -> &'static [Button] {
-        // (at rest C0 0C)
-        &[Button { id: 0x1d6, byte: 0, bit: 0x3f }, Button { id: 0x1d6, byte: 1, bit: 0xf3 }]
+    fn button_bits(&self, holds: Holds) -> &'static [Button] {
+        // (at rest C0 0C; the controller's: not Menu, which always leads to the original
+        // radio's picture, nor Back)
+        const ALL: &[Button] =
+            &[Button { id: 0x1d6, byte: 0, bit: 0x3f }, Button { id: 0x1d6, byte: 1, bit: 0xf3 }, Button { id: CONTROLLER, byte: 5, bit: 0xfc }];
+        match holds {
+            Holds::None => &[],
+            Holds::Wheel => &ALL[..2],
+            Holds::Controller => ALL,
+        }
+    }
+
+    fn controller(&self, m: &Message) -> Option<Knock> {
+        if (m.bus, m.id) != (0, CONTROLLER) {
+            return None;
+        }
+        // E1 FD, a counter, 1 as it is pressed, C0 for a button, and which
+        let bit = m.d[5] & 0xfc;
+        let button = m.len >= 6 && m.d[3] & 15 == 1 && m.d[4] == 0xc0 && bit.is_power_of_two();
+        Some(Knock { button: button.then_some(Button { id: CONTROLLER, byte: 5, bit }), count: m.d[2] })
     }
 
     fn readings(&self) -> Readings {
@@ -383,10 +403,25 @@ mod tests {
     #[test]
     fn the_wheel_is_asked_for_only_when_wanted() {
         let (t, r) = start();
-        let (with, without) = (r.list(true, true, t), r.list(true, false, t));
+        let (with, without) = (r.list(true, Holds::Wheel, t), r.list(true, Holds::None, t));
         assert!(!without.iter().any(|e| e.id == 0x1d6));
         assert_eq!(with.last().map(|e| (e.bus, e.id, e.every)), Some((0, 0x1d6, 1)));
         assert_eq!(with[..without.len()], without[..], "the others keep their places");
+        let all = r.list(true, Holds::Controller, t);
+        assert_eq!((all[..with.len()] == with[..], all.last().map(|e| e.id)), (true, Some(0x267)));
+        assert!(all.len() <= 32, "the MCU's slots");
+    }
+
+    #[test]
+    fn the_controllers_buttons() {
+        let (t, r) = start();
+        let said = |bus, id, hex| r.controller(&message(bus, id, 0, hex, t)).map(|k| k.button.map(|b| (b.byte, b.bit)));
+        assert_eq!(said(0, 0x267, "e1fd0701c008"), Some(Some((5, 0x08))));
+        for other in ["e1fd0700c008", "e1fd0702c008", "e1fd0701c001", "e1fd0701c002", "e1fd0701de00", "e1fd0711dd00", "e1fd0701c0"] {
+            assert_eq!(said(0, 0x267, other), Some(None), "{other}: let go, held, Menu, Back, the knob, too short");
+        }
+        assert_eq!((said(1, 0x267, "e1fd0701c008"), said(0, 0x1d6, "c00c")), (None, None));
+        assert_eq!([Holds::None, Holds::Wheel, Holds::Controller].map(|h| r.button_bits(h).len()), [0, 2, 3]);
     }
 
     #[test]
@@ -428,13 +463,13 @@ mod tests {
     #[test]
     fn what_is_asked_for() {
         let (t, mut r) = start();
-        let every = |r: &Bmw, gauges: bool, id: u32| r.list(gauges, true, t).iter().find(|e| e.id == id).unwrap().every;
-        assert!(r.list(true, true, t).len() <= 32, "as many as the MCU has room for");
+        let every = |r: &Bmw, gauges: bool, id: u32| r.list(gauges, Holds::Controller, t).iter().find(|e| e.id == id).unwrap().every;
+        assert!(r.list(true, Holds::Controller, t).len() <= 32, "as many as the MCU has room for");
         assert_eq!((every(&r, true, 0x0aa), every(&r, false, 0x0aa), every(&r, true, 0x1d0)), (2, 10, 10));
         r.hear(&message(0, 0x0a8, 0, "01800c0000000000", t), t);
         r.hear(&message(0, 0x0aa, 0, "010203fe70170000", t), t);
         assert_eq!(every(&r, true, 0x1d0), 1, "full throttle: the fuel is logged");
-        assert!(!r.list(true, true, t).iter().any(|e| e.id == 0x380), "never the chassis number");
+        assert!(!r.list(true, Holds::Controller, t).iter().any(|e| e.id == 0x380), "never the chassis number");
     }
 
     #[test]

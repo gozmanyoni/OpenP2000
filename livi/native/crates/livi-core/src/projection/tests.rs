@@ -2915,3 +2915,92 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
         "a turn that asked for nothing publishes nothing"
     );
 }
+
+// OpenP2000
+#[tokio::test]
+async fn one_button_answers_and_ends_a_call() {
+    let press = |rig: &mut Rig| {
+        rig.drain();
+        rig.p.answer_or_end_call();
+        rig.drain()
+    };
+    let answer = [stack(1, StackCmd::Telephony(telephony_button::HOOK_SWITCH))];
+    let end = [stack(1, StackCmd::Telephony(telephony_button::DROP))];
+    let mut rig = Rig::new();
+    assert!(press(&mut rig).is_empty(), "no phone");
+    rig.connect(1, true);
+    assert!(press(&mut rig).is_empty(), "no call: nothing is dialled");
+    let call = |rig: &mut Rig, phase| rig.p.on_event(CpEvent::Call { id: 1, phase });
+    let audio = |rig: &mut Rig, active| {
+        let profile = AudioProfile {
+            kind: AudioKind::Call,
+            label: "telephony".into(),
+        };
+        rig.p.on_event(CpEvent::AudioActive {
+            id: 1,
+            profile,
+            active,
+        });
+    };
+    call(&mut rig, CallPhase::Ringing);
+    assert_eq!(press(&mut rig), answer);
+    audio(&mut rig, true);
+    assert_eq!(
+        press(&mut rig),
+        answer,
+        "a ring tone may come as the call's audio"
+    );
+    call(&mut rig, CallPhase::Active);
+    assert_eq!(press(&mut rig), end);
+    call(&mut rig, CallPhase::Ended);
+    assert_eq!(press(&mut rig), end, "another one is still heard");
+    audio(&mut rig, false);
+    assert!(press(&mut rig).is_empty());
+    audio(&mut rig, true);
+    assert_eq!(
+        press(&mut rig),
+        end,
+        "a phone that says nothing of its calls"
+    );
+}
+
+#[tokio::test]
+async fn one_button_answers_and_ends_a_call_of_android_auto() {
+    use livi_aa_stack::{CallState as S, PhoneCall};
+    let mut rig = Rig::new();
+    rig.aa_connect(5, true);
+    let mut press = |states: &[S], heard: bool| {
+        let calls = states
+            .iter()
+            .map(|state| PhoneCall {
+                state: *state,
+                duration_s: 0,
+                number: None,
+                caller_id: None,
+                number_type: None,
+                thumbnail: None,
+            })
+            .collect();
+        rig.p.on_aa(AaEvent::Calls { id: 5, calls });
+        rig.p.call_audio(heard);
+        rig.aa_drain();
+        rig.p.answer_or_end_call();
+        rig.aa_drain()
+    };
+    let (answer, end) = (
+        [command(5, Command::AcceptPhone)],
+        [command(5, Command::RejectPhone)],
+    );
+    assert_eq!(press(&[S::Incoming], false), answer);
+    assert_eq!(press(&[S::Incoming], true), answer);
+    assert_eq!(press(&[S::InCall], true), end);
+    assert_eq!(press(&[S::OnHold, S::Incoming], true), answer);
+    assert_eq!(press(&[S::Incoming, S::InCall], true), answer);
+    assert_eq!(
+        press(&[], true),
+        end,
+        "a phone that does not list its calls"
+    );
+    assert!(press(&[S::Inactive, S::Unknown], false).is_empty());
+    assert!(press(&[], false).is_empty());
+}
