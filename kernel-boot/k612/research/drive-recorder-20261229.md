@@ -1,6 +1,6 @@
-# Drive recorder: timers, trip log and replay on the phone
+# Drive recorder: live view, laps, timers and replay on the phone
 
-2026-12-29. **Built, offline only**: patch 0564 and `webui/`. Nothing has run on a unit. What was tested and
+2026-12-29, changed 2026-12-30. **Built, offline only**: patch 0565 and `webui/`. Nothing has run on a unit. What was tested and
 what differs from the design is [at the end](#built). It needs the
 [MCU extension](https://github.com/ygoz88/openp2000-mcu), build 04 or later, as it is: no new MCU build,
 and nothing is sent to the car.
@@ -13,12 +13,21 @@ The screens: [mockups and design spec](drive-recorder/DESIGN-SPEC.md).
 
 ## What the driver gets
 
-1. **Timers**: 0-100 km/h, 100-200 km/h, 80-120 km/h, 0-60 mph and the quarter mile. They start by themselves.
-2. **A log of each drive**: speed, engine speed, pedal, torque, power, acceleration, temperatures, battery, fuel.
-3. **Replay**: a page "Drives" in the web interface with graphs and one cursor through all of them.
+Home > Vehicle, shown only when the MCU says `Ready` and the notice about a modified MCU is accepted (patches 0556 and
+0558): before that nothing is asked of the MCU.
 
-Off by default. Settings > Car > Drive recorder, shown only when the MCU says `Ready` and the notice about a modified
-MCU is accepted (patches 0556 and 0558): before that nothing is asked of the MCU.
+1. **Record**: a full-screen live view (speed, engine speed, power, acceleration, temperatures, laps) with one button.
+   **Nothing is recorded until it is pushed.** A push while recording offers Lap, Stop and Keep recording, for 8 s.
+   Turning the knob goes to the phone, with a red dot on the gauges, and Home > Vehicle comes back.
+   It stops by itself 10 s after the engine is off or the messages end, and then shows the drive.
+2. **Laps**: the first push of Lap sets the line where the car is, each time over it is a lap. A steering wheel button
+   can do it too (Settings > Car > Wheel buttons, "Lap, while recording"). Without a position each push is a lap.
+3. **Timers**: 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile. They start by themselves, while recording
+   and while the Timers page is up.
+4. **Drives** on the unit, and in the web interface with a map of the way, laps, graphs and one cursor through all of them.
+
+The first version recorded every drive once a switch in Settings was on. The owner rejected that on 2026-12-29:
+recording is something one starts, and in a race the numbers may matter more than the phone's picture.
 
 ## What the car says
 
@@ -29,6 +38,7 @@ MCU is accepted (patches 0556 and 0558): before that nothing is asked of the MCU
 | `1D0` | coolant, oil, count of fuel injected | 0.1 s [M] | in use |
 | `3B4`, `330`, `2CA` | battery; tank and mileage; outside | 1 to 10 s [M] | in use |
 | `2F8` | date and time | 15 s [M] | new |
+| `34A` | position from the car's own GPS: longitude, then latitude, 180/2^31 degrees each | **[U]**; asked for twice a second | new |
 
 - **G-force is real.** In the recording, acceleration along the car follows the change of speed (540 samples over
   1 s each: correlation 0.98, slope 0.92) [M]. That is at walking to town speed only. The sideways value and its
@@ -92,32 +102,33 @@ log. With the recorder on that has to be off. 18 of the 32 slots are used.
 
 ## The log
 
-**A drive** starts with the engine running and speed above 0. It ends after the engine is off for 10 minutes, or
-with the unit's power. A fuel stop therefore does not split it.
+**A drive** is what lies between Record and Stop, or the engine being off for 10 s.
 
-One fixed record a second, 128 bytes, little-endian: ten samples of 12 bytes and 8 bytes of slow values.
+One fixed record a second, 144 bytes, little-endian: ten samples of 12 bytes, 8 bytes of slow values, two positions.
 
 | Bytes | |
 | --- | --- |
-| 10 × 2, 2, 2, 2, 2, 1, 1 | speed 0.1 km/h; along and across 0.025 m/s²; engine speed; torque 0.5 Nm; pedal; flags (valid, gap, direction) |
+| 10 × 2, 2, 2, 2, 2, 1, 1 | speed 0.1 km/h; along and across 0.025 m/s²; engine speed; torque 0.5 Nm; pedal; flags (valid, gap, direction, engine, position came, lap) |
 | 8 | coolant, oil, outside, tank, battery (2), warning number (2) |
+| 2 × 4, 4 | for each half of the second latitude and longitude, 180/2^31 degrees; -2^31: none |
 
-That is 461 KB an hour. Power is worked out by the reader (torque × engine speed) and is an estimate.
+That is 518 KB an hour. Power is worked out by the reader (torque × engine speed) and is an estimate.
 
 | Where | What | Limit |
 | --- | --- | --- |
-| RAM, `/run/openp2000-drives/` | this start's drives in full | 2 MB, about 4.3 h; then the oldest goes |
-| NAND, `var/lib/openp2000/drives.dat` | 128 byte summaries, and each timer's best and last five times | 100 drives: 13 KB |
+| RAM, `/run/openp2000-drives/` | this start's drives in full | 2 MB, about 4 h; then the oldest goes |
+| NAND, `var/lib/openp2000/drives.dat` | 128 byte summaries (with the number of laps and the best), and each timer's best and last five times | 100 drives: 13 KB |
 
-- The state partition has about 250 KB free in all, shared with pairings and settings. **Full logs never go there.**
+- The state partition has about 250 KB free in all, shared with pairings and settings. **Full logs never go there**: looked at again on 2026-12-30, a
+  recording of 20 minutes is 170 KB, and a full partition would endanger the pairings.
 - **Save when the engine stops**, not when the power goes. The state saver looks every 5 s, and by the code the MCU
   cuts the power about 5 s after ACC goes off: too close. If the power goes with the engine running, that drive's
   summary is lost.
 - `drives.dat` has to be added to `NAND_STATE_COPY`, which is in the kernel image. One write a drive.
 
-**Privacy.** No position, chassis number or phone name, ever, so there is no map. The mileage is not stored, only the
-distance. A log shows how fast someone drove: the setting says so, and "Delete all drives" clears RAM and NAND. The
-diagnostic record must leave both paths out.
+**Privacy.** Since 2026-12-30 a log has the car's position; no chassis number, phone name or mileage. The position is only
+in the log in RAM and in files saved from it: not in the summary, and no line that is printed has it. A log shows where and
+how fast someone drove, and the page says so. "Delete all drives" clears RAM and NAND.
 
 ## Replay on the phone
 
@@ -127,19 +138,36 @@ on. It then keeps working in the open tab without the unit.
 - `GET /api/drives`: list and summaries. `GET /api/drives/<id>?from=<second>`: at most 512 records (64 KB) at a time,
   so the server never holds a whole drive. `POST /api/drives/delete`. All behind the pairing code that exists.
 - The page has the list, graphs on a canvas (speed, engine speed, power, temperatures), a G-force circle and one cursor.
-- **Save to phone**: one HTML file with the drive inside, which opens anywhere, and CSV. Whether iOS Safari saves both
+  With a position also the way it took, coloured by speed, without a map below it: the page loads nothing from elsewhere.
+  With laps, a button for each limits graphs and way to that lap.
+- **Save to phone**: one HTML file with the drive inside, which opens anywhere, and CSV. With a position
+  also a VBO file, the text format of Racelogic's loggers. Whether iOS Safari saves both
   well from a plain http page is to be tried [U].
 - With wireless CarPlay the phone is already on the unit's Wi-Fi. With a cable the driver has to join it.
 - Old drives, only a summary in NAND, are listed without graphs.
 
+**Lap timer apps.** RaceChrono's developers [recommend VBO](https://racechrono.com/forum/discussion/2408/custom-data-import)
+for data from elsewhere. The file follows
+[Racelogic's description](https://developers.racelogic.co.uk/Portal/Tutorials/tutorialVBOfilestructure.html): minutes, with
+**longitude positive to the west**, which is read from its example in Texas, not from its text. A two-digit year
+[made an import fail](https://racechrono.com/forum/discussion/2512/importing-vbo-files-from-solo-storm), so the year has four.
+The unit does not know the number of satellites (4 is written) and the height (0). **No app has read one yet** [U].
+
+**How good is it?** The speed is ten a second and good for comparing one's own laps. The position is at most twice a second
+and may come smoothed or moved to the road by the car's navigation [U]. At 150 km/h that is 21 m from one to the next. Lap
+times put the crossing on the line between two positions: about 0.1 to 0.3 s is expected, not measured. A GPS receiver of 10
+to 25 a second is better at this, and this is no official timing.
+
 ## Where it goes
+
 
 | Part | Change |
 | --- | --- |
 | `bmw.rs`, `cardata.rs` | `1A0` and `2F8`; ten a second while recording; no fast `1D0` |
 | `timers.rs` (new) | pure: samples in, results out |
 | `drives.rs` (new) | records, files, limits; one write a second to RAM |
-| Settings, Home > Vehicle | the switch, results, delete. **Vehicle is on a branch that is not merged** (patch 0559), and it shows only with an MCU of minor number 2 (build 06). The recorder works from build 04, so Vehicle has to show for it too |
+| `laps.rs` (new) | pure: positions in, laps out |
+| Home > Vehicle | Record, Timers, Drives, delete. Shows from MCU build 04 for the recorder, from build 06 also Fault codes |
 | `webui/` | three routes (`src/drives.c`), one page (`ui/replay.js`, `ui/replay.css`) |
 | `install/nand-root.sh` | one path in `NAND_STATE_COPY` |
 
@@ -148,22 +176,14 @@ The MCU's listener needs no change. Its log takes few of the fast messages by de
 **Cost** [U]: up to twice today's gauge messages, each a line of JSON read by the UI. Calls and Siri already fill the one core.
 Measure first. If calls suffer, go down to 5 a second while a call is on and void any timer then.
 
-## Order
-
-1. **Timers.** Decoder, `timers.rs`, results on the screen. Tested with the recording and made-up runs.
-2. **Log and replay.** RAM, NAND summaries, the web page. Tested with the web interface's mock unit.
-
-Saving to a USB stick is not planned: drives are mounted read-only today, and a wired iPhone needs the same port.
-
-**On the car, with the owner's yes for each:** a drive with `1A0` and `2F8` logged; a few timers against a GPS timer,
-off public roads; CPU and sound in a call with the recorder on.
+**On the car, with the owner's yes for each:** a drive with `1A0`, `2F8` and `34A` logged; a few timers and laps against a GPS
+timer, off public roads; CPU and sound in a call with a recording going on.
 
 ## Decided by the owner, 2026-12-29
 
 - Full logs go to the phone only.
+- Recording is started by hand, under Vehicle, with a live view; the position goes in, for a map and laps.
 - The graphics: direction A, "Classic instrument" ([handoff](../../../design/drive-recorder/HANDOFF.md)).
-
-The 10 minute gap between two drives stands unless the owner says otherwise.
 
 ## What the artwork left open, settled before building
 
@@ -186,33 +206,34 @@ yaw rate, whose own signs are not known. It is one constant, to be checked in on
 
 **Deletion.** "Delete all drives?", "This cannot be undone.", and one line the artwork did not have, "Timer results are
 deleted too.", because they are. Buttons: "Delete all" and "Cancel". On the phone at the end of the list of
-drives; in the car under Settings > Car > Drive recorder, on a page of its own, "Cancel" first.
+drives; in the car under Home > Vehicle, on a page of its own, "Cancel" first.
 
 ## Built
 
 **Files.** A log is `<number>.log`: record 0 is the summary, then one record a second; second `s` is at
-`(1 + s - first) * 128`. A summary, little-endian: number, start (the car's local time), seconds, metres, fuel (ml), first
-second still there (4 bytes each), highest oil (2, signed), peak power (2), peak 0.01 g (2). All ones, or -32768 for the
-oil: not known. In a record, sample flags are 1 valid, 2 after a gap, 4 backwards, 8 engine values known; the last 8 bytes are
+`(1 + s - first) * 144` (record 0 is the 128 byte summary and zeros). A summary, little-endian: number, start (the car's local time), seconds, metres, fuel (ml), first
+second still there (4 bytes each), highest oil (2, signed), peak power (2), peak 0.01 g (2), laps (2), best lap in 0.1 s (2; 0: none). All ones, or -32768 for the
+oil: not known. In a record, sample flags are 1 valid, 2 after a gap, 4 backwards, 8 engine values known, 16 a position came here, 32 over the line; the 8 slow bytes are
 coolant + 48, oil + 48, (outside + 40) x 2, tank (l), battery (0.01 V), first warning. `drives.dat` is `OPDRIVE1`, for each of
 the five timers the best and the last five (start 4, time 0.01 s 2, two zeros), then the summaries, the oldest first.
 
-**Different from the design**
+**Different from the artwork**
 
-- The curves of the best runs are not kept, and there is no zoom to a run: the approved artwork has neither.
-- The table (CSV) has a small button below the approved page, as the artwork has no place for it.
+- The live view, the map and the laps came after it and are drawn in its manner.
+- The curves of the best runs are not kept.
+- The tables (CSV, VBO) have small buttons below the approved page.
 - It is written by the UI's own thread, not one of its own.
 - With four marks at the top right, the heading of the other three pages says "No data" where it said "No car data".
-- Results are also saved when the car halts after a counted run, not only when the engine stops.
 
-**Tested, all offline** (2026-12-29)
+**Tested, all offline** (2026-12-30)
 
-- Unit tests: 189 of the UI, 316 of its settings. The simulator's checks at 1280x480 and, for the PCM 3.0, 400x240.
-- The program itself with a fake core and a made-up 0-100 in 4.6 s whose messages came up to 40 ms late: 4.60 s, and
-  80-120 in 1.84 s, as calculated. The log read back with the phone page's code.
-- The web interface: its tests, and the page in a browser against the mock unit: replay, save, a unit that goes away, and
-  delete. The files were made; opening one on an iPhone was not tried.
-- The panel and the ten car screens laid beside the artwork.
+- Unit tests: 195 of the UI, 316 of its settings. The simulator's checks at 1280x480 and, for the PCM 3.0, 400x240. All of
+  it also on top of patches 0562 to 0564.
+- The program itself with a fake core and a made-up drive, its messages up to 40 ms late, worked by its knob: Record, a
+  0-100 in 4.6 s, laps on a circle of 15.0 s, to the phone and back, the engine off. It said 4.60 s, laps of 15.0 and 15.1 s.
+- The live view there drew about four times a second, 79,000 of the screen's 614,400 pixels in the mean. What that costs on
+  the unit is not measured.
+- The web interface: its tests, and the page in a browser against the mock unit. Opening a file on an iPhone was not tried.
 
-**Not known until a car shows it**: whether `1A0` and `2F8` come as recorded, the sideways sign, the times against a GPS
-timer, and the load on the one core while a call or video runs.
+**Not known until a car shows it**: whether `1A0`, `2F8` and above all `34A` come as described and how often, the
+sideways sign, times and laps against a GPS timer, and the load on the one core with the live view, or in a call.

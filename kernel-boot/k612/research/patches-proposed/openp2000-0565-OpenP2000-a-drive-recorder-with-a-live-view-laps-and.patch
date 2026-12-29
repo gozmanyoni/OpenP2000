@@ -1,66 +1,116 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 23:29:38 +1100
-Subject: [PATCH] OpenP2000: a drive recorder, with timers and a log for the
- phone
+Subject: [PATCH] OpenP2000: a drive recorder, with a live view, laps and a log
+ for the phone
 
-Settings > Car > Drive recorder, off by default and only with an MCU that passes on
-the car's messages. Nothing is sent to the car.
+Home > Vehicle > Record, only with an MCU that passes on the car's messages. Nothing is
+recorded until it is started there, and nothing is sent to the car.
 
-- Timers for 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile. They
-  start by themselves and use the message's own count, not when it arrived. A result
-  shows once the car stands: on a fourth page of the gauges, and with the last five
-  under Home > Vehicle > Timers.
-- A log of each drive, ten samples a second, in RAM (2 MB at most). Of a drive only
-  the summary is kept. Home > Vehicle > Drives shows both; the web interface reads the
-  log. No position, chassis number or mileage is ever written.
+- A live view: speed, engine speed, estimated power, acceleration, temperatures, laps.
+  A push starts the recording, and then offers Lap, Stop and Keep recording. Turning the
+  knob goes to the phone, with a red dot on the gauges. It stops by itself when the
+  engine is off.
+- The car's position from its own GPS (34A). The first push of Lap sets the line, each
+  time over it is a lap. Without a position each push is a lap.
+- Timers for 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile, while
+  recording or while their page is up. They use the message's own count, not when it
+  arrived.
+- A log, ten samples and two positions a second, in RAM (2 MB at most). Only the summary
+  is kept when the unit switches off. The web interface reads the log. The position is
+  nowhere else and is never printed; no chassis number or mileage is written.
 - "Delete all drives" clears logs, summaries and results. Files that the web interface
   deleted are noticed within a second.
 
-While it is on, 1A0 comes ten times a second and 1D0 once, 37 of the relay's 40
-messages a second in all. The sign of the sideways acceleration is an assumption
-(TO_THE_RIGHT in bmw.rs).
+While it is in use, 37 of the relay's 40 messages a second are asked for. That the car
+sends 34A, how often, and the sign of the sideways acceleration (TO_THE_RIGHT in bmw.rs)
+are not confirmed.
 
 Tested: unit tests, the simulator's checks for both cars, and the program with a fake
-core and a made-up run. Not on a unit.
+core and a made-up drive with laps. Not on a unit.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 ---
- .../livi-ui-model/src/settings/car_setting.rs |   3 +-
- .../livi-ui-model/src/settings/drives.rs      | 110 +++
- .../livi-ui-model/src/settings/faults.rs      |  22 +-
- .../crates/livi-ui-model/src/settings/mod.rs  |   1 +
- .../livi-ui-model/src/settings/telemetry.rs   |  38 +-
- .../crates/livi-ui-model/src/settings/view.rs |  10 +-
- .../crates/livi-ui/examples/openp2000/bmw.rs  | 100 +-
- .../livi-ui/examples/openp2000/cardata.rs     |  45 +-
- .../livi-ui/examples/openp2000/core_link.rs   |  12 +-
- .../livi-ui/examples/openp2000/drives.rs      | 893 ++++++++++++++++++
- .../livi-ui/examples/openp2000/drives_ui.rs   | 323 +++++++
- .../livi-ui/examples/openp2000/telemetry.rs   | 232 ++++-
- .../livi-ui/examples/openp2000/timers.rs      | 421 +++++++++
- .../livi-ui/examples/openp2000_simulator.md   |  12 +
- .../livi-ui/examples/openp2000_simulator.rs   | 270 +++++-
- .../examples/p2000-art/telemetry-note.png     | Bin 9732 -> 11224 bytes
- .../examples/p2000-art/telemetry-timers.png   | Bin 0 -> 29172 bytes
- .../examples/p2000-art/telemetry-words.png    | Bin 0 -> 17465 bytes
- .../livi-ui/examples/p2000-art/telemetry.py   |  49 +-
- native/crates/livi-ui/ui/app.slint            |  12 +-
- native/crates/livi-ui/ui/drives.slint         | 255 +++++
- native/crates/livi-ui/ui/home.slint           |   3 +-
- native/crates/livi-ui/ui/settings/view.slint  |   4 +-
- 23 files changed, 2710 insertions(+), 105 deletions(-)
+ .../livi-ui-model/src/settings/buttons.rs     |   14 +-
+ .../livi-ui-model/src/settings/car_setting.rs |    3 +-
+ .../livi-ui-model/src/settings/drives.rs      |  106 ++
+ .../livi-ui-model/src/settings/faults.rs      |   27 +-
+ .../crates/livi-ui-model/src/settings/mod.rs  |    1 +
+ .../livi-ui-model/src/settings/telemetry.rs   |   12 +-
+ .../crates/livi-ui-model/src/settings/view.rs |    8 +-
+ .../crates/livi-ui/examples/openp2000/bmw.rs  |  132 +-
+ .../livi-ui/examples/openp2000/cardata.rs     |   57 +-
+ .../livi-ui/examples/openp2000/core_link.rs   |   12 +-
+ .../livi-ui/examples/openp2000/drives.rs      | 1277 +++++++++++++++++
+ .../livi-ui/examples/openp2000/drives_ui.rs   |  552 +++++++
+ .../crates/livi-ui/examples/openp2000/laps.rs |  217 +++
+ .../livi-ui/examples/openp2000/telemetry.rs   |  255 +++-
+ .../livi-ui/examples/openp2000/timers.rs      |  421 ++++++
+ .../livi-ui/examples/openp2000/wheel.rs       |    2 +-
+ .../livi-ui/examples/openp2000_simulator.md   |   22 +
+ .../livi-ui/examples/openp2000_simulator.rs   |  392 ++++-
+ .../examples/p2000-art/telemetry-note.png     |  Bin 9732 -> 11224 bytes
+ .../examples/p2000-art/telemetry-timers.png   |  Bin 0 -> 29172 bytes
+ .../examples/p2000-art/telemetry-words.png    |  Bin 0 -> 17465 bytes
+ .../livi-ui/examples/p2000-art/telemetry.py   |   49 +-
+ native/crates/livi-ui/ui/app.slint            |   12 +-
+ native/crates/livi-ui/ui/drives.slint         |  381 +++++
+ native/crates/livi-ui/ui/home.slint           |    3 +-
+ native/crates/livi-ui/ui/settings/view.slint  |    4 +-
+ 26 files changed, 3840 insertions(+), 119 deletions(-)
  create mode 100644 native/crates/livi-ui-model/src/settings/drives.rs
  create mode 100644 native/crates/livi-ui/examples/openp2000/drives.rs
  create mode 100644 native/crates/livi-ui/examples/openp2000/drives_ui.rs
+ create mode 100644 native/crates/livi-ui/examples/openp2000/laps.rs
  create mode 100644 native/crates/livi-ui/examples/openp2000/timers.rs
  create mode 100644 native/crates/livi-ui/examples/p2000-art/telemetry-timers.png
  create mode 100644 native/crates/livi-ui/examples/p2000-art/telemetry-words.png
  create mode 100644 native/crates/livi-ui/ui/drives.slint
 
+diff --git a/native/crates/livi-ui-model/src/settings/buttons.rs b/native/crates/livi-ui-model/src/settings/buttons.rs
+index 82bf455d..2414938d 100644
+--- a/native/crates/livi-ui-model/src/settings/buttons.rs
++++ b/native/crates/livi-ui-model/src/settings/buttons.rs
+@@ -37,9 +37,11 @@ pub enum Act {
+     NextTrack,
+     PreviousTrack,
+     Home,
++    /// Of the drive recorder, while it records.
++    Lap,
+ }
+ 
+-const ACTS: [(Act, &str, &str); 7] = [
++const ACTS: [(Act, &str, &str); 8] = [
+     (Act::Nothing, "nothing", "Nothing"),
+     (Act::NextPage, "next-page", "Next telemetry page"),
+     (Act::PreviousPage, "previous-page", "Previous telemetry page"),
+@@ -47,6 +49,7 @@ const ACTS: [(Act, &str, &str); 7] = [
+     (Act::NextTrack, "next-track", "Next track"),
+     (Act::PreviousTrack, "previous-track", "Previous track"),
+     (Act::Home, "home", "Home screen"),
++    (Act::Lap, "lap", "Lap, while recording"),
+ ];
+ 
+ impl Act {
+@@ -66,6 +69,15 @@ impl Act {
+     pub fn of_gauges(self) -> bool {
+         matches!(self, Self::NextPage | Self::PreviousPage)
+     }
++
++    /// It does something now. `gauges`: they are up.
++    pub fn does(self, gauges: bool) -> bool {
++        match self {
++            Self::Nothing => false,
++            Self::Lap => super::drives::recording(),
++            _ => gauges || !self.of_gauges(),
++        }
++    }
+ }
+ 
+ /// A button: a bit that is set in a message of the car's own bus while it is down.
 diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
-index 73256b9e..7141e274 100644
+index 73256b9e..c2e8d3d8 100644
 --- a/native/crates/livi-ui-model/src/settings/car_setting.rs
 +++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
 @@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
@@ -76,25 +126,24 @@ index 73256b9e..7141e274 100644
      out["config"][reverse_volume::CONFIG_KEY] = reverse_volume::value();
      out["config"][telemetry::CONFIG_KEY] = telemetry::value();
      out["config"][buttons::CONFIG_KEY] = telemetry::buttons_value();
-+    out["config"][drives::CONFIG_KEY] = drives::value(telemetry::drives_wished());
++    out["config"][drives::CONFIG_KEY] = drives::value();
      out["config"][faults::CONFIG_KEY] = faults::value();
      out
  }
 diff --git a/native/crates/livi-ui-model/src/settings/drives.rs b/native/crates/livi-ui-model/src/settings/drives.rs
 new file mode 100644
-index 00000000..431d9da6
+index 00000000..dbd67be5
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/drives.rs
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,106 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
 +//
-+// OpenP2000 (fork only): Settings > Car > Drive recorder, and Drives and Timers under
-+// Home > Vehicle. Off until the driver switches it on, and offered only once the MCU
-+// passes on the car's messages (`telemetry::Mcu::Ready`). The switch is a line of
-+// telemetry.conf (`drives=on`). The recorder itself, its files and its pages: the
-+// P2000 UI's, drives.rs and drives_ui.rs.
++// OpenP2000 (fork only): Record, Timers, Drives and "Delete all drives" under Home > Vehicle,
++// once the MCU passes on the car's messages (`telemetry::Mcu::Ready`). Nothing is recorded
++// unless the driver starts it on the Record page. The recorder itself, its files and its
++// pages: the P2000 UI's, drives.rs and drives_ui.rs.
 +
 +use std::sync::atomic::{AtomicBool, Ordering};
 +
@@ -105,48 +154,44 @@ index 00000000..431d9da6
 +/// The config object of the rows (never sent to core).
 +pub const CONFIG_KEY: &str = "openp2000Drives";
 +const PREFIX: &str = "openp2000Drives.";
-+pub const ON: &str = "on";
-+const ON_PATH: &str = "openp2000Drives.on";
-+/// "On" or "Off", for the row that opens the page.
-+const STATE_PATH: &str = "openp2000Drives.state";
 +/// A line of text: no value.
 +const LINE_PATH: &str = "openp2000Drives.line";
 +const DELETE: &str = "delete";
 +const DELETE_PATH: &str = "openp2000Drives.delete";
 +const NOW: &str = "now";
 +/// The pages the P2000 UI draws itself.
++pub const RECORD: &str = "record";
 +pub const DRIVES: &str = "drives";
 +pub const TIMERS: &str = "timers";
 +
 +/// The driver chose "Delete all".
 +static ASKED: AtomicBool = AtomicBool::new(false);
++/// The recorder's word: it records now.
++static RECORDING: AtomicBool = AtomicBool::new(false);
 +
-+/// The rows' page.
-+pub fn node() -> Node {
-+    let line = |text| Node::select(Label::plain(text), LINE_PATH, Vec::new());
++/// Home > Vehicle > Record, Timers and Drives.
++pub fn pages() -> [Node; 3] {
++    [(RECORD, "Record", "telemetry"), (TIMERS, "Timers", "car"), (DRIVES, "Drives", "car")]
++        .map(|(route, title, icon)| Node::route(route, Label::plain(title), Vec::new()).icon(icon))
++}
++
++/// The last rows of Home > Vehicle.
++pub fn delete() -> [Node; 2] {
 +    // ("Cancel" is a choice that changes nothing)
-+    let delete = Node::select(Label::plain("Delete all drives"), DELETE_PATH, vec![text_choice("Cancel", ""), text_choice("Delete all", NOW)])
-+        .icon("car")
-+        .page(Label::plain("Delete all drives?"));
-+    let rows = vec![
-+        Node::toggle(Label::plain("Drive recorder"), ON_PATH).icon("telemetry"),
-+        line("Times 0-100 and other runs, and logs each drive for the phone"),
-+        line("A log shows how fast you drove. It has no position."),
-+        delete,
-+        line("Deleting cannot be undone. Timer results are deleted too."),
-+    ];
-+    let mut node = Node::route("driveRecorder", Label::plain("Drive recorder"), rows).icon("telemetry").display_value();
-+    node.path = STATE_PATH;
-+    node
++    let choices = vec![text_choice("Cancel", ""), text_choice("Delete all", NOW)];
++    [
++        Node::select(Label::plain("Delete all drives"), DELETE_PATH, choices).icon("car").page(Label::plain("Delete all drives?")),
++        Node::select(Label::plain("Deleting cannot be undone. Timer results are deleted too."), LINE_PATH, Vec::new()),
++    ]
 +}
 +
-+/// Home > Vehicle > Drives and Timers.
-+pub fn pages() -> [Node; 2] {
-+    [(DRIVES, "Drives"), (TIMERS, "Timers")].map(|(route, title)| Node::route(route, Label::plain(title), Vec::new()).icon("car"))
++pub fn recording() -> bool {
++    RECORDING.load(Ordering::Relaxed)
 +}
 +
-+pub fn is_row(node: &Node) -> bool {
-+    node.path == ON_PATH
++/// True if that is news.
++pub fn set_recording(on: bool) -> bool {
++    RECORDING.swap(on, Ordering::Relaxed) != on
 +}
 +
 +pub fn is_page(node: &Node) -> bool {
@@ -158,16 +203,14 @@ index 00000000..431d9da6
 +    node.path == LINE_PATH && matches!(node.kind, Kind::Select { .. })
 +}
 +
-+pub fn value(on: bool) -> Value {
-+    json!({ ON: on, "state": if on { "On" } else { "Off" }, DELETE: "" })
++pub fn value() -> Value {
++    json!({ DELETE: "" })
 +}
 +
-+/// Of a change of ours: the switch, if it was that.
-+pub fn take(ours: &Value) -> Option<bool> {
++pub fn take(ours: &Value) {
 +    if ours.get(DELETE).and_then(Value::as_str) == Some(NOW) {
 +        ASKED.store(true, Ordering::Relaxed);
 +    }
-+    ours.get(ON).and_then(Value::as_bool)
 +}
 +
 +/// Whether all is to be deleted; asked once.
@@ -186,18 +229,21 @@ index 00000000..431d9da6
 +
 +    #[test]
 +    fn only_delete_all_deletes() {
-+        assert_eq!((take(&json!({ON: true})), delete_asked()), (Some(true), false));
-+        assert_eq!((take(&json!({DELETE: ""})), delete_asked()), (None, false), "Cancel");
-+        assert_eq!((take(&value(true)), delete_asked()), (Some(true), false), "what the rows read is not what they send");
-+        assert_eq!((take(&json!({DELETE: NOW})), delete_asked(), delete_asked()), (None, true, false));
-+        let page = node();
-+        let Kind::Select { options, .. } = &page.children()[3].kind else { panic!() };
++        let asked = |ours: &Value| {
++            take(ours);
++            (delete_asked(), delete_asked())
++        };
++        assert_eq!(asked(&json!({DELETE: ""})), (false, false), "Cancel");
++        assert_eq!(asked(&value()), (false, false), "what the rows read is not what they send");
++        assert_eq!(asked(&json!({DELETE: NOW})), (true, false));
++        let [delete, line] = delete();
++        let Kind::Select { options, .. } = &delete.kind else { panic!() };
 +        assert_eq!(options.len(), 2);
-+        assert!(is_page(&page) && is_row(&page.children()[0]) && [1, 2, 4].iter().all(|i| is_info(&page.children()[*i])));
++        assert!(is_page(&delete) && is_info(&line) && !is_info(&delete));
 +    }
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/faults.rs b/native/crates/livi-ui-model/src/settings/faults.rs
-index c0c9d29c..ada628b3 100644
+index c0c9d29c..f3f1cf4a 100644
 --- a/native/crates/livi-ui-model/src/settings/faults.rs
 +++ b/native/crates/livi-ui-model/src/settings/faults.rs
 @@ -2,7 +2,8 @@
@@ -219,24 +265,29 @@ index c0c9d29c..ada628b3 100644
  use crate::settings::view::Change;
  
  /// The config object of the rows (never sent to core).
-@@ -384,7 +385,22 @@ pub fn vehicle() -> Option<Node> {
+@@ -384,7 +385,27 @@ pub fn vehicle() -> Option<Node> {
          return None;
      }
      let engine = telemetry::engine().map(|e| e.key);
 -    with(|s| s.fitted.then(|| Node::route(VEHICLE, Label::plain("Vehicle"), vec![page(s, engine)]).icon("car")))
 +    let mut rows = Vec::new();
-+    if telemetry::drives_on() {
++    let recorder = telemetry::drives_fitted();
++    if recorder {
 +        rows.extend(drives::pages());
 +    }
 +    with(|s| if s.fitted { rows.push(page(s, engine)) });
++    if recorder {
++        rows.extend(drives::delete());
++    }
 +    (!rows.is_empty()).then(|| Node::route(VEHICLE, Label::plain("Vehicle"), rows).icon("car"))
 +}
 +
 +/// Home has a Vehicle entry, and what it says there.
 +pub fn vehicle_says() -> Option<&'static str> {
-+    match (telemetry::drives_on(), fitted()) {
-+        (true, true) => Some("Drives and fault codes"),
-+        (true, false) => Some("Drives and timers"),
++    match (telemetry::drives_fitted(), fitted()) {
++        (true, _) if drives::recording() => Some("Recording"),
++        (true, true) => Some("Record, fault codes"),
++        (true, false) => Some("Record and drives"),
 +        (false, true) => Some("Fault codes"),
 +        (false, false) => None,
 +    }
@@ -256,18 +307,10 @@ index 6c0a8d1d..df2fd69d 100644
  pub mod faults;
  pub mod first_setup;
 diff --git a/native/crates/livi-ui-model/src/settings/telemetry.rs b/native/crates/livi-ui-model/src/settings/telemetry.rs
-index 94c1b873..a5ac5305 100644
+index 94c1b873..5f9e8475 100644
 --- a/native/crates/livi-ui-model/src/settings/telemetry.rs
 +++ b/native/crates/livi-ui-model/src/settings/telemetry.rs
-@@ -31,6 +31,7 @@
- //     warnings=on|off          Car warnings, the banner over the phone's picture;
- //                              without the line: on
- //     button1= to button4=     the wheel's buttons (buttons.rs)
-+//     drives=on|off            the drive recorder (drives.rs); without the line: off
- //     telemetry=on|off         the switch; without the file: off
- //
- // The file's path can be moved: OPENP2000_TELEMETRY_FILE.
-@@ -42,7 +43,7 @@ use livi_core_proto::message::Action;
+@@ -42,7 +42,7 @@ use livi_core_proto::message::Action;
  use serde_json::{Value, json};
  
  use crate::settings::buttons::{self, Buttons};
@@ -276,141 +319,39 @@ index 94c1b873..a5ac5305 100644
  use crate::settings::node::{Condition, Kind, Label, Node, text_choice};
  use crate::settings::view::Change;
  
-@@ -166,6 +167,8 @@ struct State {
-     boost: u8,
-     /// The car's warnings are not wanted over the phone's picture.
-     quiet: bool,
-+    /// The drive recorder is on.
-+    drives: bool,
-     /// The switch, as the driver left it.
-     wish: bool,
-     /// What the file says about the room.
-@@ -187,6 +190,7 @@ impl Default for State {
-             blower: Blower::None,
-             boost: USUAL_BOOST,
-             quiet: false,
-+            drives: false,
-             wish: false,
-             beside: None,
-             old: false,
-@@ -221,6 +225,8 @@ fn parse(text: &str) -> State {
-             match line {
-                 "telemetry=on" => state.wish = true,
-                 "telemetry=off" => state.wish = false,
-+                "drives=on" => state.drives = true,
-+                "drives=off" => state.drives = false,
-                 "warnings=on" => state.quiet = false,
-                 "warnings=off" => state.quiet = true,
-                 "beside=left" => state.beside = Some(Side::Left),
-@@ -251,7 +257,7 @@ fn boost_from(text: &str) -> Option<u8> {
- 
- fn render(state: &State) -> String {
-     format!(
--        "# Written by Settings > Car > Telemetry.\nbeside={}\npanel=glass\nengine={}\nblower={}\nboost={}\nwarnings={}\n{}telemetry={}\n",
-+        "# Written by Settings > Car > Telemetry.\nbeside={}\npanel=glass\nengine={}\nblower={}\nboost={}\nwarnings={}\ndrives={}\n{}telemetry={}\n",
-         match state.beside {
-             Some(Side::Left) => "left",
-             Some(Side::Right) => "right",
-@@ -261,6 +267,7 @@ fn render(state: &State) -> String {
-         state.blower.key(),
-         state.boost,
-         if state.quiet { "off" } else { "on" },
-+        if state.drives { "on" } else { "off" },
-         state.buttons.lines(),
-         if state.wish { "on" } else { "off" }
-     )
-@@ -317,6 +324,16 @@ pub fn warnings() -> bool {
+@@ -317,6 +317,11 @@ pub fn warnings() -> bool {
      with(|s| s.mcu == Mcu::Ready && !s.quiet)
  }
  
-+/// The drive recorder is switched on, whatever the MCU can do.
-+pub fn drives_wished() -> bool {
-+    with(|s| s.drives)
-+}
-+
-+/// It is on, and there is something to record.
-+pub fn drives_on() -> bool {
-+    with(|s| s.drives && fitted(s))
++/// The car says enough for the drive recorder.
++pub fn drives_fitted() -> bool {
++    with(|s| fitted(s))
 +}
 +
  /// The engine in the car, if the driver chose one.
  pub fn engine() -> Option<&'static engines::Engine> {
      with(|s| s.engine)
-@@ -420,6 +437,7 @@ fn rows(state: &State) -> Vec<Node> {
-     let mut out = vec![row(), engine_row(), blower_row(), boost_row()];
-     if state.mcu == Mcu::Ready {
-         out.push(buttons::node(state.holds));
-+        out.push(drives::node());
-         out.push(warnings_row());
-     }
-     out
-@@ -510,6 +528,7 @@ pub fn with_values(state: &Value) -> Value {
+@@ -510,6 +515,7 @@ pub fn with_values(state: &Value) -> Value {
          out["config"] = json!({});
      }
      out["config"][CONFIG_KEY] = value();
-+    out["config"][drives::CONFIG_KEY] = drives::value(drives_wished());
++    out["config"][drives::CONFIG_KEY] = drives::value();
      out
  }
  
-@@ -528,6 +547,7 @@ pub fn take(changes: Vec<Change>) -> Vec<Change> {
-             s.blower = picked.blower.unwrap_or(s.blower);
-             s.boost = picked.boost.unwrap_or(s.boost);
-             s.quiet = picked.warnings.map_or(s.quiet, |on| !on);
-+            s.drives = picked.drives.unwrap_or(s.drives);
-             save(s);
-         });
-     }
-@@ -552,6 +572,7 @@ struct Picked {
-     blower: Option<Blower>,
-     boost: Option<u8>,
-     warnings: Option<bool>,
-+    drives: Option<bool>,
-     buttons: Vec<Value>,
- }
- 
-@@ -573,6 +594,10 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Picked) {
+@@ -573,6 +579,10 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Picked) {
                  picked.buttons.push(ours.clone());
                  return false;
              }
 +            if let Some(ours) = patch.get(drives::CONFIG_KEY) {
-+                picked.drives = drives::take(ours).or(picked.drives);
++                drives::take(ours);
 +                return false;
 +            }
              let Some(ours) = patch.get(CONFIG_KEY) else {
                  return true;
              };
-@@ -602,8 +627,8 @@ mod tests {
-             for beside in [None, Some(Side::Left), Some(Side::Right)] {
-                 for (engine, (blower, ..)) in [None, engines::find("s65"), engines::find("n54")].into_iter().zip(BLOWERS) {
-                     for boost in BOOSTS.map(|b| b.0) {
--                        for quiet in [true, false] {
--                            let state = State { wish, beside, engine, blower, boost, quiet, ..State::default() };
-+                        for (quiet, drives) in [(true, false), (false, true), (false, false)] {
-+                            let state = State { wish, beside, engine, blower, boost, quiet, drives, ..State::default() };
-                             assert_eq!(parse(&render(&state)), state);
-                         }
-                     }
-@@ -665,7 +690,7 @@ mod tests {
-             assert_eq!(areas(arrange(&config(1, 0, 0))), None, "no room either");
-         }
-         assert!(set_mcu(Mcu::Ready) && !set_mcu(Mcu::Ready));
--        assert_eq!(labels(), [PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, "", WARNINGS_PATH]);
-+        assert_eq!(labels(), [PATH, ENGINE_NAME_PATH, BLOWER_PATH, BOOST_PATH, "", "openp2000Drives.state", WARNINGS_PATH]);
-         assert!(on());
-         assert_eq!(areas(arrange(&config(1, 0, 384))), Some((0, 392)), "an earlier build's room is not enough");
-         assert_eq!(areas(arrange(&config(1, 0, 392))), None);
-@@ -695,6 +720,9 @@ mod tests {
-             assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { WARNINGS: on } }))]).is_empty());
-             assert_eq!((warnings(), parse(&std::fs::read_to_string(&path).unwrap()).quiet, blower()), (on, !on, Some((Blower::Flat, 7))));
-         }
-+        assert!(!drives_on(), "off without a choice");
-+        assert!(take(vec![Change::Config(json!({ drives::CONFIG_KEY: { drives::ON: true } }))]).is_empty() && drives_on());
-+        assert!(parse(&std::fs::read_to_string(&path).unwrap()).drives);
-         // A wheel button: written once it was pressed, and by its rows.
-         let text = || std::fs::read_to_string(&path).unwrap();
-         let pick = |key: &str, value: &str| assert!(take(vec![Change::Config(json!({ buttons::CONFIG_KEY: { key: value } }))]).is_empty());
 diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
-index adea49a0..5cece5e3 100644
+index adea49a0..ba5e9d51 100644
 --- a/native/crates/livi-ui-model/src/settings/view.rs
 +++ b/native/crates/livi-ui-model/src/settings/view.rs
 @@ -11,7 +11,7 @@ use crate::icons::settings_icon;
@@ -440,15 +381,6 @@ index adea49a0..5cece5e3 100644
              shown = car_setting::with_values(state);
              &shown
          } else if equalizer {
-@@ -774,7 +774,7 @@ impl Settings {
-         let state = if web_setting::is_page(node) {
-             shown = web_setting::with_values(state);
-             &shown
--        } else if telemetry::is_row(node) {
-+        } else if telemetry::is_row(node) || drives::is_row(node) {
-             shown = telemetry::with_values(state);
-             &shown
-         } else {
 @@ -812,7 +812,7 @@ impl Settings {
              return Vec::new();
          };
@@ -459,29 +391,32 @@ index adea49a0..5cece5e3 100644
              &shown
          } else if dsp_eq::is_page(node) {
 diff --git a/native/crates/livi-ui/examples/openp2000/bmw.rs b/native/crates/livi-ui/examples/openp2000/bmw.rs
-index 9ecf22aa..76dfee94 100644
+index 9ecf22aa..7fa4162a 100644
 --- a/native/crates/livi-ui/examples/openp2000/bmw.rs
 +++ b/native/crates/livi-ui/examples/openp2000/bmw.rs
-@@ -16,6 +16,8 @@
+@@ -16,7 +16,10 @@
  //! * `1D0` the fuel injected, `388` the car's type: the log (`engine.rs`);
  //! * `1D6` the steering wheel's buttons, a bit each, while one has a purpose here or is
  //!   to get one (`wheel.rs`). Seen on an E90 M3: at rest C0 0C;
+-//! * `34A` from the CIC, where the car is: the phone. Never in a log or a file.
 +//! * `1A0` the car's speed and acceleration, `2F8` its clock: only with the drive recorder on
 +//!   (`drives.rs`), which also counts `1D0`'s fuel. Read in a recording of an M3;
- //! * `34A` from the CIC, where the car is: the phone. Never in a log or a file.
++//! * `34A` from the CIC, where the car is: the phone, and a recording the driver started
++//!   (`drives.rs`). Never in a printed line.
  //!
  //! The layouts are those published by superwofy/E9X-M-CAN-Integration-Module and
-@@ -29,7 +31,8 @@ use std::time::{Duration, Instant};
+ //! mr-perfekt/bmw-cic-tpms. Of the rest `336` was seen in a recording of an M3 (a
+@@ -29,7 +32,8 @@ use std::time::{Duration, Instant};
  use livi_core_proto::vss::paths as p;
  use serde_json::{Map, Value, json};
  
 -use super::cardata::{Decoder, Entry, Message, News, Readings, at, of_car};
-+use super::cardata::{Decoder, Entry, For, Message, Motion, News, Readings, Told, at, of_car};
++use super::cardata::{Decoder, Entry, For, Message, Motion, News, Position, Readings, Told, at, of_car};
 +use super::drives::{date, days};
  use super::engine::Engine;
  use livi_ui_model::settings::buttons::Button;
  
-@@ -39,6 +42,9 @@ const PARTS: usize = 3;
+@@ -39,6 +43,9 @@ const PARTS: usize = 3;
  const FLAT: u16 = 63;
  /// The flat tyre monitor's message comes every 5 s.
  const MONITOR_LIFE: u64 = 15;
@@ -491,7 +426,7 @@ index 9ecf22aa..76dfee94 100644
  
  
  /// Its bytes, unless it was sent longer than `limit` seconds ago.
-@@ -118,9 +124,10 @@ impl Bmw {
+@@ -118,9 +125,10 @@ impl Bmw {
  }
  
  impl Decoder for Bmw {
@@ -505,7 +440,7 @@ index 9ecf22aa..76dfee94 100644
          let mut list = vec![
              of_car(0x0aa, quick),
              of_car(0x0a8, quick),
-@@ -137,7 +144,10 @@ impl Decoder for Bmw {
+@@ -137,7 +145,10 @@ impl Decoder for Bmw {
          ];
          list.extend((0..PARTS as u8).map(|part| Entry { mask: 0x0f, value: part, ..of_car(0x336, 1) }));
          // (at the end: the others keep their places)
@@ -517,7 +452,7 @@ index 9ecf22aa..76dfee94 100644
              list.extend(self.wheel().iter().map(|id| of_car(*id, 1)));
          }
          list
-@@ -174,6 +184,34 @@ impl Decoder for Bmw {
+@@ -174,6 +185,35 @@ impl Decoder for Bmw {
          News::All
      }
  
@@ -545,6 +480,7 @@ index 9ecf22aa..76dfee94 100644
 +                let set = hour < 24 && minute < 60 && second < 60 && (1..=31).contains(&day) && (1..=12).contains(&month) && (2024..2100).contains(&year);
 +                set.then(|| Told::Clock(days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second))
 +            }
++            (1, 0x34a, 8) => position(&d).filter(|_| m.sent == m.heard).map(|(lat, lng)| Told::Place(Position(lat, lng))),
 +            _ => None,
 +        }
 +    }
@@ -552,7 +488,7 @@ index 9ecf22aa..76dfee94 100644
      fn wheel(&self) -> &'static [u32] {
          &[0x1d6]
      }
-@@ -262,14 +300,7 @@ impl Decoder for Bmw {
+@@ -262,20 +302,25 @@ impl Decoder for Bmw {
  /// "2026-12-27T03:04:05.678Z"
  fn utc(ms: i64) -> String {
      let (days, of_day) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
@@ -568,7 +504,43 @@ index 9ecf22aa..76dfee94 100644
      let s = of_day / 1000;
      format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s / 60 % 60, s % 60, of_day % 1000)
  }
-@@ -383,12 +414,47 @@ mod tests {
+ 
+ // ------------------------------------------------------------- where the car is
+ 
++fn degrees(raw: i32) -> f64 {
++    f64::from(raw) * 180.0 / 2_147_483_648.0
++}
++
++/// Latitude and longitude of `34A`; `None`: nothing yet, or no satellites, zeros or ones.
++fn position(d: &[u8; 8]) -> Option<(i32, i32)> {
++    let word = |i: usize| i32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
++    let (lng, lat) = (word(0), word(4));
++    let known = degrees(lat).abs() <= 90.0 && (degrees(lat).abs() > 1e-3 || degrees(lng).abs() > 1e-3) && *d != [0xff; 8];
++    known.then_some((lat, lng))
++}
++
+ /// No `Debug`: a position is not to end up in a log.
+ #[derive(Clone, Copy)]
+ struct Place {
+@@ -302,14 +347,9 @@ impl Track {
+     const OLD: Duration = Duration::from_secs(12);
+ 
+     fn hear(&mut self, m: &Message, now: Instant) {
+-        let d = m.d;
+-        let degrees = |from: usize| {
+-            f64::from(i32::from_le_bytes([d[from], d[from + 1], d[from + 2], d[from + 3]])) * 180.0 / 2_147_483_648.0
+-        };
+-        let (lng, lat) = (degrees(0), degrees(4));
+-        // (nothing yet, or no satellites: zeros or ones)
+-        let known = lat.abs() <= 90.0 && (lat.abs() > 1e-3 || lng.abs() > 1e-3) && d != [0xff; 8];
+-        if !known || now.saturating_duration_since(m.sent) > Duration::from_secs(1) {
++        let Some(raw) = position(&m.d) else { return };
++        let (lat, lng) = (degrees(raw.0), degrees(raw.1));
++        if now.saturating_duration_since(m.sent) > Duration::from_secs(1) {
+             return;
+         }
+         if self.places.back().is_some_and(|last| now.saturating_duration_since(last.at) > Self::GAP) {
+@@ -383,12 +423,52 @@ mod tests {
      #[test]
      fn the_wheel_is_asked_for_only_when_wanted() {
          let (t, r) = start();
@@ -611,13 +583,18 @@ index 9ecf22aa..76dfee94 100644
 +        assert_eq!((told(0x1a0, "0070000000000000"), told(0x1a0, "0000")), (None, None));
 +        assert_eq!(told(0x1d0, "8898000060ea0000"), Some(Told::Fuel(60_000)));
 +        assert_eq!(told(0x2f8, "110213056fea07fd"), Some(Told::Clock(days(2026, 6, 5) * 86_400 + 17 * 3600 + 2 * 60 + 19)), "as recorded");
++        let nowhere = [("0000000000000000", 0), ("ffffffffffffffff", 0), ("00000020000000f0", 1)];
++        assert!(nowhere.iter().all(|(hex, age)| r.drive(&message(1, 0x34a, *age, hex, t)).is_none()));
++        let here = r.drive(&message(1, 0x34a, 0, "00000020000000f0", t));
++        assert_eq!(here, Some(Told::Place(Position(-(1 << 28), 1 << 29))));
++        assert!(!format!("{here:?}").contains(|c: char| c.is_ascii_digit()), "a position is not printed");
 +        assert_eq!((told(0x2f8, "ffffffffffffffff"), told(0x2f8, "0c0000011fda07fd")), (None, None), "never set");
 +    }
 +
      #[test]
      fn the_gauges_values() {
          let (t, mut r) = start();
-@@ -428,13 +494,13 @@ mod tests {
+@@ -428,13 +508,13 @@ mod tests {
      #[test]
      fn what_is_asked_for() {
          let (t, mut r) = start();
@@ -635,7 +612,7 @@ index 9ecf22aa..76dfee94 100644
  
      #[test]
 diff --git a/native/crates/livi-ui/examples/openp2000/cardata.rs b/native/crates/livi-ui/examples/openp2000/cardata.rs
-index 6145017d..9b84264e 100644
+index 6145017d..4f27b6cc 100644
 --- a/native/crates/livi-ui/examples/openp2000/cardata.rs
 +++ b/native/crates/livi-ui/examples/openp2000/cardata.rs
 @@ -79,10 +79,13 @@ pub struct Message {
@@ -660,7 +637,7 @@ index 6145017d..9b84264e 100644
              })
          };
          Some(read())
-@@ -143,12 +147,47 @@ pub enum News {
+@@ -143,12 +147,59 @@ pub enum News {
      All,
  }
  
@@ -677,6 +654,17 @@ index 6145017d..9b84264e 100644
 +    pub count: u8,
 +}
 +
++/// Latitude and longitude, 180/2^31 degrees.
++#[derive(Clone, Copy, PartialEq)]
++pub struct Position(pub i32, pub i32);
++
++/// Not where: that is not to end up in a printed line.
++impl std::fmt::Debug for Position {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("a position")
++    }
++}
++
 +/// What only the drive recorder uses (`drives.rs`).
 +#[derive(Clone, Copy, Debug, PartialEq)]
 +pub enum Told {
@@ -685,6 +673,7 @@ index 6145017d..9b84264e 100644
 +    Fuel(u16),
 +    /// The car's clock, s since 1970 as if its local time were UTC.
 +    Clock(i64),
++    Place(Position),
 +}
 +
 +/// Who listens now.
@@ -694,7 +683,7 @@ index 6145017d..9b84264e 100644
 +    pub gauges: bool,
 +    /// A button of the steering wheel has a purpose here.
 +    pub wheel: bool,
-+    /// The drive recorder is on.
++    /// The drive recorder records, or one of its live pages is open.
 +    pub drives: bool,
 +}
 +
@@ -756,58 +745,66 @@ index 737f7ada..60b9c745 100644
          assert!(hold.ends_with(&seen));
 diff --git a/native/crates/livi-ui/examples/openp2000/drives.rs b/native/crates/livi-ui/examples/openp2000/drives.rs
 new file mode 100644
-index 00000000..02305d11
+index 00000000..cda6efbc
 --- /dev/null
 +++ b/native/crates/livi-ui/examples/openp2000/drives.rs
-@@ -0,0 +1,893 @@
+@@ -0,0 +1,1277 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
 +
-+//! The drive recorder: a log of each drive, its summary, and the timers' results
-+//! (`timers.rs`). Off unless switched on in Settings > Car > Drive recorder. It only
-+//! listens; what it needs of the car comes from the decoder ([`Told`], `cardata.rs`).
++//! The drive recorder: what the driver chose to record, its summary, and the timers' results
++//! (`timers.rs`, `laps.rs`). Nothing is recorded unless it was started under
++//! Home > Vehicle > Record. It only listens; what it needs of the car comes from the
++//! decoder ([`Told`], `cardata.rs`).
 +//!
 +//! ```text
-+//! /run/openp2000-drives/<id>.log          RAM: this start's drives in full, 2 MB
-+//!     128 bytes: the summary; then 128 bytes a second
++//! /run/openp2000-drives/<id>.log          RAM: this start's recordings in full, 2 MB
++//!     144 bytes: the summary; then 144 bytes a second
 +//! /newroot/var/lib/openp2000/drives.dat   kept in the NAND state (NAND_STATE_COPY):
-+//!     "OPDRIVE1", the best and the last five results of each test, 100 summaries
++//!     "OPDRIVE1", the best and the last five results of each test, 100 summaries of 128 bytes
 +//! ```
++//!
++//! (The NAND state has some 240 KB free for all, the phones' pairings among it: no room for
++//! whole recordings.)
 +//!
 +//! The web interface reads both (openp2000-webui, drives.c) and has the same layout;
 +//! it writes neither. To delete all it removes the files, which is noticed here
-+//! within a second: then nothing of them is written again, and a new drive begins.
++//! within a second: then nothing of them is written again.
 +//!
-+//! A drive begins as the car moves with its engine running, and ends when the
-+//! engine has been off for [`PAUSE`]. The summary is saved when the engine stops, not as
-+//! the power goes: there is no time for it then. The unit has no clock; the car's
-+//! says when a drive was, or the phone's.
++//! A recording ends when the driver stops it, or when the engine has been off for
++//! [`ENDS`]. The summary is saved as the engine stops, not as the power goes: there is no time
++//! for it then. The unit has no clock; the car's says when it was, or the phone's.
 +//!
-+//! Never kept: a position, the chassis number, the phone's name, the mileage.
++//! A log has the car's position. It is in no other file and never in a line that is printed.
++//! Never kept: the chassis number, the phone's name, the mileage.
 +
-+use std::collections::BTreeMap;
++use std::collections::{BTreeMap, VecDeque};
 +use std::fs::File;
 +use std::os::unix::fs::FileExt;
 +use std::path::{Path, PathBuf};
 +use std::time::{Duration, Instant};
 +
-+use super::cardata::{Message, Motion, Readings, Told, at};
-+use super::timers::{Board, Outcome, Sample, Stage, Steps, TESTS, Timers, hundredths};
++use super::cardata::{Message, Motion, Position, Readings, Told, at};
++use super::laps::Laps;
++use super::timers::{Board, Outcome, Sample, Stage, Steps, TESTS, TO_100, Timers, hundredths};
 +
 +const LOGS: &str = "/run/openp2000-drives";
 +const LOGS_ENV: &str = "OPENP2000_DRIVES_DIR";
 +const FILE: &str = "/newroot/var/lib/openp2000/drives.dat";
 +const FILE_ENV: &str = "OPENP2000_DRIVES_FILE";
 +
++/// A summary in drives.dat.
 +pub const RECORD: usize = 128;
++/// A second in a log, and the summary before them.
++const SECOND: usize = 144;
 +/// Of all logs, bytes.
 +const MOST: u64 = 2 << 20;
 +/// What goes of a log that is alone too long: an hour.
 +const CUT: u32 = 3600;
 +const KEPT: usize = 100;
 +pub const LAST: usize = 5;
-+const PAUSE: Duration = Duration::from_secs(600);
++const ENDS: Duration = Duration::from_secs(10);
 +/// Without a word from the car for so long there is no data.
 +const SILENT: Duration = Duration::from_secs(3);
 +/// "Not counted" stays for so long.
@@ -835,6 +832,9 @@ index 00000000..02305d11
 +    pub power: Option<u16>,
 +    /// 0.01 g
 +    pub peak: u16,
++    pub laps: u16,
++    /// 0.1 s
++    pub best_lap: Option<u16>,
 +}
 +
 +impl Summary {
@@ -847,6 +847,8 @@ index 00000000..02305d11
 +        out[24..26].copy_from_slice(&self.oil.unwrap_or(i16::MIN).to_le_bytes());
 +        out[26..28].copy_from_slice(&self.power.unwrap_or(u16::MAX).to_le_bytes());
 +        out[28..30].copy_from_slice(&self.peak.to_le_bytes());
++        out[30..32].copy_from_slice(&self.laps.to_le_bytes());
++        out[32..34].copy_from_slice(&self.best_lap.unwrap_or(0).to_le_bytes());
 +        out
 +    }
 +
@@ -863,6 +865,8 @@ index 00000000..02305d11
 +            oil: Some(half(24) as i16).filter(|v| *v != i16::MIN),
 +            power: Some(half(26)).filter(|v| *v != u16::MAX),
 +            peak: half(28),
++            laps: half(30),
++            best_lap: Some(half(32)).filter(|v| *v != 0),
 +        }
 +    }
 +
@@ -964,15 +968,28 @@ index 00000000..02305d11
 +const BACKWARDS: u8 = 4;
 +/// Engine speed, torque and pedal are known.
 +const ENGINE: u8 = 8;
++/// The car's position came with this one: the place of its half of the second is from then.
++const PLACED: u8 = 16;
++/// The start and finish line, or a press for a lap.
++const LAP: u8 = 32;
++/// No position.
++const NOWHERE: i32 = i32::MIN;
 +/// Ten samples of 12 bytes: speed (0.1 km/h), along and across (0.025 m/s²), engine speed,
 +/// torque (0.5 Nm), pedal (%), flags. Then coolant and oil (°C + 48), outside (0.5 °C, + 40), tank
-+/// (l), battery (0.01 V), and the number of the first warning. All ones: not known.
-+const NOTHING: [u8; RECORD] = {
-+    let mut out = [0; RECORD];
++/// (l), battery (0.01 V), and the number of the first warning. All ones: not known. Then
++/// latitude and longitude for each half of the second, 180/2^31 degrees.
++const NOTHING: [u8; SECOND] = {
++    let mut out = [0; SECOND];
 +    let mut i = 120;
 +    while i < 126 {
 +        out[i] = 0xff;
 +        i += 1;
++    }
++    // (NOWHERE)
++    let mut i = 131;
++    while i < SECOND {
++        out[i] = 0x80;
++        i += 4;
 +    }
 +    out
 +};
@@ -983,12 +1000,15 @@ index 00000000..02305d11
 +    begun: f64,
 +    /// The second that is being filled, and its record.
 +    second: u32,
-+    record: [u8; RECORD],
++    record: [u8; SECOND],
 +    log: Option<File>,
 +    path: PathBuf,
 +    way: f64,
 +    /// µl
 +    burnt: Option<f64>,
++    laps: Laps,
++    /// The engine has run since it began.
++    ran: bool,
 +}
 +
 +impl Drive {
@@ -1011,7 +1031,8 @@ index 00000000..02305d11
 +            let power = (torque.max(0.0) * rpm / 7024.0).round() as u16;
 +            self.summary.power = self.summary.power.max(Some(power));
 +        }
-+        to[11] = flags;
++        // (a position or a lap may have come before it)
++        to[11] |= flags;
 +        let g = f64::from(m.along).hypot(f64::from(m.across)) * 0.025 / 9.806_65;
 +        self.summary.peak = self.summary.peak.max((g * 100.0).round() as u16);
 +        self.summary.oil = self.summary.oil.max(at(car.oil, now).map(|v| v.round() as i16));
@@ -1027,12 +1048,12 @@ index 00000000..02305d11
 +        r[123] = byte(at(car.fuel, now), 0.0, 1.0);
 +        let battery = at(car.battery, now).map_or(u16::MAX, |v| (v * 100.0).round() as u16);
 +        r[124..126].copy_from_slice(&battery.to_le_bytes());
-+        r[126..].copy_from_slice(&warning.unwrap_or(0).to_le_bytes());
++        r[126..128].copy_from_slice(&warning.unwrap_or(0).to_le_bytes());
 +    }
 +
 +    /// The second is over.
 +    fn write(&mut self) {
-+        let place = u64::from(1 + self.second - self.summary.first) * RECORD as u64;
++        let place = self.place_of(self.second);
 +        self.second += 1;
 +        self.summary.seconds = self.second;
 +        let record = std::mem::replace(&mut self.record, NOTHING);
@@ -1044,16 +1065,66 @@ index 00000000..02305d11
 +        }
 +    }
 +
++    /// Where a second is in the log.
++    fn place_of(&self, second: u32) -> u64 {
++        u64::from(1 + second.saturating_sub(self.summary.first)) * SECOND as u64
++    }
++
 +    fn head(&self, log: &File) -> std::io::Result<()> {
-+        log.write_all_at(&self.summary.bytes(), 0)
++        log.write_all_at(&head(&self.summary), 0)
++    }
++
++    /// The sample of a moment since the beginning, as far as the log has come: what came
++    /// between two samples may be just ahead of the second.
++    fn tenth(&self, at: f64) -> u32 {
++        ((at * 10.0).round().max(0.0) as u32).min(10 * self.second + 9)
++    }
++
++    /// The car's position, at `when` by its count.
++    fn placed(&mut self, when: f64, (lat, lng): (i32, i32)) {
++        let n = self.tenth(when - self.begun);
++        if n / 10 == self.second {
++            let tenth = (n % 10) as usize;
++            let half = tenth / 5;
++            for i in 5 * half..5 * half + 5 {
++                self.record[12 * i + 11] &= !PLACED;
++            }
++            self.record[12 * tenth + 11] |= PLACED;
++            let to = &mut self.record[128 + 8 * half..][..8];
++            to[..4].copy_from_slice(&lat.to_le_bytes());
++            to[4..].copy_from_slice(&lng.to_le_bytes());
++        }
++        let over = self.laps.place(when - self.begun, (degrees(lat), degrees(lng)));
++        self.lapped(over);
++    }
++
++    /// Marks the time of a lap, which may be in a second that is already written.
++    fn lapped(&mut self, at: Option<f64>) {
++        let Some(at) = at else { return };
++        self.summary.laps = self.laps.times().len() as u16;
++        self.summary.best_lap = self.laps.best();
++        let n = self.tenth(at);
++        let flags = 12 * (n % 10) as usize + 11;
++        if n / 10 >= self.second {
++            self.record[flags] |= LAP;
++        } else if let Some(log) = &self.log
++            && n / 10 >= self.summary.first
++        {
++            let place = self.place_of(n / 10) + flags as u64;
++            let mut flag = [0];
++            let done = log.read_exact_at(&mut flag, place).and_then(|()| log.write_all_at(&[flag[0] | LAP], place));
++            if let Err(e) = done {
++                println!("[ui] drive recorder: a lap is not marked: {e}");
++            }
++        }
 +    }
 +
 +    /// The first hour of a log that is too long goes.
 +    fn cut(&mut self) -> std::io::Result<()> {
 +        let all = std::fs::read(&self.path)?;
-+        let rest = all.get((1 + CUT as usize) * RECORD..).unwrap_or_default();
++        let rest = all.get((1 + CUT as usize) * SECOND..).unwrap_or_default();
 +        self.summary.first += CUT;
-+        let mut new = self.summary.bytes().to_vec();
++        let mut new = head(&self.summary).to_vec();
 +        new.extend_from_slice(rest);
 +        // (in place: a reader of the web interface asks again, and sees `first`)
 +        if let Some(log) = &self.log {
@@ -1062,6 +1133,17 @@ index 00000000..02305d11
 +        }
 +        Ok(())
 +    }
++}
++
++/// A summary as a log begins.
++fn head(summary: &Summary) -> [u8; SECOND] {
++    let mut out = [0; SECOND];
++    out[..RECORD].copy_from_slice(&summary.bytes());
++    out
++}
++
++fn degrees(raw: i32) -> f64 {
++    f64::from(raw) * 180.0 / 2_147_483_648.0
 +}
 +
 +/// A point of a drawn drive.
@@ -1074,6 +1156,45 @@ index 00000000..02305d11
 +
 +// --------------------------------------------------------------- the recorder
 +
++/// The page that is open: what it needs is asked for.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Open {
++    #[default]
++    None,
++    /// The live view.
++    Live,
++    Timers,
++}
++
++/// The laps of the live view, 0.1 s.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct Lap {
++    pub now: u32,
++    pub last: Option<u16>,
++    pub best: Option<u16>,
++}
++
++/// What the live view shows. `None`: not known now.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct Live {
++    /// s since the recording began.
++    pub recording: Option<u32>,
++    /// km/h
++    pub speed: Option<f32>,
++    /// g: getting faster, and to the right.
++    pub force: Option<(f32, f32)>,
++    pub rpm: Option<f32>,
++    pub power: Option<f32>,
++    pub oil: Option<f32>,
++    pub coolant: Option<f32>,
++    /// Positions a second; 0: fewer than one.
++    pub places: Option<u8>,
++    pub lap: Option<Lap>,
++    /// 0-100 km/h, 0.01 s: the last and the best.
++    pub last: Option<u16>,
++    pub best: Option<u16>,
++}
++
 +pub struct Recorder {
 +    logs: PathBuf,
 +    file: PathBuf,
@@ -1083,7 +1204,18 @@ index 00000000..02305d11
 +    there: bool,
 +    steps: Steps,
 +    timers: Timers,
++    /// The driver started it; the drive begins with the car's next word.
++    wanted: bool,
 +    drive: Option<Drive>,
++    /// There is a new result.
++    timed: bool,
++    /// One that ended since anybody asked.
++    ended: Option<u32>,
++    open: Open,
++    /// The last word on the car's motion, and what else was known then.
++    motion: Option<(Motion, Readings)>,
++    /// When positions came, those of the last seconds.
++    places: VecDeque<Instant>,
 +    /// Since when the engine is off.
 +    off: Option<Instant>,
 +    heard: Option<Instant>,
@@ -1114,7 +1246,13 @@ index 00000000..02305d11
 +            there: false,
 +            steps: Steps::default(),
 +            timers: Timers::default(),
++            wanted: false,
 +            drive: None,
++            timed: false,
++            ended: None,
++            open: Open::None,
++            motion: None,
++            places: VecDeque::new(),
 +            off: None,
 +            heard: None,
 +            last: None,
@@ -1147,6 +1285,126 @@ index 00000000..02305d11
 +        car.or_else(phone).and_then(|t| u32::try_from(t).ok())
 +    }
 +
++    /// It was started and has not ended.
++    pub fn recording(&self) -> bool {
++        self.wanted
++    }
++
++    /// Somebody needs what the car says.
++    pub fn listens(&self) -> bool {
++        self.wanted || self.open != Open::None
++    }
++
++    /// Which page is open now.
++    pub fn attend(&mut self, open: Open) {
++        if self.open != open {
++            self.open = open;
++            if !self.wanted {
++                self.fresh();
++            }
++        }
++    }
++
++    /// The timers begin anew: nothing was heard for a while.
++    fn fresh(&mut self) {
++        (self.steps, self.timers) = Default::default();
++        (self.last, self.fuel, self.off, self.heard, self.noted) = (None, None, None, None, None);
++        (self.motion, self.board) = (None, Board::default());
++        self.places.clear();
++    }
++
++    pub fn start(&mut self) {
++        if !self.wanted {
++            (self.wanted, self.ended) = (true, None);
++            self.fresh();
++        }
++    }
++
++    /// The driver, or the engine, ends it. The number of the drive, if there is one.
++    pub fn finish(&mut self) -> Option<u32> {
++        if !std::mem::take(&mut self.wanted) {
++            return None;
++        }
++        if self.drive.as_ref().is_some_and(|d| d.summary.seconds > 0) {
++            self.save();
++        }
++        // (deleted while it was saved: none)
++        let id = self.drive.take().filter(|d| d.summary.seconds > 0).map(|d| d.summary.id);
++        println!("[ui] drive recorder: stopped");
++        self.fresh();
++        id
++    }
++
++    /// One that ended by itself, once.
++    pub fn ended(&mut self) -> Option<u32> {
++        self.ended.take()
++    }
++
++    /// There is a new result of the timers, once.
++    pub fn timed(&mut self) -> bool {
++        std::mem::take(&mut self.timed)
++    }
++
++    /// Now and then: the car may have gone silent, engine and all.
++    pub fn look(&mut self, now: Instant) {
++        let silent = self.heard.is_some_and(|at| now.saturating_duration_since(at) >= ENDS);
++        if self.drive.is_some() && silent {
++            self.ended = self.finish();
++        }
++    }
++
++    /// The driver marks the start and finish line, or a lap.
++    pub fn lap(&mut self, now: Instant) {
++        let Some(at) = self.when(now) else { return };
++        let placed = self.placed(now).is_some();
++        if let Some(drive) = &mut self.drive {
++            let over = drive.laps.press(at - drive.begun, placed);
++            drive.lapped(over);
++        }
++    }
++
++    /// A moment by the car's count.
++    fn when(&self, at: Instant) -> Option<f64> {
++        let (last, heard) = (self.last?.0, self.heard?);
++        Some(last + at.saturating_duration_since(heard).as_secs_f64())
++    }
++
++    /// Positions a second.
++    fn placed(&self, now: Instant) -> Option<u8> {
++        let fresh = self.places.iter().filter(|at| now.saturating_duration_since(**at) < SILENT).count();
++        (fresh > 0).then(|| (fresh as f32 / SILENT.as_secs_f32()).round() as u8)
++    }
++
++    /// For the live view.
++    pub fn live(&mut self, now: Instant) -> Live {
++        let heard = self.heard.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1));
++        let results = &self.kept().results[TO_100];
++        let (last, best) = (results.last.first().map(|t| t.time), results.best.map(|t| t.time));
++        let begun = self.drive.as_ref().map(|d| d.begun);
++        let passed = begun.and_then(|begun| Some(self.when(now)? - begun)).unwrap_or(0.0);
++        let lap = self.drive.as_ref().and_then(|d| {
++            let now = ((passed - d.laps.began()?) * 10.0).max(0.0) as u32;
++            Some(Lap { now, last: d.laps.times().last().copied(), best: d.laps.best() })
++        });
++        let g = |v: i16| f32::from(v) * 0.025 / 9.806_65;
++        let motion = self.motion.filter(|_| heard);
++        let car = motion.map(|(_, car)| car).unwrap_or_default();
++        let rpm = at(car.rpm, now);
++        Live {
++            recording: self.wanted.then_some(passed as u32),
++            speed: motion.map(|(m, _)| f32::from(m.speed) / 10.0),
++            force: motion.map(|(m, _)| (g(m.along), g(m.across))),
++            rpm,
++            power: rpm.zip(at(car.torque, now)).map(|(rpm, torque)| torque.max(0.0) * rpm / 7024.0),
++            oil: at(car.oil, now),
++            coolant: at(car.coolant, now),
++            places: self.placed(now),
++            lap,
++            last,
++            best,
++        }
++    }
++
 +    /// `warning`: the number of the first the car shows.
 +    pub fn hear(&mut self, told: Told, m: &Message, car: &Readings, warning: Option<u16>, now: Instant) {
 +        if m.sent < m.heard && !matches!(told, Told::Clock(_)) {
@@ -1168,12 +1426,23 @@ index 00000000..02305d11
 +                }
 +            }
 +            Told::Motion(motion) => self.motion(motion, m.heard, car, warning, now),
++            Told::Place(Position(lat, lng)) => {
++                self.places.push_back(m.heard);
++                while self.places.front().is_some_and(|at| now.saturating_duration_since(*at) >= SILENT) {
++                    self.places.pop_front();
++                }
++                let when = self.when(m.heard);
++                if let Some((drive, when)) = self.drive.as_mut().zip(when) {
++                    drive.placed(when, (lat, lng));
++                }
++            }
 +        }
 +    }
 +
 +    fn motion(&mut self, motion: Motion, heard: Instant, car: &Readings, warning: Option<u16>, now: Instant) {
 +        let Some(when) = self.steps.at(heard, motion.count) else { return };
 +        self.heard = Some(heard);
++        self.motion = Some((motion, *car));
 +        if self.looked.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(1)) {
 +            self.looked = Some(now);
 +            self.look_after();
@@ -1183,22 +1452,28 @@ index 00000000..02305d11
 +        let way = self.last.filter(|_| !when.gap).map_or(0.0, |(at, v)| (v + speed) / 7.2 * (when.at - at));
 +        self.last = Some((when.at, speed));
 +
-+        if let Some(outcome) = self.timers.hear(Sample { when, speed, backwards: motion.backwards, engine }) {
++        if (self.wanted || self.open == Open::Timers)
++            && let Some(outcome) = self.timers.hear(Sample { when, speed, backwards: motion.backwards, engine })
++        {
 +            self.halted(outcome, now);
 +        }
 +
-+        if !engine {
-+            let since = *self.off.get_or_insert(now);
-+            if self.drive.is_some() && since == now {
-+                self.save(now); // (it has just stopped)
-+            }
-+            return;
-+        }
-+        if self.off.take().is_some_and(|since| now.saturating_duration_since(since) >= PAUSE) {
-+            self.drive = None;
-+        }
-+        if self.drive.is_none() && motion.speed > 0 {
++        if self.wanted && self.drive.is_none() {
 +            self.begin(when.at);
++        }
++        if let Some(drive) = &mut self.drive {
++            drive.ran |= engine;
++            if engine {
++                self.off = None;
++            } else if drive.ran {
++                let since = *self.off.get_or_insert(now);
++                if since == now {
++                    self.save(); // (it has just stopped)
++                } else if now.saturating_duration_since(since) >= ENDS {
++                    self.ended = self.finish();
++                    return;
++                }
++            }
 +        }
 +        let time = self.time(now);
 +        if let Some(drive) = &mut self.drive {
@@ -1221,7 +1496,7 @@ index 00000000..02305d11
 +            println!("[ui] drive recorder: cannot write {}: {e}", path.display());
 +        }
 +        let summary = Summary { id, ..Summary::default() };
-+        let drive = Drive { summary, begun: when, second: 0, record: NOTHING, log: log.ok(), path, way: 0.0, burnt: None };
++        let drive = Drive { summary, begun: when, second: 0, record: NOTHING, log: log.ok(), path, way: 0.0, burnt: None, laps: Laps::default(), ran: false };
 +        if let Some(log) = &drive.log {
 +            let _ = drive.head(log);
 +        }
@@ -1244,7 +1519,8 @@ index 00000000..02305d11
 +        }
 +        self.noted = Some(now);
 +        if times.iter().any(Option::is_some) {
-+            self.save(now);
++            self.timed = true;
++            self.save();
 +        }
 +    }
 +
@@ -1265,10 +1541,9 @@ index 00000000..02305d11
 +        }
 +    }
 +
-+    fn save(&mut self, now: Instant) {
++    fn save(&mut self) {
 +        self.look_after(); // (deleted a moment ago: that stays deleted)
-+        let _ = now;
-+        let summary = self.drive.as_ref().map(|d| d.summary);
++        let summary = self.drive.as_ref().map(|d| d.summary).filter(|s| s.seconds > 0);
 +        let kept = self.kept();
 +        if let Some(summary) = summary {
 +            kept.put(summary);
@@ -1309,7 +1584,7 @@ index 00000000..02305d11
 +        }
 +    }
 +
-+    /// Deletes all of it: the logs, the summaries, the results.
++    /// Deletes all of it: the logs, the summaries, the results. One that is being recorded ends.
 +    pub fn forget(&mut self) {
 +        for id in self.logs_there().keys() {
 +            let _ = std::fs::remove_file(self.logs.join(format!("{id}.log")));
@@ -1320,18 +1595,7 @@ index 00000000..02305d11
 +            println!("[ui] drive recorder: cannot delete {}: {e}", self.file.display());
 +        }
 +        (self.kept, self.there) = (Some(Kept::default()), false);
-+        (self.drive, self.board, self.noted) = (None, Board::default(), None);
-+    }
-+
-+    /// It was switched off: what there is stays.
-+    pub fn stop(&mut self) {
-+        if self.drive.is_some() {
-+            self.save(Instant::now());
-+        }
-+        if self.heard.is_some() {
-+            let fresh = Self::at(self.logs.clone(), self.file.clone());
-+            *self = Self { clock: self.clock, offset: self.offset, ..fresh };
-+        }
++        (self.wanted, self.drive, self.board, self.noted) = (false, None, Board::default(), None);
 +    }
 +
 +    // ------------------------------------------------------------ for the pages
@@ -1368,7 +1632,7 @@ index 00000000..02305d11
 +            let n = i as u64 * samples / (count as u64 - 1).max(1);
 +            let second = (n / 10) as u32;
 +            let mut sample = [0; 12];
-+            let place = u64::from(1 + second.checked_sub(drive.first)?) * RECORD as u64 + n % 10 * 12;
++            let place = u64::from(1 + second.checked_sub(drive.first)?) * SECOND as u64 + n % 10 * 12;
 +            log.read_exact_at(&mut sample, place).ok()?;
 +            (sample[11] & VALID != 0).then(|| Point { second, speed: u16::from_le_bytes([sample[0], sample[1]]) })
 +        };
@@ -1381,7 +1645,7 @@ index 00000000..02305d11
 +pub fn sample(dir: &Path) -> std::io::Result<Recorder> {
 +    let day = |d: i64, h: i64, m: i64| Some((days(2026, 12, d) * 86_400 + h * 3600 + m * 60) as u32);
 +    let drive = |id, start, minutes: u32, km: f32, fuel, oil, power, peak| {
-+        Summary { id, start, seconds: minutes * 60, metres: (km * 1000.0) as u32, fuel: Some(fuel), first: 0, oil: Some(oil), power: Some(power), peak }
++        Summary { id, start, seconds: minutes * 60, metres: (km * 1000.0) as u32, fuel: Some(fuel), first: 0, oil: Some(oil), power: Some(power), peak, laps: 0, best_lap: None }
 +    };
 +    let drives = vec![
 +        Summary { id: 9, seconds: 45, metres: 400, ..Summary::default() },
@@ -1408,7 +1672,7 @@ index 00000000..02305d11
 +    let logs = dir.join("drives");
 +    std::fs::create_dir_all(&logs)?;
 +    for d in &drives[6..] {
-+        let mut log = d.bytes().to_vec();
++        let mut log = head(d).to_vec();
 +        for second in 0..d.seconds {
 +            let mut record = NOTHING;
 +            for (i, sample) in record[..120].chunks_exact_mut(12).enumerate() {
@@ -1427,6 +1691,40 @@ index 00000000..02305d11
 +    let mut recorder = Recorder::at(logs, file);
 +    recorder.clock = day(28, 18, 42).map(|t| (Instant::now(), i64::from(t)));
 +    Ok(recorder)
++}
++
++/// For the simulator's checks: the car says for `seconds`, until `now`, that it stands and then
++/// goes round a circle of 2 km, 50 s a lap.
++pub fn rehearse(r: &mut Recorder, seconds: u32, now: Instant) {
++    let from = now.checked_sub(Duration::from_secs(seconds.into())).unwrap_or(now);
++    let mut way = 0.0;
++    for i in 1..=10 * seconds {
++        let at = from + Duration::from_millis(100 * u64::from(i));
++        let t = f64::from(i) / 10.0;
++        let speed = ((t - 2.0) * 5.0).clamp(0.0, 40.0);
++        way += speed / 10.0;
++        let m = Message { bus: 0, id: 0x1a0, d: [0; 8], len: 8, sent: at, heard: at };
++        let along = if speed > 0.0 && speed < 40.0 { 200 } else { 0 };
++        let car = Readings {
++            rpm: m.good(3200.0 + 90.0 * speed as f32, 3),
++            torque: m.good(310.0, 3),
++            throttle: m.good(80.0, 3),
++            oil: m.good(104.0, 60),
++            coolant: m.good(96.0, 60),
++            ..Readings::default()
++        };
++        let motion = Motion { speed: (speed * 36.0) as u16, along, across: -(speed * 5.0) as i16, backwards: false, count: (i % 3 * 5) as u8 };
++        r.hear(Told::Motion(motion), &m, &car, None, at);
++        if i % 5 == 0 {
++            let angle = way / 2000.0 * std::f64::consts::TAU;
++            let raw = |degrees: f64| (degrees / 180.0 * 2_147_483_648.0) as i32;
++            let place = Position(raw(0.002_862 * -angle.cos()), raw(0.002_862 * angle.sin()));
++            r.hear(Told::Place(place), &m, &car, None, at);
++        }
++        if i == 100 {
++            r.lap(at);
++        }
++    }
 +}
 +
 +// ----------------------------------------------------------------- the clock
@@ -1476,6 +1774,8 @@ index 00000000..02305d11
 +            let _ = std::fs::remove_dir_all(&dir);
 +            std::fs::create_dir_all(&dir).unwrap();
 +            let recorder = Recorder::at(dir.join("run"), dir.join("lib/drives.dat"));
++            let mut recorder = recorder;
++            recorder.start();
 +            Self { recorder, bmw: Default::default(), now: Instant::now() + Duration::from_secs(5000), count: 0, fuel: 60_000, dir }
 +        }
 +
@@ -1522,39 +1822,76 @@ index 00000000..02305d11
 +    const CLOCK: &str = "113b051ccfea07fd";
 +
 +    #[test]
++    fn nothing_without_a_start() {
++        let mut car = Car::new("unasked");
++        assert_eq!(car.recorder.finish(), None, "nothing came yet");
++        assert!(!car.recorder.listens());
++        // (as if the car were heard all the same, and with the live view open)
++        for open in [Open::None, Open::Live, Open::None] {
++            car.recorder.attend(open);
++            car.go(3, |_| 0.0);
++            car.go(30, |t| t * 12.0);
++            car.go(5, |_| 0.0);
++        }
++        assert!(car.recorder.drives().is_empty() && !car.recorder.logs.exists() && !car.recorder.file.exists());
++        assert!(car.recorder.results()[0].best.is_none(), "nor is anything timed");
++        assert_eq!(car.recorder.live(car.now).recording, None);
++        // the Timers page: times, and no drive
++        car.recorder.attend(Open::Timers);
++        car.go(3, |_| 0.0);
++        car.go(30, |t| t * 12.0);
++        car.go(5, |_| 0.0);
++        assert!(car.recorder.timed() && !car.recorder.timed());
++        assert!(car.recorder.results()[0].best.is_some() && car.recorder.drives().is_empty());
++    }
++
++    #[test]
 +    fn a_drive_is_kept() {
 +        let mut car = Car::new("kept");
 +        car.clock(CLOCK);
-+        car.go(5, |_| 0.0);
-+        assert!(car.recorder.drives().is_empty(), "standing is no drive");
 +        car.go(600, |_| 90.0);
 +        let live = car.recorder.drives()[0];
-+        assert_eq!((live.id, live.seconds, live.metres), (1, 599, 14_976), "while it is driven, without the second that is open");
++        assert_eq!((live.id, live.seconds, live.metres), (1, 599, 14_975), "while it is driven, without the second that is open");
 +        assert!(!car.recorder.file.exists(), "one write a drive");
 +        car.off(2);
 +        let kept = Kept::read(&std::fs::read(&car.recorder.file).unwrap()).unwrap();
 +        let drive = kept.drives[0];
 +        assert_eq!((drive.oil, drive.power, drive.peak), (Some(104), Some(107), 40), "{drive:?}");
 +        assert!((drive.fuel.unwrap() as i32 - 1000).abs() < 2, "{drive:?}");
-+        assert_eq!(drive.start, Some((days(2026, 12, 28) * 86_400 + 17 * 3600 + 59 * 60 + 5 + 5) as u32));
-+        // a stop for fuel: the same drive
-+        car.off(300);
++        assert_eq!(drive.start, Some((days(2026, 12, 28) * 86_400 + 17 * 3600 + 59 * 60 + 5) as u32));
++        // a stall: it goes on
++        car.off(5);
 +        car.go(60, |_| 50.0);
-+        let live = car.recorder.drives();
-+        assert_eq!((live.len(), live[0].id, live[0].seconds > 960), (1, 1, true), "{live:?}");
++        assert!(car.recorder.recording() && car.recorder.ended().is_none());
 +        let trace = car.recorder.trace(1, 97).unwrap();
-+        assert_eq!((trace[0].unwrap().speed, trace[96].unwrap().speed, trace[75]), (900, 500, None), "nothing while the engine was off");
-+        car.off(601);
++        assert_eq!((trace[0].unwrap().speed, trace[95].unwrap().speed), (900, 500));
++        // the engine is off for good
++        car.off(12);
++        assert!(!car.recorder.recording());
++        assert_eq!((car.recorder.ended(), car.recorder.ended()), (Some(1), None));
 +        car.go(60, |_| 50.0);
-+        let live = car.recorder.drives();
-+        assert_eq!(live.iter().map(|d| d.id).collect::<Vec<_>>(), [2, 1], "another one");
++        assert_eq!(car.recorder.drives().len(), 1, "not by itself");
++        // another one, which the driver ends; and one that is over at once
++        car.recorder.start();
++        car.go(60, |_| 50.0);
++        assert_eq!(car.recorder.finish(), Some(2));
++        car.recorder.start();
++        assert_eq!(car.recorder.finish(), None);
++        assert_eq!(car.recorder.drives().iter().map(|d| d.id).collect::<Vec<_>>(), [2, 1]);
++        // the car goes silent
++        car.recorder.start();
++        car.go(5, |_| 50.0);
++        car.recorder.look(car.now + Duration::from_secs(9));
++        assert!(car.recorder.recording());
++        car.recorder.look(car.now + ENDS);
++        assert_eq!((car.recorder.recording(), car.recorder.ended()), (false, Some(3)));
 +        // the power goes: the next start has the summaries, and numbers on
 +        car.off(1);
 +        let mut next = Recorder::at(car.dir.join("run2"), car.recorder.file.clone());
-+        assert_eq!(next.drives().len(), 2);
++        assert_eq!(next.drives().len(), 3);
 +        assert!(next.trace(1, 9).is_none(), "only the summary");
 +        next.begin(0.0);
-+        assert_eq!(next.drive.as_ref().unwrap().summary.id, 3);
++        assert_eq!(next.drive.as_ref().unwrap().summary.id, 4);
 +    }
 +
 +    #[test]
@@ -1571,15 +1908,51 @@ index 00000000..02305d11
 +        std::fs::remove_dir_all(&car.recorder.logs).unwrap();
 +        car.go(20, |_| 40.0);
 +        assert!(car.recorder.results().iter().all(|r| *r == Results::default()));
-+        let drives = car.recorder.drives();
-+        assert!(drives.len() == 1 && drives[0].seconds < 20, "a new one: {drives:?}");
-+        car.off(1);
-+        assert_eq!(car.recorder.kept().drives.len(), 1);
++        assert!(!car.recorder.recording() && car.recorder.drives().is_empty(), "it ends");
++        car.recorder.start();
++        car.go(20, |_| 40.0);
 +        // from the car
 +        car.recorder.forget();
 +        assert!(!car.recorder.file.exists() && car.recorder.drives().is_empty());
 +        car.off(3);
 +        assert!(!car.recorder.file.exists(), "nothing comes back");
++    }
++
++    #[test]
++    fn places_and_laps_are_in_the_log() {
++        let mut car = Car::new("laps");
++        rehearse(&mut car.recorder, 135, car.now);
++        let live = car.recorder.live(car.now);
++        assert_eq!((live.recording, live.places, live.speed), (Some(134), Some(2), Some(144.0)));
++        let lap = live.lap.unwrap();
++        assert!(lap.last.is_some_and(|t| t.abs_diff(500) <= 1) && lap.now.abs_diff(250) <= 2, "{lap:?}");
++        let id = car.recorder.finish().unwrap();
++        let drive = car.recorder.drives()[0];
++        assert_eq!((drive.id, drive.laps, drive.best_lap.is_some()), (id, 2, true));
++        let log = std::fs::read(car.recorder.logs.join("1.log")).unwrap();
++        assert_eq!((log.len() % SECOND, Summary::read(&log)), (0, drive));
++        let records: Vec<&[u8]> = log[SECOND..].chunks(SECOND).collect();
++        let flags: Vec<u8> = records.iter().flat_map(|r| (0..10).map(|i| r[12 * i + 11])).collect();
++        let marks: Vec<usize> = (0..flags.len()).filter(|n| flags[*n] & LAP != 0).collect();
++        assert_eq!(marks.len(), 3, "the press and twice over the line");
++        assert!(marks.windows(2).all(|m| (m[1] - m[0]).abs_diff(500) <= 1), "{marks:?}");
++        assert!(marks.windows(2).any(|m| (m[1] - m[0]) as u16 == drive.best_lap.unwrap()), "the phone finds the same times");
++        assert!((260..270).contains(&flags.iter().filter(|f| **f & PLACED != 0).count()));
++        let word = |r: &[u8], i: usize| i32::from_le_bytes(r[i..i + 4].try_into().unwrap());
++        assert!(records[60][128..].chunks(8).all(|p| degrees(word(p, 0)).hypot(degrees(word(p, 4))) < 0.0029 && word(p, 0) != NOWHERE));
++        assert!(!std::fs::read(&car.recorder.file).unwrap().windows(8).any(|w| *w == records[60][128..136]), "in the log only");
++        // without any position: a press a lap
++        car.recorder.start();
++        car.go(10, |_| 50.0);
++        car.recorder.lap(car.now);
++        car.go(30, |_| 50.0);
++        car.recorder.lap(car.now);
++        car.go(2, |_| 50.0);
++        let live = car.recorder.live(car.now);
++        assert_eq!((live.places, live.lap.unwrap().last), (None, Some(300)));
++        car.recorder.finish();
++        let r = std::fs::read(car.recorder.logs.join("2.log")).unwrap();
++        assert_eq!((word(&r[SECOND..], 128), word(&r[SECOND..], 140)), (NOWHERE, NOWHERE));
 +    }
 +
 +    #[test]
@@ -1591,16 +1964,16 @@ index 00000000..02305d11
 +        }
 +        car.go(20, |_| 60.0);
 +        assert_eq!(car.recorder.drive.as_ref().unwrap().summary.id, 5);
-+        // (as after 4.5 hours)
++        // (as after 4 hours)
 +        let drive = car.recorder.drive.as_mut().unwrap();
-+        (0..16_500).for_each(|_| drive.write());
-+        drive.begun -= 16_500.0;
++        (0..14_600).for_each(|_| drive.write());
++        drive.begun -= 14_600.0;
 +        car.go(3, |_| 60.0);
 +        let logs = car.recorder.logs_there();
 +        assert_eq!(logs.keys().copied().collect::<Vec<_>>(), [5], "the oldest go first");
 +        assert!(logs[&5] < MOST);
 +        let live = car.recorder.drives()[0];
-+        assert_eq!((live.first, u64::from(live.seconds - live.first + 1) * 128), (CUT, logs[&5]));
++        assert_eq!((live.first, u64::from(live.seconds - live.first + 1) * SECOND as u64), (CUT, logs[&5]));
 +        let trace = car.recorder.trace(5, 100).unwrap();
 +        assert_eq!((trace[0], trace[99].unwrap().speed), (None, 600));
 +    }
@@ -1638,7 +2011,7 @@ index 00000000..02305d11
 +    fn files_are_read_as_written() {
 +        let mut kept = Kept::default();
 +        for id in 1..=103 {
-+            kept.put(Summary { id, start: (id % 2 == 0).then_some(id * 1000), seconds: 9, metres: 7, fuel: None, first: 1, oil: Some(-3), power: None, peak: 44 });
++            kept.put(Summary { id, start: (id % 2 == 0).then_some(id * 1000), seconds: 9, metres: 7, fuel: None, first: 1, oil: Some(-3), power: None, peak: 44, laps: id as u16 % 3, best_lap: (id % 3 == 0).then_some(912) });
 +        }
 +        (1..=7).for_each(|i| kept.add(4, Timed { time: 1300 - i, when: Some(u32::from(i)) }));
 +        kept.add(4, Timed { time: 1400, when: None });
@@ -1655,26 +2028,34 @@ index 00000000..02305d11
 +}
 diff --git a/native/crates/livi-ui/examples/openp2000/drives_ui.rs b/native/crates/livi-ui/examples/openp2000/drives_ui.rs
 new file mode 100644
-index 00000000..5d492215
+index 00000000..ddb8cfab
 --- /dev/null
 +++ b/native/crates/livi-ui/examples/openp2000/drives_ui.rs
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,552 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
 +
-+//! The drive recorder's pages under Home > Vehicle (ui/drives.slint): Drives, one drive and
-+//! Timers. The knob's stops: 0 is the way back; then the rows, or in one drive the places
-+//! along its time. What is drawn is worked out when the choice changes, not for each frame.
++//! The drive recorder's pages under Home > Vehicle (ui/drives.slint): Record, Drives, one
++//! drive and Timers. The knob's stops: 0 is the way back; then the rows, or in one drive the
++//! places along its time. What is drawn there is worked out when the choice changes, not for
++//! each frame.
++//!
++//! Record is the live view. A push starts the recording; then a push asks what to do (a lap,
++//! stop, go on), and a turn leads to the phone's page. The renderer knows three changed
++//! rectangles at most and draws what lies around more of them, so each step
++//! changes a part of the numbers only ([`Pages::live`]).
 +
 +use std::rc::Rc;
-+use std::time::Instant;
++use std::time::{Duration, Instant};
 +
-+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
++use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 +
-+use super::drives::{Point, Recorder, Results, Summary, date};
++use livi_ui_model::settings::drives as rows;
++
++use super::drives::{Live, Open, Point, Recorder, Results, Summary, date};
 +use super::timers::{TESTS, tenths};
-+use crate::{AppWindow, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState};
++use crate::{AppWindow, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState};
 +
 +/// Rows that are seen at once.
 +const SEEN: usize = 6;
@@ -1694,7 +2075,21 @@ index 00000000..5d492215
 +    Drives,
 +    One,
 +    Timers,
++    Live,
 +}
++
++/// What a push offers while it records.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Offer {
++    Lap,
++    Stop,
++    Go,
++}
++const OFFERS: [(Offer, &str); 3] = [(Offer::Lap, "Lap line here"), (Offer::Stop, "Stop"), (Offer::Go, "Keep recording")];
++/// They go again after so long without a turn.
++const OFFERED: Duration = Duration::from_secs(8);
++/// The full scale of the engine speed's bar without a chosen engine, and above its redline.
++const SCALE: (f32, f32) = (8000.0, 500.0);
 +
 +type Trace = Vec<Option<Point>>;
 +
@@ -1708,12 +2103,47 @@ index 00000000..5d492215
 +    top: usize,
 +    /// The drive whose line is drawn: its place in the list, how fine, and the line.
 +    traced: Option<(usize, usize, Option<Trace>)>,
++    /// The page of Vehicle this was opened as.
++    key: &'static str,
++    /// The drive that is open was just recorded.
++    saved: bool,
++    /// Since when the offers are up.
++    offered: Option<Instant>,
++    /// Which part of the live view is next.
++    part: u8,
 +}
 +
 +impl Pages {
-+    pub fn open(&mut self, timers: bool, recorder: &mut Recorder, now: Instant) {
-+        let page = if timers { Page::Timers } else { Page::Drives };
-+        *self = Self { page, drives: recorder.drives(), results: recorder.results(), today: recorder.time(now), ..Self::default() };
++    /// `key`: `RECORD`, `TIMERS` or `DRIVES` of the settings' tree.
++    pub fn open(&mut self, key: &'static str, recorder: &mut Recorder, now: Instant) {
++        let page = match key {
++            rows::RECORD => Page::Live,
++            rows::TIMERS => Page::Timers,
++            _ => Page::Drives,
++        };
++        *self = Self { page, key, ..Self::default() };
++        self.read(recorder, now);
++    }
++
++    fn read(&mut self, recorder: &mut Recorder, now: Instant) {
++        (self.drives, self.results, self.today) = (recorder.drives(), recorder.results(), recorder.time(now));
++    }
++
++    pub fn is(&self, key: &str) -> bool {
++        self.key == key
++    }
++
++    pub fn listens(&self) -> Open {
++        match self.page {
++            Page::Live => Open::Live,
++            Page::Timers => Open::Timers,
++            _ => Open::None,
++        }
++    }
++
++    /// The knob was turned on the live view while it records: on to the phone.
++    pub fn turns_away(&self, recorder: &Recorder) -> bool {
++        self.page == Page::Live && recorder.recording() && self.offered.is_none()
 +    }
 +
 +    /// The knob's stops besides the way back.
@@ -1722,6 +2152,7 @@ index 00000000..5d492215
 +            Page::Drives => self.drives.len(),
 +            Page::One => if self.trace_of_one().is_some() { PLACES } else { 0 },
 +            Page::Timers => TESTS,
++            Page::Live => if self.offered.is_some() { OFFERS.len() } else { 1 },
 +        }
 +    }
 +
@@ -1729,20 +2160,61 @@ index 00000000..5d492215
 +        self.traced.as_ref()?.2.as_ref()
 +    }
 +
-+    /// A push on a stop: the stop to go on from, if that opened something.
-+    pub fn push(&mut self, stop: usize, recorder: &Recorder) -> Option<usize> {
++    /// A push on a stop: the stop to go on from, if that did something.
++    pub fn push(&mut self, stop: usize, recorder: &mut Recorder, now: Instant) -> Option<usize> {
 +        let at = stop.checked_sub(1)?;
++        if self.page == Page::Live {
++            return Some(self.push_live(at, recorder, now));
++        }
 +        if self.page != Page::Drives || at >= self.drives.len() {
 +            return None;
 +        }
++        self.one(at, recorder);
++        Some(self.stops().min(1))
++    }
++
++    fn one(&mut self, at: usize, recorder: &Recorder) {
 +        self.page = Page::One;
 +        self.trace(at, (PLACES - 1) * FINER + 1, recorder);
-+        Some(self.stops().min(1))
++    }
++
++    fn push_live(&mut self, at: usize, recorder: &mut Recorder, now: Instant) -> usize {
++        if !recorder.recording() {
++            recorder.start();
++            return 1;
++        }
++        if self.offered.is_none() {
++            self.offered = Some(now);
++            return 1;
++        }
++        self.offered = None;
++        match OFFERS.get(at).map(|o| o.0) {
++            Some(Offer::Lap) => recorder.lap(now),
++            Some(Offer::Stop) => {
++                let id = recorder.finish();
++                return self.recorded(id, recorder, now);
++            }
++            _ => {}
++        }
++        1
++    }
++
++    /// A recording ended: it is shown. The stop to go on from.
++    fn recorded(&mut self, id: Option<u32>, recorder: &mut Recorder, now: Instant) -> usize {
++        self.offered = None;
++        self.read(recorder, now);
++        let Some(at) = id.and_then(|id| self.drives.iter().position(|d| d.id == id)) else { return 1 };
++        self.saved = true;
++        self.one(at, recorder);
++        self.stops().min(1)
 +    }
 +
 +    /// Back from one drive: the stop it was opened from. `None`: this page is to be left.
 +    pub fn back(&mut self) -> Option<usize> {
-+        (self.page == Page::One).then(|| {
++        if self.offered.take().is_some() {
++            return Some(1);
++        }
++        (self.page == Page::One && !self.saved).then(|| {
 +            self.page = Page::Drives;
 +            self.traced.take().map_or(0, |(at, ..)| at + 1)
 +        })
@@ -1750,7 +2222,7 @@ index 00000000..5d492215
 +
 +    /// The stop of a touched row.
 +    pub fn touched(&self, row: usize) -> usize {
-+        self.top + row + 1
++        if self.page == Page::Live { row + 1 } else { self.top + row + 1 }
 +    }
 +
 +    /// The stop at a place on the large plot.
@@ -1766,14 +2238,20 @@ index 00000000..5d492215
 +        }
 +    }
 +
-+    pub fn show(&mut self, ui: &AppWindow, stop: usize, recorder: &Recorder) {
++    pub fn show(&mut self, ui: &AppWindow, stop: usize, recorder: &mut Recorder, now: Instant) {
 +        let s = ui.global::<DrivesState>();
 +        let chosen = stop.saturating_sub(1);
 +        s.set_page(match self.page {
 +            Page::Drives => DrivesPage::Drives,
 +            Page::One => DrivesPage::Drive,
 +            Page::Timers => DrivesPage::Timers,
++            Page::Live => DrivesPage::Live,
 +        });
++        if self.page == Page::Live {
++            self.offered = self.offered.map(|_| now);
++            s.set_at(if stop == 0 { -1 } else { chosen as i32 });
++            return self.show_live(ui, recorder, now);
++        }
 +        if self.page == Page::One {
 +            s.set_at(if stop == 0 { -1 } else { 0 });
 +            return self.show_one(&s, chosen);
@@ -1805,10 +2283,81 @@ index 00000000..5d492215
 +        }
 +    }
 +
++    /// Every so often while the page is open: ten times a second with each word on the car's
++    /// motion, or without one for a second. The stop to go on from, if that changed.
++    pub fn live(&mut self, ui: &AppWindow, recorder: &mut Recorder, now: Instant) -> Option<usize> {
++        if self.page == Page::Timers && recorder.timed() {
++            self.results = recorder.results();
++            return Some(ui.global::<crate::Focus>().get_main_index().max(0) as usize);
++        }
++        if self.page != Page::Live {
++            return None;
++        }
++        if let Some(id) = recorder.ended() {
++            return Some(self.recorded(Some(id), recorder, now));
++        }
++        if self.offered.is_some_and(|at| now.saturating_duration_since(at) >= OFFERED) {
++            self.offered = None;
++            return Some(1);
++        }
++        let live = recorder.live(now);
++        let l = ui.global::<LiveState>();
++        self.part = (self.part + 1) % 10;
++        match self.part {
++            0 => {
++                show_time(&l, &live);
++                show_temperatures(&l, &live);
++            }
++            5 => {
++                show_time(&l, &live);
++                self.show_laps(&l, &live);
++            }
++            n if n % 2 == 1 || live.speed.is_none() => show_engine(&l, &live),
++            _ => show_motion(&l, &live),
++        }
++        if live.speed.is_none() {
++            show_motion(&l, &live);
++        }
++        None
++    }
++
++    fn show_live(&mut self, ui: &AppWindow, recorder: &mut Recorder, now: Instant) {
++        let live = recorder.live(now);
++        let l = ui.global::<LiveState>();
++        show_time(&l, &live);
++        show_temperatures(&l, &live);
++        show_engine(&l, &live);
++        show_motion(&l, &live);
++        self.show_laps(&l, &live);
++        let offers = OFFERS.iter().filter(|_| self.offered.is_some()).map(|o| SharedString::from(if o.0 == Offer::Lap && live.places.is_none() { "Lap" } else { o.1 })).collect();
++        l.set_offers(model(offers));
++    }
++
++    fn show_laps(&self, l: &LiveState, live: &Live) {
++        let tenth = |t: Option<u16>| t.map_or("--".into(), |t| lap_time(t.into()));
++        let run = |t: Option<u16>| t.map_or("--".into(), |t| format!("{} s", seconds(t)));
++        let (names, values) = match live.lap {
++            // (its tenths would only flicker)
++            Some(lap) => (["Lap", "Last lap", "Best lap"], [minutes(lap.now / 10), tenth(lap.last), tenth(lap.best)]),
++            None => (["", "Last 0-100", "Best 0-100"], [String::new(), run(live.last), run(live.best)]),
++        };
++        let row = |(label, value): (&str, String)| DrivesRow { label: label.into(), value: value.into() };
++        let new: Vec<DrivesRow> = names.into_iter().zip(values).map(row).collect();
++        if !l.get_laps().iter().eq(new.iter().cloned()) {
++            l.set_laps(model(new));
++        }
++    }
++
 +    fn show_one(&self, s: &DrivesState, place: usize) {
 +        let Some((at, ..)) = &self.traced else { return };
 +        let d = &self.drives[*at];
 +        s.set_title(self.name(d).into());
++        let laps = (d.laps > 0).then(|| {
++            let best = d.best_lap.map_or(String::new(), |t| format!(", best {}", lap_time(t.into())));
++            format!("{} {}{best}", d.laps, if d.laps == 1 { "lap" } else { "laps" })
++        });
++        let note = if self.saved { "Saved. On a phone: the unit's Wi-Fi, then Drives" } else { "" };
++        s.set_note(laps.into_iter().chain((!note.is_empty()).then(|| note.into())).collect::<Vec<_>>().join(".  ").into());
 +        s.set_figures(figures(d, true));
 +        self.draw(s, (PLOT.2, PLOT.3));
 +        let clock = |s: u32| d.start.map_or_else(|| format!("{}:{:02}", s / 3600, s / 60 % 60), |start| hour(start + s));
@@ -1887,6 +2436,54 @@ index 00000000..5d492215
 +    fn today(&self, t: u32) -> Option<String> {
 +        (self.today? / 86_400 == t / 86_400).then(|| "Today".into())
 +    }
++}
++
++fn show_time(l: &LiveState, live: &Live) {
++    l.set_recording(live.recording.is_some());
++    l.set_time(live.recording.map(minutes).unwrap_or_default().into());
++    l.set_places(match live.places {
++        None => "No GPS".into(),
++        Some(0) => "GPS: slow".into(),
++        Some(n) => format!("GPS: {n} per second").into(),
++    });
++    l.set_talks(live.speed.is_some());
++}
++
++fn show_temperatures(l: &LiveState, live: &Live) {
++    let warmth = |v: Option<f32>| v.map_or("--".into(), |v| format!("{v:.0} °C"));
++    l.set_oil(warmth(live.oil).into());
++    l.set_coolant(warmth(live.coolant).into());
++}
++
++fn show_engine(l: &LiveState, live: &Live) {
++    let red = super::telemetry::redline();
++    let scale = red.map_or(SCALE.0, |red| red + SCALE.1);
++    l.set_red(red.map_or(1.0, |red| red / scale));
++    l.set_revs((live.rpm.unwrap_or(0.0) / scale).clamp(0.0, 1.0));
++    // (single revolutions would only flicker)
++    l.set_rpm(live.rpm.map_or("--".into(), |v| format!("{:.0}", (v / 10.0).round() * 10.0)).into());
++    l.set_power(live.power.map_or("--".into(), |v| format!("{v:.0}")).into());
++}
++
++fn show_motion(l: &LiveState, live: &Live) {
++    l.set_speed(live.speed.map_or("--".into(), |v| format!("{:.0}", v.floor())).into());
++    let g = live.force.map(|(along, across)| along.hypot(across));
++    l.set_force(g.map_or("--".into(), |g| format!("{g:.2}")).into());
++    // The rim is 1 g; more stays there.
++    let (along, across) = live.force.unwrap_or_default();
++    let far = g.unwrap_or(0.0).max(1.0);
++    l.set_across(across / far);
++    l.set_along(along / far);
++}
++
++/// "2:05", "1:02:05".
++fn minutes(s: u32) -> String {
++    if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
++}
++
++/// Tenths of a second as "1:42.3".
++fn lap_time(t: u32) -> String {
++    format!("{}.{}", minutes(t / 10), t % 10)
 +}
 +
 +fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
@@ -1969,6 +2566,11 @@ index 00000000..5d492215
 +    }
 +
 +    #[test]
++    fn times_of_laps() {
++        assert_eq!([0, 5, 612, 36_005].map(lap_time), ["0:00.0", "0:00.5", "1:01.2", "1:00:00.5"]);
++    }
++
++    #[test]
 +    fn dates_and_figures() {
 +        let at = |month, day_, minute: i64| (days(2026, month, day_) * 86_400 + minute * 60) as u32;
 +        let pages = Pages { today: Some(at(12, 28, 1122)), ..Pages::default() };
@@ -1982,8 +2584,231 @@ index 00000000..5d492215
 +        assert_eq!([31_420, 99_949, 99_950, 142_300].map(km), ["31.4 km", "99.9 km", "100 km", "142 km"]);
 +    }
 +}
+diff --git a/native/crates/livi-ui/examples/openp2000/laps.rs b/native/crates/livi-ui/examples/openp2000/laps.rs
+new file mode 100644
+index 00000000..a7df1ebd
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000/laps.rs
+@@ -0,0 +1,217 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The drive recorder's laps. The driver presses once at the start and finish line; after that
++//! each time the car's position goes over that line the same way ends a lap. Without a
++//! position every press ends one.
++//!
++//! The car tells its position about twice a second. Between two of them the way is taken as
++//! straight and even, for the press as for each time over the line, so that a delay
++//! of the position is in both and falls out. Tenths of a second, no finer: how good the times
++//! are on a track is not known.
++//!
++//! No `Debug` on anything with a position: none is to end up in a log.
++
++/// Degrees north and east.
++pub type Place = (f64, f64);
++
++/// m: over the line within so much of where it was set.
++const BESIDE: f64 = 25.0;
++/// m: so far away before the line counts again.
++const AWAY: f64 = 60.0;
++/// m between two places that give a direction.
++const MOVED: f64 = 3.0;
++/// s between two places; after more nobody knows the way.
++const APART: f64 = 3.0;
++/// m/s: faster is a jump of the position.
++const JUMP: f64 = 100.0;
++
++struct Line {
++    at: Place,
++    /// East and north, of length 1.
++    way: (f64, f64),
++}
++
++#[derive(Default)]
++pub struct Laps {
++    line: Option<Line>,
++    /// The press whose place, or direction, is still to come.
++    pending: Option<(f64, Option<Place>)>,
++    last: Option<(f64, Place)>,
++    began: Option<f64>,
++    away: bool,
++    /// Tenths of a second.
++    times: Vec<u16>,
++}
++
++/// East and north of `from`, m.
++fn metres(from: Place, to: Place) -> (f64, f64) {
++    ((to.1 - from.1) * 111_195.0 * from.0.to_radians().cos(), (to.0 - from.0) * 111_195.0)
++}
++
++fn between(a: Place, b: Place, part: f64) -> Place {
++    (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part)
++}
++
++/// To a tenth, as the log has it.
++fn tenth(at: f64) -> f64 {
++    (at * 10.0).round() / 10.0
++}
++
++impl Laps {
++    /// The driver's press at `at`, s. The time to mark, unless the line has just been counted.
++    /// `placed`: positions come.
++    pub fn press(&mut self, at: f64, placed: bool) -> Option<f64> {
++        if placed && (self.line.is_some() && !self.away || self.pending.is_some()) {
++            return None;
++        }
++        self.pending = placed.then_some((at, None));
++        Some(self.over(at))
++    }
++
++    /// The next place. The time at which the car went over the line since the last one.
++    pub fn place(&mut self, at: f64, place: Place) -> Option<f64> {
++        let last = self.last.filter(|(then, _)| at - then <= APART);
++        if let Some((then, from)) = last {
++            let (east, north) = metres(from, place);
++            if at <= then || east.hypot(north) > JUMP * (at - then) {
++                return None;
++            }
++        }
++        self.last = Some((at, place));
++        let (then, from) = last?;
++        self.set(then, from, at, place);
++        let line = self.line.as_ref()?;
++        let along = |p: Place| {
++            let (east, north) = metres(line.at, p);
++            (east * line.way.0 + north * line.way.1, (east * line.way.1 - north * line.way.0).abs())
++        };
++        let ((a, _), (b, _)) = (along(from), along(place));
++        let mut over = None;
++        if self.away && a < 0.0 && b >= 0.0 {
++            let part = a / (a - b);
++            if along(between(from, place, part)).1 <= BESIDE {
++                over = Some(then + part * (at - then));
++            }
++        }
++        if let Some(at) = over {
++            return Some(self.over(at));
++        }
++        let (east, north) = metres(line.at, place);
++        self.away |= east.hypot(north) > AWAY;
++        None
++    }
++
++    /// The line, once the place of the press and a direction are known.
++    fn set(&mut self, then: f64, from: Place, at: f64, place: Place) {
++        let Some((press, known)) = self.pending else { return };
++        if press > at {
++            return;
++        }
++        // (a press before the first of the two: from where that is)
++        let line = known.unwrap_or_else(|| between(from, place, ((press - then) / (at - then)).clamp(0.0, 1.0)));
++        let (east, north) = metres(from, place);
++        let way = east.hypot(north);
++        if way < MOVED {
++            self.pending = Some((press, Some(line)));
++            return;
++        }
++        (self.line, self.pending, self.away) = (Some(Line { at: line, way: (east / way, north / way) }), None, false);
++    }
++
++    fn over(&mut self, at: f64) -> f64 {
++        let at = tenth(at);
++        if let Some(began) = self.began.replace(at) {
++            self.times.push(((at - began) * 10.0).round().clamp(1.0, 65_534.0) as u16);
++        }
++        self.away = false;
++        at
++    }
++
++    /// When the lap that is being driven began.
++    pub fn began(&self) -> Option<f64> {
++        self.began
++    }
++
++    pub fn times(&self) -> &[u16] {
++        &self.times
++    }
++
++    pub fn best(&self) -> Option<u16> {
++        self.times.iter().copied().min()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A place on a circle of 2 km around, `way` m from its south, driven to the east.
++    fn round(way: f64) -> Place {
++        let (r, a) = (2000.0 / std::f64::consts::TAU, way / 2000.0 * std::f64::consts::TAU);
++        let (east, north) = (r * a.sin(), -r * a.cos());
++        (-37.0 + north / 111_195.0, 145.0 + east / 111_195.0 / (-37.0f64).to_radians().cos())
++    }
++
++    /// Two places a second at `speed` m/s; what is marked. `off`: when they come, s.
++    fn go(laps: &mut Laps, from: f64, to: f64, speed: f64, off: f64) -> Vec<f64> {
++        let count = ((to - from) * 2.0) as u32;
++        (0..count).map(|i| from + off + f64::from(i) / 2.0).filter_map(|at| laps.place(at, round(speed * at))).collect()
++    }
++
++    #[test]
++    fn one_press_then_by_itself() {
++        // 40 m/s: 50 s a lap
++        let mut laps = Laps::default();
++        assert!(go(&mut laps, 0.0, 20.0, 40.0, 0.17).is_empty() && laps.began().is_none());
++        assert_eq!(laps.press(20.0, true), Some(20.0));
++        let marks = go(&mut laps, 20.0, 180.0, 40.0, 0.17);
++        assert_eq!(marks.len(), 3, "{marks:?}");
++        assert!(laps.times().iter().all(|t| t.abs_diff(500) <= 1), "{:?}", laps.times());
++        assert!(laps.best().is_some_and(|b| b.abs_diff(500) <= 1));
++        assert!((laps.began().unwrap() - 170.0).abs() < 0.15);
++    }
++
++    #[test]
++    fn what_is_no_lap() {
++        let mut laps = Laps::default();
++        go(&mut laps, 0.0, 10.0, 40.0, 0.0);
++        laps.press(10.0, true);
++        go(&mut laps, 10.0, 11.0, 40.0, 0.0);
++        assert_eq!(laps.press(11.0, true), None, "still at the line");
++        // back over it the other way, and over it far beside
++        for (at, way) in [(12.0, 500.0), (13.0, 450.0), (14.0, 390.0), (15.0, 330.0)] {
++            assert_eq!(laps.place(at, round(way)), None);
++        }
++        let beside = |way: f64| (round(way).0, round(way).1 + 45.0 / 111_195.0);
++        for (at, way) in [(16.0, 330.0), (17.0, 380.0), (18.0, 440.0), (19.0, 480.0)] {
++            assert_eq!(laps.place(at, beside(way)), None);
++        }
++        assert_eq!(laps.place(19.1, (0.0, 0.0)), None, "a jump");
++        assert!(laps.times().is_empty());
++    }
++
++    #[test]
++    fn standing_at_the_line_or_without_a_position() {
++        let mut laps = Laps::default();
++        // (it stands, and its place trembles)
++        for i in 0..40 {
++            let shake = f64::from(i % 3) * 0.6;
++            laps.place(f64::from(i) / 2.0, round(shake));
++            if i == 20 {
++                assert!(laps.press(10.2, true).is_some());
++            }
++        }
++        assert!(laps.line.is_none() && laps.times().is_empty());
++        for i in 0..140 {
++            let t = f64::from(i) / 2.0;
++            laps.place(20.0 + t, round(40.0 * t));
++        }
++        assert_eq!(laps.times().len(), 1);
++        assert!(laps.times()[0].abs_diff(598) <= 2, "9.8 s standing and 50 s: {:?}", laps.times());
++        let mut hand = Laps::default();
++        assert_eq!([5.0, 65.24, 120.0].map(|at| hand.press(at, false).is_some()), [true; 3]);
++        assert_eq!((hand.times(), hand.best()), (&[602, 548][..], Some(548)));
++    }
++}
 diff --git a/native/crates/livi-ui/examples/openp2000/telemetry.rs b/native/crates/livi-ui/examples/openp2000/telemetry.rs
-index 8502b7af..153270d0 100644
+index 8502b7af..52d9024a 100644
 --- a/native/crates/livi-ui/examples/openp2000/telemetry.rs
 +++ b/native/crates/livi-ui/examples/openp2000/telemetry.rs
 @@ -10,7 +10,7 @@
@@ -1995,17 +2820,16 @@ index 8502b7af..153270d0 100644
  //! buttons, goes to the next or the one before ([`Panel::turn`]); nothing changes them by itself. The engine's speed is on none: the car's own dial has it. It is
  //! what power and boost are worked out from.
  //!
-@@ -56,7 +56,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+@@ -56,6 +56,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
  use std::time::{Duration, Instant};
  
  use super::cardata::{Readings, at};
--use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, engine as chosen_engine};
 +use super::timers::{Board, Stage, tenths as shown_tenths};
-+use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, drives_on, engine as chosen_engine};
++use livi_ui_model::settings::drives::recording;
+ use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, engine as chosen_engine};
  
  pub const W: usize = 384;
- pub const H: usize = 480;
-@@ -84,6 +85,7 @@ pub struct Values {
+@@ -84,6 +86,7 @@ pub struct Values {
      off: bool,
      /// The car says that a tyre is flat. Which one it does not say.
      flat: bool,
@@ -2013,7 +2837,7 @@ index 8502b7af..153270d0 100644
  }
  
  impl Values {
-@@ -107,6 +109,7 @@ impl Values {
+@@ -107,6 +110,7 @@ impl Values {
              boost: None,
              off,
              flat: at(car.flat, now) == Some(true),
@@ -2021,11 +2845,11 @@ index 8502b7af..153270d0 100644
          }
      }
  }
-@@ -160,20 +163,17 @@ enum View {
+@@ -160,20 +164,17 @@ enum View {
      Engine,
      Performance,
      Trip,
-+    /// The drive recorder's, while that is on.
++    /// The drive recorder's, while it records.
 +    Timers,
  }
 +const VIEWS: [View; 4] = [View::Engine, View::Performance, View::Trip, View::Timers];
@@ -2050,11 +2874,11 @@ index 8502b7af..153270d0 100644
      }
  }
  
-@@ -186,17 +186,22 @@ struct Look {
+@@ -186,17 +187,22 @@ struct Look {
      blower: Option<(Blower, u8)>,
      /// The chosen engine's redline, rpm, if one is known.
      red: Option<u16>,
-+    /// There is a fourth page, and a mark for it.
++    /// The drive recorder records: a red dot, a fourth page and a mark for it.
 +    four: bool,
  }
  
@@ -2068,14 +2892,14 @@ index 8502b7af..153270d0 100644
  impl Look {
      fn chosen(view: View, side: Side) -> Self {
 -        Self { view, side, blower: fitted_blower(), red: chosen_engine().and_then(|e| e.red) }
-+        let four = drives_on();
++        let four = recording();
 +        // (switched off while its page was up)
 +        let view = if view == View::Timers && !four { View::Engine } else { view };
 +        Self { view, side, blower: fitted_blower(), red: chosen_engine().and_then(|e| e.red), four }
      }
  }
  
-@@ -237,14 +242,14 @@ fn power(rpm: f32, torque: f32) -> f32 {
+@@ -237,14 +243,14 @@ fn power(rpm: f32, torque: f32) -> f32 {
      torque * rpm / 7024.0
  }
  
@@ -2093,7 +2917,7 @@ index 8502b7af..153270d0 100644
      }
  }
  
-@@ -273,6 +278,7 @@ fn demo(t: f32) -> Values {
+@@ -273,6 +279,7 @@ fn demo(t: f32) -> Values {
          boost: None,
          off: false,
          flat: false,
@@ -2101,7 +2925,7 @@ index 8502b7af..153270d0 100644
      }
  }
  
-@@ -308,18 +314,40 @@ const ROWS: usize = 304;
+@@ -308,19 +315,48 @@ const ROWS: usize = 304;
  const BAR: (usize, usize, usize) = (240, 94, 7);
  const SEGMENTS: usize = 36;
  /// The heading: (left, top, width, height), and in its picture, from the top, a flat
@@ -2121,6 +2945,8 @@ index 8502b7af..153270d0 100644
 +const MARKS: (usize, usize, usize, usize) = (273, 30, 23, 5);
 +const MARK: (usize, usize) = (10, 18);
 +const MARKED: Area = (MARKS.0, MARKS.1, 88, MARKS.3);
++/// The red dot above their right end: left, top and across.
++const RED: (usize, usize, usize) = (247, 26, 14);
 +
 +/// The Timers page's words, below each other in their picture: top, width and height.
 +type Word = (usize, usize, usize);
@@ -2142,9 +2968,15 @@ index 8502b7af..153270d0 100644
  const UNLIT: u32 = argb(255, 83, 84, 87);
 +const GREY_MARK: u32 = argb(255, 119, 122, 130);
  const INK: [u32; 3] = [244, 240, 236];
++/// The recorder's red where it covers `cover` of 255 of the glass.
++fn red_over_glass(cover: u32) -> u32 {
++    let mix = |ink: u32, at: u32| (ink * cover + (GLASS >> at & 0xff) * (255 - cover)) / 255;
++    argb(mix(255, 24), mix(236, 16), mix(58, 8), mix(46, 0))
++}
  /// What the phone's picture shows through (93 % there).
  const GLASS: u32 = argb(237, 8, 10, 14);
-@@ -409,6 +437,39 @@ struct Shown {
+ 
+@@ -409,6 +445,39 @@ struct Shown {
      numbers: [Option<Number>; 4],
      /// The bar's top and height, and how many of its segments are lit.
      bar: Option<(usize, usize, usize)>,
@@ -2184,7 +3016,7 @@ index 8502b7af..153270d0 100644
  }
  
  fn whole(v: Option<f32>) -> String {
-@@ -437,10 +498,12 @@ fn shown_on(look: &Look, v: &Values) -> Shown {
+@@ -437,10 +506,12 @@ fn shown_on(look: &Look, v: &Values) -> Shown {
          (View::Engine, _) => Shown {
              numbers: [fitting(whole(v.coolant), 229), row(whole(v.oil), 348, ROW), row(tenths(v.battery), 446, ROW), None],
              bar: None,
@@ -2197,7 +3029,7 @@ index 8502b7af..153270d0 100644
          },
          (View::Performance, Some((_, most))) => Shown {
              numbers: [
-@@ -451,11 +514,14 @@ fn shown_on(look: &Look, v: &Values) -> Shown {
+@@ -451,11 +522,14 @@ fn shown_on(look: &Look, v: &Values) -> Shown {
                  row(whole(v.throttle), 456, LOAD),
              ],
              bar: Some((217, 10, lit(v.boost.map(|psi| psi / f32::from(most))))),
@@ -2212,7 +3044,7 @@ index 8502b7af..153270d0 100644
      }
  }
  
-@@ -481,6 +547,7 @@ struct Drawn {
+@@ -481,6 +555,7 @@ struct Drawn {
      look: Option<Look>,
      note: Option<usize>,
      numbers: [Option<Number>; 4],
@@ -2220,7 +3052,7 @@ index 8502b7af..153270d0 100644
      lit: usize,
  }
  
-@@ -491,6 +558,8 @@ struct Art {
+@@ -491,6 +566,8 @@ struct Art {
      rising: Still,
      power: Still,
      trip: Still,
@@ -2229,7 +3061,7 @@ index 8502b7af..153270d0 100644
      note: Vec<u32>,
      sheet: Vec<u8>,
      /// The ink on the glass, by how much of a pixel it covers.
-@@ -501,6 +570,11 @@ impl Art {
+@@ -501,6 +578,11 @@ impl Art {
      fn load() -> Option<Self> {
          let sheet = image::load_from_memory(include_bytes!("../p2000-art/telemetry-glyphs.png")).ok()?.into_luma8();
          let note = image::load_from_memory(include_bytes!("../p2000-art/telemetry-note.png")).ok()?.into_rgba8();
@@ -2241,7 +3073,7 @@ index 8502b7af..153270d0 100644
          if sheet.dimensions() != SHEET || note.dimensions() != (NOTE.2 as u32, (NOTES * NOTE.3) as u32) {
              return None;
          }
-@@ -510,7 +584,9 @@ impl Art {
+@@ -510,7 +592,9 @@ impl Art {
              rising: Still::read(include_bytes!("../p2000-art/telemetry-rising.png"))?,
              power: Still::read(include_bytes!("../p2000-art/telemetry-power.png"))?,
              trip: Still::read(include_bytes!("../p2000-art/telemetry-trip.png"))?,
@@ -2252,7 +3084,7 @@ index 8502b7af..153270d0 100644
              sheet: sheet.into_raw(),
              ink: std::array::from_fn(|cover| over_glass(cover as u32)),
          })
-@@ -518,15 +594,16 @@ impl Art {
+@@ -518,15 +602,16 @@ impl Art {
  
      /// The memory it takes, in bytes.
      fn bytes(&self) -> usize {
@@ -2271,7 +3103,7 @@ index 8502b7af..153270d0 100644
              (View::Performance, None) => &self.power,
              (View::Performance, Some((Blower::Rising, _))) => &self.rising,
              (View::Performance, Some(_)) => &self.flat,
-@@ -544,34 +621,55 @@ impl Art {
+@@ -544,34 +629,55 @@ impl Art {
              for y in 0..H {
                  page.put(edge, y, &[self.ink[EDGE]]);
              }
@@ -2330,7 +3162,7 @@ index 8502b7af..153270d0 100644
          if let Some((top, height, lit)) = shown.bar {
              for i in was.lit.min(lit)..was.lit.max(lit) {
                  let colour = if i < lit { AMBER } else { UNLIT };
-@@ -585,6 +683,21 @@ impl Art {
+@@ -585,6 +691,33 @@ impl Art {
          count
      }
  
@@ -2347,13 +3179,32 @@ index 8502b7af..153270d0 100644
 +        for y in MARKED.1..MARKED.1 + MARKED.3 {
 +            page.put(MARKED.0, y, &line);
 +        }
++        let middle = RED.2 as f32 / 2.0;
++        for y in 0..RED.2 {
++            let mut line = [GLASS; RED.2];
++            for (x, to) in line.iter_mut().enumerate() {
++                let far = (x as f32 + 0.5 - middle).hypot(y as f32 + 0.5 - middle);
++                let cover = (middle - far + 0.5).clamp(0.0, 1.0);
++                if cover > 0.0 {
++                    *to = red_over_glass((cover * 255.0) as u32);
++                }
++            }
++            page.put(RED.0, RED.1 + y, &line);
++        }
 +    }
 +
      /// The characters of `new` that differ from `old`, right-aligned.
      fn number(&self, old: Option<&Number>, new: Option<&Number>, page: &mut impl Page) -> usize {
          // (from the right: a place is the same as long as the widths before it are)
-@@ -847,8 +960,8 @@ pub struct Panel {
+@@ -845,10 +978,15 @@ pub struct Panel {
+     heard: Heard,
+ }
  
++/// The chosen engine's redline, 1/min, if one is known.
++pub fn redline() -> Option<f32> {
++    chosen_engine().and_then(|e| e.red).map(f32::from)
++}
++
  impl Panel {
      /// Car data; the panel's thread shows it at its next step.
 -    pub fn hear(&mut self, car: Readings) {
@@ -2363,16 +3214,16 @@ index 8502b7af..153270d0 100644
      }
  
      /// Where the panel shall be up, if it shall. Off, or no longer there, takes
-@@ -885,7 +998,7 @@ impl Panel {
+@@ -885,7 +1023,7 @@ impl Panel {
          if let Some(shared) = &self.shared {
              let mut want = shared.want();
              if want.wanted.is_some() {
 -                want.view = if on { want.view.next() } else { want.view.before() };
-+                want.view = want.view.turned(on, drives_on());
++                want.view = want.view.turned(on, recording());
                  shared.changed.notify_one();
              }
          }
-@@ -1055,14 +1168,32 @@ mod tests {
+@@ -1055,14 +1193,32 @@ mod tests {
      const RISING: Option<(Blower, u8)> = Some((Blower::Rising, 12));
  
      /// Every page as it can be.
@@ -2407,7 +3258,7 @@ index 8502b7af..153270d0 100644
          ]
      }
  
-@@ -1088,7 +1219,7 @@ mod tests {
+@@ -1088,7 +1244,7 @@ mod tests {
              let (mut total, mut most) = (0, 0);
              for step in 0..60 {
                  let v = if step % 20 == 19 { Values::default() } else { demo(step as f32 * 0.7) };
@@ -2416,7 +3267,7 @@ index 8502b7af..153270d0 100644
                  let count = art.draw(step % 9 != 4, look, &v, &mut drawn, &mut page);
                  if step > 0 {
                      total += count;
-@@ -1100,7 +1231,9 @@ mod tests {
+@@ -1100,7 +1256,9 @@ mod tests {
              }
              art.draw(true, look, &demo(9.0), &mut drawn, &mut page);
              assert_eq!(art.draw(true, look, &demo(9.0), &mut drawn, &mut page), 0, "nothing new, nothing written");
@@ -2427,7 +3278,7 @@ index 8502b7af..153270d0 100644
              if from == look {
                  println!("{:?} {:?}: {} pixels on average, {most} at most", look.view, look.blower, total / 59);
              }
-@@ -1149,19 +1282,20 @@ mod tests {
+@@ -1149,19 +1307,20 @@ mod tests {
                  boost: look.blower.map(|b| f32::from(b.1)),
                  ..Values::default()
              };
@@ -2452,7 +3303,7 @@ index 8502b7af..153270d0 100644
                      art.draw(true, look, &full, &mut drawn, &mut page);
                      assert_eq!((drawn.lit, grey), (SEGMENTS, SEGMENTS * BAR.2 * height));
                      assert!(page.0[top * W..(top + height) * W].iter().all(|p| *p != UNLIT));
-@@ -1191,7 +1325,7 @@ mod tests {
+@@ -1191,7 +1350,7 @@ mod tests {
              let texts: Vec<String> = shown.numbers.iter().flatten().map(|n| format!("{}/{}", n.text, n.size)).collect();
              (texts.join(" "), shown.bar.map(|b| b.2))
          };
@@ -2461,7 +3312,7 @@ index 8502b7af..153270d0 100644
          assert_eq!(says(&engine, &v), ("88/0 97/2 14.1/2".into(), None));
          assert_eq!(says(&flat, &v), ("4.5/0 355/3 390/3 78/3".into(), Some(27)));
          assert_eq!(says(&rising, &v), ("4.5/1 355/3 390/3 78/3".into(), Some(14)), "room for 12.0 from the start");
-@@ -1203,6 +1337,19 @@ mod tests {
+@@ -1203,6 +1362,19 @@ mod tests {
          }
      }
  
@@ -2481,7 +3332,7 @@ index 8502b7af..153270d0 100644
      /// The ink on the glass is what the display would make of the two.
      #[test]
      fn the_ink_is_blended_as_the_display_does() {
-@@ -1329,9 +1476,14 @@ mod tests {
+@@ -1329,9 +1501,14 @@ mod tests {
                  drawn.note
              };
              let off = Values { off: true, fuel: Some(47.0), ..Values::default() };
@@ -2497,7 +3348,7 @@ index 8502b7af..153270d0 100644
          }
      }
  
-@@ -1343,7 +1495,7 @@ mod tests {
+@@ -1343,7 +1520,7 @@ mod tests {
          assert_eq!(shown(&panel.heard, now, Some(3.0)), (false, demo(3.0)));
          assert_eq!(shown(&panel.heard, now, None), (true, Values::default()), "nor before, on a car");
          let now = Instant::now();
@@ -2933,23 +3784,46 @@ index 00000000..e69d1be7
 +        assert_eq!((hundredths(4.554), tenths(455), tenths(454)), (455, 46, 45));
 +    }
 +}
+diff --git a/native/crates/livi-ui/examples/openp2000/wheel.rs b/native/crates/livi-ui/examples/openp2000/wheel.rs
+index 226e6865..d5705855 100644
+--- a/native/crates/livi-ui/examples/openp2000/wheel.rs
++++ b/native/crates/livi-ui/examples/openp2000/wheel.rs
+@@ -84,7 +84,7 @@ impl Wheel {
+         if self.listens(chosen, now) {
+             return all.to_vec();
+         }
+-        let does = |s: &&Slot| s.act != Act::Nothing && (gauges || !s.act.of_gauges());
++        let does = |s: &&Slot| s.act.does(gauges);
+         chosen.slots.iter().filter(does).filter_map(|s| s.button).collect()
+     }
+ }
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
-index 320546e0..2ad7dc8f 100644
+index 320546e0..c9a84f92 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.md
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.md
-@@ -329,6 +329,18 @@ restarts and runs as a stand-alone UI while there is no core.
+@@ -329,6 +329,28 @@ restarts and runs as a stand-alone UI while there is no core.
    on: off, reverse gear leaves the page as it is, and turning it off while
    the view is up takes it down.
  
 +## Drive recorder
 +
-+Settings > Car > Drive recorder, shown with an MCU that passes on the car's messages
-+(`openp2000/drives.rs`, `timers.rs`; off by default). It times 0-100, 100-200 and
-+80-120 km/h, 0-60 mph and the quarter mile, and writes one 128 byte record a second to
-+`/run/openp2000-drives/<number>.log`; summaries and results are kept in
-+`/newroot/var/lib/openp2000/drives.dat` (`OPENP2000_DRIVES_DIR` and `OPENP2000_DRIVES_FILE`
-+move them). While it is on, the gauges have a fourth page, Timers, and Home > Vehicle has
-+Drives and Timers (`drives_ui.rs`, `ui/drives.slint`), on the 1280x480 screen only.
++Home > Vehicle > Record, on the 1280x480 screen, with an MCU that passes on the car's messages
++(`openp2000/drives.rs`, `drives_ui.rs`, `laps.rs`, `timers.rs`, `ui/drives.slint`). Nothing is
++recorded until Record is pushed there.
++
++- The page shows speed, engine speed, estimated power, acceleration, temperatures and laps. A push
++  starts; a push while recording offers Lap, Stop and Keep recording. Turning the knob goes to the
++  phone, with a red dot on the gauges, and Home > Vehicle comes back. It stops by itself when the
++  engine is off or the messages end.
++- A lap line is where Lap was pushed first (or a wheel button set to "Lap, while recording"); going
++  over it again is a lap. Without a position each push is a lap.
++- One 144 byte record a second goes to `/run/openp2000-drives/<number>.log`, ten samples and two
++  positions in each; summaries and timer results are kept in `/newroot/var/lib/openp2000/drives.dat`
++  (`OPENP2000_DRIVES_DIR` and `OPENP2000_DRIVES_FILE` move them). The position is only in the log and
++  is never printed.
++- The timers (0-100, 100-200, 80-120 km/h, 0-60 mph, the quarter mile) run while recording and while
++  their page is up, there or as the gauges' fourth page.
++
 +`--check` goes through all of it. `OPENP2000_TIMERS_OUT=DIR` lets the unit test
 +`the_timers_page_as_pictures` write the panel page's states there.
 +
@@ -2957,7 +3831,7 @@ index 320546e0..2ad7dc8f 100644
  
  When a phone pairs, BlueZ asks the helper's agent, the helper asks core, and
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
-index fc8a82fa..6cabfd3e 100644
+index fc8a82fa..ac01ce9f 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.rs
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
 @@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
@@ -2969,12 +3843,14 @@ index fc8a82fa..6cabfd3e 100644
  };
  use livi_ui_model::settings::buttons::Act;
  use livi_ui_model::settings::view::{
-@@ -93,6 +93,12 @@ mod telemetry;
+@@ -93,6 +93,14 @@ mod telemetry;
  // `--core`: the car's own messages, and its warnings over the phone's picture.
  #[path = "openp2000/engine.rs"]
  mod engine;
 +#[path = "openp2000/timers.rs"]
 +mod timers;
++#[path = "openp2000/laps.rs"]
++mod laps;
 +#[path = "openp2000/drives.rs"]
 +mod drives;
 +#[path = "openp2000/drives_ui.rs"]
@@ -2982,7 +3858,7 @@ index fc8a82fa..6cabfd3e 100644
  #[path = "openp2000/cardata.rs"]
  mod cardata;
  #[path = "openp2000/wheel.rs"]
-@@ -1000,6 +1006,9 @@ struct Controller {
+@@ -1000,6 +1008,9 @@ struct Controller {
      /// The build of the fault codes' rows that `settings` has, and what the driver asked for there.
      faults_built: (u32, &'static str),
      faults_ask: Option<faults_setting::Ask>,
@@ -2992,7 +3868,7 @@ index fc8a82fa..6cabfd3e 100644
      /// The setup was put off: it does not open again in this start.
      setup_later: bool,
      /// Settings > System > Setup's "Run again" was pushed (`first_setup::take`).
-@@ -1092,6 +1101,8 @@ impl Controller {
+@@ -1092,6 +1103,8 @@ impl Controller {
              mcu_asks: false,
              faults_built: (0, ""),
              faults_ask: None,
@@ -3001,7 +3877,7 @@ index fc8a82fa..6cabfd3e 100644
              setup_later: false,
              setup_again: false,
              setup_chosen: None,
-@@ -1125,8 +1136,11 @@ impl Controller {
+@@ -1125,8 +1138,11 @@ impl Controller {
  
      /// The MCU has said what it can do: the pages are built with the gauges' row.
      fn telemetry_fitted(&mut self, ui: &AppWindow) {
@@ -3015,37 +3891,38 @@ index fc8a82fa..6cabfd3e 100644
          if had != has {
              let f = ui.global::<Focus>();
              let on = home_tile(ui, f.get_main_index()).filter(|_| ui.get_page() == Page::Home);
-@@ -1184,7 +1198,14 @@ impl Controller {
-             show_picture(colours);
+@@ -1185,6 +1201,9 @@ impl Controller {
          }
          // Settings > Car > Telemetry: a file; core hears of it in `arrange_telemetry`.
-+        let drives = telemetry_setting::drives_on();
          let changes = telemetry_setting::take(changes);
-+        if drives && !telemetry_setting::drives_on() {
-+            self.drives.stop();
-+        }
 +        if drives_setting::delete_asked() {
 +            self.drives.forget();
 +        }
          // Vehicle > Fault codes: the `--core` loop asks the car (`faults::Asker`).
          let (changes, ask) = faults_setting::take(changes);
          self.faults_ask = ask.or(self.faults_ask);
-@@ -1667,6 +1688,14 @@ impl Controller {
+@@ -1667,6 +1686,20 @@ impl Controller {
          s.set_can_back(true);
          s.set_show_apply(false);
          s.set_capture_open(false);
 +        // The drive recorder's pages have no rows of Settings.
 +        let key = self.settings().node(&self.route).and_then(livi_ui_model::settings::node::Node::route_key);
-+        if let Some(key) = key.filter(|k| [drives_setting::DRIVES, drives_setting::TIMERS].contains(k)) {
++        let ours = [drives_setting::RECORD, drives_setting::DRIVES, drives_setting::TIMERS];
++        if let Some(key) = ours.into_iter().find(|k| Some(*k) == key) {
++            // (a page that is up and drawn again stays where it is)
++            if s.get_kind() == ScreenKind::Drives && self.drive_pages.is(key) {
++                return;
++            }
 +            self.rows.clear();
 +            s.set_kind(ScreenKind::Drives);
-+            self.drive_pages.open(key == drives_setting::TIMERS, &mut self.drives, std::time::Instant::now());
-+            return self.drive_pages.show(ui, 0, &self.drives);
++            let now = std::time::Instant::now();
++            self.drive_pages.open(key, &mut self.drives, now);
++            return self.drive_pages.show(ui, 0, &mut self.drives, now);
 +        }
          let Some(screen) = self
              .settings()
              .screen(&self.route, &self.state, &Strings::new("en"))
-@@ -1973,11 +2002,36 @@ impl Controller {
+@@ -1973,11 +2006,78 @@ impl Controller {
          self.settings_screen(ui);
      }
  
@@ -3069,7 +3946,7 @@ index fc8a82fa..6cabfd3e 100644
 +    fn drives_moved(&mut self, ui: &AppWindow) {
 +        if self.on_drives(ui) {
 +            let stop = ui.global::<Focus>().get_main_index().max(0) as usize;
-+            self.drive_pages.show(ui, stop, &self.drives);
++            self.drive_pages.show(ui, stop, &mut self.drives, std::time::Instant::now());
 +        }
 +    }
 +
@@ -3078,13 +3955,69 @@ index fc8a82fa..6cabfd3e 100644
 +        if self.on_drives(ui) {
 +            let f = ui.global::<Focus>();
 +            f.set_zone(FocusZone::Main);
-+            f.set_main_index(self.drive_pages.push(stop, &self.drives).unwrap_or(stop) as i32);
++            let to = self.drive_pages.push(stop, &mut self.drives, std::time::Instant::now());
++            f.set_main_index(to.unwrap_or(stop) as i32);
++            self.drives_moved(ui);
++            self.drives_follow(ui);
++        }
++    }
++
++    /// The live view turned away from: to the phone, or else Home, where the gauges are.
++    fn drives_away(&mut self, ui: &AppWindow) -> bool {
++        if !self.on_drives(ui) || !self.drive_pages.turns_away(&self.drives) {
++            return false;
++        }
++        match self.status.session.as_str() {
++            "carplay" => self.open_tile(ui, HomeTile::Carplay),
++            "androidauto" => self.open_tile(ui, HomeTile::AndroidAuto),
++            _ => self.home(ui),
++        }
++        true
++    }
++
++    /// A step of the live view, if that is up: true for something to draw.
++    fn drives_live(&mut self, ui: &AppWindow, now: std::time::Instant) -> bool {
++        self.drives.look(now);
++        let up = self.on_drives(ui) && self.drive_pages.listens() == drives::Open::Live;
++        if up && let Some(stop) = self.drive_pages.live(ui, &mut self.drives, now) {
++            ui.global::<Focus>().set_main_index(stop as i32);
 +            self.drives_moved(ui);
 +        }
++        self.drives_follow(ui);
++        up
++    }
++
++    /// The recorder knows which page is up, and Home and the gauges whether it records.
++    fn drives_follow(&mut self, ui: &AppWindow) {
++        let open = if self.on_drives(ui) { self.drive_pages.listens() } else { drives::Open::None };
++        self.drives.attend(open);
++        if drives_setting::set_recording(self.drives.recording()) {
++            self.telemetry_fitted(ui);
++        }
++    }
++
++    /// The live view is drawn again after so long without a word from the car.
++    fn drives_wait(&self, ui: &AppWindow) -> Option<Duration> {
++        let up = self.on_drives(ui) && self.drive_pages.listens() == drives::Open::Live;
++        (up || self.drives.recording()).then_some(Duration::from_secs(1))
      }
  
      fn open_page(&mut self, ui: &AppWindow, page: Page) {
-@@ -2059,6 +2113,7 @@ impl Controller {
+@@ -2029,6 +2129,13 @@ impl Controller {
+             // (Back there leads Home, not to Settings)
+             self.route = vec![at];
+             self.entry = 1;
++            // While it records, the live view at once.
++            let record = |n: &livi_ui_model::settings::node::Node| n.route_key() == Some(drives_setting::RECORD);
++            if self.drives.recording()
++                && let Some(row) = self.settings().node(&self.route).and_then(|v| v.children().iter().position(record))
++            {
++                self.route.push(row);
++            }
+             self.settings_screen(ui);
+             self.enter_main(ui);
+         }
+@@ -2059,6 +2166,7 @@ impl Controller {
                      ScreenKind::Text | ScreenKind::Color | ScreenKind::Slider => 1,
                      // Preset, Reset and the bands (Back is the base).
                      ScreenKind::Equalizer => dsp_eq::STOPS as i32 - 1,
@@ -3092,7 +4025,7 @@ index fc8a82fa..6cabfd3e 100644
                      _ => 0,
                  }
              }
-@@ -2067,6 +2122,12 @@ impl Controller {
+@@ -2067,6 +2175,12 @@ impl Controller {
      }
  
      fn back(&mut self, ui: &AppWindow) {
@@ -3105,7 +4038,7 @@ index fc8a82fa..6cabfd3e 100644
          if ui.get_page() == Page::Settings && self.route.len() > self.entry {
              let popped = self.route.pop();
              self.settings_screen(ui);
-@@ -2136,6 +2197,7 @@ impl Controller {
+@@ -2136,6 +2250,7 @@ impl Controller {
                          self.enter_main(ui);
                          self.refocus(ui, popped);
                      }
@@ -3113,20 +4046,7 @@ index fc8a82fa..6cabfd3e 100644
                      ScreenKind::Number if index == 0 || index == 2 => {
                          self.adjust(ui, if index == 0 { -1 } else { 1 });
                      }
-@@ -2202,7 +2264,12 @@ impl Controller {
-                 .into_iter()
-                 .collect(),
-         };
-+        let drives = telemetry_setting::drives_on();
-         self.change(changes);
-+        if telemetry_setting::drives_on() != drives {
-+            // Home's Vehicle entry has other pages now, or goes.
-+            self.telemetry_fitted(ui);
-+        }
-         self.settings_screen(ui);
-         let f = ui.global::<Focus>();
-         let last = (self.target_count(ui) - 1).max(0);
-@@ -2584,6 +2651,7 @@ impl Controller {
+@@ -2584,6 +2699,7 @@ impl Controller {
      fn tick_clock(&mut self, ui: &AppWindow) -> bool {
          if let Some(offset) = clock::offset_of(&self.state) {
              self.clock.1 = Some(offset);
@@ -3134,7 +4054,13 @@ index fc8a82fa..6cabfd3e 100644
          }
          let text = clock::text(clock::now_ms() / 1000, self.clock.1).unwrap_or_default();
          if text == self.clock.0 {
-@@ -2737,6 +2805,7 @@ impl Controller {
+@@ -2732,11 +2848,13 @@ impl Controller {
+         match outcome {
+             Outcome::EnterMain => self.enter_main(ui),
+             Outcome::ToNav => self.back(ui),
++            Outcome::MainStep(_) | Outcome::RowStep(_) if self.drives_away(ui) => {}
+             Outcome::MainStep(d) | Outcome::RowStep(d) => {
+                 let count = self.target_count(ui);
                  if count > 0 {
                      let to = (f.get_main_index() + d).clamp(0, count - 1);
                      f.set_main_index(to);
@@ -3142,11 +4068,11 @@ index fc8a82fa..6cabfd3e 100644
                      if self.media_own(ui) {
                          f.set_editing(false);
                          self.media_moved(ui, to as usize);
-@@ -3754,6 +3823,143 @@ fn phone_name_checks(
+@@ -3754,6 +3872,187 @@ fn phone_name_checks(
  
  /// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
  /// calibration and Settings > System has no page for it.
-+/// The drive recorder (drives_ui.rs): its switch, Home's entry, the three pages with the
++/// The drive recorder (drives_ui.rs): Home's entry, the live view, the three other pages with the
 +/// knob and a finger, by day too, and the deletion. From Home and back there.
 +fn drives_checks(
 +    ui: &AppWindow,
@@ -3170,23 +4096,73 @@ index fc8a82fa..6cabfd3e 100644
 +    let was_ready = telemetry_setting::mcu_ready();
 +    telemetry_setting::set_mcu(telemetry_setting::Mcu::Ready);
 +    c.borrow_mut().telemetry_fitted(ui);
-+    let tiles = ui.get_home_tiles().row_count();
-+    turn_to(ui, HomeTile::Settings)?;
-+    tap(ui, "Enter")?;
-+    open("Car")?;
-+    open("Drive recorder")?;
-+    capture("drives-setting")?;
-+    assert!(!telemetry_setting::drives_on());
-+    open("Drive recorder")?;
-+    assert!(telemetry_setting::drives_on() && title() == "Drive recorder");
-+    assert_eq!(ui.get_home_tiles().row_count(), tiles + 1, "Home has a Vehicle entry now");
-+    tap(ui, "Home")?;
++    let live = || ui.global::<LiveState>();
 +    let dark = ui.global::<Theme>().get_dark();
++    ui.global::<Theme>().set_dark(true);
++    // Record: the live view, and nothing is recorded by that.
++    c.borrow_mut().drives = drives::sample(&dir.join("live"))?;
++    c.borrow_mut().drives.forget();
++    turn_to(ui, HomeTile::Vehicle)?;
++    capture("home-vehicle-drives")?;
++    tap(ui, "Enter")?;
++    capture("vehicle-drives")?;
++    let rows: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).filter(|l| l != "Fault codes").collect();
++    assert_eq!(rows[..4], ["Record", "Timers", "Drives", "Delete all drives"]);
++    open("Record")?;
++    assert_eq!((state().get_page(), stop(), live().get_recording(), live().get_talks()), (DrivesPage::Live, 1, false, false));
++    capture("live-no-data")?;
++    let step = || {
++        let now = std::time::Instant::now();
++        (0..10).for_each(|_| assert!(c.borrow_mut().drives_live(ui, now)));
++    };
++    let rehearse = |seconds| drives::rehearse(&mut c.borrow_mut().drives, seconds, std::time::Instant::now());
++    c.borrow_mut().drives_follow(ui);
++    rehearse(5);
++    step();
++    assert_eq!((live().get_talks(), live().get_places().as_str(), c.borrow_mut().drives.drives().len()), (true, "GPS: 2 per second", 0));
++    capture("live-ready")?;
++    turn("Up", 1)?;
++    assert_eq!((stop(), state().get_at()), (0, -1), "the way back");
++    turn("Down", 1)?;
++    tap(ui, "Enter")?;
++    assert!(live().get_recording() && drives_setting::recording());
++    rehearse(125);
++    step();
++    assert_eq!((live().get_speed().as_str(), live().get_laps().row_count(), live().get_offers().row_count()), ("144", 3, 0));
++    capture("live-recording")?;
++    ui.global::<Theme>().set_dark(false);
++    capture("live-recording-day")?;
++    ui.global::<Theme>().set_dark(true);
++    // A push asks; the way back from that is to go on.
++    tap(ui, "Enter")?;
++    assert_eq!((live().get_offers().row_count(), stop(), c.borrow().target_count(ui)), (3, 1, 4));
++    capture("live-offers")?;
++    tap(ui, "Escape")?;
++    assert_eq!((live().get_offers().row_count(), state().get_page()), (0, DrivesPage::Live));
++    // A turn leaves, and it goes on; Vehicle leads straight back.
++    turn("Down", 1)?;
++    assert_eq!((ui.get_page(), ui.get_home_vehicle_text().as_str()), (Page::Home, "Recording"));
++    capture("home-recording")?;
++    turn_to(ui, HomeTile::Vehicle)?;
++    tap(ui, "Enter")?;
++    assert_eq!((state().get_page(), live().get_recording()), (DrivesPage::Live, true));
++    tap(ui, "Escape")?;
++    assert_eq!((title().as_str(), drives_setting::recording()), ("Vehicle", true));
++    open("Record")?;
++    tap(ui, "Enter")?;
++    turn("Down", 1)?;
++    tap(ui, "Enter")?;
++    assert_eq!((state().get_page(), drives_setting::recording(), stop()), (DrivesPage::Drive, false, 1));
++    assert!(state().get_note().contains("2 laps, best 0:5"), "{}", state().get_note());
++    capture("live-saved")?;
++    tap(ui, "Escape")?;
++    assert_eq!((title().as_str(), ui.get_home_vehicle_text() == "Recording"), ("Vehicle", false));
++    tap(ui, "Home")?;
++    ui.global::<Theme>().set_dark(dark);
 +    // None at all.
 +    c.borrow_mut().drives = drives::sample(&dir.join("none"))?;
 +    c.borrow_mut().drives.forget();
 +    turn_to(ui, HomeTile::Vehicle)?;
-+    capture("home-vehicle-drives")?;
 +    tap(ui, "Enter")?;
 +    open("Drives")?;
 +    assert_eq!((state().get_empty(), stop(), c.borrow().target_count(ui)), (true, 0, 1));
@@ -3256,24 +4232,18 @@ index fc8a82fa..6cabfd3e 100644
 +    capture("timers-empty")?;
 +    ui.global::<Theme>().set_dark(dark);
 +    // Deleting: a page that asks, Cancel first.
-+    tap(ui, "Home")?;
-+    turn_to(ui, HomeTile::Settings)?;
-+    tap(ui, "Enter")?;
-+    open("Car")?;
-+    open("Drive recorder")?;
++    tap(ui, "Escape")?;
 +    open("Delete all drives")?;
 +    assert_eq!(title(), "Delete all drives?");
 +    capture("drives-delete")?;
 +    turn("Down", 1)?;
 +    tap(ui, "Enter")?;
-+    assert_eq!((title().as_str(), c.borrow_mut().drives.drives().len()), ("Drive recorder", 8), "Cancel");
++    assert_eq!((title().as_str(), c.borrow_mut().drives.drives().len()), ("Vehicle", 8), "Cancel");
 +    open("Delete all drives")?;
 +    turn("Down", 2)?;
 +    tap(ui, "Enter")?;
-+    assert_eq!((title().as_str(), c.borrow_mut().drives.drives().len()), ("Drive recorder", 0));
++    assert_eq!((title().as_str(), c.borrow_mut().drives.drives().len()), ("Vehicle", 0));
 +    assert!(!dir.join("some/drives.dat").exists() && std::fs::read_dir(dir.join("some/drives"))?.next().is_none());
-+    open("Drive recorder")?;
-+    assert!(!telemetry_setting::drives_on() && ui.get_home_tiles().row_count() == tiles);
 +    if !was_ready {
 +        telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
 +    }
@@ -3286,27 +4256,43 @@ index fc8a82fa..6cabfd3e 100644
  fn no_touch_checks(ui: &AppWindow, c: &Rc<RefCell<Controller>>) {
      use touch::Signal::{Down, Up};
      let now = std::time::Instant::now();
-@@ -4806,6 +5012,8 @@ fn car_rows_checks(
-     let mut labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-     let stops = labels.len() as i32;
-     assert_eq!(labels.pop().as_deref(), Some("Car warnings"));
-+    assert_eq!(labels.pop().as_deref(), Some("Drive recorder"));
-+    assert_eq!(value_of("Drive recorder").as_deref(), Some("Off"), "the choice without a file");
-     assert_eq!(labels.pop().as_deref(), Some("Wheel buttons"));
-     for (row, value) in [("Maximum boost", "6 psi"), ("Supercharger", "None"), ("Engine", "Not chosen")] {
-         assert_eq!(labels.pop().as_deref(), Some(row));
-@@ -4847,8 +5055,8 @@ fn car_rows_checks(
-     capture("car-setting-last-row")?;
-     // The demo gauges: a switch and its file.
-     assert!(!telemetry_setting::on(), "off without a file");
--    for _ in 0..5 {
--        tap(ui, "Up")?; // Car warnings, Wheel buttons, Maximum boost, Supercharger, Engine
-+    for _ in 0..6 {
-+        tap(ui, "Up")?; // Car warnings, Drive recorder, Wheel buttons, Maximum boost, Supercharger, Engine
-     }
-     let switch = || c.borrow().rows.iter().find(|r| r.label == "Telemetry").map(|r| r.checked);
-     for on in [true, false] {
-@@ -6155,6 +6363,7 @@ fn check(
+@@ -4940,10 +5239,14 @@ fn car_rows_checks(
+     // (the small panel has neither the gauges nor this)
+     if !ui.global::<Ui>().get_compact() {
+         let car_page = c.borrow().route.clone();
+-        let three = ui.get_home_tiles().row_count();
+-        assert!(ui.get_home_tiles().iter().all(|t| t != HomeTile::Vehicle), "this MCU cannot");
++        let three = ui.get_home_tiles().row_count() - 1;
++        assert_eq!(ui.get_home_vehicle_text(), "Record and drives", "this MCU cannot");
++        telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
++        c.borrow_mut().telemetry_fitted(ui);
++        assert!(ui.get_home_tiles().iter().all(|t| t != HomeTile::Vehicle), "nor does it say anything of the car");
+         c.borrow_mut().home(ui);
+         turn_to(ui, HomeTile::Settings)?;
++        telemetry_setting::set_mcu(telemetry_setting::Mcu::Ready);
+         faults_setting::set_fitted(true);
+         c.borrow_mut().telemetry_fitted(ui);
+         assert_eq!(home_tile(ui, ui.global::<Focus>().get_main_index()), Some(HomeTile::Settings), "the focus is where it was");
+@@ -5062,7 +5365,7 @@ fn car_rows_checks(
+         assert_eq!(ui.get_page(), Page::Home, "Back leads Home");
+         faults_setting::set_fitted(false);
+         c.borrow_mut().telemetry_fitted(ui);
+-        assert_eq!(ui.get_home_tiles().row_count(), three);
++        assert_eq!(ui.get_home_tiles().row_count(), three + 1, "the recorder is still there");
+         // (and on where the checks were)
+         c.borrow_mut().open_page(ui, Page::Settings);
+         c.borrow_mut().route = car_page;
+@@ -6072,6 +6375,9 @@ fn check(
+     profile_checks(ui, c, &mut capture)?;
+     toggle_checks(ui, c, &mut capture)?;
+     car_setting_checks(ui, c, &mut capture)?;
++    // (with one that says what the car does Home has a Vehicle entry: `drives_checks`)
++    telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
++    c.borrow_mut().telemetry_fitted(ui);
+     dsp_eq_checks(ui, c, &mut capture)?;
+     if Profile::detect().p2000 {
+         about_checks(ui, c, &mut capture)?;
+@@ -6155,6 +6461,7 @@ fn check(
      }
      if !compact {
          phone_name_checks(ui, c, &mut capture)?;
@@ -3314,7 +4300,7 @@ index fc8a82fa..6cabfd3e 100644
      }
      if compact {
          compact_checks(ui, c, &mut capture)?;
-@@ -6827,6 +7036,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -6827,6 +7134,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
              c.borrow_mut().open_touch(&ui, node.max(0) as usize);
          }
      });
@@ -3344,7 +4330,7 @@ index fc8a82fa..6cabfd3e 100644
      // Touching an option of a choice (Tyres, Gear, ...) or a number's minus and plus.
      let weak = ui.as_weak();
      let c = controller.clone();
-@@ -7226,7 +7458,7 @@ fn run_with_core(
+@@ -7226,7 +7556,7 @@ fn run_with_core(
      std::thread::Builder::new().name("keys".into()).spawn(move || {
          for line in std::io::stdin().lock().lines() {
              let Ok(line) = line else { break };
@@ -3353,7 +4339,15 @@ index fc8a82fa..6cabfd3e 100644
                  return;
              }
          }
-@@ -7406,7 +7638,7 @@ fn run_with_core(
+@@ -7382,6 +7712,7 @@ fn run_with_core(
+                     .into_iter()
+                     .chain(controller.media_wait())
+                     .chain(warnings.wait(waited_from))
++                    .chain(controller.drives_wait(ui))
+                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
+             }) {
+                 Ok(msg) => msg,
+@@ -7406,7 +7737,7 @@ fn run_with_core(
                  Msg::Connected(_) => "core-connected",
                  Msg::Gone(_) => "core-gone",
                  Msg::Seen(_) => "core-seen",
@@ -3362,7 +4356,18 @@ index fc8a82fa..6cabfd3e 100644
              });
          }
          // Frame log: this pass's own timing (`frame_log::pass_line`).
-@@ -7498,7 +7730,7 @@ fn run_with_core(
+@@ -7453,7 +7784,9 @@ fn run_with_core(
+             Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
+             Msg::Cover => {}
+             // The connecting overlay is stepped below, on every pass.
+-            Msg::Tick => {}
++            Msg::Tick => {
++                controller.borrow_mut().drives_live(ui, std::time::Instant::now());
++            }
+             Msg::InputClosed if exit_with_input => break,
+             Msg::InputClosed => {
+                 eprintln!("openp2000-ui: key input closed; running without keys");
+@@ -7498,7 +7831,7 @@ fn run_with_core(
                  follow_core(ui, controller, &mut seen, &mut phone, now);
                  connecting.follow(phone.look(now), std::time::Instant::now());
              }
@@ -3371,7 +4376,16 @@ index fc8a82fa..6cabfd3e 100644
                  let Ok(event) = serde_json::from_str::<Value>(&line) else {
                      continue;
                  };
-@@ -7539,7 +7771,7 @@ fn run_with_core(
+@@ -7529,7 +7862,7 @@ fn run_with_core(
+                             c.setup_vehicle(ui);
+                         }
+                     }
+-                    ask_car(&mut asker, &car, &wheel, &gauges, holds);
++                    ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
+                     continue;
+                 }
+                 if let Some(line) = faults::Line::read(&event) {
+@@ -7539,7 +7872,7 @@ fn run_with_core(
                      continue;
                  }
                  let now = std::time::Instant::now();
@@ -3380,19 +4394,27 @@ index fc8a82fa..6cabfd3e 100644
                      let (Some(decoder), Some(message)) = (&mut car, message) else {
                          continue;
                      };
-@@ -7559,18 +7791,26 @@ fn run_with_core(
+@@ -7555,22 +7888,32 @@ fn run_with_core(
+                             wheel::Heard::Press(_) if reversing.on() => {}
+                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
+                         }
+-                        ask_car(&mut asker, &car, &wheel, &gauges, holds);
++                        ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
                          continue;
                      }
                      let news = decoder.hear(&message, now);
 +                    // (not before core has spoken: what the unit keeps is not in place then)
-+                    let on = welcomed && telemetry_setting::drives_on();
++                    let on = welcomed && controller.borrow().drives.listens();
 +                    let told = decoder.drive(&message).filter(|_| on);
 +                    if let Some(told) = told {
 +                        let warning = decoder.warnings(now).and_then(|codes| codes.first().copied());
 +                        controller.borrow_mut().drives.hear(told, &message, &decoder.readings(), warning, now);
 +                    }
++                    // A step of the live view with each word on the motion, ten a second.
++                    let live = matches!(told, Some(cardata::Told::Motion(_))) && controller.borrow_mut().drives_live(ui, now);
                      // (what it needs next may follow from what it heard)
-                     ask_car(&mut asker, &car, &wheel, &gauges, holds);
+-                    ask_car(&mut asker, &car, &wheel, &gauges, holds);
++                    ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
                      let Some(car) = &car else {
                          continue;
                      };
@@ -3406,16 +4428,56 @@ index fc8a82fa..6cabfd3e 100644
 -                    if news == cardata::News::Gauges {
 +                    let board = if on { controller.borrow_mut().drives.board(now) } else { timers::Board::default() };
 +                    gauges.hear(car.readings(), board);
-+                    if news != cardata::News::All {
++                    if news != cardata::News::All && !live {
                          continue;
                      }
                      if welcomed && let Some(core) = &client {
-@@ -7942,7 +8182,7 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>,
+@@ -7583,9 +7926,8 @@ fn run_with_core(
+                     let new = car.warnings(now).is_some_and(|codes| warnings.hear(&codes, now));
+                     if !telemetry_setting::warnings() {
+                         warnings.quiet();
+-                        continue;
+                     }
+-                    if !new {
++                    if !(new && telemetry_setting::warnings()) && !live {
+                         continue;
+                     }
+                     // (a new warning: on to the frame)
+@@ -7759,9 +8101,10 @@ fn run_with_core(
+         if welcomed {
+             controller.borrow_mut().arrange_telemetry(begun.elapsed() >= MCU_SPEAKS);
+         }
++        controller.borrow_mut().drives_follow(ui);
+         make_room(ui, gauges.usable());
+         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
+-        ask_car(&mut asker, &car, &wheel, &gauges, holds);
++        ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
+         let ask = controller.borrow_mut().faults_ask.take();
+         if let Some(ask) = ask {
+             fault_asker.start(ask, redraw_later());
+@@ -7920,6 +8263,7 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
+         Act::PlayPause => controller.borrow_mut().media(MediaControl::PlayPause),
+         Act::NextTrack => controller.borrow_mut().media(MediaControl::Next),
+         Act::PreviousTrack => controller.borrow_mut().media(MediaControl::Prev),
++        Act::Lap => controller.borrow_mut().drives.lap(std::time::Instant::now()),
+         // (as the knob's own Home: what is open there decides)
+         Act::Home => {
+             if let Err(e) = tap(ui, "Home") {
+@@ -7930,7 +8274,7 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
+ }
+ 
+ /// Asks for the messages the car's decoder needs now, if there is one.
+-fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: bool) {
++fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: bool, drives: bool) {
+     // (a made-up panel may stand on an MCU that knows nothing of this)
+     if telemetry_setting::demo() {
+         return;
+@@ -7942,7 +8286,7 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>,
          let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
          let now = std::time::Instant::now();
          asker.follow(cardata::Wish {
 -            list: car.list(up, wheel::wanted(&chosen), now),
-+            list: car.list(cardata::For { gauges: up, wheel: wheel::wanted(&chosen), drives: telemetry_setting::drives_on() }, now),
++            list: car.list(cardata::For { gauges: up, wheel: wheel::wanted(&chosen), drives }, now),
              buttons: if holds { wheel.held(&chosen, up, car.wheel_bits(), now) } else { Vec::new() },
              quiet: false,
          });
@@ -4780,20 +5842,20 @@ index f8ff0b93..8901b1f8 100644
      notes()
      glyphs()
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 0ce48f29..44617dfd 100644
+index 0ce48f29..1c4bfd4c 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
 @@ -25,11 +25,12 @@ import { HomePage, HomeTile } from "home.slint";
  import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
  import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
  import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
-+import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesView } from "drives.slint";
++import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState, DrivesView } from "drives.slint";
  import { CompactHome } from "home_compact.slint";
  import { CompactSetupPage } from "setup_compact.slint";
  import { Links, TopBar } from "top_bar.slint";
  
 -export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
-+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState }
++export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState }
  
  export component AppWindow inherits Window {
      in property <string> product-name: "OpenP2000";
@@ -4833,22 +5895,22 @@ index 0ce48f29..44617dfd 100644
                  height: parent.height;
 diff --git a/native/crates/livi-ui/ui/drives.slint b/native/crates/livi-ui/ui/drives.slint
 new file mode 100644
-index 00000000..3ff74731
+index 00000000..5fa0569c
 --- /dev/null
 +++ b/native/crates/livi-ui/ui/drives.slint
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,381 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
 +
-+// OpenP2000 (fork only): the drive recorder's pages under Home > Vehicle: Drives,
-+// one drive, and Timers. Only on the wide screen, 1280x480, so all places are pixels of the
++// OpenP2000 (fork only): the drive recorder's pages under Home > Vehicle: Record (the live
++// view), Drives, one drive, and Timers. Only on the wide screen, 1280x480, so all places are pixels of the
 +// approved artwork (OpenP2000, design/drive-recorder/HANDOFF.md). The
 +// top 50 are the status bar's and the banner of the car's warnings may lie down to 71.
 +// What it shows comes finished from drives_ui.rs.
 +import { Theme } from "theme.slint";
 +
-+export enum DrivesPage { drives, drive, timers }
++export enum DrivesPage { drives, drive, timers, live }
 +
 +export struct DrivesRow { label: string, value: string }
 +export struct DrivesFigure { label: string, number: string, unit: string }
@@ -4869,6 +5931,7 @@ index 00000000..3ff74731
 +    in property <string> line;
 +    in property <string> above;
 +    // One drive.
++    in property <string> note;
 +    in property <string> from;
 +    in property <string> to;
 +    in property <length> cursor-x;
@@ -4887,7 +5950,33 @@ index 00000000..3ff74731
 +    callback move-to(length);
 +}
 +
++// The live view. A touch on its one button, or on an offer, is DrivesState's `open`.
++export global LiveState {
++    in property <bool> recording;
++    in property <string> time;
++    in property <string> places;
++    // The car says something.
++    in property <bool> talks;
++    in property <string> speed;
++    // Of the bar: how far, and where the redline is.
++    in property <float> revs;
++    in property <float> red: 1;
++    in property <string> rpm;
++    in property <string> power;
++    in property <string> force;
++    // To the right and forward, 1 at the rim.
++    in property <float> across;
++    in property <float> along;
++    in property <string> oil;
++    in property <string> coolant;
++    // Three: the lap, the last and the best one; or runs, and the first is empty.
++    in property <[DrivesRow]> laps;
++    // While they are up: what a push does.
++    in property <[string]> offers;
++}
++
 +global Colours {
++    out property <color> red: #ec3a2e;
 +    out property <color> dim: Theme.dark ? #a8a8aa : #505154;
 +    out property <color> unit: Theme.dark ? #c5c4c3 : #363639;
 +    out property <color> accent: Theme.dark ? #ff922f : #ae441d;
@@ -5065,6 +6154,98 @@ index 00000000..3ff74731
 +    }
 +}
 +
++component Button inherits Rectangle {
++    in property <string> text;
++    in property <bool> chosen;
++    in property <bool> dot;
++    callback clicked;
++    height: 56px;
++    border-radius: 8px;
++    background: self.chosen ? Colours.accent : Theme.dark ? #26272a : #cfcfd1;
++    HorizontalLayout {
++        alignment: center;
++        spacing: 12px;
++        if root.dot: Rectangle {
++            width: 16px;
++            Rectangle { y: 20px; width: 16px; height: 16px; border-radius: 8px; background: root.chosen ? (Theme.dark ? #111113 : white) : Colours.red; }
++        }
++        Text {
++            text: root.text;
++            vertical-alignment: center;
++            font-size: 24px;
++            font-weight: 700;
++            color: root.chosen ? (Theme.dark ? #111113 : white) : Theme.text;
++        }
++    }
++    TouchArea { clicked => { root.clicked(); } }
++}
++
++component Known inherits Rectangle {
++    in property <string> label;
++    in property <string> value;
++    Line { x: 0px; base: 412px; text: root.label; color: Colours.dim; }
++    Line { x: 0px; width: root.width; base: 452px; size: 32px; text: root.value; font-weight: 700; }
++}
++
++component Live inherits Rectangle {
++    // The state, at the right of the title.
++    Line { x: 834px; width: 400px; base: 99px; size: 22px; text: LiveState.places; color: Colours.unit; horizontal-alignment: right; }
++    if !LiveState.talks: Line { x: 440px; width: 400px; base: 99px; size: 22px; text: "Waiting for the car"; color: Colours.unit; horizontal-alignment: center; }
++
++    // The engine's speed.
++    Rectangle { x: 46px; y: 132px; width: 1188px; height: 26px; background: Theme.dark ? #1c1d20 : #d6d6d8; }
++    Rectangle { x: 46px; y: 132px; width: 1188px * LiveState.revs; height: 26px; background: LiveState.revs >= LiveState.red ? Colours.red : Colours.accent; }
++    if LiveState.red < 1: Rectangle { x: 46px + 1188px * LiveState.red; y: 126px; width: 3px; height: 38px; background: Colours.red; }
++    Line { x: 46px; base: 214px; text: "Engine"; color: Colours.dim; }
++    rpm := Line { x: 46px; width: self.preferred-width; base: 262px; size: 48px; text: LiveState.rpm; font-weight: 700; overflow: clip; }
++    Line { x: 46px + rpm.width + 9px; base: 262px; size: 22px; text: "rpm"; font-weight: 500; color: Colours.unit; }
++    Line { x: 46px; base: 306px; text: "Power est."; color: Colours.dim; }
++    power := Line { x: 46px; width: self.preferred-width; base: 354px; size: 48px; text: LiveState.power; font-weight: 700; overflow: clip; }
++    Line { x: 46px + power.width + 9px; base: 354px; size: 22px; text: "hp"; font-weight: 500; color: Colours.unit; }
++
++    // The speed.
++    Line { x: 380px; width: 460px; base: 328px; size: 190px; text: LiveState.speed; font-weight: 700; horizontal-alignment: center; overflow: clip; }
++    Line { x: 380px; width: 460px; base: 366px; size: 26px; text: "km/h"; font-weight: 500; color: Colours.unit; horizontal-alignment: center; }
++
++    // The acceleration: the rim is 1 g, the ring within it a half.
++    for r in [98px, 49px]: Rectangle {
++        x: 990px - r; y: 276px - r; width: 2 * r; height: 2 * r;
++        border-radius: r;
++        border-width: 1.5px;
++        border-color: Colours.off;
++    }
++    Rectangle { x: 892px; y: 276px; width: 196px; height: 1px; background: Colours.line; }
++    Rectangle { x: 990px; y: 178px; width: 1px; height: 196px; background: Colours.line; }
++    if LiveState.talks: Rectangle {
++        x: 990px - 9px + 98px * LiveState.across;
++        y: 276px - 9px - 98px * LiveState.along;
++        width: 18px; height: 18px;
++        border-radius: 9px;
++        background: Colours.accent;
++    }
++    force := Line { x: 1114px; width: self.preferred-width; base: 291px; size: 48px; text: LiveState.force; font-weight: 700; overflow: clip; }
++    Line { x: 1114px + force.width + 7px; base: 291px; size: 22px; text: "g"; font-weight: 500; color: Colours.unit; }
++
++    Rule { x: 46px; y: 384px; width: 1188px; }
++    if LiveState.offers.length == 0: Rectangle {
++        Known { x: 46px; width: 140px; label: "Oil"; value: LiveState.oil; }
++        Known { x: 196px; width: 140px; label: "Coolant"; value: LiveState.coolant; }
++        for lap[i] in LiveState.laps: Known { x: 356px + 190px * i; width: 180px; label: lap.label; value: lap.value; }
++        if !LiveState.recording: Button { x: 984px; y: 401px; width: 250px; text: "Record"; dot: true; chosen: DrivesState.at == 0; clicked => { DrivesState.open(0); } }
++        if LiveState.recording: Rectangle {
++            Line { x: 934px; width: 300px; base: 418px; size: 22px; text: "Push: lap or stop"; font-weight: 500; horizontal-alignment: right; }
++            Line { x: 934px; width: 300px; base: 450px; size: 22px; text: "Turn: phone"; color: Colours.unit; horizontal-alignment: right; }
++            TouchArea { x: 934px; y: 388px; width: 346px; height: 92px; clicked => { DrivesState.open(0); } }
++        }
++    }
++    for offer[i] in LiveState.offers: Button {
++        x: 46px + 404px * i; y: 401px; width: 380px;
++        text: offer;
++        chosen: DrivesState.at == i;
++        clicked => { DrivesState.open(i); }
++    }
++}
++
 +export component DrivesView inherits Rectangle {
 +    // The page's own places count from the top of the screen.
 +    in property <length> top;
@@ -5085,12 +6266,19 @@ index 00000000..3ff74731
 +        stroke: Colours.accent;
 +        stroke-width: 2.5px;
 +    }
-+    Line { x: 85px; width: 505px; base: 99px; size: 31px; text: DrivesState.title; font-weight: 500; }
++    property <bool> live: DrivesState.page == DrivesPage.live;
++    if !root.live || !LiveState.recording: Line { x: 85px; width: 505px; base: 99px; size: 31px; text: root.live ? "Record" : DrivesState.title; font-weight: 500; }
++    if root.live && LiveState.recording: Rectangle {
++        Rectangle { x: 85px; y: 79px; width: 18px; height: 18px; border-radius: 9px; background: Colours.red; }
++        Line { x: 116px; width: 280px; base: 99px; size: 31px; text: LiveState.time; font-weight: 500; }
++    }
++    if DrivesState.page == DrivesPage.drive: Line { x: 390px; width: 844px; base: 99px; size: 22px; text: DrivesState.note; color: Colours.unit; horizontal-alignment: right; }
 +    TouchArea { x: 19px; y: 62px; width: 581px; height: 52px; clicked => { DrivesState.back(); } }
-+    Rule { x: 19px; y: 114px; width: DrivesState.page == DrivesPage.drive ? 1242px : 581px; }
++    Rule { x: 19px; y: 114px; width: DrivesState.page == DrivesPage.drive || root.live ? 1242px : 581px; }
 +    if DrivesState.page == DrivesPage.drives: Drives {}
 +    if DrivesState.page == DrivesPage.drive: OneDrive {}
 +    if DrivesState.page == DrivesPage.timers: Timers {}
++    if root.live: Live {}
 +}
 diff --git a/native/crates/livi-ui/ui/home.slint b/native/crates/livi-ui/ui/home.slint
 index dbef3e30..559d3c85 100644
@@ -5128,3 +6316,6 @@ index 1ae8dcf4..8c6000e7 100644
  
  export global SettingsState {
      in property <ScreenKind> kind;
+-- 
+2.50.1 (Apple Git-155)
+

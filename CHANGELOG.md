@@ -13,8 +13,9 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-- Settings > Car > Drive recorder, off by default and only with the modified MCU: times 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile by itself, on a fourth telemetry page and under Home > Vehicle. *Offline.*
-- With it on, each drive is logged. The web interface has a new page, Drives: graphs with one cursor, and Save to phone. The graphs are gone when the unit switches off; only a summary is kept on it. No position is recorded. *Offline.*
+- New under Home > Vehicle, only with the modified MCU: Record. A live view of speed, engine, estimated power, acceleration and temperatures, with laps. Nothing is recorded until you start it; turn the knob to go to CarPlay and back while it goes on. *Offline.*
+- Timers for 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile, under Vehicle and on a fourth telemetry page while recording. *Offline.*
+- The web interface has a new page, Drives: the way you took, laps, graphs, Save to phone, and a file for lap timer apps. A recording has the car's position in it, and is gone when the unit switches off; only a summary is kept. *Offline.*
 
 ## 0.13.0 (2026-12-29)
 
