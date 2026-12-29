@@ -1,6 +1,6 @@
 # The telemetry panel at start, and the menus (2026-12-29)
 
-**Offline only.** Patches 0562 to 0564, built for ARM and run in the simulator and
+**Offline only.** Patches 0562 to 0564 and 0566, built for ARM and run in the simulator and
 under qemu-arm. None has run on a unit. The qemu times below compare two builds;
 they are not times of the unit.
 
@@ -87,6 +87,21 @@ which is near the noise; qemu does not show slow memory. On the unit the gain sh
 larger, but that is an expectation. The frame log (`OPENP2000_FRAME_LOG=1`) on the car
 would tell. Copying the frame to the display (504,300 pixels a step) is unchanged.
 
+**Patch 0566 (2026-12-30): the highlighted row was blended twice**, a gradient and a flat
+7 % tint over all of it. The tint is now mixed into the gradient's stops, which gives the
+same colours by calculation and at most 3 of 255 levels of rounding in the picture. The
+small panel's highlight was one flat colour already and does not change.
+
+Medians of seven runs under qemu, one at a time, the two builds in turn:
+
+| Step | Before | After |
+|---|---|---|
+| About, list scrolls | 5.2 ms | 4.6 ms |
+| About, row to row | 3.8 ms | 3.6 ms |
+
+Single runs spread by more than the gain (4.2-6.2 ms for a scrolled step). A round of three
+with several pages timed at the same time did not show it clearly.
+
 ## Checks
 
 - `cargo test` of the UI example: 179 passed (new ones for the glass, the reading order,
@@ -98,7 +113,12 @@ would tell. Copying the frame to the display (504,300 pixels a step) is unchange
 - 0564: 48 tests of the renderer passed, with a new one for the fills. The framebuffer before
   and after it compared on 1,487 knob steps, at 1280x480 and 400x240, right after the press
   and 400 ms later: no byte differs. `--check` again for both cars: passed.
-- The three patches apply on the series up to 0561.
+- 0566: the UI's 179 and the settings model's 315 tests passed again, and `--check` for both
+  cars. The framebuffer before and after it on 1,487 knob steps, right after the press and
+  400 ms later: at 1280x480 (719 steps) no channel is off by more than 3 levels, at 400x240
+  (768 steps) no byte differs. A row held down by touch: the same on the small panel; on the
+  wide one the simulator took no touch, so its pressed colours are checked by calculation only.
+- The patches apply on the series up to 0561; 0566 applies with and without 0565.
 
 Not run: anything on a unit, a release image, the link order made again (`build.sh order`),
 the tests of core and the video path (not changed).

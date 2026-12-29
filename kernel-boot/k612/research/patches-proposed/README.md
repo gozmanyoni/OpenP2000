@@ -11,7 +11,7 @@ them by hand.
 <https://github.com/ThomasHack/OpenP2000> (2026-12-24), with his authorship; since 2026-12-25 fitted to LIVI 11
 where it conflicted. 0520 is left out: LIVI 11 does the same itself. `0537` to `0539` are this repository's own;
 `0538` puts the PCM 3.0's values behind a car profile. `0540` to `0543` fit the
-series to LIVI 11. New patches continue from 0565.
+series to LIVI 11. New patches continue from 0567 (0565 is the drive recorder's, in its own pull request).
 
 ```bash
 git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 85a9bd23
@@ -217,6 +217,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0562 | Telemetry panel: plain glass is up at once, from the UI's thread; the panel's thread runs at normal priority until its first page is up and needs only that page's picture for it. Unit tests, simulator only (2026-12-29); not on a unit. `../panel-and-menu-speed-20261229.md` |
 | 0563 | Menus: the settings menu's large picture follows 120 ms after the knob rests; the look for seams reads edges only; no frame fingerprint in the unit's loop; the framebuffer is mapped. Settled pictures identical to before on 780 knob steps; simulator only (2026-12-29); not on a unit. Same note |
 | 0564 | The software renderer does not fill a plain ground that the next one covers: 43 % fewer pixels written for a step of a scrolled list, 33 % for a step between rows. Same picture on 1,487 knob steps at both screen sizes; simulator only (2026-12-29); not on a unit. Same note |
+| 0566 | Menus: the highlighted row is painted once; its flat tint is mixed into the gradient's colours. At most 3 of 255 levels off on 719 knob steps on the wide screen, the same picture on 768 on the small one; simulator only (2026-12-30); not on a unit. Applies with and without 0565. Same note |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 
