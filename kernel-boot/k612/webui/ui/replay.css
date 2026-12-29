@@ -1,0 +1,34 @@
+/* A drive, replayed (replay.js); also the style of the saved file. */
+.rp{position:fixed;inset:0;z-index:5;overflow:auto;background:#000;color:#f3f1ed;font-family:Roboto,-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:none}
+.rp *{box-sizing:border-box}
+.rp .pg{position:relative;width:100%;min-width:320px;max-width:430px;height:900px;margin:0 auto;overflow:hidden}
+.rp .pg>*{position:absolute;margin:0;white-space:nowrap}
+.rp canvas{left:0;top:0;width:100%;height:844px;border:0;border-radius:0;background:none;touch-action:pan-y}
+.rp button{border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}
+.rp .bk{left:0;top:14px;height:44px;padding:0 16px;color:#ff922f;font-size:16px;font-weight:500;line-height:49px}
+.rp h1{left:16px;right:16px;top:57px;font-size:26px;font-weight:700;line-height:32px;overflow:hidden;text-overflow:ellipsis}
+.rp .sm{left:16px;right:16px;top:89px;color:#a8a8aa;font-size:15px;line-height:24px}
+.rp .nm{left:16px;color:#a8a8aa;font-size:14px;line-height:22px}
+.rp .rd{right:16px;font-size:16px;font-weight:700;line-height:22px}
+.rp .g{top:675px;font-size:24px;font-weight:700;line-height:33px}
+.rp .gw{top:705px;color:#a8a8aa;font-size:14px;line-height:24px}
+.rp .sv{top:742px;right:16px;height:40px;border-radius:8px;background:#ff922f;color:#111;font-size:16px;font-weight:700}
+.rp .ck{left:16px;top:803px;font-size:15px;font-weight:700;line-height:28px}
+.rp .ft{right:16px;top:803px;color:#a8a8aa;font-size:14px;line-height:28px}
+.rp .ft.pt{left:96px;top:796px;padding-left:9px;border-left:3px solid #ec3a2e;color:#f3f1ed;line-height:19px;white-space:normal}
+.rp .ld{left:16px;right:16px;top:181px;text-align:center;font-size:17px;font-weight:500;line-height:28px;white-space:normal}
+.rp .cs{left:0;right:0;top:848px;height:44px;color:#a8a8aa;font-size:14px}
+.rp.wait .data{display:none}
+.rp:not(.wait) .ld{display:none}
+.dd{position:fixed;inset:0;z-index:6;background:rgba(0,0,0,.78);font-family:Roboto,-apple-system,system-ui,sans-serif;color:#f3f1ed}
+.dd>div{position:absolute;left:24px;right:24px;top:50%;max-width:382px;margin:-120px auto 0;padding:29px 16px 16px 41px;border-radius:14px;background:#1d1e22}
+.dd>div:before{content:"";position:absolute;left:22px;top:29px;width:4px;height:94px;border-radius:2px;background:#ec3a2e}
+.dd h1{margin:0;font-size:22px;font-weight:700;line-height:36px}
+.dd p{margin:0;font-size:16px;line-height:28px;color:#c5c4c3}
+.dd .rb{display:flex;gap:10px;margin:22px 0 0 -25px}
+.dd button{flex:1;height:44px;border:0;border-radius:8px;background:#38393e;color:#f3f1ed;font:700 16px Roboto,-apple-system,system-ui,sans-serif;cursor:pointer}
+.dd button.go{background:#ec3a2e;color:#fff}
+.dl{list-style:none;margin:0;padding:0}
+.dl button{display:block;width:100%;padding:12px 0;border:0;border-bottom:1px solid var(--line);background:none;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.dl button:disabled{cursor:default}
+.dl b{font-size:17px;font-weight:600}.dl span{display:block;color:var(--dim);font-size:13px}

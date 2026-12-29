@@ -3,9 +3,12 @@
 # Copyright (C) 2026 Yoni Gozman
 """Write a mock unit tree (the files openp2000-webui reads) into DIR.
 Values are invented but shaped like the unit's (6.12 kernel, ~174 MiB RAM,
-UBI p2000-state, MCU listener log). usage: mktree.py DIR"""
+UBI p2000-state, MCU listener log). usage: mktree.py DIR [--drives]"""
+import math
 import os
+import struct
 import sys
+import time
 
 d = sys.argv[1]
 
@@ -95,4 +98,46 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../instal
     w("/lib/p2000/wifi-country.tab", f.read())
 w("/run/p2000-ap.info", "country=00\nband=2.4\nchannel=6\n")
 mkdir("/newroot/var/lib")
+# --drives: the drive recorder (research/drive-recorder-20261229.md): two drives with their logs, one of which
+# goes on, and two of which only the summary is kept
+def drives():
+    w("/newroot/var/lib/openp2000/telemetry.conf", "beside=on\ndrives=on\ntelemetry=on\n")
+    NONE = 0xffffffff
+
+
+    def summary(id_, start, seconds, metres, fuel, first=0, oil=101, power=212, peak=38):
+        return struct.pack("<6IhHH", id_, start, seconds, metres, fuel, first, oil, power, peak).ljust(128, b"\0")
+
+
+    def second(s, of):
+        out = b""
+        for i in range(10):
+            t = (s + i / 10) / of
+            hump = abs(math.sin(9 * t)) * (0.45 + 0.55 * math.sin(math.pi * t))
+            speed = 132 * hump if 0.03 < t < 0.98 else 0
+            rpm = int(800 + 5200 * abs(math.sin(31 * t)) * (0.4 + 0.6 * hump))
+            torque = 380 * max(0, math.sin(47 * t)) * hump
+            along, across = 0.42 * math.cos(47 * t) * hump, 0.6 * math.sin(23 * t) * hump
+            out += struct.pack("<HhhHhBB", int(speed * 10), int(along / 0.0025493), int(across / 0.0025493), rpm, int(torque * 2), int(torque / 4), 9)
+        warm = 1 - math.exp(-6 * s / of)
+        return out + struct.pack("<BBBBHH", int(48 + 30 + 62 * warm), int(48 + 22 + 80 * warm), int((12.5 + 40) * 2), 41, 1385, 0)
+
+
+    def raw(path, data):
+        p = os.path.join(d, path.lstrip("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+
+
+    today = int(time.time()) // 86400 * 86400
+    old = [summary(3, NONE, 300, 2100, NONE, oil=-32768, power=65535), summary(4, today - 2 * 86400 + 36300, 5460, 142300, 13200)]
+    new = [(5, today - 86400 + 77400, 1100, 14800, 1900), (6, today + 64680, 2640, 31400, 4100)]
+    raw("/newroot/var/lib/openp2000/drives.dat", b"OPDRIVE1" + bytes(240) + b"".join(old) + summary(*new[0]))
+    for one in new:
+        raw(f"/run/openp2000-drives/{one[0]}.log", summary(*one) + b"".join(second(s, one[2]) for s in range(one[2])))
+
+
+if "--drives" in sys.argv[2:]:
+    drives()
 print(d)
