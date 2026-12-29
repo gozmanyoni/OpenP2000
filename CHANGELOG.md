@@ -13,6 +13,9 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
+- The telemetry panel shows its glass as soon as it is wanted at start; the gauges follow when they are read. *Offline.*
+- Turning the knob in the Settings menu redraws about a fifth of what it did: the large picture on the right follows when the knob rests. Other menus do less work for each step. *Offline.*
+
 By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)):
 
 - The Wi-Fi watcher takes about a seventh of the processor time for its look at the logs, which it does every 10 seconds. With Android Auto running that filled the processor for about 2 seconds each time on a PCM 3.0 (*offline*: same results, not yet run on a unit).
