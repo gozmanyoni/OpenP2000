@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- The Wi-Fi watcher takes about a seventh of the processor time for its look at the logs, which it does every 10 seconds. With Android Auto running that filled the processor for about 2 seconds each time on a PCM 3.0 (*offline*: same results, not yet run on a unit).
 
 ## 0.13.0 (2026-12-29)
 

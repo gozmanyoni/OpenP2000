@@ -234,11 +234,13 @@ ww_bound() { [ "$(readlink "$WW_SYS/bus/usb/devices/$ww_if/driver" 2>/dev/null |
 # ww_k_ts (usb1's musb "three-strikes" errors) and ww_k_sig ("COUNT LAST": the
 # rtw88 lines of WW_SIG_RE for a device on usb1's bus; lines for usb0 never
 # count), and ww_k_fresh (the next ww_latched uses this read, not a new one).
+# grep first, for the plain words every such line has: awk alone needs seconds of the
+# one processor for a full kernel log, at every check.
 ww_kscan() {
 	wv_b=$(ww_bus) || wv_b=none
 	wv_m=$(ww_musb) || wv_m=none
 	wv_d="$WW_DRV $wv_b-[0-9.]+:[0-9.]+: "
-	ww_k=$(dmesg 2>/dev/null | awk -v sig="$wv_d($WW_SIG_RE)" -v rx="${wv_d}rx: urb error [-0-9]+, submitted again [(][0-9]+ so far[)]" -v ts="$wv_m: ep[0-9]* [RT]X three-strikes error" '
+	ww_k=$(dmesg 2>/dev/null | grep -F -e "$WW_DRV $wv_b-" -e 'three-strikes error' | awk -v sig="$wv_d($WW_SIG_RE)" -v rx="${wv_d}rx: urb error [-0-9]+, submitted again [(][0-9]+ so far[)]" -v ts="$wv_m: ep[0-9]* [RT]X three-strikes error" '
 		$0 ~ rx { s = $0; sub(/.*submitted again \(/, "", s); sub(/ so far\).*/, "", s); r = s + 0 }
 		$0 ~ sig { n++; l = $0 }
 		$0 ~ ts { t++ }
@@ -441,12 +443,13 @@ ww_session_check() {
 # lines: a CarPlay session on the Wi-Fi or USB), ww_cst ("CarPlayStartSession
 # sent" lines) and ww_cst_at (the uptime in the newest of those, whole seconds)
 # from LIVI's core log, in one pass, and only when the log's size changed (it
-# is only rotated when core starts, so it grows during a drive)
+# is only rotated when core starts, so it grows during a drive); grep first, as in ww_kscan
 ww_core_counts() {
 	wv_z=$(ls -l "$WW_ROOT/tmp/livi-core.log.1" "$WW_ROOT/tmp/livi-core.log" 2>/dev/null | awk '{ n += $5 } END { print n + 0 }')
 	[ "$wv_z" = "$ww_core_size" ] && return 0
 	ww_core_size=$wv_z
 	set -- $(cat "$WW_ROOT/tmp/livi-core.log.1" "$WW_ROOT/tmp/livi-core.log" 2>/dev/null |
+		grep -E "phone connected|CarPlayStartSession sent|$WW_SESSION_RE" |
 		awk -v se="$WW_SESSION_RE" '/phone connected/ { p++ } $0 ~ se { s++ }
 			/CarPlayStartSession sent/ { c++; a = ""; if (match($0, /\[uptime [0-9]+/)) a = substr($0, RSTART + 8, RLENGTH - 8) }
 			END { print p + 0, s + 0, c + 0, a }')
