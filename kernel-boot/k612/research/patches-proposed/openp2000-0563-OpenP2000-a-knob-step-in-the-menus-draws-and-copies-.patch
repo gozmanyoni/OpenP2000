@@ -1,0 +1,445 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:16:32 +1100
+Subject: [PATCH 563/563] OpenP2000: a knob step in the menus draws and copies
+ less
+
+The settings menu's large picture follows 120 ms after the knob rests instead of being drawn on each step. The look for seams reads the edges of what was drawn, not all of it, the frame's fingerprint is not made where nothing uses it, and the framebuffer is mapped.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ .../livi-ui/examples/openp2000_simulator.rs   | 231 +++++++++++++++++-
+ native/crates/livi-ui/ui/settings/view.slint  |  36 ++-
+ 2 files changed, 250 insertions(+), 17 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index fc8a82fa..07200214 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -3178,7 +3178,7 @@ fn snapshot(
+     // where an item ends between two pixels (`seams`): draw those again as
+     // whole pixels and write them with this frame.
+     let mut rects = rects;
+-    if fast && rendered && !HOLES.with(Cell::get) {
++    if fast && rendered && !HOLES.with(Cell::get) && rects.iter().any(|&rect| unpainted_edge(&shadow, width as usize, rect)) {
+         let strips = seams(&shadow, width as usize, height as usize, &rects);
+         if !strips.is_empty() {
+             use i_slint_core::lengths::{LogicalPoint, LogicalRect, LogicalSize};
+@@ -3227,7 +3227,10 @@ fn snapshot(
+                 .into_iter()
+                 .fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+         };
+-        let fingerprint = if fast {
++        // (the core loop has no use for it, and it reads all that was drawn again)
++        let fingerprint = if LEAN.with(Cell::get) {
++            0
++        } else if fast {
+             // Changes whenever a changed region differs; not a whole-frame hash.
+             // Each region's place and every eighth pixel of it: folding every
+             // pixel took longer than writing them (a scrolled list is about
+@@ -7339,7 +7342,7 @@ fn run_with_core(
+             // connecting overlay above keeps its independent 100 ms cadence.
+             None if !reversing.on()
+                 && matches!(ui.get_page(), Page::Home | Page::Settings | Page::Media)
+-                && ui.window().has_active_animations() =>
++                && (ui.window().has_active_animations() || picture_due(ui)) =>
+             {
+                 match rx.recv_timeout(Duration::from_millis(24)) {
+                     Ok(msg) => msg,
+@@ -7823,6 +7826,18 @@ fn thin_runs(flags: &[bool], thin: usize) -> Vec<(usize, usize)> {
+     runs
+ }
+ 
++/// Whether a pixel at the edge of a repainted rectangle, up to two deep, was not
++/// drawn on. A seam ([`seams`]) comes from rounding the rectangle outwards, so
++/// it is there or nowhere; looking for one everywhere would read all that was
++/// drawn from memory once more, which on the unit is a good part of a frame.
++fn unpainted_edge(pixels: &[PremultipliedRgbaColor], width: usize, (x, y, w, h): (usize, usize, usize, usize)) -> bool {
++    let hole = |line: &[PremultipliedRgbaColor]| line.iter().any(|p| p.alpha == 0);
++    (0..h).any(|row| {
++        let line = &pixels[(y + row) * width + x..][..w];
++        if row < 2 || row + 2 >= h || w <= 4 { hole(line) } else { hole(&line[..2]) || hole(&line[w - 2..]) }
++    })
++}
++
+ /// Pixel rows and columns that a partial repaint cleared and did not draw.
+ ///
+ /// Slint's partial renderer clears the changed region rounded outwards to
+@@ -7888,6 +7903,12 @@ fn page_is_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+         && !ui.window().has_active_animations()
+ }
+ 
++/// The settings menu's large picture still has to follow the knob: its timer
++/// runs on the loop's clock.
++fn picture_due(ui: &AppWindow) -> bool {
++    ui.get_page() == Page::Settings && ui.global::<SettingsState>().get_picture_due()
++}
++
+ /// Home is up and nothing lies over it. (Its own animations are at the left.)
+ fn home_is_clear(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+     ui.get_page() == Page::Home && !ui.global::<Ui>().get_compact() && nothing_over_page(ui, c, reversing)
+@@ -8198,10 +8219,52 @@ struct FbFix {
+     reserved: [u16; 2],
+ }
+ 
++/// The display's memory, or a file's in its place, as this process sees it.
++struct FbMemory {
++    at: *mut u8,
++    len: usize,
++}
++impl FbMemory {
++    /// `None` if it cannot be mapped: then rows are written with a system call each.
++    fn map(file: &std::fs::File, len: usize) -> Option<Self> {
++        use std::os::fd::AsRawFd;
++        // SAFETY: a new shared mapping of an open file; the kernel refuses what it does not have.
++        let at = unsafe {
++            let access = libc::PROT_READ | libc::PROT_WRITE;
++            libc::mmap(std::ptr::null_mut(), len, access, libc::MAP_SHARED, file.as_raw_fd(), 0)
++        };
++        (at != libc::MAP_FAILED).then_some(Self { at: at.cast(), len })
++    }
++    fn write(&self, bytes: &[u8], offset: usize) {
++        assert!(offset <= self.len && bytes.len() <= self.len - offset);
++        // SAFETY: within the mapping (checked above), which is no Rust object.
++        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.at.add(offset), bytes.len()) };
++    }
++}
++impl Drop for FbMemory {
++    fn drop(&mut self) {
++        // SAFETY: the mapping made in `map`.
++        unsafe { libc::munmap(self.at.cast(), self.len) };
++    }
++}
++
++/// One pixel for the display in its usual layout (blue, green, red, alpha), as
++/// `visible` says it. Without a branch, so that the compiler does several at once.
++#[inline(always)]
++fn bgra(p: &PremultipliedRgbaColor, holes: bool, over_video: bool) -> [u8; 4] {
++    let v = u32::from_le_bytes([p.red, p.green, p.blue, p.alpha]);
++    let turned = 0xff00_0000 | (v & 0xff) << 16 | v & 0xff00 | v >> 16 & 0xff;
++    let floor = u32::from_le_bytes([KEY_FLOOR, KEY_FLOOR, KEY_FLOOR, 0xff]);
++    let above = !u32::from_le_bytes([KEY_FLOOR - 1, KEY_FLOOR - 1, KEY_FLOOR - 1, 0xff]);
++    let shown = if over_video & (v & above == 0) { floor } else { turned };
++    (if holes & (v >> 24 == 0) { 0 } else { shown }).to_le_bytes()
++}
++
+ struct LinuxFramebuffer {
+     file: std::fs::File,
+     var: FbVar,
+     fix: FbFix,
++    memory: Option<FbMemory>,
+ }
+ impl LinuxFramebuffer {
+     #[cfg(target_os = "linux")]
+@@ -8266,7 +8329,11 @@ impl LinuxFramebuffer {
+         if row_end > u64::from(fix.line_length) || end > u64::from(fix.smem_len) {
+             return Err("framebuffer stride/offset exceeds mapped storage".into());
+         }
+-        Ok(Self { file, var, fix })
++        let memory = FbMemory::map(&file, end as usize);
++        if memory.is_none() {
++            println!("openp2000-ui: the framebuffer cannot be mapped: {}", std::io::Error::last_os_error());
++        }
++        Ok(Self { file, var, fix, memory })
+     }
+     #[cfg(not(target_os = "linux"))]
+     fn open(_path: &Path, _width: u32, _height: u32) -> Result<Self, Box<dyn std::error::Error>> {
+@@ -8313,6 +8380,7 @@ impl LinuxFramebuffer {
+             msb_right: 0,
+         };
+         Ok(Self {
++            memory: FbMemory::map(&file, len as usize),
+             file,
+             var: FbVar {
+                 xres: width,
+@@ -8330,6 +8398,16 @@ impl LinuxFramebuffer {
+             },
+         })
+     }
++    fn put(&self, bytes: &[u8], offset: u64) -> std::io::Result<()> {
++        use std::os::unix::fs::FileExt;
++        match &self.memory {
++            Some(memory) => {
++                memory.write(bytes, offset as usize);
++                Ok(())
++            }
++            None => self.file.write_all_at(bytes, offset),
++        }
++    }
+     #[cfg(test)]
+     fn write(&self, pixels: &[PremultipliedRgbaColor]) -> std::io::Result<()> {
+         let width = self.var.xres as usize;
+@@ -8338,13 +8416,12 @@ impl LinuxFramebuffer {
+     /// The whole display as holes: zeros, in one pass over the file's rows
+     /// (the bytes of `write_rect` for a frame of alpha 0 under `HOLES`).
+     fn write_holes(&self) -> std::io::Result<()> {
+-        use std::os::unix::fs::FileExt;
+         let bytes = (self.var.bits_per_pixel / 8) as usize;
+         let row = vec![0u8; self.var.xres as usize * bytes];
+         for y in 0..self.var.yres as u64 {
+             let offset = (u64::from(self.var.yoffset) + y) * u64::from(self.fix.line_length)
+                 + u64::from(self.var.xoffset) * bytes as u64;
+-            self.file.write_all_at(&row, offset)?;
++            self.put(&row, offset)?;
+         }
+         Ok(())
+     }
+@@ -8375,7 +8452,6 @@ impl LinuxFramebuffer {
+         w: usize,
+         h: usize,
+     ) -> std::io::Result<()> {
+-        use std::os::unix::fs::FileExt;
+         let bytes = (self.var.bits_per_pixel / 8) as usize;
+         let component = |v: u8, b: FbBitfield| -> u32 {
+             if b.length == 0 {
+@@ -8413,10 +8489,7 @@ impl LinuxFramebuffer {
+             let line = of(line_y - y);
+             if bgrx {
+                 for (out, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+-                    *out = match visible(p, holes, over_video) {
+-                        Some((red, green, blue)) => [blue, green, red, 0xff],
+-                        None => [0; 4],
+-                    };
++                    *out = bgra(p, holes, over_video);
+                 }
+             } else {
+                 for (out, p) in row.chunks_exact_mut(bytes).zip(line) {
+@@ -8436,7 +8509,7 @@ impl LinuxFramebuffer {
+             let offset = (u64::from(self.var.yoffset) + line_y as u64)
+                 * u64::from(self.fix.line_length)
+                 + (u64::from(self.var.xoffset) + x as u64) * bytes as u64;
+-            self.file.write_all_at(&row, offset)?;
++            self.put(&row, offset)?;
+         }
+         Ok(())
+     }
+@@ -8515,6 +8588,71 @@ mod framebuffer_tests {
+         assert_eq!(wifi_text("", "5 GHz"), "Wi-Fi changes to 5 GHz at the next start.", "no tool, no answer");
+     }
+ 
++    /// Drawn several at once, a pixel is what `visible` says it is.
++    #[test]
++    fn a_pixel_for_the_display_is_the_visible_one() {
++        let some = [0u8, 1, 3, 4, 5, 127, 252, 255];
++        for i in 0..some.len().pow(3) * 4 {
++            let (red, green, blue) = (some[i % 8], some[i / 8 % 8], some[i / 64 % 8]);
++            let alpha = [0, 1, 254, 255][i / 512];
++            let p = PremultipliedRgbaColor { red, green, blue, alpha };
++            for (holes, over_video) in [(false, false), (false, true), (true, false), (true, true)] {
++                let said = visible(&p, holes, over_video).map_or([0; 4], |(r, g, b)| [b, g, r, 0xff]);
++                assert_eq!(bgra(&p, holes, over_video), said, "{p:?} {holes} {over_video}");
++            }
++        }
++    }
++
++    /// The display's memory gets the bytes that system calls would write, and no others.
++    #[test]
++    fn a_mapped_framebuffer_is_written_like_a_file() {
++        let dir = std::env::temp_dir().join(format!("openp2000-fb-map-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let (width, height) = (40usize, 9usize);
++        let pixels: Vec<_> = (0..width * height)
++            .map(|i| PremultipliedRgbaColor { red: i as u8, green: (i / 3) as u8, blue: (i * 7) as u8, alpha: 255 })
++            .collect();
++        let files = [true, false].map(|mapped| {
++            let path = dir.join(format!("{mapped}"));
++            std::fs::write(&path, vec![0x5a; width * height * 4]).unwrap();
++            let mut fb = LinuxFramebuffer::raw(&path, width as u32, height as u32).unwrap();
++            assert!(fb.memory.is_some());
++            if !mapped {
++                fb.memory = None;
++            }
++            for (x, y, w, h) in [(3, 2, 11, 4), (39, 8, 1, 1), (0, 0, 40, 1)] {
++                fb.write_rect(&pixels, x, y, w, h).unwrap();
++            }
++            let some = std::fs::read(&path).unwrap();
++            fb.write_holes().unwrap();
++            assert!(std::fs::read(&path).unwrap().iter().all(|b| *b == 0));
++            some
++        });
++        assert_eq!(files[0], files[1]);
++        assert_eq!(files[0][(5 * width + 20) * 4..][..4], [0x5a; 4]);
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
++    #[test]
++    fn an_unpainted_edge_is_found_at_every_side() {
++        let (width, height) = (30usize, 20usize);
++        let paint = PremultipliedRgbaColor { alpha: 255, ..Default::default() };
++        let rect = (5, 4, 12, 9);
++        for y in 0..height {
++            for x in 0..width {
++                let mut pixels = vec![paint; width * height];
++                pixels[y * width + x].alpha = 0;
++                let inside = (5..17).contains(&x) && (4..13).contains(&y);
++                let deep = (7..15).contains(&x) && (6..11).contains(&y);
++                assert_eq!(unpainted_edge(&pixels, width, rect), inside && !deep, "{x} {y}");
++            }
++        }
++        assert!(!unpainted_edge(&vec![paint; width * height], width, (0, 0, width, height)));
++        let mut narrow = vec![paint; width * height];
++        narrow[8 * width + 7].alpha = 0;
++        assert!(unpainted_edge(&narrow, width, (6, 4, 3, 9)));
++    }
++
+     #[test]
+     fn linux_framebuffer_uapi_layouts_follow_target_word_size() {
+         assert_eq!(std::mem::size_of::<FbBitfield>(), 12);
+@@ -8534,6 +8672,7 @@ mod framebuffer_tests {
+         let path = std::env::temp_dir().join(format!("openp2000-fb-{}.bin", std::process::id()));
+         std::fs::write(&path, [0xcc; 64]).unwrap();
+         let fb = LinuxFramebuffer {
++            memory: None,
+             file: std::fs::OpenOptions::new()
+                 .read(true)
+                 .write(true)
+@@ -8612,6 +8751,7 @@ mod framebuffer_tests {
+             msb_right: 0,
+         };
+         let fb = LinuxFramebuffer {
++            memory: None,
+             file: std::fs::OpenOptions::new()
+                 .read(true)
+                 .write(true)
+@@ -8820,6 +8960,73 @@ mod list_render_tests {
+         pixels
+     }
+ 
++    /// The settings menu's large picture follows when the knob rests; the mark at once.
++    #[test]
++    fn the_menus_picture_waits_for_the_knob_and_a_page_does_not_wait_for_its_picture() {
++        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
++        slint::platform::set_platform(Box::new(FramebufferPlatform(window.clone()))).unwrap();
++        let ui = AppWindow::new().unwrap();
++        window.set_size(PhysicalSize::new(W as u32, H as u32));
++        ui.show().unwrap();
++        let mut c = Controller::new();
++        let key = |c: &mut Controller, name: &str| {
++            let text = key_text(name).unwrap();
++            c.key(&ui, text.as_str(), true);
++            c.key(&ui, text.as_str(), false);
++        };
++        c.open_page(&ui, Page::Settings);
++        let mut pixels = vec![PremultipliedRgbaColor::default(); W * H];
++        while frame(&window, &mut pixels) > 0 {}
++        assert!(!picture_due(&ui));
++        // To System, faster than the picture follows: only the list is drawn
++        // (it scrolls for the last row), nothing at the picture's place.
++        let right = |p: &[PremultipliedRgbaColor]| {
++            p.chunks(W).flat_map(|l| l[W * 6 / 10..].iter().map(|c| (c.red, c.green, c.blue))).collect::<Vec<_>>()
++        };
++        let before = right(&pixels);
++        let at = c.rows.iter().position(|r| r.label == "System").unwrap();
++        for step in 0..=at {
++            key(&mut c, "Down");
++            let drawn = frame(&window, &mut pixels);
++            assert!(drawn > 0 && drawn < (W * H / 2) as u32, "step {step}: {drawn} px");
++            assert!(right(&pixels) == before, "step {step}");
++            assert!(picture_due(&ui), "step {step}");
++        }
++        // The knob rests: one frame with the picture, then none.
++        advance(200);
++        assert!(!picture_due(&ui));
++        assert!(frame(&window, &mut pixels) > 0);
++        assert!(right(&pixels) != before);
++        assert_eq!(frame(&window, &mut pixels), 0);
++        // What is up then is the whole picture.
++        let rgb = |p: &[PremultipliedRgbaColor]| p.iter().map(|c| (c.red, c.green, c.blue)).collect::<Vec<_>>();
++        assert!(rgb(&pixels) == rgb(&whole(&window)));
++        frame(&window, &mut pixels);
++        // A push while a picture is owed: the page has its own at once.
++        key(&mut c, "Up");
++        key(&mut c, "Down");
++        key(&mut c, "Up");
++        frame(&window, &mut pixels);
++        assert!(picture_due(&ui));
++        key(&mut c, "Enter");
++        frame(&window, &mut pixels);
++        assert!(!picture_due(&ui));
++        // Away from Settings with one owed: the loop does not go on ticking.
++        c.open_page(&ui, Page::Settings);
++        frame(&window, &mut pixels);
++        key(&mut c, "Down");
++        key(&mut c, "Down");
++        frame(&window, &mut pixels);
++        ui.set_page(Page::Home);
++        assert!(!picture_due(&ui));
++        ui.set_page(Page::Settings);
++        frame(&window, &mut pixels);
++        advance(200);
++        frame(&window, &mut pixels);
++        assert!(!picture_due(&ui), "back on the page, the picture comes");
++        assert!(rgb(&pixels) == rgb(&whole(&window)));
++    }
++
+     #[test]
+     fn a_knob_step_on_a_long_list_repaints_two_rows_once_and_shows_where_the_knob_is() {
+         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
+index 1ae8dcf4..748a93f6 100644
+--- a/native/crates/livi-ui/ui/settings/view.slint
++++ b/native/crates/livi-ui/ui/settings/view.slint
+@@ -22,6 +22,8 @@ export { RowData, RowKind, PickData, KnobData, WheelData }
+ export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels, equalizer }
+ 
+ export global SettingsState {
++    // The large picture is still that of the row before (`SettingsView`).
++    in-out property <bool> picture-due;
+     in property <ScreenKind> kind;
+     in property <string> title;
+     in property <bool> can-back;
+@@ -115,7 +117,31 @@ export component SettingsView inherits Rectangle {
+     property <int> row-index: stop-index >= 0 && stop-index < SettingsState.focus-rows.length ? SettingsState.focus-rows[stop-index] : -1;
+     property <string> category: root.top-menu && root.row-index >= 0 && root.row-index < SettingsState.rows.length ? SettingsState.rows[root.row-index].label : SettingsState.title;
+     property <bool> presets: SettingsState.kind == ScreenKind.select && SettingsState.title == "Preset" && SettingsState.preset-curves.length > 0;
+-    property <bool> saved-eq: root.top-menu && root.category == "Audio" && SettingsState.eq-curve != "";
++    property <bool> saved-eq: root.top-menu && root.pictured == "Audio" && SettingsState.eq-curve != "";
++    // The page the large picture is for. In the top menu it follows `category`
++    // once the knob rests: the picture is more than half of what a step there
++    // would draw, and the mark should move at once. Elsewhere it is `category`.
++    property <string> pictured;
++    init => { root.picture-now(); }
++    function picture-now() {
++        SettingsState.picture-due = false;
++        root.pictured = root.category;
++    }
++    changed top-menu => { root.picture-now(); }
++    changed category => {
++        if (root.top-menu && Theme.motion && root.pictured != root.category) {
++            // (a timer that runs begins again, one that does not is started)
++            rest.restart();
++            SettingsState.picture-due = true;
++        } else {
++            root.picture-now();
++        }
++    }
++    rest := Timer {
++        interval: 120ms;
++        running: SettingsState.picture-due;
++        triggered => { root.picture-now(); }
++    }
+     // Full width for long values (About's links and credits), active credentials and any page without artwork.
+     property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
+         (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
+@@ -129,16 +155,16 @@ export component SettingsView inherits Rectangle {
+         height: parent.height;
+         if !root.saved-eq && !root.presets: Image {
+             width: parent.width;
+-            height: root.category == "System" ? parent.height * 0.70 : parent.height;
+-            y: root.category == "System" ? parent.height * 0.06 : 0px;
++            height: root.pictured == "System" ? parent.height * 0.70 : parent.height;
++            y: root.pictured == "System" ? parent.height * 0.06 : 0px;
+             // Pages without an illustration show the emblem, a bitmap the
+             // framebuffer build substitutes (Art.preview-emblem). It is chosen
+             // here, not in Amber.illustration, so that constant calls of that
+             // function still compile to plain images.
+-            source: Amber.illustrated(root.category) ? Amber.illustration(root.category) : Art.preview-emblem;
++            source: Amber.illustrated(root.pictured) ? Amber.illustration(root.pictured) : Art.preview-emblem;
+             image-fit: contain;
+         }
+-        if root.category == "System": Text {
++        if root.pictured == "System": Text {
+             y: parent.height * 0.80;
+             height: parent.height * 0.17;
+             width: parent.width;
