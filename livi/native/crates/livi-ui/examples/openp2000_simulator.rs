@@ -4959,23 +4959,23 @@ fn car_rows_checks(
         open("Fault codes")?;
         let there = || c.borrow().rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>();
         let asked = || c.borrow_mut().faults_ask.take();
-        assert_eq!((title().as_str(), there().len(), asked()), ("Fault codes", 2, None));
+        assert_eq!((title().as_str(), there().len(), asked()), ("Fault codes", 3, None));
         capture("fault-codes-new")?;
         open("Read fault codes")?;
         assert_eq!((title().as_str(), asked()), ("Fault codes", Some(faults_setting::Ask::Read)));
         // (a list of the owner's own has a text for one of them)
         let texts = std::env::var_os(faults_setting::TEXTS_ENV).ok_or("no test files")?;
-        std::fs::write(&texts, "12:2A87 A text from the owner's own list, long enough to see where it ends on the row\n")?;
-        assert!(faults_setting::begin("Reading 1 of 11: Engine") && !faults_setting::begin("twice"));
+        std::fs::write(&texts, "60:2A87 A text from the owner's own list, long enough to see where it ends on the row\n")?;
+        assert!(faults_setting::begin("Reading 1 of 8: Airbags") && !faults_setting::begin("twice"));
         c.borrow_mut().redraw_settings(ui);
-        assert_eq!(value_of("Result").as_deref(), Some("Reading 1 of 11: Engine"));
+        assert_eq!(value_of("Result").as_deref(), Some("Reading 1 of 8: Airbags"));
         use faults_setting::{Fault, Found, UNITS};
         let fault = |code, status| Fault { code, status };
         for at in 0..UNITS.len() {
             faults_setting::found(at, match UNITS[at].address {
-                0x12 => Found::Codes(vec![fault(0x29f4, 0x24), fault(0x2a87, 0x20)]),
+                0x60 => Found::Codes(vec![fault(0x29f4, 0x24), fault(0x2a87, 0x20)]),
                 0x01 => Found::Codes(vec![fault(0x93f0, 0x24)]),
-                0x18 | 0x20 => Found::NoAnswer,
+                0x20 => Found::NoAnswer,
                 0x78 => Found::Unreadable,
                 _ => Found::Codes(Vec::new()),
             });
@@ -4984,49 +4984,60 @@ fn car_rows_checks(
         }
         faults_setting::end(None);
         c.borrow_mut().redraw_settings(ui);
-        assert_eq!(value_of("Result").as_deref(), Some("3 faults, 8 units answered"));
-        for (unit, value) in [("Engine", "2 faults"), ("Gearbox", "No answer"), ("Airbags", "1 fault"), ("Climate control", "Cannot be read"), ("Car access", "No faults")] {
+        assert_eq!(value_of("Result").as_deref(), Some("3 faults, 6 units answered"));
+        for (unit, value) in [("Instrument cluster", "2 faults"), ("Tyre pressure", "No answer"), ("Airbags", "1 fault"), ("Climate control", "Cannot be read"), ("Car access", "No faults")] {
             assert_eq!(value_of(unit).as_deref(), Some(value), "{unit}");
         }
         capture("fault-codes")?;
-        open("Engine")?;
-        assert_eq!((title().as_str(), there()), ("Engine", vec!["Code 29F4".into(), "2A87 A text from the owner's own list, long enough to see where it ends on the row".into(), "Clear this unit".to_string()]));
+        open("Instrument cluster")?;
+        assert_eq!((title().as_str(), there()), ("Instrument cluster", vec!["Code 29F4".into(), "2A87 A text from the owner's own list, long enough to see where it ends on the row".into(), "Clear this unit".to_string()]));
         assert_eq!(value_of("Code 29F4").as_deref(), Some(""));
-        capture("fault-codes-engine")?;
+        capture("fault-codes-unit")?;
         // Looked at and left: nothing is cleared. Then chosen on the page that asks.
         open("Clear this unit")?;
         capture("fault-codes-clear")?;
         tap(ui, "Escape")?;
-        assert_eq!((title().as_str(), asked()), ("Engine", None));
+        assert_eq!((title().as_str(), asked()), ("Instrument cluster", None));
         choose("Clear this unit", 0)?;
-        assert_eq!((title().as_str(), asked()), ("Engine", Some(faults_setting::Ask::Clear(0))));
+        assert_eq!((title().as_str(), asked()), ("Instrument cluster", Some(faults_setting::Ask::Clear(3))));
         // (read again afterwards, with this page open)
-        faults_setting::found(0, Found::Codes(Vec::new()));
+        use faults_setting::Cleared;
+        faults_setting::found(3, Found::Codes(vec![fault(0x29f4, 0x64)]));
+        faults_setting::cleared(3, Cleared::Done(vec![0x29f4]));
         c.borrow_mut().redraw_settings(ui);
-        assert_eq!((title().as_str(), value_of("Result").as_deref(), there().len()), ("Engine", Some("No faults"), 1));
+        assert_eq!(value_of("Last clearing").as_deref(), Some("Cleared, 1 still there"));
+        capture("fault-codes-still-there")?;
+        tap(ui, "Escape")?;
+        assert_eq!(value_of("Instrument cluster").as_deref(), Some("1 fault, still there"));
+        capture("fault-codes-after")?;
+        open("Instrument cluster")?;
+        faults_setting::found(3, Found::Codes(Vec::new()));
+        faults_setting::cleared(3, Cleared::Done(Vec::new()));
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!((title().as_str(), value_of("Result").as_deref(), value_of("Last clearing").as_deref(), there().len()), ("Instrument cluster", Some("No faults"), Some("Cleared"), 2));
         tap(ui, "Escape")?;
         open("Airbags")?;
         assert_eq!((value_of("Clearing").as_deref(), there().len()), (Some("Not from here"), 2));
         capture("fault-codes-airbags")?;
         tap(ui, "Escape")?;
-        assert_eq!(there().last().map(String::as_str), Some("Tyre pressure"), "only the airbags' are left: nothing to clear from here");
-        faults_setting::found(2, Found::Codes(vec![fault(0x5dc0, 0x28)]));
+        assert_eq!(there().iter().rev().nth(1).map(String::as_str), Some("Tyre pressure"), "only the airbags' are left: nothing to clear from here");
+        faults_setting::found(1, Found::Codes(vec![fault(0xa0b2, 0x64)]));
         c.borrow_mut().redraw_settings(ui);
         // What a code means: on its row, and whole on a page of its own.
-        open("Stability control")?;
-        capture("fault-codes-stability")?;
+        open("Car access")?;
+        capture("fault-codes-access")?;
         let row = there()[0].clone();
-        assert!(row.starts_with("5DC0 DSC reports"), "{row}");
+        assert!(row.starts_with("A0B2 CAS reports"), "{row}");
         open(&row)?;
-        assert_eq!((title().as_str(), there().last().map(String::as_str), value_of("Status").as_deref()), ("Code 5DC0", Some("Status"), Some("28")));
+        assert_eq!((title().as_str(), there().last().map(String::as_str), value_of("Status").as_deref()), ("Code A0B2", Some("Status"), Some("Present now (64)")));
         capture("fault-code")?;
         // (only Back can be pushed there)
         tap(ui, "Enter")?;
-        assert_eq!((title().as_str(), asked()), ("Stability control", None));
+        assert_eq!((title().as_str(), asked()), ("Car access", None));
         tap(ui, "Escape")?;
         // (the longest there is, turned to its end; then the code is gone while it is open)
-        let was = faults_setting::get(5);
-        faults_setting::found(5, Found::Codes(vec![fault(0xa731, 0x24)]));
+        let was = faults_setting::get(2);
+        faults_setting::found(2, Found::Codes(vec![fault(0xa731, 0x24)]));
         c.borrow_mut().redraw_settings(ui);
         open("Junction box")?;
         let row = there()[0].clone();
@@ -5036,7 +5047,7 @@ fn car_rows_checks(
             tap(ui, "Down")?;
         }
         capture("fault-code-long-end")?;
-        faults_setting::found(5, was);
+        faults_setting::found(2, was);
         c.borrow_mut().redraw_settings(ui);
         assert_ne!(title(), "Code A731");
         while title() != "Fault codes" {
@@ -5045,7 +5056,7 @@ fn car_rows_checks(
         choose("Clear all units", 0)?;
         assert_eq!((title().as_str(), asked()), ("Fault codes", Some(faults_setting::Ask::ClearAll)));
         tap(ui, "Escape")?;
-        assert_eq!(value_of("Fault codes").as_deref(), Some("3 faults, 8 units answered"), "as it was said last");
+        assert_eq!(value_of("Fault codes").as_deref(), Some("3 faults, 6 units answered"), "as it was said last");
         capture("vehicle")?;
         tap(ui, "Escape")?;
         assert_eq!(ui.get_page(), Page::Home, "Back leads Home");

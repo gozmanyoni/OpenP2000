@@ -40,6 +40,9 @@ const CLEAR_PATH: &str = "openp2000Faults.clear";
 const NOTE_PATH: &str = "openp2000Faults.note";
 /// A line of text: no value.
 const LINE_PATH: &str = "openp2000Faults.line";
+/// In place of the units that are not in [`UNITS`].
+const NOT_REACHED: &str = "Engine, gearbox and stability control cannot be read from here";
+const STILL_THERE: &str = "A fault that is still present comes back at once. Switch the ignition off and on, then read again.";
 const ROUTE_CODE: &str = "faultCode";
 const NOW: &str = "now";
 pub const TEXTS: &str = "/newroot/var/lib/openp2000/fault-texts.txt";
@@ -149,11 +152,10 @@ const fn unit(address: u8, name: &'static str) -> Unit {
 
 /// Those of a BMW E9x that are looked for; one that the car does not have gives no
 /// answer. Addresses from public recordings of the E series. The MCU refuses to
-/// clear the airbags' whatever this says.
-pub const UNITS: [Unit; 11] = [
-    unit(0x12, "Engine"),
-    unit(0x18, "Gearbox"),
-    unit(0x29, "Stability control"),
+/// clear the airbags' whatever this says. Not here: engine (12), gearbox (18) and
+/// stability control (29), which are on another bus of the car and did not answer on the
+/// one car this ran on. Their texts are kept.
+pub const UNITS: [Unit; 8] = [
     Unit { address: 0x01, name: "Airbags", clears: false },
     unit(0x40, "Car access"),
     unit(0x00, "Junction box"),
@@ -183,6 +185,60 @@ pub enum Found {
     Codes(Vec<Fault>),
 }
 
+/// What became of clearing one unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cleared {
+    /// The unit said that it did. The codes that it gave when it was read again after it.
+    Done(Vec<u16>),
+    /// It said that it did, and could not be read again.
+    NotReadAgain,
+    /// It said no, and why (KWP2000).
+    Refused(u8),
+    NoAnswer,
+    /// Something that is not understood.
+    Unclear,
+}
+
+impl Cleared {
+    /// Its row on the unit's page.
+    fn text(&self) -> String {
+        match self {
+            Self::Done(left) if left.is_empty() => "Cleared".into(),
+            Self::Done(left) => format!("Cleared, {} still there", left.len()),
+            Self::NotReadAgain => "Cleared, not read again".into(),
+            Self::Refused(0x11 | 0x12) => "Refused: not offered".into(),
+            Self::Refused(0x21) => "Refused: busy".into(),
+            Self::Refused(0x22) => "Refused: not in this state".into(),
+            Self::Refused(0x33 | 0x35) => "Refused: locked".into(),
+            Self::Refused(why) => format!("Refused ({why:02X})"),
+            Self::NoAnswer => "No answer".into(),
+            Self::Unclear => "Answer not understood".into(),
+        }
+    }
+
+    /// Beside the number of codes in the list, while it is still those.
+    fn short(&self, codes: &[Fault]) -> &'static str {
+        match self {
+            _ if codes.is_empty() => "",
+            Self::Done(left) if codes.iter().any(|f| left.contains(&f.code)) => ", still there",
+            Self::Done(_) | Self::NotReadAgain => "",
+            Self::Refused(_) => ", clearing refused",
+            Self::NoAnswer | Self::Unclear => ", not cleared",
+        }
+    }
+}
+
+/// The status byte in words, as Klemme15 has it (bits 5 and 6, ISO 14230); not confirmed
+/// for these units, so the byte stays beside it.
+fn status_text(status: u8) -> String {
+    let words = match status >> 5 & 3 {
+        3 => "Present now",
+        2 => "Comes and goes",
+        _ => "Stored",
+    };
+    format!("{words} ({status:02X})")
+}
+
 /// What the driver asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -200,6 +256,8 @@ struct State {
     busy: bool,
     status: String,
     found: [Found; UNITS.len()],
+    /// What the last clearing did.
+    cleared: [Option<Cleared>; UNITS.len()],
     texts: Texts,
     /// Which build of the rows: goes up with each that changes them.
     version: u32,
@@ -262,11 +320,22 @@ pub fn get(at: usize) -> Found {
     with(|s| s.found[at].clone())
 }
 
-/// Done. `why`: it was given up.
-pub fn end(why: Option<&str>) {
+pub fn cleared(at: usize, what: Cleared) {
+    with(|s| {
+        s.cleared[at] = Some(what);
+        s.version += 1;
+    });
+}
+
+pub fn last_cleared(at: usize) -> Option<Cleared> {
+    with(|s| s.cleared[at].clone())
+}
+
+/// Done. `say`: in place of how it stands with all of them.
+pub fn end(say: Option<&str>) {
     with(|s| {
         s.busy = false;
-        s.status = why.map_or_else(|| sum(&s.found), Into::into);
+        s.status = say.map_or_else(|| sum(&s.found), Into::into);
     });
 }
 
@@ -344,8 +413,9 @@ fn page(state: &State, engine: Option<&str>) -> Node {
     ];
     // (all of them once one was read, so that a row stays where it is while the rest come in)
     if state.found.iter().any(|f| *f != Found::NotRead) {
-        rows.extend(UNITS.iter().zip(&state.found).map(|(unit, found)| unit_page(unit, found, &state.texts, engine)));
+        rows.extend(UNITS.iter().zip(&state.found).zip(&state.cleared).map(|((unit, found), cleared)| unit_page(unit, found, cleared.as_ref(), &state.texts, engine)));
     }
+    rows.push(line(NOT_REACHED.into()));
     if UNITS.iter().zip(&state.found).any(|(u, f)| u.clears && has_codes(f)) {
         rows.push(clear_row("Clear all units", "Clear all units now", CLEAR_PATH));
     }
@@ -354,10 +424,14 @@ fn page(state: &State, engine: Option<&str>) -> Node {
     node
 }
 
+/// A line of text.
+fn line(text: String) -> Node {
+    Node::select(Label::plain(keep(text)), LINE_PATH, Vec::new())
+}
+
 /// One code: what it means, line by line, what to check, and the status, for which its
 /// row has no room beside the text.
 fn code_page(code: u16, label: &'static str, meaning: &Meaning, path: &'static str) -> Node {
-    let line = |text: String| Node::select(Label::plain(keep(text)), LINE_PATH, Vec::new());
     let mut rows: Vec<Node> = meaning.text.iter().flat_map(|t| wrapped(t)).chain(wrapped(meaning.more)).map(line).collect();
     rows.push(shows("Status", path));
     let mut node = Node::route(ROUTE_CODE, Label::plain(label), rows).icon("car").page(Label::plain(keep(format!("Code {code:04X}"))));
@@ -365,7 +439,7 @@ fn code_page(code: u16, label: &'static str, meaning: &Meaning, path: &'static s
     node
 }
 
-fn unit_page(unit: &Unit, found: &Found, texts: &Texts, engine: Option<&str>) -> Node {
+fn unit_page(unit: &Unit, found: &Found, cleared: Option<&Cleared>, texts: &Texts, engine: Option<&str>) -> Node {
     let at = |what: &str| keep(format!("{PREFIX}{what}{:02x}", unit.address));
     let mut rows = Vec::new();
     if let Found::Codes(codes) = found {
@@ -386,6 +460,12 @@ fn unit_page(unit: &Unit, found: &Found, texts: &Texts, engine: Option<&str>) ->
     } else {
         rows.push(shows("Clearing", NOTE_PATH));
     }
+    if let Some(cleared) = cleared {
+        rows.push(shows("Last clearing", at("last")));
+        if matches!(cleared, Cleared::Done(left) if !left.is_empty()) {
+            rows.extend(wrapped(STILL_THERE).into_iter().map(line));
+        }
+    }
     let mut node = Node::route(at("unit"), Label::plain(unit.name), rows).icon("car").display_value();
     node.path = at("sum");
     node
@@ -401,17 +481,20 @@ fn value_of(state: &State) -> Value {
     let status = if state.status.is_empty() { sum(&state.found) } else { state.status.clone() };
     out.insert("status".into(), json!(status));
     out.insert("note".into(), json!("Not from here"));
-    for (unit, found) in UNITS.iter().zip(&state.found) {
+    for ((unit, found), cleared) in UNITS.iter().zip(&state.found).zip(&state.cleared) {
         let sum = match found {
             Found::NotRead => "Not read".into(),
             Found::NoAnswer => "No answer".into(),
             Found::Unreadable => "Cannot be read".into(),
-            Found::Codes(codes) => count(codes.len()),
+            Found::Codes(codes) => count(codes.len()) + cleared.as_ref().map_or("", |c| c.short(codes)),
         };
         out.insert(format!("sum{:02x}", unit.address), json!(sum));
+        if let Some(cleared) = cleared {
+            out.insert(format!("last{:02x}", unit.address), json!(cleared.text()));
+        }
         if let Found::Codes(codes) = found {
             for (i, fault) in codes.iter().enumerate() {
-                out.insert(format!("code{:02x}x{i}", unit.address), json!(format!("{:02X}", fault.status)));
+                out.insert(format!("code{:02x}x{i}", unit.address), json!(status_text(fault.status)));
             }
         }
     }
@@ -460,9 +543,9 @@ pub fn take(changes: Vec<Change>) -> (Vec<Change>, Option<Ask>) {
 mod tests {
     use super::*;
 
-    fn state(engine: Found, airbags: Found) -> State {
+    fn state(junction: Found, airbags: Found) -> State {
         let mut s = State { fitted: true, ..State::default() };
-        (s.found[0], s.found[3]) = (engine, airbags);
+        (s.found[2], s.found[0]) = (junction, airbags);
         s
     }
 
@@ -475,30 +558,30 @@ mod tests {
     #[test]
     fn the_page_shows_what_was_read() {
         let before = state(Found::NotRead, Found::NotRead);
-        assert_eq!(labels(&page(&before, None)), ["Read fault codes", "Result"]);
+        assert_eq!(labels(&page(&before, None)), ["Read fault codes", "Result", NOT_REACHED]);
         assert_eq!(value_of(&before)["status"], "Not read yet");
         let s = state(Found::Codes(vec![FAULT, Fault { code: 0x1a, status: 0 }]), Found::Codes(vec![FAULT]));
         let all = page(&s, None);
-        assert_eq!((labels(&all).len(), labels(&all)[2], *labels(&all).last().unwrap()), (UNITS.len() + 3, "Engine", "Clear all units"));
-        assert_eq!(labels(&all.children()[2]), ["Code 29F4", "Code 001A", "Clear this unit"]);
-        assert_eq!(labels(&all.children()[5]), ["Code 29F4", "Clearing"], "the airbags are only read");
+        assert_eq!((labels(&all).len(), labels(&all)[4], *labels(&all).last().unwrap()), (UNITS.len() + 4, "Junction box", "Clear all units"));
+        assert_eq!(labels(&all.children()[4]), ["Code 29F4", "Code 001A", "Clear this unit"]);
+        assert_eq!(labels(&all.children()[2]), ["Code 29F4", "Clearing"], "the airbags are only read");
         let v = value_of(&s);
-        assert_eq!((v["status"].as_str(), v["sum12"].as_str(), v["code12x0"].as_str()), (Some("3 faults, 2 units answered"), Some("2 faults"), Some("24")));
+        assert_eq!((v["status"].as_str(), v["sum00"].as_str(), v["code00x0"].as_str()), (Some("3 faults, 2 units answered"), Some("2 faults"), Some("Stored (24)")));
         // every row's value is there
         for node in all.children().iter().chain(all.children().iter().flat_map(|n| n.children())) {
             let key = node.path.strip_prefix(PREFIX).unwrap();
-            assert!(is_page(node) && (key.starts_with("read") || key.starts_with("clear") || v[key].is_string()), "{key}");
+            assert!(is_page(node) && (key.starts_with("read") || key.starts_with("clear") || key == "line" || v[key].is_string()), "{key}");
         }
     }
 
     #[test]
     fn the_owners_texts() {
-        let texts = parse_texts("\u{feff}# mine\n29F4 Catalyst, bank 1\r\n12:001a\tOf the engine\n001A  Of any\nP0420 no\n29F Short\n12:zz9 no\n2A87\n2A87   \n");
+        let texts = parse_texts("\u{feff}# mine\n29F4 Catalyst, bank 1\r\n00:001a\tOf the box\n001A  Of any\nP0420 no\n29F Short\n12:zz9 no\n2A87\n2A87   \n");
         assert_eq!(texts.len(), 3, "{texts:?}");
         let faults = || Found::Codes(vec![FAULT, Fault { code: 0x1a, status: 0 }, Fault { code: 0x2a87, status: 0x60 }]);
         let all = page(&State { texts, ..state(faults(), faults()) }, None);
-        assert_eq!(labels(&all.children()[2])[..3], ["29F4 Catalyst, bank 1", "001A Of the engine", "Code 2A87"]);
-        assert_eq!(labels(&all.children()[5])[..3], ["29F4 Catalyst, bank 1", "001A Of any", "Code 2A87"]);
+        assert_eq!(labels(&all.children()[4])[..3], ["29F4 Catalyst, bank 1", "001A Of the box", "Code 2A87"]);
+        assert_eq!(labels(&all.children()[2])[..3], ["29F4 Catalyst, bank 1", "001A Of any", "Code 2A87"]);
         assert_eq!(parse_texts(&format!("29F4 {}", "é".repeat(500)))[&(None, 0x29f4)].chars().count(), TEXT_CHARS);
     }
 
@@ -506,7 +589,7 @@ mod tests {
     fn what_a_code_means() {
         let none = Texts::new();
         assert_eq!(known().len(), include_str!("fault_texts.tsv").lines().filter(|l| !l.starts_with('#')).count(), "every line is whole, none twice");
-        assert!(known().iter().all(|((unit, _), k)| !k.text.is_empty() && UNITS.iter().any(|u| u.address == *unit)));
+        assert!(known().iter().all(|((unit, _), k)| !k.text.is_empty() && (UNITS.iter().any(|u| u.address == *unit) || [0x12, 0x18, 0x29].contains(unit))));
         // the engines' names are those of Settings > Car, or not in its list at all
         let (&(unit, code), one) = known().iter().find(|(_, k)| k.engines == ["S65"]).unwrap();
         for key in ["s65", "s65b44"] {
@@ -523,9 +606,9 @@ mod tests {
         let lines = wrapped(&"word ".repeat(100));
         assert!(lines.len() > 5 && lines.iter().all(|l| l.len() <= LINE_CHARS) && lines.join(" ") == "word ".repeat(100).trim());
         // its page
-        let s = state(Found::Codes(vec![Fault { code, status: 0x24 }]), Found::NotRead);
-        let all = page(&s, Some("s65"));
-        let code_page = &all.children()[2].children()[0];
+        let s = state(Found::Codes(vec![Fault { code: 0xa731, status: 0x24 }]), Found::NotRead);
+        let all = page(&s, None);
+        let code_page = &all.children()[4].children()[0];
         assert!(labels(code_page).len() >= 2 && labels(code_page).last() == Some(&"Status") && is_page(code_page));
         assert!(code_page.children().iter().all(|n| is_info(n) && press(n).is_none()) && !is_info(code_page) && !is_info(&all.children()[0]));
     }
@@ -535,10 +618,33 @@ mod tests {
         let clear = |s: &State| labels(&page(s, None)).contains(&"Clear all units");
         assert!(!clear(&state(Found::Codes(Vec::new()), Found::Codes(vec![FAULT]))), "only the airbags have one");
         assert!(clear(&state(Found::Codes(vec![FAULT]), Found::NoAnswer)));
-        let none = state(Found::NoAnswer, Found::Unreadable);
+        let none = state(Found::Unreadable, Found::NoAnswer);
         assert_eq!(value_of(&none)["status"], "No unit answered");
         assert_eq!(labels(&page(&none, None).children()[2]), ["Result"]);
         assert_eq!(value_of(&state(Found::Codes(Vec::new()), Found::NotRead))["status"], "No faults, 1 unit answered");
+    }
+
+    #[test]
+    fn what_clearing_did() {
+        let shown = |found: Found, cleared: Cleared| {
+            let mut s = state(found, Found::NotRead);
+            s.cleared[2] = Some(cleared);
+            let v = value_of(&s);
+            let rows = labels(&page(&s, None).children()[4]);
+            (v["sum00"].as_str().unwrap().to_owned(), v["last00"].as_str().unwrap().to_owned(), rows)
+        };
+        let two = || Found::Codes(vec![FAULT, Fault { code: 0x1a, status: 0x64 }]);
+        let (sum, last, rows) = shown(two(), Cleared::Done(vec![0x1a]));
+        assert_eq!((sum.as_str(), last.as_str()), ("2 faults, still there", "Cleared, 1 still there"));
+        assert!(rows[..4] == ["Code 29F4", "Code 001A", "Clear this unit", "Last clearing"] && rows[4..].join(" ") == STILL_THERE, "{rows:?}");
+        let (sum, last, rows) = shown(Found::Codes(Vec::new()), Cleared::Done(Vec::new()));
+        assert_eq!((sum.as_str(), last.as_str(), rows), ("No faults", "Cleared", vec!["Result", "Last clearing"]));
+        assert_eq!(shown(Found::Codes(vec![FAULT]), Cleared::Done(vec![0x1a])).0, "1 fault", "a new one is not still there");
+        assert_eq!(shown(two(), Cleared::Refused(0x22)).1, "Refused: not in this state");
+        assert_eq!(shown(two(), Cleared::Refused(0x99)).1, "Refused (99)");
+        assert_eq!(shown(two(), Cleared::Refused(0x99)).0, "2 faults, clearing refused");
+        assert_eq!(shown(two(), Cleared::NoAnswer).0, "2 faults, not cleared");
+        assert_eq!([0x64, 0xe4, 0x44, 0x24, 0x04].map(status_text), ["Present now (64)", "Present now (E4)", "Comes and goes (44)", "Stored (24)", "Stored (04)"]);
     }
 
     #[test]
@@ -547,12 +653,12 @@ mod tests {
         let other = Change::Config(json!({"hand": 0}));
         assert_eq!(take(vec![other.clone(), ours(json!({"read": "now"}))]), (vec![other], Some(Ask::Read)));
         assert_eq!(take(vec![ours(json!({"clear": "now"}))]).1, Some(Ask::ClearAll));
-        assert_eq!(take(vec![ours(json!({"clear29": "now"}))]).1, Some(Ask::Clear(2)));
-        for no in [json!({"clear01": "now"}), json!({"clear29": "maybe"}), json!({"clear99": "now"}), json!({"clear": true})] {
+        assert_eq!(take(vec![ours(json!({"clear00": "now"}))]).1, Some(Ask::Clear(2)));
+        for no in [json!({"clear01": "now"}), json!({"clear00": "maybe"}), json!({"clear12": "now"}), json!({"clear": true})] {
             assert_eq!(take(vec![ours(no.clone())]), (Vec::new(), None), "{no}");
         }
         let all = page(&state(Found::Codes(vec![FAULT]), Found::NotRead), None);
-        let at_once: Vec<_> = all.children().iter().chain(all.children()[2].children()).filter(|n| press(n).is_some()).map(|n| n.label.text).collect();
+        let at_once: Vec<_> = all.children().iter().chain(all.children()[4].children()).filter(|n| press(n).is_some()).map(|n| n.label.text).collect();
         assert_eq!(at_once, ["Read fault codes"], "clearing asks first");
         assert!(UNITS.iter().enumerate().all(|(i, u)| UNITS[..i].iter().all(|o| o.address != u.address)));
     }

@@ -23,7 +23,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use livi_ui_model::settings::faults::{self, Ask, Fault, Found, UNITS};
+use livi_ui_model::settings::faults::{self, Ask, Cleared, Fault, Found, UNITS};
 use serde_json::Value;
 
 const READ: u8 = 1;
@@ -35,6 +35,11 @@ const UNIT_ANSWERS: Duration = Duration::from_millis(1500);
 const UNIT_WAITS: Duration = Duration::from_secs(6);
 /// The MCU's bus controller tries a message once; on a busy bus one can be lost, ours or its go-on.
 const TRIES: usize = 3;
+/// A unit that says it is busy did nothing with the request: it is asked again after this, at most so often.
+const BUSY_WAIT: Duration = Duration::from_millis(400);
+const BUSY_TRIES: usize = 5;
+/// From a unit's yes to reading it again.
+const AFTER_CLEARING: Duration = Duration::from_secs(1);
 /// No unit is waited for longer than this, whatever it says.
 const LONGEST: Duration = Duration::from_secs(20);
 
@@ -181,16 +186,58 @@ fn ask(unit: u8, job: u8, send: Send, lines: &Receiver<Line>) -> Outcome {
     }
 }
 
-/// Reads one unit's list into the page. Whether to go on.
-fn read(at: usize, send: Send, lines: &Receiver<Line>) -> Result<(), &'static str> {
-    let mut answer = Outcome::Silence;
-    for _ in 0..TRIES {
-        answer = ask(UNITS[at].address, READ, send, lines);
-        if !matches!(answer, Outcome::Silence | Outcome::Broken) {
-            break;
+/// Asks until there is an answer that settles it. Asking twice does no harm, clearing
+/// neither: the list is the same after it. Every answer goes to the log as it came.
+fn ask_again(at: usize, job: u8, send: Send, lines: &Receiver<Line>) -> Outcome {
+    let (mut lost, mut busy) = (0, 0);
+    loop {
+        let answer = ask(UNITS[at].address, job, send, lines);
+        println!("[ui] fault codes: {}, {}: {answer:02x?}", UNITS[at].name, if job == CLEAR { "clear" } else { "read" });
+        match &answer {
+            Outcome::Silence | Outcome::Broken if lost + 1 < TRIES => lost += 1,
+            Outcome::Answer(a) if a.len() == 3 && a[0] == 0x7f && a[2] == 0x21 && busy + 1 < BUSY_TRIES => {
+                busy += 1;
+                std::thread::sleep(BUSY_WAIT);
+            }
+            _ => return answer,
         }
     }
-    let found = match answer {
+}
+
+/// Clears one unit, reads it again and says on its page what became of it. Whether it
+/// has none left. What the page lists is what the unit has now, whatever it said.
+fn clear(at: usize, send: Send, lines: &Receiver<Line>) -> Result<bool, &'static str> {
+    let said = match ask_again(at, CLEAR, send, lines) {
+        Outcome::Stop(why) => return Err(why),
+        Outcome::Answer(a) if a.first() == Some(&0x54) => None,
+        Outcome::Answer(a) if a.len() == 3 && a[0] == 0x7f => Some(Cleared::Refused(a[2])),
+        Outcome::Answer(_) | Outcome::Broken => Some(Cleared::Unclear),
+        Outcome::Silence => Some(Cleared::NoAnswer),
+    };
+    if said.is_none() {
+        std::thread::sleep(AFTER_CLEARING);
+    }
+    let read = read(at, send, lines);
+    let left = match faults::get(at) {
+        Found::Codes(codes) if read.is_ok() => Some(codes.iter().map(|f| f.code).collect::<Vec<_>>()),
+        _ => None,
+    };
+    let what = match (said, left) {
+        (None, Some(left)) => Cleared::Done(left),
+        (None, None) => Cleared::NotReadAgain,
+        // (its yes was lost, or it is not in the form that is known)
+        (Some(Cleared::NoAnswer | Cleared::Unclear), Some(left)) if left.is_empty() => Cleared::Done(left),
+        (Some(no), _) => no,
+    };
+    println!("[ui] fault codes: {}: clearing: {what:x?}", UNITS[at].name);
+    let gone = matches!(&what, Cleared::Done(left) if left.is_empty());
+    faults::cleared(at, what);
+    read.map(|()| gone)
+}
+
+/// Reads one unit's list into the page. Whether to go on.
+fn read(at: usize, send: Send, lines: &Receiver<Line>) -> Result<(), &'static str> {
+    let found = match ask_again(at, READ, send, lines) {
         Outcome::Answer(answer) => codes(&answer).map_or(Found::Unreadable, Found::Codes),
         Outcome::Broken => Found::Unreadable,
         Outcome::Silence => Found::NoAnswer,
@@ -201,35 +248,32 @@ fn read(at: usize, send: Send, lines: &Receiver<Line>) -> Result<(), &'static st
     Ok(())
 }
 
-/// All that was asked for. `redraw`: the page has changed.
-fn run(what: Ask, send: Send, lines: &Receiver<Line>, redraw: &dyn Fn()) -> Result<(), &'static str> {
+/// All that was asked for, and what to say of it in the end. `redraw`: the page has changed.
+fn run(what: Ask, send: Send, lines: &Receiver<Line>, redraw: &dyn Fn()) -> Result<Option<String>, &'static str> {
     if what == Ask::Read {
         for (at, unit) in UNITS.iter().enumerate() {
             faults::say(format!("Reading {} of {}: {}", at + 1, UNITS.len(), unit.name));
             redraw();
             read(at, send, lines)?;
         }
-        return Ok(());
+        return Ok(None);
     }
     let which = match what {
         Ask::Clear(at) => vec![at],
         _ => faults::clearable(),
     };
-    let mut refused = false;
+    let (all, mut gone) = (which.len(), 0);
     for at in which {
-        let unit = &UNITS[at];
-        faults::say(format!("Clearing: {}", unit.name));
+        faults::say(format!("Clearing: {}", UNITS[at].name));
         redraw();
-        match ask(unit.address, CLEAR, send, lines) {
-            Outcome::Answer(answer) => refused |= answer.first() != Some(&0x54),
-            Outcome::Stop(why) => return Err(why),
-            Outcome::Silence | Outcome::Broken => refused = true,
-        }
-        println!("[ui] fault codes: {}: asked to clear, refused so far: {refused}", unit.name);
-        // What the page shows is what the unit has now, whatever it said.
-        read(at, send, lines)?;
+        gone += usize::from(clear(at, send, lines)?);
     }
-    if refused { Err("Not every unit was cleared") } else { Ok(()) }
+    Ok(Some(match (gone, all) {
+        (1, 1) => "Cleared".into(),
+        (0, 1) => "Not cleared: see the unit".into(),
+        (gone, all) if gone == all => format!("All {all} units cleared"),
+        (gone, all) => format!("{gone} of {all} units cleared"),
+    }))
 }
 
 /// The one that asks. The lines of the listener go to it while it does.
@@ -254,7 +298,10 @@ impl Asker {
         self.lines = Some(tx);
         let work = move || {
             let result = run(what, &mut send, &lines, &redraw);
-            faults::end(result.err());
+            faults::end(match &result {
+                Ok(say) => say.as_deref(),
+                Err(why) => Some(why),
+            });
             redraw();
         };
         if let Err(e) = std::thread::Builder::new().name("fault-codes".into()).spawn(work) {
@@ -367,27 +414,36 @@ mod tests {
     fn reading_and_clearing() {
         use std::cell::RefCell;
         let (tx, rx) = channel();
-        // the car: an engine with two faults, one of which comes back; airbags with one; a unit that refuses
-        let car = RefCell::new((vec!["0810085802279e24", "0429f4a0"], Vec::new()));
+        // the car, by address: codes, and what it says to clearing, one after the other
+        type Unit = (Vec<&'static str>, Vec<&'static str>);
+        let car = RefCell::new((
+            std::collections::BTreeMap::<u8, Unit>::from([
+                (0x01, (vec!["0705580193f024"], vec![])),
+                (0x40, (vec!["05037f1811"], vec![])),
+                (0x00, (vec!["0810085802279e24", "052129f4a0"], vec!["", "030154"])), // (lost once; one comes back)
+                (0x60, (vec!["04025800"], vec![])),
+                (0x72, (vec!["0705580193f024"], vec!["05037f1421", "05037f1421", "030154"])),
+                (0x78, (vec!["0705580193f064"], vec!["05037f1422"])),
+            ]),
+            Vec::new(),
+        ));
         let mut send = |unit: u8, job: u8| {
             let mut car = car.borrow_mut();
             car.1.push((unit, job));
             tx.send(line(unit, job, 0, &[])).unwrap();
-            let parts = match (unit, job) {
-                (0x12, READ) => car.0.clone(),
-                (0x12, CLEAR) => {
-                    car.0 = vec!["07055801279e24"];
-                    vec!["0354"]
+            let Some((codes, says)) = car.0.get_mut(&unit) else { return true };
+            let parts = if job == READ {
+                codes.clone()
+            } else if says.is_empty() {
+                Vec::new()
+            } else {
+                let said = says.remove(0);
+                if said == "030154" {
+                    *codes = vec![if unit == 0 { "07055801279e64" } else { "04025800" }];
                 }
-                (0x01, READ) => vec!["0705580193f024"],
-                (0x40, READ) => vec!["05037f1811"],
-                (0x60, READ) => vec!["04025800"],
-                _ => return true,
+                vec![said]
             };
-            // (parts as they are on the bus)
-            let fixed: Vec<&str> = parts.iter().map(|p| match *p { "0429f4a0" => "05212 9f4a0", p => p }).collect();
-            let fixed: Vec<String> = fixed.iter().map(|p| if *p == "0354" { "030154".into() } else { p.replace(' ', "") }).collect();
-            tx.send(line(unit, job, 0, &fixed.iter().map(String::as_str).collect::<Vec<_>>())).is_ok()
+            parts.iter().all(|p| p.is_empty() || tx.send(line(unit, job, 0, &[p])).is_ok())
         };
         assert!(!faults::begin("no"), "not without an MCU that can");
         faults::set_fitted(true);
@@ -395,12 +451,12 @@ mod tests {
         let drawn = std::cell::Cell::new(0);
         let redraw = || drawn.set(drawn.get() + 1);
         // (only some units, or the silent ones take their time)
-        for at in [0, 3, 4, 6] {
+        for at in [0, 1, 2, 3, 4, 5] {
             read(at, &mut send, &rx).unwrap();
         }
         let fault = |code, status| Fault { code, status };
-        assert_eq!(faults::get(0), Found::Codes(vec![fault(0x279e, 0x24), fault(0x29f4, 0xa0)]));
-        assert_eq!((faults::get(4), faults::get(6), faults::get(1)), (Found::Unreadable, Found::Codes(Vec::new()), Found::NotRead));
+        assert_eq!(faults::get(2), Found::Codes(vec![fault(0x279e, 0x24), fault(0x29f4, 0xa0)]));
+        assert_eq!((faults::get(1), faults::get(3), faults::get(6)), (Found::Unreadable, Found::Codes(Vec::new()), Found::NotRead));
         // the first request is lost on the bus, then the go-on: the third one brings the list
         let tried = std::cell::Cell::new(0);
         let mut lossy = |unit: u8, job: u8| {
@@ -412,14 +468,19 @@ mod tests {
                 _ => tx.send(line(unit, job, 0, &["04025800"])).is_ok(),
             }
         };
-        read(6, &mut lossy, &rx).unwrap();
-        assert_eq!((faults::get(6), tried.get()), (Found::Codes(Vec::new()), 3));
+        read(3, &mut lossy, &rx).unwrap();
+        assert_eq!((faults::get(3), tried.get()), (Found::Codes(Vec::new()), 3));
         faults::end(None);
-        assert_eq!(faults::value()["status"], "3 faults, 3 units answered");
+        assert_eq!(faults::value()["status"], "5 faults, 5 units answered");
         car.borrow_mut().1.clear();
-        run(Ask::ClearAll, &mut send, &rx, &redraw).unwrap();
-        assert_eq!(car.borrow().1, [(0x12, CLEAR), (0x12, READ)], "only what has faults and may be cleared, and read again");
-        assert_eq!((faults::get(0), drawn.get()), (Found::Codes(vec![fault(0x279e, 0x24)]), 1), "one came back");
+        let said = run(Ask::ClearAll, &mut send, &rx, &redraw).unwrap();
+        let (c, r) = (CLEAR, READ);
+        assert_eq!(car.borrow().1, [(0, c), (0, c), (0, r), (0x72, c), (0x72, c), (0x72, c), (0x72, r), (0x78, c), (0x78, r)], "only what has faults and may be cleared: again if lost or busy, not after a no");
+        assert_eq!((faults::get(2), drawn.get()), (Found::Codes(vec![fault(0x279e, 0x64)]), 3), "one came back");
+        assert_eq!([2, 4, 5, 0].map(faults::last_cleared), [Some(Cleared::Done(vec![0x279e])), Some(Cleared::Done(vec![])), Some(Cleared::Refused(0x22)), None]);
+        assert_eq!(said.as_deref(), Some("1 of 3 units cleared"));
+        assert_eq!(run(Ask::Clear(5), &mut send, &rx, &redraw).unwrap().as_deref(), Some("Not cleared: see the unit"));
+        assert_eq!(faults::last_cleared(5), Some(Cleared::NoAnswer), "it says nothing any more");
         faults::set_fitted(false);
     }
 }
