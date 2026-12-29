@@ -51,9 +51,12 @@ export component AppWindow inherits Window {
     }
     in-out property <Page> page: Page.home;
     // The home tiles in screen order; the knob's focus index is a position here.
+    // The car can be asked something: there is a Vehicle entry.
+    in property <bool> home-vehicle;
     in property <[HomeTile]> home-tiles: Ui.compact ? [
         HomeTile.android-auto, HomeTile.carplay, HomeTile.media, HomeTile.settings,
-    ] : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
+    ] : root.home-vehicle ? [HomeTile.carplay, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
+        : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
     // The tile that opened the projection page (Ui.compact names the page after it).
     in property <bool> projection-android: false;
     // Sizes at which home artwork is drawn (see the Art global).

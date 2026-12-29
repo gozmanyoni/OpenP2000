@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, camera_view, dsp_eq, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::buttons::Act;
 use livi_ui_model::settings::view::{
@@ -97,6 +97,8 @@ mod engine;
 mod cardata;
 #[path = "openp2000/wheel.rs"]
 mod wheel;
+#[path = "openp2000/faults.rs"]
+mod faults;
 #[path = "openp2000/bmw.rs"]
 mod bmw;
 #[path = "openp2000/notice.rs"]
@@ -896,7 +898,7 @@ fn tile_page(tile: HomeTile) -> Page {
     match tile {
         HomeTile::Carplay | HomeTile::AndroidAuto => Page::Projection,
         HomeTile::Media => Page::Media,
-        HomeTile::Settings => Page::Settings,
+        HomeTile::Settings | HomeTile::Vehicle => Page::Settings,
     }
 }
 
@@ -991,6 +993,11 @@ struct Controller {
     mcu: telemetry_setting::Mcu,
     /// Which one it is (`cardata::build`), empty until it speaks.
     mcu_build: String,
+    /// It can also ask the car for its fault codes (`faults::fitted`).
+    mcu_asks: bool,
+    /// The build of the fault codes' rows that `settings` has, and what the driver asked for there.
+    faults_built: (u32, &'static str),
+    faults_ask: Option<faults_setting::Ask>,
     /// The setup was put off: it does not open again in this start.
     setup_later: bool,
     /// Settings > System > Setup's "Run again" was pushed (`first_setup::take`).
@@ -1080,6 +1087,9 @@ impl Controller {
             setup_rows: None,
             mcu: telemetry_setting::Mcu::Silent,
             mcu_build: String::new(),
+            mcu_asks: false,
+            faults_built: (0, ""),
+            faults_ask: None,
             setup_later: false,
             setup_again: false,
             setup_chosen: None,
@@ -1113,6 +1123,17 @@ impl Controller {
 
     /// The MCU has said what it can do: the pages are built with the gauges' row.
     fn telemetry_fitted(&mut self, ui: &AppWindow) {
+        // Home's Vehicle comes and goes with the car's fault codes; the focus stays on its entry.
+        let (had, has) = (ui.get_home_vehicle(), faults_setting::fitted());
+        if had != has {
+            let f = ui.global::<Focus>();
+            let on = home_tile(ui, f.get_main_index()).filter(|_| ui.get_page() == Page::Home);
+            ui.set_home_vehicle(has);
+            if let Some(tile) = on {
+                let at = ui.get_home_tiles().iter().position(|t| t == tile);
+                f.set_main_index(at.unwrap_or(0) as i32);
+            }
+        }
         self.settings = std::cell::OnceCell::new();
         self.redraw_settings(ui);
     }
@@ -1162,6 +1183,9 @@ impl Controller {
         }
         // Settings > Car > Telemetry: a file; core hears of it in `arrange_telemetry`.
         let changes = telemetry_setting::take(changes);
+        // Vehicle > Fault codes: the `--core` loop asks the car (`faults::Asker`).
+        let (changes, ask) = faults_setting::take(changes);
+        self.faults_ask = ask.or(self.faults_ask);
         // The Web interface switch (the unit's own file and service), likewise.
         let changes = livi_ui_model::settings::web_setting::take(changes, || {
             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
@@ -1608,6 +1632,11 @@ impl Controller {
     }
 
     fn settings_screen(&mut self, ui: &AppWindow) {
+        // Fault codes: the rows are what was read.
+        let build = faults_setting::version();
+        if std::mem::replace(&mut self.faults_built, build) != build {
+            self.settings = std::cell::OnceCell::new();
+        }
         if std::mem::take(&mut self.tyres_new) {
             set_home_picture(ui, tyres::current());
         }
@@ -1644,7 +1673,12 @@ impl Controller {
             return self.settings_screen(ui);
         };
         match screen {
-            Screen::List { title, rows, .. } => {
+            Screen::List { title, mut rows, .. } => {
+                if self.route.is_empty() {
+                    // (it is Home's)
+                    let list = self.settings();
+                    rows.retain(|r| !list.node(&[r.node]).is_some_and(faults_setting::is_vehicle));
+                }
                 let (title, rows) = if on_phones {
                     self.phones.screen(title, rows, &self.state)
                 } else if on_media {
@@ -1987,6 +2021,15 @@ impl Controller {
             && matches!(tile, HomeTile::Carplay | HomeTile::AndroidAuto)
             && running.is_some_and(|r| r != tile);
         self.open_page(ui, if other { Page::OtherPhone } else { tile_page(tile) });
+        if tile == HomeTile::Vehicle
+            && let Some(at) = self.settings().node(&[]).and_then(|root| root.children().iter().position(faults_setting::is_vehicle))
+        {
+            // (Back there leads Home, not to Settings)
+            self.route = vec![at];
+            self.entry = 1;
+            self.settings_screen(ui);
+            self.enter_main(ui);
+        }
     }
 
     fn home(&mut self, ui: &AppWindow) {
@@ -2240,9 +2283,13 @@ impl Controller {
         use telemetry_setting::Mcu;
         let mcu = if self.mcu == Mcu::Ready && !first_setup::mcu_accepted(&self.mcu_build) { Mcu::NotAccepted } else { self.mcu };
         // (the panel is drawn for the wide screen only)
-        let new = ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu);
+        let wide = ui.window().size().width == 1280;
+        let asks = faults_setting::set_fitted(wide && self.mcu_asks && mcu == Mcu::Ready);
+        let new = wide && telemetry_setting::set_mcu(mcu);
         if new {
             println!("[ui] telemetry: the MCU and the car's messages: {mcu:?}");
+        }
+        if new || asks {
             self.telemetry_fitted(ui);
         }
         new
@@ -4489,6 +4536,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var(camera_view::DRIVER_SHARPNESS_ENV, dir.join("revcam-sharpness"));
         std::env::set_var(picture::FILE_ENV, dir.join("state/picture.conf"));
         std::env::set_var(reverse_volume::FILE_ENV, dir.join("state/reverse-volume.conf"));
+        std::env::set_var(faults_setting::TEXTS_ENV, dir.join("fault-texts.txt"));
     }
     Ok(())
 }
@@ -4886,6 +4934,128 @@ fn car_rows_checks(
     tap(ui, "Escape")?;
     telemetry_setting::set_holds(false);
     c.borrow_mut().telemetry_fitted(ui);
+    // The fault codes: only with an MCU that can ask the car, and only when pushed.
+    // (the small panel has neither the gauges nor this)
+    if !ui.global::<Ui>().get_compact() {
+        let car_page = c.borrow().route.clone();
+        let three = ui.get_home_tiles().row_count();
+        assert!(ui.get_home_tiles().iter().all(|t| t != HomeTile::Vehicle), "this MCU cannot");
+        c.borrow_mut().home(ui);
+        turn_to(ui, HomeTile::Settings)?;
+        faults_setting::set_fitted(true);
+        c.borrow_mut().telemetry_fitted(ui);
+        assert_eq!(home_tile(ui, ui.global::<Focus>().get_main_index()), Some(HomeTile::Settings), "the focus is where it was");
+        assert_eq!(ui.get_home_tiles().row_count(), three + 1);
+        tap(ui, "Enter")?;
+        assert!(title() == "Settings" && index_of("Vehicle").is_none(), "not in the list of Settings");
+        c.borrow_mut().home(ui);
+        turn_to(ui, HomeTile::Vehicle)?;
+        capture("home-vehicle")?;
+        tap(ui, "Enter")?;
+        assert_eq!(title(), "Vehicle");
+        assert_eq!(value_of("Fault codes").as_deref(), Some("Not read yet"));
+        open("Fault codes")?;
+        let there = || c.borrow().rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>();
+        let asked = || c.borrow_mut().faults_ask.take();
+        assert_eq!((title().as_str(), there().len(), asked()), ("Fault codes", 2, None));
+        capture("fault-codes-new")?;
+        open("Read fault codes")?;
+        assert_eq!((title().as_str(), asked()), ("Fault codes", Some(faults_setting::Ask::Read)));
+        // (a list of the owner's own has a text for one of them)
+        let texts = std::env::var_os(faults_setting::TEXTS_ENV).ok_or("no test files")?;
+        std::fs::write(&texts, "12:2A87 A text from the owner's own list, long enough to see where it ends on the row\n")?;
+        assert!(faults_setting::begin("Reading 1 of 11: Engine") && !faults_setting::begin("twice"));
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!(value_of("Result").as_deref(), Some("Reading 1 of 11: Engine"));
+        use faults_setting::{Fault, Found, UNITS};
+        let fault = |code, status| Fault { code, status };
+        for at in 0..UNITS.len() {
+            faults_setting::found(at, match UNITS[at].address {
+                0x12 => Found::Codes(vec![fault(0x29f4, 0x24), fault(0x2a87, 0x20)]),
+                0x01 => Found::Codes(vec![fault(0x93f0, 0x24)]),
+                0x18 | 0x20 => Found::NoAnswer,
+                0x78 => Found::Unreadable,
+                _ => Found::Codes(Vec::new()),
+            });
+            c.borrow_mut().redraw_settings(ui);
+            assert_eq!(title(), "Fault codes");
+        }
+        faults_setting::end(None);
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!(value_of("Result").as_deref(), Some("3 faults, 8 units answered"));
+        for (unit, value) in [("Engine", "2 faults"), ("Gearbox", "No answer"), ("Airbags", "1 fault"), ("Climate control", "Cannot be read"), ("Car access", "No faults")] {
+            assert_eq!(value_of(unit).as_deref(), Some(value), "{unit}");
+        }
+        capture("fault-codes")?;
+        open("Engine")?;
+        assert_eq!((title().as_str(), there()), ("Engine", vec!["Code 29F4".into(), "2A87 A text from the owner's own list, long enough to see where it ends on the row".into(), "Clear this unit".to_string()]));
+        assert_eq!(value_of("Code 29F4").as_deref(), Some(""));
+        capture("fault-codes-engine")?;
+        // Looked at and left: nothing is cleared. Then chosen on the page that asks.
+        open("Clear this unit")?;
+        capture("fault-codes-clear")?;
+        tap(ui, "Escape")?;
+        assert_eq!((title().as_str(), asked()), ("Engine", None));
+        choose("Clear this unit", 0)?;
+        assert_eq!((title().as_str(), asked()), ("Engine", Some(faults_setting::Ask::Clear(0))));
+        // (read again afterwards, with this page open)
+        faults_setting::found(0, Found::Codes(Vec::new()));
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!((title().as_str(), value_of("Result").as_deref(), there().len()), ("Engine", Some("No faults"), 1));
+        tap(ui, "Escape")?;
+        open("Airbags")?;
+        assert_eq!((value_of("Clearing").as_deref(), there().len()), (Some("Not from here"), 2));
+        capture("fault-codes-airbags")?;
+        tap(ui, "Escape")?;
+        assert_eq!(there().last().map(String::as_str), Some("Tyre pressure"), "only the airbags' are left: nothing to clear from here");
+        faults_setting::found(2, Found::Codes(vec![fault(0x5dc0, 0x28)]));
+        c.borrow_mut().redraw_settings(ui);
+        // What a code means: on its row, and whole on a page of its own.
+        open("Stability control")?;
+        capture("fault-codes-stability")?;
+        let row = there()[0].clone();
+        assert!(row.starts_with("5DC0 DSC reports"), "{row}");
+        open(&row)?;
+        assert_eq!((title().as_str(), there().last().map(String::as_str), value_of("Status").as_deref()), ("Code 5DC0", Some("Status"), Some("28")));
+        capture("fault-code")?;
+        // (only Back can be pushed there)
+        tap(ui, "Enter")?;
+        assert_eq!((title().as_str(), asked()), ("Stability control", None));
+        tap(ui, "Escape")?;
+        // (the longest there is, turned to its end; then the code is gone while it is open)
+        let was = faults_setting::get(5);
+        faults_setting::found(5, Found::Codes(vec![fault(0xa731, 0x24)]));
+        c.borrow_mut().redraw_settings(ui);
+        open("Junction box")?;
+        let row = there()[0].clone();
+        open(&row)?;
+        capture("fault-code-long")?;
+        for _ in 0..there().len() {
+            tap(ui, "Down")?;
+        }
+        capture("fault-code-long-end")?;
+        faults_setting::found(5, was);
+        c.borrow_mut().redraw_settings(ui);
+        assert_ne!(title(), "Code A731");
+        while title() != "Fault codes" {
+            tap(ui, "Escape")?;
+        }
+        choose("Clear all units", 0)?;
+        assert_eq!((title().as_str(), asked()), ("Fault codes", Some(faults_setting::Ask::ClearAll)));
+        tap(ui, "Escape")?;
+        assert_eq!(value_of("Fault codes").as_deref(), Some("3 faults, 8 units answered"), "as it was said last");
+        capture("vehicle")?;
+        tap(ui, "Escape")?;
+        assert_eq!(ui.get_page(), Page::Home, "Back leads Home");
+        faults_setting::set_fitted(false);
+        c.borrow_mut().telemetry_fitted(ui);
+        assert_eq!(ui.get_home_tiles().row_count(), three);
+        // (and on where the checks were)
+        c.borrow_mut().open_page(ui, Page::Settings);
+        c.borrow_mut().route = car_page;
+        c.borrow_mut().redraw_settings(ui);
+        assert_eq!(title(), "Car");
+    }
     // The engine: a list for each kind, all of them one choice.
     let node = c.borrow().rows.iter().find(|r| r.label == "Engine").ok_or("Engine")?.node;
     c.borrow_mut().open_touch(ui, node);
@@ -7076,6 +7246,7 @@ fn run_with_core(
     // What the car's messages mean, once the MCU has said which car it is.
     let mut car: Option<Box<dyn cardata::Decoder>> = None;
     let mut asker = cardata::Asker::default();
+    let mut fault_asker = faults::Asker::default();
     // the MCU can keep a button from the car's own head unit
     let mut holds = false;
     let mut wheel = wheel::Wheel::default();
@@ -7329,6 +7500,7 @@ fn run_with_core(
                         if c.mcu != mcu {
                             println!("[ui] the MCU is a modified one: {mcu:?} ({event})");
                         }
+                        c.mcu_asks = faults::fitted(&event);
                         let new = c.mcu_heard(ui, mcu, &cardata::build(&event));
                         if welcomed {
                             if new {
@@ -7338,6 +7510,12 @@ fn run_with_core(
                         }
                     }
                     ask_car(&mut asker, &car, &wheel, &gauges, holds);
+                    continue;
+                }
+                if let Some(line) = faults::Line::read(&event) {
+                    if let Some(line) = line {
+                        fault_asker.hear(line);
+                    }
                     continue;
                 }
                 let now = std::time::Instant::now();
@@ -7564,6 +7742,10 @@ fn run_with_core(
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
         ask_car(&mut asker, &car, &wheel, &gauges, holds);
+        let ask = controller.borrow_mut().faults_ask.take();
+        if let Some(ask) = ask {
+            fault_asker.start(ask, redraw_later());
+        }
         emit_pass(core_time);
         // A touch that went to the phone changed nothing here, unless it
         // rested long enough to open the calibration.

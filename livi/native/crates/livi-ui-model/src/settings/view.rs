@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::car_setting;
 use crate::settings::dsp_eq;
-use crate::settings::{buttons, camera_format, camera_view, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
+use crate::settings::{buttons, camera_format, camera_view, faults, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -485,8 +485,9 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
         _ => RowKind::Value,
     };
     // OpenP2000: a wheel button's row that clears it acts at once.
-    let press = buttons::press(node);
+    let press = buttons::press(node).or_else(|| faults::press(node));
     let kind = if press.is_some() { RowKind::Button } else { kind };
+    let kind = if faults::is_info(node) { RowKind::Info } else { kind };
     Row {
         kind,
         label: label(t, &node.label),
@@ -509,7 +510,11 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
             Kind::Custom(p) => Some(p),
             _ => None,
         },
-        button: if press.is_some() { "Clear".into() } else { String::new() },
+        button: match press {
+            Some(_) if faults::is_page(node) => "Read".into(),
+            Some(_) => "Clear".into(),
+            None => String::new(),
+        },
         outlined: press.is_some(),
         change: press,
         ..Row::default()
@@ -578,7 +583,7 @@ impl Settings {
         let equalizer = dsp_eq::is_page(node);
         let web_setting = web_setting::is_page(node);
         let shown;
-        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || reverse_volume::is_page(node) || telemetry::is_page(node) {
+        let state = if car_setting || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || reverse_volume::is_page(node) || telemetry::is_page(node) || faults::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if equalizer {
@@ -807,7 +812,7 @@ impl Settings {
             return Vec::new();
         };
         let shown;
-        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || reverse_volume::is_page(node) || telemetry::is_page(node) {
+        let state = if car_setting::is_page(node) || tyres::is_page(node) || camera_format::is_page(node) || camera_view::is_page(node) || reverse_volume::is_page(node) || telemetry::is_page(node) || faults::is_page(node) {
             shown = car_setting::with_values(state);
             &shown
         } else if dsp_eq::is_page(node) {

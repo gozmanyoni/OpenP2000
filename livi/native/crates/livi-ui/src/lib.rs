@@ -580,6 +580,7 @@ fn wire(ui: &AppWindow, client: &Client) {
                     // The small panel's own tiles; this UI's settings have no
                     // paths into the P2000's tree.
                     HomeTile::AndroidAuto => "/projection",
+                    HomeTile::Vehicle => return,
                     _ => "/settings",
                 };
                 open_path(&ui, path);

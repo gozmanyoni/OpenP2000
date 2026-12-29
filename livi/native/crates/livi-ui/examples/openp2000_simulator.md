@@ -114,8 +114,9 @@ and Right turn the knob, Enter pushes it, Escape is Back.
 
 One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
 (the phone's status under the globe; opens the projection page), **Media**
-(now playing; the Media page, see below) and **Settings**. The knob (Left/Right, also Up/Down) moves across the
-three tiles and stops at either end; Enter opens the focused tile, which is
+(now playing; the Media page, see below) and **Settings**. With an MCU that can ask the car there is a fourth before Settings,
+**Vehicle** (its fault codes; `settings::faults`). The knob (Left/Right, also Up/Down) moves across the
+tiles and stops at either end; Enter opens the focused tile, which is
 routed by what it is (`tile_page`), not by its position. Back on Home does
 nothing (there is no side menu); Back elsewhere and the Home key return Home
 with the focus on CarPlay. With touch, a tile opens its page and the

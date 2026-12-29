@@ -55,7 +55,8 @@ pub fn available() -> bool {
 
 /// The wording of the notice about a modified MCU. Raised when such an MCU may
 /// do more than the driver has agreed to: then it is asked for again.
-pub const MCU_NOTICE: u32 = 1;
+/// 2: it can ask the car for its fault codes, and clear them.
+pub const MCU_NOTICE: u32 = 2;
 
 /// What the file says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -256,10 +257,11 @@ mod tests {
 
     #[test]
     fn it_is_accepted_for_one_build_of_the_mcu() {
-        let five = parse("done=1\nmcu=1\nmcu_build=bmw-cic 2.1.5\nengine=1\n");
+        let five = parse(&format!("done=1\nmcu={MCU_NOTICE}\nmcu_build=bmw-cic 2.1.5\nengine=1\n"));
         assert!(five.mcu_accepted("bmw-cic 2.1.5"));
         assert!(!five.mcu_accepted("bmw-cic 2.1.6") && !five.mcu_accepted(""));
-        assert!(!parse("mcu=1\n").mcu_accepted("bmw-cic 2.1.5"), "recorded without its build");
+        assert!(!parse(&format!("mcu={MCU_NOTICE}\n")).mcu_accepted("bmw-cic 2.1.5"), "recorded without its build");
+        assert!(!parse("mcu=1\nmcu_build=bmw-cic 2.1.5\n").mcu_accepted("bmw-cic 2.1.5"), "the wording before it could ask the car");
     }
 
     #[test]

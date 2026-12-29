@@ -11,6 +11,7 @@ pub mod color;
 pub mod custom;
 pub mod mask;
 pub mod dsp_eq;
+pub mod faults;
 pub mod first_setup;
 pub mod kept;
 pub mod node;
@@ -40,7 +41,12 @@ pub const STATE_READ: [&str; 15] = [
 ];
 
 pub fn schema() -> Node {
-    profile::apply(raw_schema())
+    let mut root = profile::apply(raw_schema());
+    // OpenP2000: Home's Vehicle, not in the list of Settings (`faults::is_vehicle`).
+    if let node::Kind::Route { children, .. } = &mut root.kind {
+        children.extend(faults::vehicle());
+    }
+    root
 }
 
 pub fn raw_schema() -> Node {

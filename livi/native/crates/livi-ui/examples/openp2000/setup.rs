@@ -589,6 +589,7 @@ impl Flow {
                     "The MCU in this unit, which is connected to the car, runs modified software. It is experimental and not the unit maker's."
                         .into(),
                     "What it shows can be wrong or late: the car's own displays and warnings count.".into(),
+                    "Newer versions can also ask the car for its fault codes and clear them, only when you choose it.".into(),
                     "You use it at your own risk.".into(),
                 ];
                 view.note = "Not now: its functions stay off, and this shows again at the next start.".into();

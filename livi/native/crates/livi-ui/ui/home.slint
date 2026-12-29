@@ -7,9 +7,9 @@ import { Art, Theme, Ui } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { PhoneState } from "nav.slint";
 
-// The first three are the wide Home's; Android Auto is only on the small
-// panel's (home_compact.slint).
-export enum HomeTile { carplay, media, settings, android-auto }
+// Android Auto is only on the small panel's Home (home_compact.slint), Vehicle
+// only on the wide one.
+export enum HomeTile { carplay, media, settings, android-auto, vehicle }
 
 // Only the narrow leading edge moves. Text and activation follow the knob immediately.
 component Destination inherits Rectangle {
@@ -42,13 +42,14 @@ component Destination inherits Rectangle {
         height: self.width;
         source: root.tile == HomeTile.carplay ? @image-url("icons/SmartphoneOutlined.svg")
             : root.tile == HomeTile.media ? @image-url("icons/MusicNoteOutlined.svg")
+            : root.tile == HomeTile.vehicle ? @image-url("icons/DirectionsCarOutlined.svg")
             : @image-url("icons/TuneOutlined.svg");
         colorize: Theme.text;
     }
     Text {
         x: parent.width * 0.26;
         width: parent.width * 0.63;
-        text: root.tile == HomeTile.carplay ? root.phone-name : root.tile == HomeTile.media ? "Media" : "Settings";
+        text: root.tile == HomeTile.carplay ? root.phone-name : root.tile == HomeTile.media ? "Media" : root.tile == HomeTile.vehicle ? "Vehicle" : "Settings";
         font-size: min(54px * root.s, min(parent.width * 0.128, parent.height * 0.44));
         font-weight: root.selected ? 700 : 500;
         color: Theme.text;
@@ -147,6 +148,9 @@ export component HomePage inherits Rectangle {
         }
         if root.active != HomeTile.carplay: Rectangle {
             property <bool> media: root.active == HomeTile.media;
+            property <bool> vehicle: root.active == HomeTile.vehicle;
+            // A single-coloured picture of its own size; the others fill the box.
+            property <bool> glyph: self.vehicle || (self.media && !root.has-artwork);
             if Theme.dark: Image {
                 x: 0px;
                 y: preview.height * 0.67;
@@ -156,21 +160,21 @@ export component HomePage inherits Rectangle {
                 source: @image-url("assets/amber/wave.png");
             }
             Image {
-                property <length> box-size: parent.media && !root.has-artwork ? min(root.cover, root.media-note-size) : root.cover;
+                property <length> box-size: parent.glyph ? min(root.cover, root.media-note-size) : root.cover;
                 x: preview.width * 0.06 + (root.cover - self.width) / 2;
                 y: preview.height * 0.12 + (root.cover - self.height) / 2;
                 width: self.box-size;
                 height: self.width;
-                source: parent.media ? (root.has-artwork ? root.artwork : Art.media-note) : Amber.illustration("Settings");
+                source: parent.media ? (root.has-artwork ? root.artwork : Art.media-note) : parent.vehicle ? @image-url("icons/DirectionsCarOutlined.svg") : Amber.illustration("Settings");
                 image-fit: contain;
-                colorize: parent.media && !root.has-artwork ? Theme.primary : transparent;
+                colorize: parent.glyph ? Theme.primary : transparent;
             }
             Text {
                 x: preview.width * 0.10 + root.cover;
                 width: preview.width * 0.96 - self.x;
                 y: preview.height * 0.19;
                 height: preview.height * 0.20;
-                text: parent.media ? (root.track-title != "" ? root.track-title : "No media playing") : "Settings";
+                text: parent.media ? (root.track-title != "" ? root.track-title : "No media playing") : parent.vehicle ? "Vehicle" : "Settings";
                 font-size: min(51px * root.s, self.width * 0.145);
                 font-weight: 700;
                 color: Theme.text;
@@ -182,7 +186,7 @@ export component HomePage inherits Rectangle {
                 width: preview.width * 0.96 - self.x;
                 y: preview.height * 0.40;
                 height: preview.height * 0.16;
-                text: parent.media ? root.artist : "Devices, car and audio";
+                text: parent.media ? root.artist : parent.vehicle ? "Fault codes" : "Devices, car and audio";
                 font-size: min(35px * root.s, self.width * 0.10);
                 color: Theme.text-secondary;
                 overflow: elide;
