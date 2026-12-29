@@ -42,6 +42,15 @@ class ReleaseCars(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", str(self.dir / "release/cars.py"), *map(str, args)],
                               capture_output=True, text=True)
 
+    def test_an_image_with_own_pictures_is_not_packed(self):
+        out = self.finished(self.dir / "own", "pcm30")
+        info = (out / "BUILDINFO").read_text()
+        (out / "BUILDINFO").write_text(info.replace("\n\n", "\nOWN PICTURES, NOT A RELEASE\n\n", 1))
+        r = self.run_tool("pack", "pcm30", out, self.packages)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("own pictures", r.stderr)
+        self.assertEqual(list(self.packages.iterdir()), [])
+
     def test_the_list_is_the_cars_there_are(self):
         lines = [l.split("\t") for l in (ROOT / "release/CARS").read_text().splitlines() if not l.startswith("#")]
         self.assertEqual(lines[0], ["cic", "all", "BMW CIC"])

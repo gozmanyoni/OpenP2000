@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- For builders: `ASSETS=DIR sh release/build-release.sh` puts your own start picture, icons, font and pictures into an image for your own unit ([docs/BUILDING.md](docs/BUILDING.md#your-own-pictures)). Such an image is marked and is not for publishing. Without it nothing changes (*offline*).
 
 ## 0.13.0 (2026-12-29)
 

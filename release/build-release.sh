@@ -48,6 +48,9 @@
 #
 # Environment (all optional):
 #   CAR=cic  the car, a directory of kernel-boot/k612/cars (its README). One build makes one car's image.
+#   ASSETS=DIR  your own start picture, Home pictures, icons and font instead of OpenP2000's
+#        (release/own-pictures.py; docs/BUILDING.md, "Your own pictures"). Only for your own unit:
+#        BUILDINFO says "OWN PICTURES", and CI refuses to build or pack such an image.
 #   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out, and
 #        .local/release-cache in the main checkout, which all worktrees of a clone share; CI sets
 #        release/cache). RELEASE_CACHE_KEEP=<n>: entries kept per output (default 4, oldest use
@@ -107,11 +110,13 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$LIVI_DIR" ] || [ -n "$DEV" ] || { echo "build-release: --livi is only for --dev-ui: a release is built from the committed patch series" >&2; exit 2; }
 [ -z "$DEV" ] || [ -z "${GITHUB_ACTIONS:-}" ] || { echo "build-release: --dev-ui does not run on CI: its image is never published" >&2; exit 2; }
+[ -z "${ASSETS:-}" ] || [ -z "${GITHUB_ACTIONS:-}" ] || { echo "build-release: ASSETS does not run on CI: its image is never published" >&2; exit 2; }
 WORK=${RELEASE_WORK:-$REPO/release/work${DEV:+-dev}}
 OUT=${RELEASE_OUT:-$REPO/release/out${DEV:+-dev}}
 CACHE=${RELEASE_CACHE:-$(default_cache "$REPO")}
 GSTREG=${GST_REGISTRY:-auto}
 CAR=${CAR:-cic}
+ASSETS=${ASSETS:-}
 IMGCACHE=${RELEASE_IMAGE_CACHE:-}
 SOURCE_URL=https://github.com/ygoz88/OpenP2000
 # The LIVI upstream commit the patch series applies to (patches-proposed/README.md) and the
@@ -169,6 +174,10 @@ none) die "GST_REGISTRY=none is not a release setting (release images have a reg
 *) [ -s "$GSTREG" ] || die "GST_REGISTRY $GSTREG is missing or empty"
 	GSTREG=$(cd "$(dirname "$GSTREG")" && pwd)/$(basename "$GSTREG") ;;
 esac
+if [ -n "$ASSETS" ]; then
+	[ -d "$ASSETS" ] || die "ASSETS: no directory $ASSETS"
+	ASSETS=$(cd "$ASSETS" && pwd)
+fi
 VERSION=$(git -C "$REPO" show "$COMMIT:VERSION" | tr -d ' \r\n')
 STAGE=$(git -C "$REPO" show "$COMMIT:release/STAGE" 2>/dev/null | tr -d ' \r\n' || true)
 printf '%s' "$VERSION" | grep -qx '[0-9]*\.[0-9]*\.[0-9]*' || die "VERSION is not X.Y.Z: $VERSION"
@@ -237,6 +246,14 @@ if [ -n "$DEV" ]; then
 	git -C "$DEVSRC" clean -ffdxq
 	L=$DEVSRC
 fi
+# The owner's own pictures, in directories Git ignores: they are in no source archive.
+OWNSPLASH=
+if [ -n "$ASSETS" ]; then
+	python3 -I "$S/release/own-pictures.py" "$ASSETS" "$CAR" "$S" "$L" > "$WORK/own-pictures.txt" || die "the pictures in ASSETS"
+	[ -z "$(git -C "$S" status --porcelain; git -C "$L" status --porcelain)" ] || die "Git does not ignore the own pictures"
+	[ ! -f "$K/branding/local/splash.oms" ] || OWNSPLASH=kernel-boot/k612/branding/local/splash.oms
+	echo "   own pictures: $(wc -l < "$WORK/own-pictures.txt" | tr -d ' ') files"
+fi
 # Downloads the build scripts would otherwise make themselves, into the cache (hash-checked).
 DB=$S/ssh/build/sources
 mkdir -p "$DB" "$CACHE/ssh" "$CACHE/aec" "$CACHE/ffslim"
@@ -304,7 +321,8 @@ check_spike() {	# check_spike DIR
 	SPIKE=$(sha "$1/zImage-spike")
 	[ "$SPIKE" = "$BASE" ] || die "zImage-spike is $SPIKE, cars/$CAR/BASE pins $BASE: the kernel did not build bit for bit as pinned (a changed kernel source needs a deliberate BASE update)"
 }
-KKEY=$(kernel_key "$S" "$COMMIT" "$KSET" "$PLATFORM") || die "no key for the kernel"
+# an own start picture is not in the commit, so its hash goes into the key
+KKEY=$(kernel_key "$S" "$COMMIT" "$KSET${OWNSPLASH:+ splash=$(sha "$S/$OWNSPLASH")}" "$PLATFORM") || die "no key for the kernel"
 KREUSED=
 if reuse_on KERNEL && cache_ok "$CACHE/kernel-out/$CAR/$KKEY" $KERNEL_FILES; then
 	KREUSED=$(cat "$CACHE/kernel-out/$CAR/$KKEY/built-by" 2>/dev/null || echo "an earlier build")
@@ -314,6 +332,7 @@ else
 	# does not cover is missing here, and the build stops or is not VERIFIED.
 	KS=$WORK/kernel-src
 	kernel_tree "$S" "$COMMIT" "$S" "$KS" || die "cannot copy the kernel's files"
+	[ -z "$OWNSPLASH" ] || { mkdir -p "$KS/${OWNSPLASH%/*}" && cp "$S/$OWNSPLASH" "$KS/$OWNSPLASH"; } || die "cannot copy the start picture"
 	KB=$KS/kernel-boot/build/k612
 	mkdir -p "$KB/dl"
 	cp "$CACHE/dl/"* "$KB/dl/" 2>/dev/null || true
@@ -523,11 +542,13 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 		echo "were compiled on top of an earlier dev build's compiler output."
 		[ -z "$LIVI_DIR" ] || echo "UI SOURCE: a local LIVI checkout, not this repository's patch series: commit $LIVI_HEAD plus $LIVI_DIRTY uncommitted files."
 	fi
+	[ -z "$ASSETS" ] || echo "OWN PICTURES, NOT A RELEASE: made with ASSETS for one owner's unit. Do not publish or pass on."
 	echo "Built, not confirmed on the car: this exact image has not been run on a unit unless the release notes say so."
 	echo
 	echo "version             $FULL (VERSION $VERSION, release/STAGE ${STAGE:-empty})"
 	echo "commit              $COMMIT ($SOURCE_URL)"
 	echo "car                 $CAR (kernel-boot/k612/cars/$CAR)"
+	[ -z "$ASSETS" ] || echo "own pictures        $(tr '\n' ' ' < "$WORK/own-pictures.txt")"
 	echo "commit date         $(git -C "$REPO" log -1 --format=%cI "$COMMIT") (SOURCE_DATE_EPOCH $EPOCH)"
 	echo "built by            release/build-release.sh"
 	echo "image flags         MCU_READY=1 STATE_FLASH=1 DSP_EQ=1; no access point passphrase (made on each unit);"
@@ -604,6 +625,7 @@ cat "$OUT/SHA256SUMS"
 echo
 cat "$WORK/times.txt"
 [ -z "$DEV" ] || echo "DEV BUILD, NOT A RELEASE"
+[ -z "$ASSETS" ] || echo "OWN PICTURES, NOT A RELEASE: do not publish or pass on"
 echo "OpenP2000 $FULL: $OUT ($PEBS of 688 PEBs; built, not confirmed on the car)"
 exit 0
 }

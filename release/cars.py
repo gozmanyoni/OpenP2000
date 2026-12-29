@@ -66,6 +66,8 @@ def pack(car, out, packages):
         sys.exit(f"{out} was built for {built[1] if built else 'an unnamed car'}, not {car}")
     if re.search(r"(?m)^DEV BUILD", info):
         sys.exit(f"{out} is a dev build")
+    if re.search(r"(?m)^OWN PICTURES", info):
+        sys.exit(f"{out} has an owner's own pictures")
     sums = dict(reversed(l.split("  ", 1)) for l in (out / "SHA256SUMS").read_text().splitlines())
     data = {f: (out / f).read_bytes() for f in FILES}
     for f, d in data.items():
