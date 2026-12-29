@@ -135,6 +135,8 @@ thread_local! {
     // to the display, so that the first frame written is the right one once
     // core has said which side is in front (`core_link::Hold`).
     static HOLD: Cell<bool> = const { Cell::new(false) };
+    /// The car's warning on the screen, over every page (`write_around`).
+    static BANNER: RefCell<Option<(notice::Place, Vec<PremultipliedRgbaColor>)>> = const { RefCell::new(None) };
     // A frame was rendered while held: the next write is the whole frame.
     static UNWRITTEN: Cell<bool> = const { Cell::new(false) };
     // The `--core` loop wants the frame and nothing about it: `snapshot`
@@ -3207,7 +3209,7 @@ fn snapshot(
                 && !held
             {
                 for &(x, y, w, h) in &rects {
-                    fb.write_rect(pixels, x, y, w, h)?;
+                    write_around(fb, pixels, (x, y, w, h))?;
                 }
             }
             Ok(())
@@ -7275,11 +7277,14 @@ fn run_with_core(
                 Some(msg) => msg,
                 None => {
                     owed = false;
+                    // (before the frame, which is drawn around the banner)
+                    if reversing.on() {
+                        put_away(&mut warnings);
+                    }
                     if flip_blank(ui, &controller.borrow(), reversing.on()) {
                         show_warnings(&mut warnings, &controller.borrow());
                         continue;
                     }
-                    warnings.covered(std::time::Instant::now());
                     snapshot(
                         ui,
                         window,
@@ -7289,6 +7294,9 @@ fn run_with_core(
                         height,
                         None,
                     )?;
+                    if !reversing.on() && !HOLD.with(Cell::get) {
+                        show_warnings(&mut warnings, &controller.borrow());
+                    }
                     continue;
                 }
             },
@@ -7329,6 +7337,7 @@ fn run_with_core(
                         advance(8);
                         frame_log::reason("animation");
                         snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
+                        show_warnings(&mut warnings, &controller.borrow());
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -7977,7 +7986,8 @@ fn flip_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
     }
     if !was {
         let started = std::time::Instant::now();
-        let written = FRAMEBUFFER.with(|fb| fb.borrow().as_ref().map(LinuxFramebuffer::write_holes));
+        // (a banner that was up stays up)
+        let written = FRAMEBUFFER.with(|fb| fb.borrow().as_ref().map(|fb| fb.write_holes().and_then(|()| write_banner(fb))));
         if !matches!(written, Some(Ok(()))) {
             // Not written: the ordinary frame does it.
             BLANK.with(|b| b.set(false));
@@ -7996,37 +8006,112 @@ fn flip_blank(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
     true
 }
 
-/// The car's warnings on the blank page, beside the gauges' room if they have one.
+/// The car's warnings over whatever page is up, beside the gauges' room if they
+/// have one. The renderer knows nothing of them: a frame of its own is written
+/// around the banner ([`write_around`]).
 fn show_warnings(warnings: &mut notice::Notice, c: &Controller) {
     use telemetry_setting::{Side, WIDTH, on, room};
     let now = std::time::Instant::now();
-    FRAMEBUFFER.with(|fb| {
-        let fb = fb.borrow();
-        let Some(fb) = fb.as_ref() else { return };
-        let (full, panel) = (fb.var.xres as usize, WIDTH as usize);
+    let area = FRAMEBUFFER.with(|fb| {
+        let full = fb.borrow().as_ref()?.var.xres as usize;
+        let panel = WIDTH as usize;
         let side = room(&c.state["config"]).filter(|_| on() && full > 2 * panel);
-        let area = match side {
+        Some(match side {
             Some(Side::Left) => (panel, full - panel),
             Some(Side::Right) => (0, full - panel),
             None => (0, full),
+        })
+    });
+    let Some(area) = area else { return };
+    // (at most: the old one goes, and the next one)
+    for _ in 0..2 {
+        match warnings.step(area, now) {
+            None => return,
+            Some(notice::Draw::Banner(place, pixels)) => put_up(place, pixels),
+            Some(notice::Draw::Gone) => take_down(),
+        }
+        if !warnings.owes() {
+            return;
+        }
+    }
+}
+
+/// The camera's picture is up, which nothing covers: what is waiting waits.
+fn put_away(warnings: &mut notice::Notice) {
+    warnings.covered(std::time::Instant::now());
+    take_down();
+}
+
+fn put_up(place: notice::Place, pixels: Vec<PremultipliedRgbaColor>) {
+    BANNER.with(|b| *b.borrow_mut() = Some((place, pixels)));
+    said(FRAMEBUFFER.with(|fb| fb.borrow().as_ref().map_or(Ok(()), write_banner)));
+}
+
+/// What the page has there again, or holes on the blank one.
+fn take_down() {
+    let Some(((x, y, w, h), _)) = BANNER.with(|b| b.borrow_mut().take()) else { return };
+    said(FRAMEBUFFER.with(|fb| {
+        let fb = fb.borrow();
+        let Some(fb) = fb.as_ref() else { return Ok(()) };
+        if BLANK.with(Cell::get) {
+            return fb.write_block(&vec![PremultipliedRgbaColor::default(); w * h], x, y, w, h);
+        }
+        SHADOW.with(|s| match s.borrow().len() == (fb.var.xres * fb.var.yres) as usize {
+            true => fb.write_rect(&s.borrow(), x, y, w, h),
+            false => Ok(()),
+        })
+    }));
+}
+
+fn said(written: std::io::Result<()>) {
+    if let Err(e) = written {
+        eprintln!("openp2000-ui: a car warning: {e}");
+    }
+}
+
+/// The banner on the blank page or a drawn one: its round corners show the page.
+fn write_banner(fb: &LinuxFramebuffer) -> std::io::Result<()> {
+    let Some(place) = BANNER.with(|b| b.borrow().as_ref().map(|b| b.0)) else { return Ok(()) };
+    if BLANK.with(Cell::get) || SHADOW.with(|s| s.borrow().len() != (fb.var.xres * fb.var.yres) as usize) {
+        let (x, y, w, h) = place;
+        return BANNER.with(|b| b.borrow().as_ref().map_or(Ok(()), |b| fb.write_block(&b.1, x, y, w, h)));
+    }
+    SHADOW.with(|s| write_around(fb, &s.borrow(), place))
+}
+
+/// One rectangle of the frame, with the banner over it where they meet: it is
+/// never written without, or it would flicker.
+fn write_around(fb: &LinuxFramebuffer, pixels: &[PremultipliedRgbaColor], (x, y, w, h): notice::Place) -> std::io::Result<()> {
+    BANNER.with(|b| {
+        let b = b.borrow();
+        let Some(((bx, by, bw, bh), banner)) = b.as_ref().filter(|((bx, by, bw, bh), _)| {
+            *bx < x + w && x < bx + bw && *by < y + h && y < by + bh
+        }) else {
+            return fb.write_rect(pixels, x, y, w, h);
         };
-        // (at most: the old one's holes, and the next one)
-        for _ in 0..2 {
-            let written = match warnings.step(area, now) {
-                None => return,
-                Some(notice::Draw::Banner((x, y, w, h), pixels)) => fb.write_block(&pixels, x, y, w, h),
-                Some(notice::Draw::Holes((x, y, w, h))) => {
-                    fb.write_block(&vec![PremultipliedRgbaColor::default(); w * h], x, y, w, h)
+        let width = fb.var.xres as usize;
+        let (top, end) = (y.max(*by), (y + h).min(by + bh));
+        let (left, right) = (x.max(*bx), (x + w).min(bx + bw));
+        let mut both = Vec::with_capacity(w * (end - top));
+        for row in top..end {
+            let start = both.len();
+            both.extend_from_slice(&pixels[row * width + x..][..w]);
+            for at in left..right {
+                let over = banner[(row - by) * bw + at - bx];
+                if over.alpha > 0 {
+                    both[start + at - x] = over;
                 }
-            };
-            if let Err(e) = written {
-                eprintln!("openp2000-ui: a car warning: {e}");
-            }
-            if !warnings.owes() {
-                return;
             }
         }
-    });
+        if top > y {
+            fb.write_rect(pixels, x, y, w, top - y)?;
+        }
+        fb.write_block(&both, x, top, w, end - top)?;
+        if y + h > end {
+            fb.write_rect(pixels, x, end, w, y + h - end)?;
+        }
+        Ok(())
+    })
 }
 
 /// `--core`: whether transparent pixels are holes for the video from now on.
@@ -8901,6 +8986,45 @@ mod list_render_tests {
         }
         ui.set_home_gauges(0.0);
         ui.set_page(Page::Projection);
+        // A warning of the car is up on every page, and none of it stays behind.
+        {
+            let blue = PremultipliedRgbaColor { red: 10, green: 20, blue: 250, alpha: 255 };
+            let (bx, by, bw, bh) = (100, 12, 60, 40);
+            let mut banner = vec![blue; bw * bh];
+            banner[0] = PremultipliedRgbaColor::default();
+            let at = |x: usize, y: usize| <[u8; 4]>::try_from(&written()[(y * W + x) * 4..][..4]).unwrap();
+            let shown = || {
+                let all = written();
+                (by..by + bh).map(|y| all[(y * W + bx) * 4..][..bw * 4].chunks(4).filter(|p| **p == [250, 20, 10, 255]).count()).sum::<usize>()
+            };
+            // (the knob's mark on Home still moves)
+            let at_rest = || {
+                advance(2000);
+                whole(&window);
+            };
+            at_rest();
+            BLANK.with(|b| b.set(false));
+            put_up((bx, by, bw, bh), banner);
+            assert!(flip_blank(&ui, &c, false));
+            assert_eq!((shown(), at(bx, by), at(bx - 1, by)), (bw * bh - 1, [0; 4], [0; 4]), "over the phone, holes around");
+            // Home comes: written around the banner, whole or in part.
+            ui.set_page(Page::Home);
+            assert!(!flip_blank(&ui, &c, false));
+            let page = whole(&window);
+            SHADOW.with(|s| *s.borrow_mut() = page.clone());
+            let expect = |x: usize, y: usize| visible(&page[y * W + x], HOLES.with(Cell::get), OVER_VIDEO.with(Cell::get)).map_or([0; 4], |(r, g, b)| [b, g, r, 255]);
+            for rect in [(0, 0, W, H), (90, 20, 30, 5), (120, 0, 200, 30), (0, 200, 50, 50), (110, 20, 4, 4)] {
+                FRAMEBUFFER.with(|fb| write_around(fb.borrow().as_ref().unwrap(), &page, rect)).unwrap();
+                assert_eq!((shown(), at(bx, by), at(bx - 1, by)), (bw * bh - 1, expect(bx, by), expect(bx - 1, by)), "{rect:?}");
+            }
+            take_down();
+            let all = written();
+            assert!((0..W * H).all(|i| all[i * 4..][..4] == expect(i % W, i / W)), "the page, whole");
+            take_down();
+            ui.set_page(Page::Projection);
+            at_rest();
+            assert!(flip_blank(&ui, &c, false) && written().iter().all(|b| *b == 0));
+        }
         // Leaving the blank page: the ordinary frame, written whole.
         ui.set_page(Page::Home);
         UNWRITTEN.with(|u| u.set(false));

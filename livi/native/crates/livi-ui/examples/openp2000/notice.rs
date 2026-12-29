@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-//! The car's warnings over the phone's picture (Settings > Car > Car warnings;
-//! test build, simulator only so far): a small banner at the top when a check
-//! control message comes up in the instrument cluster, for a few seconds each.
+//! The car's warnings over the phone's picture and every other page (Settings >
+//! Car > Car warnings): a small banner at the top when a check control message
+//! comes up in the instrument cluster, for a few seconds each.
 //!
-//! It is drawn straight into the UI's layer while that shows nothing but the
-//! phone (`page_is_blank`), as holes are: a frame of the renderer would take
-//! 0.3-0.4 s on the unit and the gauges down. Over any other page there is
-//! none; what comes up meanwhile waits for the phone's picture.
+//! It is written straight into the UI's layer: a frame of the renderer would
+//! take 0.3-0.4 s on the unit and the gauges down. Another page leaves it up.
+//! Only the reverse camera's picture has none; what comes up meanwhile waits.
 //!
 //! The cluster stays what counts: the texts are not BMW's (`car_messages.tsv`),
 //! and a number without one is shown as it is.
@@ -32,7 +31,7 @@ const MANY: Duration = Duration::from_secs(5);
 const STOP: Duration = Duration::from_secs(15);
 /// A message gone for less than this is the same one (a list comes in parts).
 const GONE: Duration = Duration::from_secs(10);
-/// Up for less than this when another page came: shown again.
+/// Up for less than this when the camera's picture came: shown again.
 const READ: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,14 +66,14 @@ pub type Place = (usize, usize, usize, usize);
 pub enum Draw {
     /// These rows of pixels, `Place.2` wide; alpha 0 is a hole.
     Banner(Place, Vec<PremultipliedRgbaColor>),
-    Holes(Place),
+    /// The last one goes: what is under it again.
+    Gone,
 }
 
 struct Up {
     code: u16,
     from: Instant,
     until: Instant,
-    place: Place,
 }
 
 #[derive(Default)]
@@ -118,7 +117,7 @@ impl Notice {
         self.up.as_ref().map(|up| up.until.saturating_duration_since(now))
     }
 
-    /// Another page is drawn over all of the screen.
+    /// The camera's picture is up: none is shown.
     pub fn covered(&mut self, now: Instant) {
         if let Some(up) = self.up.take()
             && now.saturating_duration_since(up.from) < READ
@@ -127,8 +126,7 @@ impl Notice {
         }
     }
 
-    /// The screen shows the phone and nothing else; its picture is `width` wide
-    /// from `left` on. At most a banner's worth of pixels a call.
+    /// There is room for one, `width` wide from `left` on. At most a banner's worth of pixels a call.
     pub fn step(&mut self, (left, width): (usize, usize), now: Instant) -> Option<Draw> {
         if self.up.as_ref().is_some_and(|up| now < up.until) {
             // (one that says stop does not wait for one that does not)
@@ -140,17 +138,13 @@ impl Notice {
             }
         }
         let old = self.up.take();
-        if let Some(old) = &old
-            && !self.queue.is_empty()
-        {
+        if old.is_some() && !self.queue.is_empty()         {
             // The next one is another width: the old one goes first, and this
             // is asked again at once.
-            let place = old.place;
-            self.up = None;
-            return Some(Draw::Holes(place));
+            return Some(Draw::Gone);
         }
         if self.queue.is_empty() {
-            return old.map(|old| Draw::Holes(old.place));
+            return old.map(|_| Draw::Gone);
         }
         let Some(art) = self.art.get_or_insert_with(Art::load) else {
             println!("[notice] the pictures do not fit");
@@ -168,7 +162,7 @@ impl Notice {
             _ if more > 0 => MANY,
             _ => ALONE,
         };
-        self.up = Some(Up { code, from: now, until: now + time, place });
+        self.up = Some(Up { code, from: now, until: now + time });
         Some(Draw::Banner(place, pixels))
     }
 
@@ -329,14 +323,14 @@ mod tests {
         assert_eq!((first.0 + first.2.div_ceil(2)), 448, "in the middle of the phone's picture");
         assert!(!n.hear(&[164, 24, 63], s(1)) && n.step(ALL, s(14)).is_none());
         n.hear(&[164, 24, 63], s(14));
-        // holes where it was, then the next at once
-        assert!(matches!(n.step(ALL, s(15)), Some(Draw::Holes(place)) if place == first));
+        // it goes, then the next at once
+        assert!(matches!(n.step(ALL, s(15)), Some(Draw::Gone)));
         assert!(n.owes() && up(n.step(ALL, s(15))).is_some());
         assert_eq!((n.up.as_ref().unwrap().code, n.wait(s(15))), (24, Some(MANY)));
         n.hear(&[164, 24, 63], s(20));
-        assert!(matches!(n.step(ALL, s(20)), Some(Draw::Holes(_))) && up(n.step(ALL, s(20))).is_some());
+        assert!(matches!(n.step(ALL, s(20)), Some(Draw::Gone)) && up(n.step(ALL, s(20))).is_some());
         assert_eq!((n.up.as_ref().unwrap().code, n.wait(s(20))), (164, Some(ALONE)));
-        assert!(matches!(n.step(ALL, s(28)), Some(Draw::Holes(_))) && !n.owes() && n.step(ALL, s(28)).is_none());
+        assert!(matches!(n.step(ALL, s(28)), Some(Draw::Gone)) && !n.owes() && n.step(ALL, s(28)).is_none());
         // gone for a moment is not new; gone for longer is
         n.hear(&[24, 63], s(29));
         assert!(!n.hear(&[164, 24, 63], s(29)));
@@ -345,13 +339,13 @@ mod tests {
     }
 
     #[test]
-    fn a_grave_one_does_not_wait_and_another_page_holds_all() {
+    fn a_grave_one_does_not_wait_and_the_camera_holds_all() {
         let (mut n, t) = (Notice::default(), Instant::now());
         let s = |s: u64| t + Duration::from_secs(s);
         n.hear(&[164], t);
         assert!(up(n.step(ALL, t)).is_some());
         assert!(n.hear(&[164, 63], s(1)));
-        assert!(matches!(n.step(ALL, s(1)), Some(Draw::Holes(_))) && up(n.step(ALL, s(1))).is_some());
+        assert!(matches!(n.step(ALL, s(1)), Some(Draw::Gone)) && up(n.step(ALL, s(1))).is_some());
         assert_eq!(n.up.as_ref().unwrap().code, 63);
         n.covered(s(2));
         assert!(n.wait(s(2)).is_none() && n.owes(), "hardly seen: again later");
