@@ -22,6 +22,8 @@ export { RowData, RowKind, PickData, KnobData, WheelData }
 export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels, equalizer }
 
 export global SettingsState {
+    // The large picture is still that of the row before (`SettingsView`).
+    in-out property <bool> picture-due;
     in property <ScreenKind> kind;
     in property <string> title;
     in property <bool> can-back;
@@ -115,7 +117,31 @@ export component SettingsView inherits Rectangle {
     property <int> row-index: stop-index >= 0 && stop-index < SettingsState.focus-rows.length ? SettingsState.focus-rows[stop-index] : -1;
     property <string> category: root.top-menu && root.row-index >= 0 && root.row-index < SettingsState.rows.length ? SettingsState.rows[root.row-index].label : SettingsState.title;
     property <bool> presets: SettingsState.kind == ScreenKind.select && SettingsState.title == "Preset" && SettingsState.preset-curves.length > 0;
-    property <bool> saved-eq: root.top-menu && root.category == "Audio" && SettingsState.eq-curve != "";
+    property <bool> saved-eq: root.top-menu && root.pictured == "Audio" && SettingsState.eq-curve != "";
+    // The page the large picture is for. In the top menu it follows `category`
+    // once the knob rests: the picture is more than half of what a step there
+    // would draw, and the mark should move at once. Elsewhere it is `category`.
+    property <string> pictured;
+    init => { root.picture-now(); }
+    function picture-now() {
+        SettingsState.picture-due = false;
+        root.pictured = root.category;
+    }
+    changed top-menu => { root.picture-now(); }
+    changed category => {
+        if (root.top-menu && Theme.motion && root.pictured != root.category) {
+            // (a timer that runs begins again, one that does not is started)
+            rest.restart();
+            SettingsState.picture-due = true;
+        } else {
+            root.picture-now();
+        }
+    }
+    rest := Timer {
+        interval: 120ms;
+        running: SettingsState.picture-due;
+        triggered => { root.picture-now(); }
+    }
     // Full width for long values (About's links and credits), active credentials and any page without artwork.
     property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
         (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
@@ -129,16 +155,16 @@ export component SettingsView inherits Rectangle {
         height: parent.height;
         if !root.saved-eq && !root.presets: Image {
             width: parent.width;
-            height: root.category == "System" ? parent.height * 0.70 : parent.height;
-            y: root.category == "System" ? parent.height * 0.06 : 0px;
+            height: root.pictured == "System" ? parent.height * 0.70 : parent.height;
+            y: root.pictured == "System" ? parent.height * 0.06 : 0px;
             // Pages without an illustration show the emblem, a bitmap the
             // framebuffer build substitutes (Art.preview-emblem). It is chosen
             // here, not in Amber.illustration, so that constant calls of that
             // function still compile to plain images.
-            source: Amber.illustrated(root.category) ? Amber.illustration(root.category) : Art.preview-emblem;
+            source: Amber.illustrated(root.pictured) ? Amber.illustration(root.pictured) : Art.preview-emblem;
             image-fit: contain;
         }
-        if root.category == "System": Text {
+        if root.pictured == "System": Text {
             y: parent.height * 0.80;
             height: parent.height * 0.17;
             width: parent.width;
