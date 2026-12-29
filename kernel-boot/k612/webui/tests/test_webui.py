@@ -954,7 +954,7 @@ class CarPlaySettings(unittest.TestCase):
 
 
 class Drives(unittest.TestCase):
-    """the drive recorder's files (src/drives.c; the mock tree has drives 3 to 6, 5 and 6 with logs)"""
+    """the drive recorder's files (src/drives.c; the mock tree has drives 3 to 7, from 5 on with logs)"""
 
     def setUp(self):
         self.u = Unit(write=False, drives=True)
@@ -974,7 +974,10 @@ class Drives(unittest.TestCase):
 
     def listed(self):
         j = json.loads(self.raw("/api/drives")[1])
-        return j["on"], [(d["id"], d["log"], struct.unpack("<6I", bytes.fromhex(d["summary"])[:24])[2]) for d in j["drives"]]
+        return [(d["id"], d["log"], struct.unpack("<6I", bytes.fromhex(d["summary"])[:24])[2]) for d in j["drives"]]
+
+    def track(self):
+        return 7, True, os.path.getsize(os.path.join(self.logs, "7.log")) // 144 - 1
 
     def test_needs_pairing_and_csrf(self):
         for path in ("/api/drives", "/api/drives/6"):
@@ -989,7 +992,7 @@ class Drives(unittest.TestCase):
 
     def test_list(self):
         self.u.pair()
-        self.assertEqual(self.listed(), (True, [(3, False, 300), (4, False, 5460), (5, True, 1100), (6, True, 2640)]))
+        self.assertEqual(self.listed(), [(3, False, 300), (4, False, 5460), (5, True, 1100), (6, True, 2640), self.track()])
         # the log's own summary counts, and what is not a log does not
         with open(os.path.join(self.logs, "5.log"), "r+b") as f:
             f.seek(8)
@@ -997,11 +1000,10 @@ class Drives(unittest.TestCase):
         for name in ("07.log", "x.log", "8.log.new", "99999999999.log"):
             open(os.path.join(self.logs, name), "wb").write(b"x" * 256)
         os.symlink("5.log", os.path.join(self.logs, "9.log"))
-        self.assertEqual(self.listed()[1][2:], [(5, True, 1200), (6, True, 2640)])
-        # a kept file that is not whole; no switch
+        self.assertEqual(self.listed()[2:], [(5, True, 1200), (6, True, 2640), self.track()])
+        # a kept file that is not whole
         open(self.kept, "wb").write(b"OPDRIVE2" + bytes(368))
-        os.remove(os.path.join(self.u.dir, "tree/newroot/var/lib/openp2000/telemetry.conf"))
-        self.assertEqual(self.listed(), (False, [(5, True, 1200), (6, True, 2640)]))
+        self.assertEqual(self.listed(), [(5, True, 1200), (6, True, 2640), self.track()])
 
     def test_log_in_parts(self):
         self.u.pair()
@@ -1009,26 +1011,26 @@ class Drives(unittest.TestCase):
         got, at = b"", 0
         for _ in range(9):
             st, part = self.raw("/api/drives/6?from=%d" % at)
-            self.assertEqual((st, part[:128]), (200, whole[:128]))
-            self.assertLessEqual(len(part), 513 * 128)
-            if len(part) == 128:
+            self.assertEqual((st, part[:144]), (200, whole[:144]))
+            self.assertLessEqual(len(part), 513 * 144)
+            if len(part) == 144:
                 break
-            got += part[128:]
-            at += len(part) // 128 - 1
-        self.assertEqual((at, got == whole[128:]), (2640, True))
-        self.assertEqual(len(self.raw("/api/drives/6?from=-5")[1]), 513 * 128)
-        self.assertEqual(len(self.raw("/api/drives/6?from=2147483647")[1]), 128)
+            got += part[144:]
+            at += len(part) // 144 - 1
+        self.assertEqual((at, got == whole[144:]), (2640, True))
+        self.assertEqual(len(self.raw("/api/drives/6?from=-5")[1]), 513 * 144)
+        self.assertEqual(len(self.raw("/api/drives/6?from=2147483647")[1]), 144)
         # its first hour is gone, and a second is half written
         with open(os.path.join(self.logs, "6.log"), "wb") as f:
-            f.write(whole[:20] + struct.pack("<I", 1000) + whole[24:128] + whole[128 * 1001:-50])
+            f.write(whole[:20] + struct.pack("<I", 1000) + whole[24:144] + whole[144 * 1001:-50])
         st, part = self.raw("/api/drives/6?from=0")
-        self.assertEqual(part[128:256], whole[128 * 1001:128 * 1002])
-        self.assertEqual(self.raw("/api/drives/6?from=2600")[1][128:], whole[128 * 2601:-128])
+        self.assertEqual(part[144:288], whole[144 * 1001:144 * 1002])
+        self.assertEqual(self.raw("/api/drives/6?from=2600")[1][144:], whole[144 * 2601:-144])
 
     def test_no_such_log(self):
         self.u.pair()
         os.symlink("6.log", os.path.join(self.logs, "9.log"))
-        for name in ("4", "7", "9", "0", "06", "6.log", "+6", "-6", "", "4294967302", "6/"):
+        for name in ("4", "8", "9", "0", "06", "6.log", "+6", "-6", "", "4294967302", "6/"):
             self.assertEqual(self.raw("/api/drives/" + name)[0], 404, name)
 
     def test_delete(self):
@@ -1037,7 +1039,7 @@ class Drives(unittest.TestCase):
         open(other, "w").close()
         self.assertEqual(self.u.req("POST", "/api/drives/delete", {})[0], 200)
         self.assertEqual((os.listdir(self.logs), os.path.exists(self.kept)), (["note.txt"], False))
-        self.assertEqual(self.listed(), (True, []))
+        self.assertEqual(self.listed(), [])
         self.assertEqual(self.u.req("POST", "/api/drives/delete", {})[0], 200, "nothing to delete is no error")
 
 

@@ -98,15 +98,15 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../instal
     w("/lib/p2000/wifi-country.tab", f.read())
 w("/run/p2000-ap.info", "country=00\nband=2.4\nchannel=6\n")
 mkdir("/newroot/var/lib")
-# --drives: the drive recorder (research/drive-recorder-20261229.md): two drives with their logs, one of which
-# goes on, and two of which only the summary is kept
+# --drives: the drive recorder (research/drive-recorder-20261229.md): three drives with their logs, one of which
+# goes on and one is some laps of a made-up track, and two of which only the summary is kept
 def drives():
-    w("/newroot/var/lib/openp2000/telemetry.conf", "beside=on\ndrives=on\ntelemetry=on\n")
+    w("/newroot/var/lib/openp2000/telemetry.conf", "beside=on\ntelemetry=on\n")
     NONE = 0xffffffff
 
 
-    def summary(id_, start, seconds, metres, fuel, first=0, oil=101, power=212, peak=38):
-        return struct.pack("<6IhHH", id_, start, seconds, metres, fuel, first, oil, power, peak).ljust(128, b"\0")
+    def summary(id_, start, seconds, metres, fuel, first=0, oil=101, power=212, peak=38, laps=0, best=0):
+        return struct.pack("<6IhHHHH", id_, start, seconds, metres, fuel, first, oil, power, peak, laps, best).ljust(128, b"\0")
 
 
     def second(s, of):
@@ -120,7 +120,50 @@ def drives():
             along, across = 0.42 * math.cos(47 * t) * hump, 0.6 * math.sin(23 * t) * hump
             out += struct.pack("<HhhHhBB", int(speed * 10), int(along / 0.0025493), int(across / 0.0025493), rpm, int(torque * 2), int(torque / 4), 9)
         warm = 1 - math.exp(-6 * s / of)
-        return out + struct.pack("<BBBBHH", int(48 + 30 + 62 * warm), int(48 + 22 + 80 * warm), int((12.5 + 40) * 2), 41, 1385, 0)
+        return out + slow(warm) + struct.pack("<4i", *4 * [-2**31])
+
+    def slow(warm):
+        return struct.pack("<BBBBHH", int(48 + 30 + 62 * warm), int(48 + 22 + 80 * warm), int((12.5 + 40) * 2), 41, 1385, 0)
+
+    # three laps of a track that is nowhere: as fast as 1 g sideways, 0.35 g forward and 0.9 g braking let it be
+    def track(id_, start):
+        N, G = 3000, 9.80665
+        def at(i):
+            a = 2 * math.pi * i / N
+            far = 420 + 130 * math.cos(2 * a + 0.4) + 75 * math.sin(3 * a) + 28 * math.cos(7 * a)
+            return 1.5 * far * math.cos(a), far * math.sin(a)
+        dot = [at(i) for i in range(N)]
+        step = [math.dist(dot[i], dot[(i + 1) % N]) for i in range(N)]
+        head = [math.atan2(dot[(i + 1) % N][1] - dot[i][1], dot[(i + 1) % N][0] - dot[i][0]) for i in range(N)]
+        turn = [((head[i] - head[i - 1] + math.pi) % (2 * math.pi) - math.pi) / step[i] for i in range(N)]
+        fast = [min(62, math.sqrt(0.95 * G / max(abs(k), 1e-5))) for k in turn]
+        for i in range(2 * N):
+            fast[(i + 1) % N] = min(fast[(i + 1) % N], math.sqrt(fast[i % N] ** 2 + 2 * 0.35 * G * step[i % N]))
+        for i in range(2 * N, 0, -1):
+            fast[i % N - 1] = min(fast[i % N - 1], math.sqrt(fast[i % N] ** 2 + 2 * 0.9 * G * step[i % N - 1]))
+        out, marks, n, i, on, v, way = [], [], 0, N - 400, 0.0, 0.0, 0.0
+        raw32 = lambda x: int(x / 180 * 2**31)
+        while len(marks) < 4 or n < marks[3] + 60 or n % 10:
+            most = fast[i % N] * (0.93 + 0.02 * (i // N)) if len(marks) < 4 else 0
+            new = max(0, min(v + 0.35 * G / 10, max(most, v - 0.9 * G / 10)))
+            along, v = (new - v) * 10, new
+            on, way = on + v / 10, way + v / 10
+            while on >= step[i % N]:
+                on -= step[i % N]
+                i += 1
+                if i % N == 0:
+                    marks.append(n)
+            fix = n % 5 == 3
+            rpm = 2500 + v % 13 / 13 * 5300 if v > 3 else 900
+            out.append([struct.pack("<HhhHhBB", int(v * 36), int(along / 0.025), int(-v * v * turn[i % N] / 0.025), int(rpm),
+                                    int(700 * max(0, along) / (0.35 * G)), 100 if along > 0.5 else 0, 9 | (16 if fix else 0) | (32 if marks and marks[-1] == n else 0)),
+                        (raw32(-25 + dot[i % N][1] / 111195), raw32(135 + dot[i % N][0] / 111195 / math.cos(math.radians(25))))])
+            n += 1
+        log = b"".join(b"".join(o[0] for o in out[s:s + 10]) + slow(0.9) + struct.pack("<4i", *out[s + 3][1], *out[s + 8][1]) for s in range(0, n, 10))
+        times = [b - a for a, b in zip(marks, marks[1:])]
+        head = summary(id_, start, n // 10, int(way), 2900, oil=112, power=388, peak=99, laps=len(times), best=min(times))
+        raw(f"/run/openp2000-drives/{id_}.log", head.ljust(144, b"\0") + log)
+        return head
 
 
     def raw(path, data):
@@ -135,7 +178,8 @@ def drives():
     new = [(5, today - 86400 + 77400, 1100, 14800, 1900), (6, today + 64680, 2640, 31400, 4100)]
     raw("/newroot/var/lib/openp2000/drives.dat", b"OPDRIVE1" + bytes(240) + b"".join(old) + summary(*new[0]))
     for one in new:
-        raw(f"/run/openp2000-drives/{one[0]}.log", summary(*one) + b"".join(second(s, one[2]) for s in range(one[2])))
+        raw(f"/run/openp2000-drives/{one[0]}.log", summary(*one).ljust(144, b"\0") + b"".join(second(s, one[2]) for s in range(one[2])))
+    track(7, today + 72000)
 
 
 if "--drives" in sys.argv[2:]:

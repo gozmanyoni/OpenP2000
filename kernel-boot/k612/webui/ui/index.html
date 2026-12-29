@@ -134,7 +134,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
       <h2>Drives</h2>
       <p class="muted" id="drnow">Loading...</p>
       <ul class="dl" id="drlist"></ul>
-      <p class="muted">The graphs of a drive are gone when the unit switches off: open the drive before, and save it. The unit keeps only the summary. A log shows how fast you drove; it has no position.</p>
+      <p class="muted">The graphs of a drive are gone when the unit switches off: open the drive before, and save it. The unit keeps only the summary. A drive, and each file you save of it, shows where and how fast you drove: think before you send one on.</p>
       <div class="row"><button class="b sec" id="drdel" disabled>Delete all drives</button><span class="muted" id="drstat"></span></div>
     </div>
   </section>
@@ -572,7 +572,7 @@ function loadDrives(){
   api('GET','/api/drives').then(function(j){
     if(j._status!==200){$('drnow').textContent='Not available: '+errText(j);return;}
     drives=j.drives.map(function(d){return{log:d.log,info:Replay.summary(Replay.unhex(d.summary))};}).reverse();
-    $('drnow').textContent=(drives.length?'':'No drives yet. ')+(j.on?'':'The drive recorder is off. It is switched on at the unit: Settings, Car, Drive recorder.');
+    $('drnow').textContent=(drives.length?'':'No drives yet. ')+'A drive is recorded at the unit: Home, Vehicle, Record.';
     $('drlist').innerHTML=drives.map(function(d,i){var there=d.log||fetched[key(d.info)];
       return'<li><button data-i="'+i+'"'+(there?'':' disabled')+'><b>'+esc(Replay.name(d.info))+'</b><span>'+esc(Replay.short(d.info))+'</span><span>'+esc(Replay.more(d.info))+(there?'':'. Only the summary was kept')+'</span></button></li>';}).join('');
     $('drdel').disabled=!drives.length;

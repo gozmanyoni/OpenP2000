@@ -1,8 +1,8 @@
 /* openp2000-webui: the drives the UI's drive recorder has written
  * (research/drive-recorder-20261229.md; the fork's openp2000/drives.rs is the writer).
  *
- * /run/openp2000-drives/<number>.log, this start's drives in full: 128 byte records, the
- * first a summary, then one a second. /var/lib/openp2000/drives.dat in the root, kept: "OPDRIVE1",
+ * /run/openp2000-drives/<number>.log, this start's drives in full: 144 byte records, the
+ * first a summary, then one a second, with the car's position. /var/lib/openp2000/drives.dat in the root, kept: "OPDRIVE1",
  * the timers' results (240 bytes), then summaries, the oldest first. Read and deleted here,
  * never written. The UI sees within a second that they are gone.
  *
@@ -23,9 +23,9 @@
 
 #define LOGS "/run/openp2000-drives"
 #define KEPT "/var/lib/openp2000/drives.dat"
-#define CONF "/var/lib/openp2000/telemetry.conf"
-#define RECORD 128
-#define SUMMARY 32	/* bytes of a summary that are in use */
+#define RECORD 128	/* a summary in KEPT */
+#define SECOND 144	/* a record of a log */
+#define SUMMARY 40	/* bytes of a summary that are in use */
 #define HEAD (8 + 5 * 6 * 8)
 #define KEPT_MAX (HEAD + 100 * RECORD)
 #define LOGS_MAX 256
@@ -82,17 +82,6 @@ static int logs(uint32_t *ids)
 	return n;
 }
 
-static int recorder_on(void)
-{
-	char path[600], buf[4096];
-	root_path(path, sizeof path, CONF);
-	if (read_file(path, buf, sizeof buf) < 0) return 0;
-	int on = 0;
-	for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n"))
-		if (!strncmp(line, "drives=", 7)) on = !strcmp(line + 7, "on");
-	return on;
-}
-
 static void put(struct sb *o, const uint8_t *summary, long records, int *n)
 {
 	char h[2 * SUMMARY + 1];
@@ -118,7 +107,7 @@ void drives_list(struct sb *o)
 		if (have != size || memcmp(kept, "OPDRIVE1", 8)) have = 0;
 	}
 	int summaries = have ? (have - HEAD) / RECORD : 0;
-	sb_printf(o, "{\"on\":%s,\"drives\":[", recorder_on() ? "true" : "false");
+	sb_printf(o, "{\"drives\":[");
 	for (int i = 0; i <= summaries; i++) {
 		const uint8_t *s = kept + HEAD + (size_t)i * RECORD;
 		uint32_t id = i < summaries ? le32(s) : UINT32_MAX;
@@ -128,7 +117,7 @@ void drives_list(struct sb *o)
 			fd = open_log(ids[at], &size);
 			if (fd < 0) continue;
 			if (pread(fd, head, RECORD, 0) == RECORD && le32(head) == ids[at]) {
-				put(o, head, size / RECORD - 1, &n);
+				put(o, head, size / SECOND - 1, &n);
 				logged |= ids[at] == id;
 			}
 			close(fd);
@@ -144,18 +133,18 @@ int drives_log(struct sb *o, const char *name, int from)
 	off_t size;
 	int fd = id ? open_log(id, &size) : -1;
 	if (fd < 0) return -1;
-	char *buf = malloc((1 + PART) * RECORD);
+	char *buf = malloc((1 + PART) * SECOND);
 	int rc = -1;
 	/* the recorder may take the first hour away while this reads: then `first` moves, and
 	 * what was read is another second's */
 	for (int try = 0; buf && rc && try < 3; try++) {
-		uint8_t again[RECORD];
-		if (pread(fd, buf, RECORD, 0) != RECORD) break;
+		uint8_t again[SECOND];
+		if (pread(fd, buf, SECOND, 0) != SECOND) break;
 		uint32_t first = le32((uint8_t *)buf + 20), start = from > 0 && (uint32_t)from > first ? (uint32_t)from : first;
-		ssize_t n = pread(fd, buf + RECORD, PART * RECORD, (off_t)(1 + (uint64_t)(start - first)) * RECORD);
-		if (n < 0 || pread(fd, again, RECORD, 0) != RECORD) break;
+		ssize_t n = pread(fd, buf + SECOND, PART * SECOND, (off_t)(1 + (uint64_t)(start - first)) * SECOND);
+		if (n < 0 || pread(fd, again, SECOND, 0) != SECOND) break;
 		if (le32(again + 20) != first) continue;
-		sb_putn(o, buf, RECORD + n / RECORD * RECORD);
+		sb_putn(o, buf, SECOND + n / SECOND * SECOND);
 		rc = 0;
 	}
 	free(buf);

@@ -12,19 +12,20 @@ let n = 0;
 const ok = (name) => { n++; console.log('ok', n, name); };
 
 const head = (o) => {
-  const b = new Uint8Array(128), v = new DataView(b.buffer);
-  const d = { id: 7, start: 1798480680, seconds: 3, metres: 31400, fuel: 4100, first: 0, oil: 101, power: 212, peak: 38, ...o };
+  const b = new Uint8Array(144), v = new DataView(b.buffer);
+  const d = { id: 7, start: 1798480680, seconds: 3, metres: 31400, fuel: 4100, first: 0, oil: 101, power: 212, peak: 38, laps: 0, best: 0, ...o };
   [d.id, d.start, d.seconds, d.metres, d.fuel, d.first].forEach((x, i) => v.setUint32(4 * i, x, true));
-  v.setInt16(24, d.oil, true); v.setUint16(26, d.power, true); v.setUint16(28, d.peak, true);
+  v.setInt16(24, d.oil, true); v.setUint16(26, d.power, true); v.setUint16(28, d.peak, true); v.setUint16(30, d.laps, true); v.setUint16(32, d.best, true);
   return b;
 };
 const second = (s, flags = 9) => {
-  const b = new Uint8Array(128), v = new DataView(b.buffer);
+  const b = new Uint8Array(144), v = new DataView(b.buffer);
   for (let i = 0; i < 10; i++) {
     v.setUint16(12 * i, 10 * s + i, true); v.setInt16(12 * i + 2, 40, true); v.setInt16(12 * i + 4, -80, true);
     v.setUint16(12 * i + 6, 3512, true); v.setInt16(12 * i + 8, 400, true); b[12 * i + 10] = 60; b[12 * i + 11] = flags;
   }
   b.set([48 + 92, 48 + 101, 105, 255], 120); v.setUint16(124, 1385, true);
+  for (let i = 128; i < 144; i += 4) v.setInt32(i, -2147483648, true);
   return b;
 };
 const reply = (h, ...s) => Uint8Array.from([h, ...s].flatMap((b) => [...b]));
@@ -69,13 +70,47 @@ assert.deepEqual(f(-0.9, -1.2), ['1.50', '-0.80', '-0.60', 'slowing down, turnin
 assert.deepEqual(f(0.02, -0.03), ['0.04', '-0.03', '0.02', 'steady']);
 ok('the circle: 1 g at its rim, beyond it the point stays there');
 
+// eastwards along a parallel at 10 m a tenth, a place each half second, over the line at 1.2 s and 2.9 s
+const placed = (s) => {
+  const b = second(s), v = new DataView(b.buffer), raw = (x) => Math.round(x / 180 * 2 ** 31);
+  for (const i of [2, 7]) {
+    const n = 10 * s + i;
+    b[12 * i + 11] |= 16;
+    v.setInt32(128 + (i > 4 ? 8 : 0), raw(-30), true);
+    v.setInt32(132 + (i > 4 ? 8 : 0), raw(-96.2 + 0.0001 * n), true);
+  }
+  for (let i = 0; i < 10; i++) { v.setUint16(12 * i, 360, true); if ([12, 29].includes(10 * s + i)) b[12 * i + 11] |= 32; }
+  return b;
+};
+const info = { start, seconds: 4, laps: 1, best: 17 };
+d = new R.Drive(head(info));
+d.add(reply(head(info), placed(0), placed(1), placed(2), second(3)));
+assert.equal(R.more(d.info), '1 lap, best 0:01.7, oil up to 101 °C, peak 212 hp est., peak 0.38 g');
+assert.equal(R.lap(1023), '1:42.3');
+assert.deepEqual(d.track().laps, [{ from: 12, to: 29 }]);
+assert.equal(d.fixes.length, 6);
+const there = d.place(10);
+assert.deepEqual([there.lat.toFixed(5), there.lng.toFixed(5), Math.round(there.heading)], ['-30.00000', '-96.19900', 90]);
+assert.deepEqual([d.place(1), d.place(28)], [null, null], 'before the first and after the last there is none');
+const rows = d.csv().split('\r\n');
+assert(rows[11].endsWith(',-30.000000,-96.199000,') && rows[13].endsWith(',1') && rows[30].endsWith(',,,'));
+const vbo = d.vbo().split('\r\n'), from = vbo.indexOf('[data]');
+assert.equal(vbo[0], 'File created on 28/12/2026 at 17:58:00');
+assert.equal(vbo[from + 1], '004 175800.200 -01800.00000 +05771.98800 036.000 090.00 +00000.00 +0.102 -0.204 03512 060');
+assert.equal(vbo.length, from + 1 + 26 + 1, 'only what has a position');
+const between = (a, b) => vbo.slice(vbo.indexOf(a) + 1, vbo.indexOf(b)).filter(Boolean);
+assert.equal(vbo[vbo.indexOf('[column names]') + 1].split(' ').length, between('[header]', '[channel units]').length);
+assert.equal(between('[channel units]', '[comments]').length, 11 - 7);
+assert(vbo.slice(from + 1, -1).every((l) => l.length === vbo[from + 1].length && l.split(' ').length === 11));
+ok('the way, a lap, and the tables with them');
+
 d = new R.Drive(head({ start, seconds: 3 }));
 d.add(reply(head({ start }), second(0), second(1)));
 d.partial = true;
 const csv = d.csv().trim().split('\r\n');
 assert.equal(csv.length, 21);
-assert.equal(csv[1], '0.0,17:58:00,0.0,3512,60,200.0,100,0.102,-0.204,0,92,101,12.5,,13.85,');
-assert(csv.every((l) => l.split(',').length === 16));
+assert.equal(csv[1], '0.0,17:58:00,0.0,3512,60,200.0,100,0.102,-0.204,0,92,101,12.5,,13.85,,,,');
+assert(csv.every((l) => l.split(',').length === 19));
 const script = readFileSync(new URL('../ui/replay.js', import.meta.url), 'utf8'), style = readFileSync(new URL('../ui/replay.css', import.meta.url), 'utf8');
 const html = R.file(d, script, style);
 const parts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
