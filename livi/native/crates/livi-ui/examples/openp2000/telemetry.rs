@@ -47,9 +47,16 @@
 //! second at most, and the driver swaps the buffers at the next refresh. If nothing
 //! changed there is no swap. The display lets the phone's picture through the glass.
 //!
+//! The first time the panel is wanted its pictures may not be read yet: the CPU is
+//! busy with the phone's start then, and the lowest priority gets next to nothing of
+//! it. So the UI's thread puts plain glass up at once ([`Panel::follow`]), and the
+//! panel's thread runs at normal priority from there until its page is up. It
+//! needs the first page's pictures for that; the other pages' are read afterwards.
+//!
 //! The two buffers are in the display memory the kernel keeps apart (10 MiB),
 //! behind the three pages of the UI's layer.
 
+use std::cell::OnceCell;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -346,6 +353,7 @@ trait Page {
 type Area = (usize, usize, usize, usize);
 
 /// A picture on glass: its runs of pixels that are not plain glass.
+#[derive(Default)]
 struct Still {
     /// Row, left, and where its pixels start; the next one's start is their end.
     runs: Vec<(u16, u16, u32)>,
@@ -381,6 +389,7 @@ impl Still {
 
     /// The part of it in `area`, glass and all; returns how many pixels that is.
     fn draw(&self, (left, top, width, height): Area, page: &mut impl Page) -> usize {
+        // (a `Still` without a picture has no runs: glass)
         let first = self.runs.partition_point(|r| usize::from(r.0) < top);
         let mut runs = self.runs[first..].windows(2).peekable();
         for y in top..top + height {
@@ -484,13 +493,19 @@ struct Drawn {
     lit: usize,
 }
 
+/// The pages' pictures, as [`Art::at`] numbers them: Engine, Performance with even
+/// boost, with rising boost and without, Trip.
+const STILLS: [&[u8]; 5] = [
+    include_bytes!("../p2000-art/telemetry-engine.png"),
+    include_bytes!("../p2000-art/telemetry-flat.png"),
+    include_bytes!("../p2000-art/telemetry-rising.png"),
+    include_bytes!("../p2000-art/telemetry-power.png"),
+    include_bytes!("../p2000-art/telemetry-trip.png"),
+];
+
 struct Art {
-    engine: Still,
-    /// Performance: with even boost, with rising boost, without.
-    flat: Still,
-    rising: Still,
-    power: Still,
-    trip: Still,
+    /// Each read when it is first drawn, or before by [`Art::read_next`].
+    stills: [OnceCell<Still>; 5],
     note: Vec<u32>,
     sheet: Vec<u8>,
     /// The ink on the glass, by how much of a pixel it covers.
@@ -505,11 +520,7 @@ impl Art {
             return None;
         }
         Some(Self {
-            engine: Still::read(include_bytes!("../p2000-art/telemetry-engine.png"))?,
-            flat: Still::read(include_bytes!("../p2000-art/telemetry-flat.png"))?,
-            rising: Still::read(include_bytes!("../p2000-art/telemetry-rising.png"))?,
-            power: Still::read(include_bytes!("../p2000-art/telemetry-power.png"))?,
-            trip: Still::read(include_bytes!("../p2000-art/telemetry-trip.png"))?,
+            stills: Default::default(),
             note: note.pixels().map(|p| argb(p[3].into(), p[0].into(), p[1].into(), p[2].into())).collect(),
             sheet: sheet.into_raw(),
             ink: std::array::from_fn(|cover| over_glass(cover as u32)),
@@ -518,19 +529,30 @@ impl Art {
 
     /// The memory it takes, in bytes.
     fn bytes(&self) -> usize {
-        let stills = [&self.engine, &self.flat, &self.rising, &self.power, &self.trip];
         let still = |s: &Still| size_of_val(&s.runs[..]) + size_of_val(&s.pixels[..]);
-        stills.into_iter().map(still).sum::<usize>() + size_of_val(&self.note[..]) + self.sheet.len() + size_of_val(&self.ink)
+        self.stills.iter().filter_map(OnceCell::get).map(still).sum::<usize>() + size_of_val(&self.note[..]) + self.sheet.len() + size_of_val(&self.ink)
+    }
+
+    /// The page's picture; read now if it was not before. One that does not fit
+    /// the panel is plain glass (a test reads them all).
+    fn at(&self, index: usize) -> &Still {
+        self.stills[index].get_or_init(|| Still::read(STILLS[index]).unwrap_or_default())
+    }
+
+    /// Reads one picture that was not needed so far; false: there is none left.
+    fn read_next(&self) -> bool {
+        let next = self.stills.iter().position(|still| still.get().is_none());
+        next.map(|index| self.at(index)).is_some()
     }
 
     fn still(&self, look: &Look) -> &Still {
-        match (look.view, look.blower) {
-            (View::Engine, _) => &self.engine,
-            (View::Trip, _) => &self.trip,
-            (View::Performance, None) => &self.power,
-            (View::Performance, Some((Blower::Rising, _))) => &self.rising,
-            (View::Performance, Some(_)) => &self.flat,
-        }
+        self.at(match (look.view, look.blower) {
+            (View::Engine, _) => 0,
+            (View::Performance, None) => 3,
+            (View::Performance, Some((Blower::Rising, _))) => 2,
+            (View::Performance, Some(_)) => 1,
+            (View::Trip, _) => 4,
+        })
     }
 
     /// Brings a buffer up to date; returns how many pixels were written. A change of
@@ -540,9 +562,9 @@ impl Art {
         let still = self.still(&look);
         if was.look != Some(look) {
             count += still.draw((0, 0, W, H), page);
-            let edge = if look.side == Side::Right { 0 } else { W - 1 };
+            let edge = edge(look.side);
             for y in 0..H {
-                page.put(edge, y, &[self.ink[EDGE]]);
+                page.put(edge, y, &[over_glass(EDGE as u32)]);
             }
             *was = Drawn { look: Some(look), ..Drawn::default() };
         }
@@ -628,6 +650,20 @@ impl Art {
             page.put(x, base + 2 - s.height + y, &line[..width]);
         }
         width * s.height
+    }
+}
+
+/// The column of the line where the panel meets the phone's picture.
+fn edge(side: Side) -> usize {
+    if side == Side::Right { 0 } else { W - 1 }
+}
+
+/// The panel with nothing on it: every page is this below its picture.
+fn plain_glass(side: Side, page: &mut impl Page) {
+    let mut line = [GLASS; W];
+    line[edge(side)] = over_glass(EDGE as u32);
+    for y in 0..H {
+        page.put(0, y, &line);
     }
 }
 
@@ -822,6 +858,21 @@ struct Want {
     /// The layer is on.
     up: bool,
     view: View,
+    /// The panel's thread draws from now on: the buffers are its own.
+    drawing: bool,
+    /// Somebody looks at glass, or at nothing: it runs at normal priority.
+    hurry: bool,
+    /// Its id, for that; 0 before it has said so.
+    thread: u32,
+}
+
+impl Want {
+    /// Somebody waits for the panel's thread: at normal priority until it has shown a page.
+    fn hasten(&mut self) {
+        if !self.hurry && self.thread != 0 {
+            self.hurry = priority(self.thread, 0);
+        }
+    }
 }
 
 struct Shared {
@@ -834,6 +885,17 @@ struct Shared {
 impl Shared {
     fn want(&self) -> MutexGuard<'_, Want> {
         self.want.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Shared {
+    /// Plain glass, up when this returns. Only while the panel's thread does not
+    /// draw yet and the layer is hidden. Whether it is up.
+    fn glass(&self, side: Side) -> bool {
+        plain_glass(side, &mut Mapped(&self.layer, 0));
+        let up = self.layer.place(side).is_ok() && self.layer.turn_to(0) && self.layer.plain(SHOW);
+        println!("[telemetry] glass first, at {:.3} s: {up}", uptime());
+        up
     }
 }
 
@@ -853,15 +915,12 @@ impl Panel {
 
     /// Where the panel shall be up, if it shall. Off, or no longer there, takes
     /// effect before this returns.
+    ///
+    /// Up means at least its glass: at once if the panel's thread has not come to
+    /// draw yet.
     pub fn follow(&mut self, at: Option<Side>) {
-        if at.is_some() && self.shared.is_none() && !self.failed {
-            match start(self.heard.clone()) {
-                Ok(shared) => self.shared = Some(shared),
-                Err(e) => {
-                    println!("[telemetry] no panel: {e}");
-                    self.failed = true;
-                }
-            }
+        if at.is_some() {
+            self.open();
         }
         let Some(shared) = &self.shared else {
             return;
@@ -873,7 +932,11 @@ impl Panel {
                 shared.layer.plain(HIDE);
                 want.up = false;
             }
-            if at.is_some() {
+            if let Some(side) = at {
+                want.hasten();
+                if !want.drawing {
+                    want.up = shared.glass(side);
+                }
                 shared.changed.notify_one();
             }
         }
@@ -886,6 +949,7 @@ impl Panel {
             let mut want = shared.want();
             if want.wanted.is_some() {
                 want.view = if on { want.view.next() } else { want.view.before() };
+                want.hasten();
                 shared.changed.notify_one();
             }
         }
@@ -901,10 +965,22 @@ impl Panel {
         !self.failed
     }
 
-    /// At the UI's start: takes down what a killed UI left up.
+    /// At the UI's start: takes down what a killed UI left up, and begins to read
+    /// the pictures. Nothing is shown.
     pub fn clear(&mut self) {
-        self.follow(Some(Side::Right));
-        self.follow(None);
+        self.open();
+    }
+
+    fn open(&mut self) {
+        if self.shared.is_none() && !self.failed {
+            match start(self.heard.clone()) {
+                Ok(shared) => self.shared = Some(shared),
+                Err(e) => {
+                    println!("[telemetry] no panel: {e}");
+                    self.failed = true;
+                }
+            }
+        }
     }
 }
 
@@ -920,6 +996,11 @@ fn start(heard: Heard) -> std::io::Result<Arc<Shared>> {
     Ok(shared)
 }
 
+/// Seconds since the unit started, for the log.
+fn uptime() -> f64 {
+    super::picture_mark::uptime_ms().unwrap_or_default() as f64 / 1000.0
+}
+
 /// (all, idle) of the processor's time so far.
 fn processor() -> Option<(u64, u64)> {
     let text = std::fs::read_to_string("/proc/stat").ok()?;
@@ -928,23 +1009,45 @@ fn processor() -> Option<(u64, u64)> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn lowest_priority() {
-    // SAFETY: plain system calls; Linux takes a thread's id here.
-    unsafe {
-        let thread = libc::syscall(libc::SYS_gettid);
-        libc::setpriority(libc::PRIO_PROCESS as _, thread as _, 19);
-    }
+fn this_thread() -> u32 {
+    // SAFETY: a system call without arguments.
+    unsafe { libc::syscall(libc::SYS_gettid) as u32 }
 }
 #[cfg(not(target_os = "linux"))]
-pub fn lowest_priority() {}
+fn this_thread() -> u32 {
+    0
+}
+
+/// Whether the thread has it now.
+#[cfg(target_os = "linux")]
+fn priority(thread: u32, nice: i32) -> bool {
+    // SAFETY: a plain system call; Linux takes a thread's id here.
+    unsafe { libc::setpriority(libc::PRIO_PROCESS as _, thread as _, nice) == 0 }
+}
+#[cfg(not(target_os = "linux"))]
+fn priority(_thread: u32, _nice: i32) -> bool {
+    false
+}
+
+pub fn lowest_priority() {
+    priority(this_thread(), 19);
+}
 
 fn run(shared: &Shared) {
-    lowest_priority();
+    {
+        // (wanted already: this thread starts with the UI's priority)
+        let mut want = shared.want();
+        want.thread = this_thread();
+        want.hurry = want.wanted.is_some();
+        if !want.hurry {
+            lowest_priority();
+        }
+    }
     let Some(art) = Art::load() else {
         println!("[telemetry] the pictures do not fit the panel");
         return;
     };
-    println!("[telemetry] the pictures: {} KiB", art.bytes() / 1024);
+    let mut more = true;
     let mut drawn = [Drawn::default(), Drawn::default()];
     let mut page = 0;
     let begun = Instant::now();
@@ -958,6 +1061,7 @@ fn run(shared: &Shared) {
             let mut want = shared.want();
             loop {
                 if let Some(side) = want.wanted {
+                    want.drawing = true;
                     break Look::chosen(want.view, side);
                 }
                 want = shared.changed.wait(want).unwrap_or_else(|e| e.into_inner());
@@ -1002,6 +1106,20 @@ fn run(shared: &Shared) {
                     Ok(true) => want.up = shared.layer.plain(SHOW),
                     _ => println!("[telemetry] cannot place the panel: {}", std::io::Error::last_os_error()),
                 }
+            }
+        }
+        let hurried = {
+            let mut want = shared.want();
+            want.up && std::mem::take(&mut want.hurry)
+        };
+        if hurried {
+            lowest_priority();
+            println!("[telemetry] {:?} is up, at {:.3} s", look.view, uptime());
+        } else if more {
+            // One a step, now that nobody waits.
+            more = art.read_next();
+            if !more {
+                println!("[telemetry] the pictures: {} KiB", art.bytes() / 1024);
             }
         }
         if updates >= LOG_EVERY {
@@ -1079,6 +1197,7 @@ mod tests {
     #[test]
     fn an_update_is_the_whole_picture() {
         let art = Art::load().expect("the pictures");
+        while art.read_next() {}
         println!("the pictures: {} bytes", art.bytes());
         assert!(art.bytes() < 1 << 20, "{}", art.bytes());
         let (mut page, mut drawn) = (Memory(vec![0; W * H]), Drawn::default());
@@ -1367,6 +1486,7 @@ mod tests {
             layer: Layer::open_raw(&path).unwrap(),
             heard: Heard::default(),
         });
+        let mut panel = Panel { shared: Some(shared.clone()), ..Panel::default() };
         let words = || {
             let b = std::fs::read(&path).unwrap();
             [1, 2].map(|i| u32::from_ne_bytes(b[2 * W * H * 4 + i * 4..][..4].try_into().unwrap()))
@@ -1378,9 +1498,21 @@ mod tests {
             let shown = word(2 * W * H) as usize;
             (0..3).find(|i| word((shown * H + 32) * W + 300 + 23 * i) == AMBER)
         };
+        // Wanted before there is a thread to draw it: glass, at once, at either edge.
+        for (side, left) in [(Side::Left, 0), (Side::Right, 896)] {
+            panel.follow(Some(side));
+            assert_eq!(words(), [1, left], "{side:?}");
+            let b = std::fs::read(&path).unwrap();
+            let word = |i: usize| u32::from_ne_bytes(b[i * 4..][..4].try_into().unwrap());
+            let line = over_glass(EDGE as u32);
+            assert_eq!(word(2 * W * H), 0);
+            assert!((0..W * H).all(|i| word(i) == if i % W == edge(side) { line } else { GLASS }), "{side:?}");
+        }
+        panel.follow(None);
+        assert_eq!(words()[0], 0);
+        assert!(!shared.want().drawing);
         let ours = shared.clone();
         std::thread::spawn(move || run(&ours));
-        let mut panel = Panel { shared: Some(shared.clone()), ..Panel::default() };
         for (side, left) in [(Side::Right, 896), (Side::Left, 0), (Side::Right, 896)] {
             panel.follow(Some(side));
             let until = Instant::now() + Duration::from_secs(5);
@@ -1402,6 +1534,19 @@ mod tests {
         panel.turn(true);
         assert_eq!(shared.want().view, View::Performance, "not while nobody sees it");
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// The page that comes first needs its own picture only; the others' follow one by one.
+    #[test]
+    fn the_first_page_does_not_wait_for_the_others() {
+        let art = Art::load().expect("the pictures");
+        assert_eq!(art.stills.iter().filter(|s| s.get().is_some()).count(), 0);
+        fresh(&art, true, looks()[0], &demo(2.0));
+        assert_eq!(art.stills.iter().filter(|s| s.get().is_some()).count(), 1);
+        assert_eq!((0..6).filter(|_| art.read_next()).count(), 4);
+        for (at, png) in STILLS.into_iter().enumerate() {
+            assert!(Still::read(png).is_some_and(|s| s.pixels.len() > 1000), "{at}");
+        }
     }
 
     /// Without the layer there is no panel, and it is not tried again.
