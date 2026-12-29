@@ -13,7 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- Settings > Car > Drive recorder, off by default and only with the modified MCU: times 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile by itself, on a fourth telemetry page and under Home > Vehicle. *Offline.*
+- With it on, each drive is logged. The web interface has a new page, Drives: graphs with one cursor, and Save to phone. The graphs are gone when the unit switches off; only a summary is kept on it. No position is recorded. *Offline.*
 
 ## 0.13.0 (2026-12-29)
 
