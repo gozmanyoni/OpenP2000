@@ -13,7 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- New action for a button of your choice (Settings > Car > Wheel buttons): **Answer or end call**. It answers a call that rings and ends one that goes on; without a call it does nothing. The steering wheel's phone button needs the separate [openp2000-mcu](https://github.com/ygoz88/openp2000-mcu) extension, as the other buttons do. Asked for in [issue 42](https://github.com/ygoz88/OpenP2000/issues/42) (*offline*: not tried with a phone).
+- The buttons beside the iDrive knob (Radio, CD, Tel, Option and the like; not Menu or Back) can be chosen as well. This needs build 07 of openp2000-mcu, which has not run on a unit yet (*offline*).
 
 ## 0.13.1 (2026-12-30)
 

@@ -218,6 +218,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0563 | Menus: the settings menu's large picture follows 120 ms after the knob rests; the look for seams reads edges only; no frame fingerprint in the unit's loop; the framebuffer is mapped. Settled pictures identical to before on 780 knob steps; simulator only (2026-12-29); not on a unit. Same note |
 | 0564 | The software renderer does not fill a plain ground that the next one covers: 43 % fewer pixels written for a step of a scrolled list, 33 % for a step between rows. Same picture on 1,487 knob steps at both screen sizes; simulator only (2026-12-29); not on a unit. Same note |
 | 0566 | Menus: the highlighted row is painted once; its flat tint is mixed into the gradient's colours. At most 3 of 255 levels off on 719 knob steps on the wide screen, the same picture on 768 on the small one; simulator only (2026-12-30); not on a unit. Applies with and without 0565. Same note |
+| 0567 | Wheel buttons: the action "Answer or end call" (core's `AnswerOrEndCall`, which knows whether a call rings or goes on), and the controller's buttons (267) with an MCU of minor number 3 (build 07 of openp2000-mcu). 0565 is the drive recorder, in a pull request that is still open. `../controller-buttons-20261230.md`. Offline only |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 
