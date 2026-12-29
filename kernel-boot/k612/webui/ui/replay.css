@@ -1,4 +1,6 @@
-/* A drive, replayed (replay.js); also the style of the saved file. */
+/* SPDX-License-Identifier: GPL-2.0-only
+ * Copyright (C) 2026 Yoni Gozman
+ * A drive, replayed (replay.js); also the style of the saved file. */
 .rp{position:fixed;inset:0;z-index:5;overflow:auto;background:#000;color:#f3f1ed;font-family:Roboto,-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:none}
 .rp *{box-sizing:border-box}
 .rp .pg{position:relative;width:100%;min-width:320px;max-width:430px;height:900px;margin:0 auto;overflow:hidden}

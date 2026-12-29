@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
 set -eu
 cd "$(dirname "$0")/.."
 bin=$(mktemp)

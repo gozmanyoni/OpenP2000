@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Yoni Gozman
 // Offline illustration. Render with render.sh and a Roboto variable TTF.
 #include <cairo-ft.h>
 #include <stdio.h>

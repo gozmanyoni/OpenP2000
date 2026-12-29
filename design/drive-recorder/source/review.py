@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
 """Lossless review PDF. Embed opaque PNG scanlines without resampling."""
 import sys
 from pathlib import Path

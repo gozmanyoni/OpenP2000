@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
 """How exact a 0-100 can be through the MCU relay (../drive-recorder-20261229.md).
 
 A made-up launch, 0-100 in 4.6 s. The car sends its speed every 0.1 s in steps of

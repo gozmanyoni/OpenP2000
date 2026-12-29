@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
 """Export phone illustration and audit all plates. No network or nonstandard modules."""
 from pathlib import Path
 from math import sin, exp
