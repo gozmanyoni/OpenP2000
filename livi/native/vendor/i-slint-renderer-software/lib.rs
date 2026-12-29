@@ -593,6 +593,7 @@ impl SoftwareRenderer {
                 dirty_region: Default::default(),
                 scale_factor: factor,
                 clips: Vec::new(),
+                held: None,
             },
             rotation,
             #[cfg(feature = "systemfonts")]
@@ -626,12 +627,10 @@ impl SoftwareRenderer {
                         if gradient_background.is_none() {
                             TargetPixel::blend(&mut bg, background.color().into());
                         }
-                        renderer.actual_renderer.processor.foreach_ranges(
-                            &dirty_region.bounding_rect(),
-                            |_, buffer, _, _| {
-                                buffer.fill(bg);
-                            },
-                        );
+                        renderer
+                            .actual_renderer
+                            .processor
+                            .hold_fill(dirty_region.bounding_rect(), bg);
                     }
                     if let Some(gradient) = gradient_background {
                         renderer.actual_renderer.draw_window_background_gradient(gradient);
@@ -657,6 +656,7 @@ impl SoftwareRenderer {
                 }
 
                 self.measure_frame_rendered(&mut renderer);
+                renderer.actual_renderer.processor.fill_held();
 
                 dirty_region
             })
@@ -1962,16 +1962,41 @@ fn gradient_commands(
     }
 }
 
-struct RenderToBuffer<'a, TargetPixelBuffer> {
-    buffer: &'a mut TargetPixelBuffer,
+struct RenderToBuffer<'a, B: target_pixel_buffer::TargetPixelBuffer> {
+    buffer: &'a mut B,
     dirty_range_cache: Vec<core::ops::Range<i16>>,
     dirty_region: PhysicalRegion,
     scale_factor: ScaleFactor,
     /// Reused by every command, so drawing doesn't allocate.
     clips: Vec<ShapeClip>,
+    /// OpenP2000: an opaque fill that is not done yet. Pages lie on each other's plain
+    /// grounds, and one that the next covers need not be written to memory.
+    held: Option<(PhysicalRect, B::TargetPixel)>,
 }
 
 impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
+    /// Fills `geometry` before the next thing is drawn, unless that is a fill over all of it.
+    fn hold_fill(&mut self, geometry: PhysicalRect, pixel: B::TargetPixel) {
+        if let Some((below, _)) = &self.held {
+            let covered = self
+                .dirty_region
+                .iter_box()
+                .filter_map(|b| b.intersection(&below.to_box2d()))
+                .all(|seen| geometry.to_box2d().contains_box(&seen));
+            if !covered {
+                self.fill_held();
+            }
+        }
+        self.held = Some((geometry, pixel));
+    }
+
+    /// Does the fill that was held back. Before anything else is drawn, and at the end.
+    fn fill_held(&mut self) {
+        if let Some((geometry, pixel)) = self.held.take() {
+            self.foreach_ranges(&geometry, |_, buffer, _, _| buffer.fill(pixel));
+        }
+    }
+
     fn foreach_ranges(
         &mut self,
         geometry: &PhysicalRect,
@@ -2023,6 +2048,7 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
         own_clip: Option<ShapeClip>,
         cmd: &impl draw_functions::LineCommand<B::TargetPixel>,
     ) {
+        self.fill_held();
         if rounded_clips.is_empty() && own_clip.is_none() {
             self.foreach_ranges(&geometry, |line, buffer, extra_left_clip, extra_right_clip| {
                 cmd.draw_line(
@@ -2078,6 +2104,7 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         clip: PhysicalRect,
         rounded_clips: &[RoundedClip],
     ) {
+        self.fill_held();
         if hook_can_draw(rounded_clips, || {
             let geometry = euclid::rect::<i32, PhysicalPx>(
                 texture.dst_x as _,
@@ -2104,6 +2131,9 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         clip: PhysicalRect,
         rounded_clips: &[RoundedClip],
     ) {
+        // (a buffer that draws rectangles itself needs what is below them first)
+        #[cfg(feature = "experimental")]
+        self.fill_held();
         if hook_can_draw(rounded_clips, || {
             args.geometry()
                 .round_out()
@@ -2133,6 +2163,10 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         color: PremultipliedRgbaColor,
         rounded_clips: &[RoundedClip],
     ) {
+        if color.alpha == u8::MAX && rounded_clips.is_empty() {
+            self.hold_fill(geometry, B::TargetPixel::from_rgb(color.red, color.green, color.blue));
+            return;
+        }
         self.draw_clipped(geometry, rounded_clips, None, &draw_functions::SolidColor(color));
     }
 
@@ -2182,6 +2216,7 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         fill_rule: FillRule,
         rounded_clips: &[RoundedClip],
     ) {
+        self.fill_held();
         path::render_filled_path(
             &commands,
             &path_geometry,
@@ -2204,6 +2239,7 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         stroke_style: path::StrokeStyle<'_>,
         rounded_clips: &[RoundedClip],
     ) {
+        self.fill_held();
         path::render_stroked_path(
             &commands,
             &path_geometry,
@@ -4000,6 +4036,7 @@ fn render_region(
         *dst = r.to_box2d();
     }
     let mut processor = RenderToBuffer {
+        held: None,
         buffer: &mut buffer,
         dirty_range_cache: Vec::new(),
         dirty_region: PhysicalRegion { rectangles, count: region.len() },
@@ -4120,5 +4157,60 @@ fn path_partial_render_stays_in_dirty_region() {
             }
         }
         assert_partial_render_is_identical(screen_size, screen, &region, draw);
+    }
+}
+
+/// OpenP2000: fills that are held back leave the pixels that fills in order leave.
+#[test]
+fn held_fills_look_like_fills_in_order() {
+    const W: usize = 12;
+    let color = |n: u8| PremultipliedRgbaColor { red: n, green: n, blue: n, alpha: 255 };
+    let all = euclid::rect(0, 0, W as i16, 9);
+    let fills = [
+        euclid::rect(0, 0, 12, 9),  // over everything
+        euclid::rect(3, 2, 6, 5),   // a part
+        euclid::rect(2, 1, 8, 7),   // over the part, not over what is around it
+        euclid::rect(4, 0, 3, 9),   // across
+        euclid::rect(20, 0, 3, 9),  // beside the buffer
+        euclid::rect(0, 0, 0, 0),   // nothing
+    ];
+    // Drawn whole, and in two rectangles with a gap.
+    let whole = PhysicalRegion { rectangles: [all.to_box2d(), Default::default(), Default::default()], count: 1 };
+    let two = PhysicalRegion {
+        rectangles: [
+            euclid::rect(1, 1, 4, 3).to_box2d(),
+            euclid::rect(6, 5, 5, 4).to_box2d(),
+            Default::default(),
+        ],
+        count: 2,
+    };
+    for region in [whole, two] {
+        for order in 0..fills.len().pow(3) {
+            let picked = [order % 6, order / 6 % 6, order / 36];
+            let mut expected = alloc::vec![color(99); W * 9];
+            for (n, rect) in picked.iter().map(|i| fills[*i]).enumerate() {
+                for (i, pixel) in expected.iter_mut().enumerate() {
+                    let at = euclid::point2((i % W) as i16, (i / W) as i16);
+                    if rect.contains(at) && region.iter_box().any(|b| b.contains(at)) {
+                        *pixel = color(n as u8);
+                    }
+                }
+            }
+            let mut data = alloc::vec![color(99); W * 9];
+            let mut buffer = TargetPixelSlice { data: &mut data, pixel_stride: W };
+            let mut to = RenderToBuffer {
+                buffer: &mut buffer,
+                dirty_range_cache: Vec::new(),
+                dirty_region: region.clone(),
+                scale_factor: ScaleFactor::new(1.),
+                clips: Vec::new(),
+                held: None,
+            };
+            for (n, i) in picked.iter().enumerate() {
+                to.process_simple_rectangle(fills[*i], color(n as u8), &[]);
+            }
+            to.fill_held();
+            assert!(data.iter().map(|p| p.red).eq(expected.iter().map(|p| p.red)), "{picked:?}");
+        }
     }
 }
