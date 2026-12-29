@@ -40,7 +40,7 @@ double label(double x,double y,const char *s,int size,int weight,int k,int right
     cairo_set_font_options(c,o);cairo_font_options_destroy(o);
     cairo_set_font_face(c,face);cairo_set_font_size(c,size);
     cairo_text_extents_t e;cairo_text_extents(c,s,&e);
-    color(k);cairo_move_to(c,x-right*e.x_advance,y);cairo_show_text(c,s);
+    color(k);cairo_move_to(c,x-right*e.x_advance,y);cairo_show_text(c,s);cairo_new_path(c);
     return x+e.x_advance;
 }
 void button(double angle,double w,double length){
@@ -192,4 +192,5 @@ int main(int argc,char **argv){
         if(cairo_status(c)||cairo_surface_write_to_png(s,path))return 2;
         cairo_destroy(c);cairo_surface_destroy(s);
     }
+    return 0;
 }
