@@ -104,6 +104,8 @@ sh /k612/cars/car-h.sh "$CAR" > "$S/$D/car.h"
 # the end of the zImage, and the stick hygiene and make-stick.sh look for the
 # root properties in its last 64 KiB.
 SPLASH=/k612/$(sed -n 's/^CAR_SPLASH=//p' "/k612/cars/$CAR/car.conf")
+# the owner's own, not in Git (release/own-pictures.py)
+[ ! -f /k612/branding/local/splash.oms ] || SPLASH=/k612/branding/local/splash.oms
 [ -f "$SPLASH" ] && [ "$(head -c 4 "$SPLASH")" = OMS1 ] || die "$SPLASH missing or not OMS1 (branding/make-brand.py render)"
 [ "$(wc -c < "$SPLASH")" -le 32768 ] || die "$SPLASH is over 32 KiB"
 cp "$SPLASH" "$S/$D/openp2000-splash.oms"

@@ -123,6 +123,35 @@ The build images are tagged with the names the scripts use
 (`p2000-k419:0.3`, `mrlivi-builder:0.1`, ...), replacing local images of those
 names. Nothing here touches a unit.
 
+### Your own pictures
+
+`ASSETS` names a directory with your own pictures, icons and font, for an image you build for your
+own unit:
+
+```sh
+CAR=pcm30 ASSETS=$HOME/my-pictures sh release/build-release.sh
+```
+
+Every file is optional; what is missing stays OpenP2000's. A wrong name or size stops the build.
+
+| File | Size | What it replaces |
+| --- | --- | --- |
+| `splash.png` | the panel's: 1280x480 (CIC), 400x240 (PCM 3.0) | the kernel's start picture. Reduced to 256 colours; at most 32 KiB packed, so large plain areas help |
+| `carplay-icon-120.png`, `-180`, `-256` | 120x120, 180x180, 256x256 | the picture of CarPlay's button back to the car. 8-bit RGBA, every pixel opaque, under 24 KB each |
+| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/own-pictures.py` |
+| `home-summer.png`, `home-winter.png` | 400x186 | the car on Home, 400x240 screen only. Settings > Car > Tyres chooses; leave the top 36 pixels dark |
+| `carplay.png`, `android-auto.png` | 60x60 | the phone symbols, 400x240 screen only |
+| `*.ttf` | - | Roboto, 400x240 screen only: one family, a file for each weight |
+| `theme.conf` | - | that font's weights: `font-weight-text`, `font-weight-strong`, `font-weight-bold`, 100 to 900 |
+
+Files in one row go together, except single icons; the icons `logo-android-auto` and
+`logo-apple-carplay` are a pair too. PNGs are 8-bit RGB or RGBA, not interlaced.
+
+**Do not publish such an image or pass it on.** Logos, car makers' fonts and pictures made from other
+people's work usually belong to someone. `BUILDINFO` says `OWN PICTURES, NOT A RELEASE`, CI does not
+build or pack one, and the files are in neither source archive. Keep the directory outside the
+repository.
+
 ### Which build for UI work
 
 | You want | Run | What you get |

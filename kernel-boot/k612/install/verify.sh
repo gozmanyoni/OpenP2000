@@ -317,10 +317,12 @@ for img in imgs.split():
     # The boot splash (research/boot-branding.md): the car's CAR_SPLASH, drawn into the
     # first half (where OSD1 points), the console flip to the second half on OSD1's
     # address register, a 60 s deadline; the old stripe is gone.
-    oms = rd(os.path.join(k612, car["CAR_SPLASH"]))
+    own = "branding/local/splash.oms"    # the owner's own, not in Git (release/own-pictures.py)
+    splash = own if os.path.exists(os.path.join(k612, own)) else car["CAR_SPLASH"]
+    oms = rd(os.path.join(k612, splash))
     pimg = subprocess.run(["fdtget", "-t", "bx", dtbp, "/coldboot", "p2000,splash-image"], capture_output=True, text=True).stdout.split()
     say(bytes(int(b, 16) for b in pimg) == oms and oms[:4] == b"OMS1" and struct.unpack_from("<HH", oms, 4) == (W, H) and len(oms) <= 32768,
-        "%s: /coldboot p2000,splash-image = %s (OMS1 %dx%d, %d bytes, sha256 %s)" % (img, car["CAR_SPLASH"], W, H, len(oms), hashlib.sha256(oms).hexdigest()[:16]))
+        "%s: /coldboot p2000,splash-image = %s (OMS1 %dx%d, %d bytes, sha256 %s)" % (img, splash, W, H, len(oms), hashlib.sha256(oms).hexdigest()[:16]))
     say(fdt(dtbp, "/coldboot", "p2000,splash", "x") == "b400000 %x %x %x" % (W, H, W * 4) and fdt(dtbp, "/coldboot", "p2000,splash-console", "x") == "b658000 e0500080" and
         fdt(dtbp, "/coldboot", "p2000,splash-timeout-ms", "u") == "60000" and fdt(dtbp, "/coldboot", "p2000,stripe") is None,
         "%s: splash at 0x0B400000 %dx%d/%d, console 0x0B658000 via OSD1 address 0xE0500080, 60 s deadline, no stripe" % (img, W, H, W * 4))

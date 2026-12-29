@@ -160,6 +160,8 @@ no "an unknown argument is refused" br sh "$B" --fast
 is "and none of them started" [ ! -e "$T/w" ]
 is "a dev build has its own version and output directory" sh -c "grep -q '^FULL=.*DEV:+-dev}\$' '$B' && grep -q '^OUT=.*DEV:+-dev}}\$' '$B'"
 is "CI does not publish a dev build" grep -q "! grep -q '^DEV BUILD' out/BUILDINFO" "$R/.github/workflows/release.yml"
+is "no own pictures on CI" sh -c '! GITHUB_ACTIONS=true ASSETS=/tmp sh "$1" 2>/dev/null' sh "$B"
+is "BUILDINFO of a build with own pictures says so" grep -q 'echo "OWN PICTURES, NOT A RELEASE: made' "$B"
 is "BUILDINFO of a dev build says so" grep -q '^		echo "DEV BUILD, NOT A RELEASE' "$B"
 # the snapshot of a checkout with uncommitted work
 D=$T/livi; mkdir "$D" "$T/store"; git init -q "$D"; git init -q "$T/store"

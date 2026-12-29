@@ -15,6 +15,7 @@ To release, add bullets under "Unreleased" and run
 
 - The Wi-Fi watcher takes about a seventh of the processor time for its look at the logs, which it does every 10 seconds. With Android Auto running that filled the processor for about 2 seconds each time on a PCM 3.0 (*offline*: same results, not yet run on a unit).
 - Your car's make and model for the phones: web interface, CarPlay tab, **Your car**. CarPlay, Android Auto and the phones' Bluetooth lists then show it instead of "OpenP2000", from the next start of the unit. The web interface also names the CarPlay button's real default on a PCM 3.0, "Porsche PCM" (*offline*).
+- For builders: `ASSETS=DIR sh release/build-release.sh` puts your own start picture, icons, font and pictures into an image for your own unit ([docs/BUILDING.md](docs/BUILDING.md#your-own-pictures)). Such an image is marked and is not for publishing. Without it nothing changes (*offline*).
 
 ## 0.13.0 (2026-12-29)
 
