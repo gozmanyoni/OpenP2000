@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 
 use super::cardata::{Decoder, Entry, Message, News, Readings, at, of_car};
 use super::engine::Engine;
+use livi_ui_model::settings::buttons::Button;
 
 /// The parts of the list of warnings that are listened for.
 const PARTS: usize = 3;
@@ -175,6 +176,11 @@ impl Decoder for Bmw {
 
     fn wheel(&self) -> &'static [u32] {
         &[0x1d6]
+    }
+
+    fn wheel_bits(&self) -> &'static [Button] {
+        // (at rest C0 0C)
+        &[Button { id: 0x1d6, byte: 0, bit: 0x3f }, Button { id: 0x1d6, byte: 1, bit: 0xf3 }]
     }
 
     fn readings(&self) -> Readings {

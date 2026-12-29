@@ -152,6 +152,8 @@ pub trait Decoder {
     /// The messages with the steering wheel's buttons, a bit each that is set while
     /// it is down, on the car's own bus and without a checksum (`wheel.rs`).
     fn wheel(&self) -> &'static [u32];
+    /// Every bit of those that can be a button: all that are not set at rest.
+    fn wheel_bits(&self) -> &'static [Button];
     fn readings(&self) -> Readings;
     /// How much fuel the tank holds, in l.
     fn tank(&self) -> f32;

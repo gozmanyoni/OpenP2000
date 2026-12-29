@@ -7108,7 +7108,7 @@ fn run_with_core(
                             controller.borrow_mut().arrange_telemetry(false);
                         }
                     }
-                    ask_car(&mut asker, &car, &gauges, holds);
+                    ask_car(&mut asker, &car, &wheel, &gauges, holds);
                     continue;
                 }
                 let now = std::time::Instant::now();
@@ -7128,12 +7128,12 @@ fn run_with_core(
                             wheel::Heard::Press(_) if reversing.on() => {}
                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
                         }
-                        ask_car(&mut asker, &car, &gauges, holds);
+                        ask_car(&mut asker, &car, &wheel, &gauges, holds);
                         continue;
                     }
                     let news = decoder.hear(&message, now);
                     // (what it needs next may follow from what it heard)
-                    ask_car(&mut asker, &car, &gauges, holds);
+                    ask_car(&mut asker, &car, &wheel, &gauges, holds);
                     let Some(car) = &car else {
                         continue;
                     };
@@ -7334,7 +7334,7 @@ fn run_with_core(
         }
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
-        ask_car(&mut asker, &car, &gauges, holds);
+        ask_car(&mut asker, &car, &wheel, &gauges, holds);
         emit_pass(core_time);
         // A touch that went to the phone changed nothing here, unless it
         // rested long enough to open the calibration.
@@ -7499,15 +7499,16 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
 }
 
 /// Asks for the messages the car's decoder needs now, if there is one.
-fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, gauges: &telemetry::Panel, holds: bool) {
+fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: bool) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if let Some(car) = car
         && !telemetry_setting::demo()
     {
         let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
+        let now = std::time::Instant::now();
         asker.follow(cardata::Wish {
-            list: car.list(up, wheel::wanted(&chosen), std::time::Instant::now()),
-            buttons: if holds { wheel::held(&chosen, up) } else { Vec::new() },
+            list: car.list(up, wheel::wanted(&chosen), now),
+            buttons: if holds { wheel.held(&chosen, up, car.wheel_bits(), now) } else { Vec::new() },
         });
     }
 }
