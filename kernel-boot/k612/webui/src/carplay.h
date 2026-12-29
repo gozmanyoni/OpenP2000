@@ -12,6 +12,10 @@ int driving_side_set(const char *side, char *err, size_t errcap);
 void carplay_button_get(struct sb *o);
 /* the request body ({"label":..}, {"icons":..} or {"reset":true}): an HTTP code, err filled on failure */
 int carplay_button_set(const char *body, size_t len, char *err, size_t errcap);
-/* the largest body that route takes (three pictures of at most 24 KB, base64) */
+/* the car's make and model for the phones (JSON object) */
+void car_name_get(struct sb *o);
+/* the request body {"make":..,"model":..}, "" for none: an HTTP code, err filled on failure */
+int car_name_set(const char *body, size_t len, char *err, size_t errcap);
+/* the largest body /api/carplay-brand takes (three pictures of at most 24 KB, base64) */
 #define CARPLAY_BUTTON_BODY_MAX 102400
 #endif

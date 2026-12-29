@@ -59,6 +59,13 @@ LIVI sends the name and pictures to the phone in `/info` (`livi-cp/src/info.rs`)
 session. No car maker's logo is shipped or offered; the page tells the owner to use only a
 picture they have the right to use. The name stays a plain label (no "certified" wording).
 
+**The car's name (2026-12-29).** A separate setting, for what the phones call the car: web interface,
+CarPlay tab > Your car, `GET/POST /api/car-name` `{"make","model"}`, kept in
+`/var/lib/openp2000/car-name.conf` (`make=`, `model=`; 1 to 24 of the characters above, one of them is
+enough). At the next start `carplay-config.sh` writes both as `carName` and `openp2000-carplay` gives core
+`LIVI_CAR_MAKE` and `LIVI_CAR_MODEL` (fork patch 0519). Without the file everything is as before. The
+button's default name is the car profile's: "Porsche PCM" on `pcm30`, "OpenP2000" on `cic`.
+
 ## 3. Checks run (offline)
 
 | Check | Result |

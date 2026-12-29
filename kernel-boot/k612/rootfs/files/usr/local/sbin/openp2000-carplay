@@ -106,6 +106,7 @@ export PATH
 APP=${OPENP2000_APP_DIR:-/opt/openp2000}
 CFG=${OPENP2000_CARPLAY_CONFIG:-/root/.config/LIVI/config.json}
 ENVF=${OPENP2000_CARPLAY_ENVFILE:-/etc/openp2000/carplay.env}
+NAMEF=${OPENP2000_CAR_NAME_FILE:-/var/lib/openp2000/car-name.conf}
 # Key bridge options. --headlight-night: headlights on = CarPlay night look (the MCU
 # listener reports the headlight state); leave it out on a car without that signal.
 KEYS_ARGS=${OPENP2000_KEYS_ARGS:---bind-rotation --headlight-night}
@@ -189,6 +190,19 @@ webui_enabled() {
 	return 1
 }
 
+# car_name: sets make and model from the web interface's car-name.conf (webui/src/carplay.c), by
+# the same rules as carplay-config.sh's car_name; both empty without it
+car_name() {
+	make= model=
+	{ while IFS= read -r l_ || [ -n "$l_" ]; do
+		v_=${l_#*=}
+		case $v_ in '' | ' '* | *' ' | *[!A-Za-z0-9\ .,:\'\&+\(\)/!?_-]*) continue ;; esac
+		[ "${#v_}" -le 24 ] || continue
+		case $l_ in make=*) make=$v_ ;; model=*) model=$v_ ;; esac
+	done < "$NAMEF"; } 2>/dev/null
+	return 0
+}
+
 # waitfor PATH SECONDS
 waitfor() {
 	i=0
@@ -242,6 +256,10 @@ start() {
 			done < "$ENVF"
 			[ $# -gt 0 ] && say "$# variable(s) from $ENVF"
 		fi
+		# the make and model the phones are told; without them LIVI's own names
+		car_name
+		[ -z "$model" ] || set -- "LIVI_CAR_MODEL=$model" "$@"
+		[ -z "$make" ] || set -- "LIVI_CAR_MAKE=$make" "$@"
 		rotate "$CLOG"
 		stamp "core start"
 		(
@@ -295,7 +313,7 @@ start() {
 	fi
 	web_late
 	btlog_late
-	say "up. A paired phone reconnects by itself; a new one: pair with the car name in config (OpenP2000)."
+	say "up. A paired phone reconnects by itself; a new one: pair with the car's name (OpenP2000 unless the owner gave one)."
 }
 
 # btlog_late: the HCI trace ring (/etc/openp2000/bt-diag.conf, BT_BTMON=1, off in release images) starts after

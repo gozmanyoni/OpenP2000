@@ -21,6 +21,7 @@
 # The picture and name of the phone's button back to the car (oemName, carplayIcon120/180/256)
 # come from files the web interface writes, see carplay_button below; without them LIVI's
 # defaults stay (the name OpenP2000, the OpenP2000 ring).
+# The car's name for the phones (carName) is the make and model the owner saved there, see car_name.
 # Test hooks (offline test on the host): HOSTAPD_CONFS, OUT, UI_SETTINGS, UI_SETTINGS_LOG,
 # CARPLAY_BUTTON_DIR.
 set -eu
@@ -186,6 +187,23 @@ carplay_button() (
 	note "own picture (120, 180, 256)"
 	exit 0
 )
+# car_name: "MAKE MODEL" from car-name.conf in the same directory (written by the web interface,
+# webui/src/carplay.c; openp2000-carplay reads it too): lines "make=" and "model=", each 1 to 24 of
+# the characters a button's name may have. One of them is enough; without a usable one "OpenP2000".
+car_name() (
+	set +eu
+	f=$CARPLAY_BUTTON_DIR/car-name.conf make= model=
+	if [ -f "$f" ] && [ -r "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -le 128 ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			v=${line#*=}
+			case "$v" in '' | ' '* | *' ' | *[!A-Za-z0-9\ .,:\'\&+\(\)/!?_-]*) continue ;; esac
+			[ "${#v}" -le 24 ] || continue
+			case "$line" in make=*) make=$v ;; model=*) model=$v ;; esac
+		done < "$f"
+	fi
+	name=$make${make:+${model:+ }}$model
+	echo "${name:-OpenP2000}"
+)
 num "$CP_DPI" CP_DPI
 four CP_SAFE "$CP_SAFE"; st=$a sb=$b sl=$c sr=$d
 # Settings > Car > Telemetry (test build): the gauges take 384 pixels on the driver's side, which
@@ -256,12 +274,12 @@ button_json=$(carplay_button) || button_json=
 EOT
 	printf '  "wifiPassword": "'
 	cat "$pw"
-	cat <<'EOT'
+	cat <<EOT
 ",
   "carPlayMfiI2cBus": 0,
   "carPlayMfiPowerGpio": -1,
   "btAdapter": "hci0",
-  "carName": "OpenP2000",
+  "carName": "$(car_name)",
 EOT
 	printf '%s' "$ap_json"
 	cat <<EOT

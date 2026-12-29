@@ -18,6 +18,10 @@
  * and height the slot's, at most ICON_MAX bytes. The page makes the three sizes
  * from the owner's own picture; no picture is offered here.
  *
+ * The car's name for the phones (car-name.conf, lines make= and model=): both scripts
+ * that start LIVI read it, carplay-config.sh for the name a phone lists, openp2000-carplay
+ * for the make and model it is told.
+ *
  * All the files are kept in the NAND state (nand-root.sh NAND_STATE_COPY). Nothing
  * here talks to the phone, LIVI or the MCU.
  * SPDX-License-Identifier: GPL-2.0
@@ -37,7 +41,10 @@
 #define UI_SETTINGS "/ui-settings.conf"
 #define LABEL_FILE "/carplay-label.conf"
 #define UI_MAX 1024	/* carplay-config.sh and kept.rs ignore a longer file */
+#define NAME_FILE "/car-name.conf"
+#define PROFILE "/etc/openp2000/car-profile"	/* the car this image is for */
 #define LABEL_MAX 20
+#define NAME_MAX_CHARS 24
 #define ICON_MAX 24576	/* carplay-config.sh's limit too */
 static const int SIZES[3] = { 120, 180, 256 };
 
@@ -133,11 +140,11 @@ int driving_side_set(const char *side, char *err, size_t errcap)
 
 /* ---- the button back to the car --------------------------------------------- */
 
-/* what carplay-config.sh takes as a name: 1 to 20 of the listed characters, no space at an end */
-static int label_ok(const char *s)
+/* what carplay-config.sh takes as a name: 1 to MAX of the listed characters, no space at an end */
+static int name_ok(const char *s, size_t max)
 {
 	size_t n = strlen(s);
-	if (!n || n > LABEL_MAX || s[0] == ' ' || s[n - 1] == ' ') return 0;
+	if (!n || n > max || s[0] == ' ' || s[n - 1] == ' ') return 0;
 	for (; *s; s++)
 		if (!((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || strchr(" .,:'&+()/!?_-", *s))) return 0;
 	return 1;
@@ -155,7 +162,7 @@ static void label_saved(char out[LABEL_MAX + 1])
 	char v[LABEL_MAX + 1];
 	memcpy(v, text + 6, n);
 	v[n] = 0;
-	if (label_ok(v)) strcpy(out, v);
+	if (name_ok(v, LABEL_MAX)) strcpy(out, v);
 }
 
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -212,6 +219,14 @@ static long b64_decode(const char *s, unsigned char *out, size_t cap)
 	return (long)o;
 }
 
+/* the button's name without the owner's: LIVI's default for this car (livi-core-proto, config.rs) */
+static const char *default_label(void)
+{
+	char path[512], car[32];
+	snprintf(path, sizeof path, "%s%s%s", g_prefix, g_root, PROFILE);
+	return small_file(path, car, sizeof car) > 0 && !strcmp(car, "pcm30\n") ? "Porsche PCM" : "OpenP2000";
+}
+
 void carplay_button_get(struct sb *b)
 {
 	char label[LABEL_MAX + 1];
@@ -221,9 +236,9 @@ void carplay_button_get(struct sb *b)
 	for (int i = 0; i < 3 && buf; i++) icons &= icon_saved(SIZES[i], buf) > 0;
 	sb_puts(b, "{\"label\":");
 	if (label[0]) sb_jstr(b, label); else sb_puts(b, "null");
-	sb_printf(b, ",\"icons\":%s,\"default_label\":\"OpenP2000\",\"label_max\":%d,\"label_chars\":\"A-Z a-z 0-9 space . , : ' & + ( ) / ! ? _ -\","
+	sb_printf(b, ",\"icons\":%s,\"default_label\":\"%s\",\"label_max\":%d,\"label_chars\":\"A-Z a-z 0-9 space . , : ' & + ( ) / ! ? _ -\","
 		     "\"icon_max_bytes\":%d,\"sizes\":[120,180,256],\"applies\":\"next start\"",
-		  buf && icons ? "true" : "false", LABEL_MAX, ICON_MAX);
+		  buf && icons ? "true" : "false", default_label(), LABEL_MAX, ICON_MAX);
 	long n = buf && icons ? icon_saved(120, buf) : 0;
 	if (n) { sb_puts(b, ",\"icon120\":\""); b64_put(b, buf, n); sb_puts(b, "\""); }
 	sb_puts(b, "}");
@@ -244,7 +259,7 @@ int carplay_button_set(const char *body, size_t len, char *err, size_t errcap)
 		reset = 1;
 	}
 	if ((v = json_member(body, end, "label", &ve))) {
-		if (json_str(v, ve, label, sizeof label) || (label[0] && !label_ok(label))) {
+		if (json_str(v, ve, label, sizeof label) || (label[0] && !name_ok(label, LABEL_MAX))) {
 			snprintf(err, errcap, "the name must be 1 to %d of A-Z a-z 0-9 space . , : ' & + ( ) / ! ? _ - (no space at an end), or \"\" for the default", LABEL_MAX);
 			goto out;
 		}
@@ -293,4 +308,50 @@ out:
 	free(text);
 	for (int i = 0; i < 3; i++) free(png[i]);
 	return rc;
+}
+
+/* ---- the car's name for the phones -------------------------------------------- */
+
+/* the saved make and model, "" for one that is missing or that the scripts would not take */
+static void car_name_saved(char make[NAME_MAX_CHARS + 1], char model[NAME_MAX_CHARS + 1])
+{
+	char path[512], text[129];
+	path_of(path, sizeof path, NAME_FILE);
+	make[0] = model[0] = 0;
+	if (small_file(path, text, sizeof text) < 0) return;
+	for (char *l = text, *next; l && *l; l = next) {
+		if ((next = strchr(l, '\n'))) *next++ = 0;
+		char *to = !strncmp(l, "make=", 5) ? make : !strncmp(l, "model=", 6) ? model : NULL;
+		if (to && name_ok(strchr(l, '=') + 1, NAME_MAX_CHARS)) strcpy(to, strchr(l, '=') + 1);
+	}
+}
+
+void car_name_get(struct sb *b)
+{
+	char make[NAME_MAX_CHARS + 1], model[NAME_MAX_CHARS + 1];
+	car_name_saved(make, model);
+	sb_puts(b, "{\"make\":");
+	if (make[0]) sb_jstr(b, make); else sb_puts(b, "null");
+	sb_puts(b, ",\"model\":");
+	if (model[0]) sb_jstr(b, model); else sb_puts(b, "null");
+	sb_printf(b, ",\"default_name\":\"OpenP2000\",\"max\":%d,\"applies\":\"next start\"}", NAME_MAX_CHARS);
+}
+
+int car_name_set(const char *body, size_t len, char *err, size_t errcap)
+{
+	const char *end = body + len, *keys[2] = { "make", "model" };
+	char val[2][NAME_MAX_CHARS + 2], path[512], text[80];
+	for (int i = 0; i < 2; i++) {
+		const char *ve, *v = json_member(body, end, keys[i], &ve);
+		if (!v || json_str(v, ve, val[i], sizeof val[i]) || (val[i][0] && !name_ok(val[i], NAME_MAX_CHARS))) {
+			snprintf(err, errcap, "expected make and model, each up to %d of A-Z a-z 0-9 space . , : ' & + ( ) / ! ? _ - (no space at an end), or \"\"", NAME_MAX_CHARS);
+			return 400;
+		}
+	}
+	path_of(path, sizeof path, NAME_FILE);
+	int n = 0;
+	for (int i = 0; i < 2; i++)
+		if (val[i][0]) n += snprintf(text + n, sizeof text - n, "%s=%s\n", keys[i], val[i]);
+	if (n ? write_atomic(path, text, n) : remove_file(path)) { snprintf(err, errcap, "cannot write the setting"); return 500; }
+	return 200;
 }

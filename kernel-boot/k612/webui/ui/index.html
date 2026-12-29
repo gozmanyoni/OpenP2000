@@ -112,8 +112,15 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
       <p class="muted">Saved here, it applies at the next start of the unit (switch the car off, wait until the unit has shut down, start again). On the unit's own screen, Settings &gt; CarPlay &gt; Driving side changes it at once: the phone disconnects and connects again.</p>
     </div>
     <div class="card">
+      <h2>Your car</h2>
+      <p class="muted">What phones call the car, in CarPlay, Android Auto and their Bluetooth lists. Without your own it is "OpenP2000".</p>
+      <div class="row"><label class="muted">Make <input id="cnmake" maxlength="24" size="16" autocomplete="off"></label><label class="muted">Model <input id="cnmodel" maxlength="24" size="24" autocomplete="off"></label><button class="b" id="cnsave" disabled>Save</button><span class="muted" id="cnstat"></span></div>
+      <p class="muted" id="cnnow">Loading...</p>
+      <p class="muted">Up to 24 characters each, the same ones as for the button below. It applies at the next start of the unit. A phone that already knows the unit may go on showing the old name.</p>
+    </div>
+    <div class="card">
       <h2>CarPlay button</h2>
-      <p class="muted">The name and picture of the button in CarPlay that leads back to the unit's own screens. Without your own, they are "OpenP2000" and the OpenP2000 ring.</p>
+      <p class="muted">The name and picture of the button in CarPlay that leads back to the unit's own screens. Without your own, they are "<span id="cbdef">OpenP2000</span>" and the picture this image was built with.</p>
       <div class="row"><label class="muted">Name <input id="cbname" maxlength="20" size="22" placeholder="OpenP2000" autocomplete="off"></label></div>
       <div class="row"><label class="muted">Picture <input id="cbfile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>
       <div class="row icons" id="cbicons"></div>
@@ -250,7 +257,7 @@ $('tabs').addEventListener('click',function(e){
   if(t==='logs')loadLogList();
   if(t==='sound')loadDsp();
   if(t==='wifi')loadWifi();
-  if(t==='carplay'){loadSide();loadButton();}
+  if(t==='carplay'){loadSide();loadCarName();loadButton();}
 });
 
 /* ---- polling: only while visible ---- */
@@ -566,12 +573,34 @@ $('dssave').addEventListener('click',function(){
     dsRender(j);$('dsstat').textContent='Saved. It applies at the next start of the unit.';
   });
 });
+var cn=null;
+function cnRender(j){
+  cn=j;$('cnmake').value=j.make||'';$('cnmodel').value=j.model||'';
+  var n=[j.make,j.model].filter(Boolean).join(' ');
+  $('cnnow').textContent='Saved: '+(n?'"'+n+'"':'"'+j.default_name+'" (the default)')+'.';cnCheck();
+}
+function cnCheck(){
+  var a=$('cnmake').value,b=$('cnmodel').value,ok=cbNameOk(a,24)&&cbNameOk(b,24);
+  $('cnstat').textContent=ok?'':'Only the characters below, no space at either end.';
+  $('cnsave').disabled=!cn||!ok||(a===(cn.make||'')&&b===(cn.model||''));
+}
+function loadCarName(){api('GET','/api/car-name').then(function(j){if(j._status===200)cnRender(j);else $('cnnow').textContent='Not available: '+errText(j);});}
+$('cnmake').addEventListener('input',cnCheck);
+$('cnmodel').addEventListener('input',cnCheck);
+$('cnsave').addEventListener('click',function(){
+  $('cnsave').disabled=true;
+  api('POST','/api/car-name',{make:$('cnmake').value,model:$('cnmodel').value}).then(function(j){
+    if(j._status!==200){$('cnstat').textContent='Not saved: '+errText(j);cnCheck();return;}
+    cnRender(j);$('cnstat').textContent='Saved. It applies at the next start of the unit.';
+  });
+});
 var cb=null,cbPics=null,CB_SIZES=[120,180,256],CB_MAX=24576;
-function cbNameOk(v){return v===''||(/^[A-Za-z0-9 .,:'&+()\/!?_-]{1,20}$/.test(v)&&v.charAt(0)!==' '&&v.charAt(v.length-1)!==' ');}
+function cbNameOk(v,max){return v===''||(v.length<=(max||20)&&/^[A-Za-z0-9 .,:'&+()\/!?_-]+$/.test(v)&&v.charAt(0)!==' '&&v.charAt(v.length-1)!==' ');}
 function cbShowIcons(list){$('cbicons').innerHTML=list.map(function(p){return'<figure><img alt="" src="data:image/png;base64,'+p[1]+'"><figcaption>'+esc(p[0])+'</figcaption></figure>';}).join('');}
 function cbRender(j){
   cb=j;cbPics=null;$('cbfile').value='';$('cbname').value=j.label||'';
-  $('cbnow').textContent='Saved: name '+(j.label?'"'+j.label+'"':'"'+j.default_label+'" (the default)')+', picture '+(j.icons?'your own':'the OpenP2000 ring (the default)')+'.';
+  $('cbname').placeholder=$('cbdef').textContent=j.default_label;
+  $('cbnow').textContent='Saved: name '+(j.label?'"'+j.label+'"':'"'+j.default_label+'" (the default)')+', picture '+(j.icons?'your own':'the one of this image (the default)')+'.';
   cbShowIcons(j.icon120?[['now',j.icon120]]:[]);cbCheck();
 }
 function cbCheck(){

@@ -473,6 +473,15 @@ static void route(struct client *c, struct req *r, double now)
 		if (rc != 200) { json_error(c, rc, err); return; }
 		struct sb b; sb_init(&b); carplay_button_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
 	}
+	if (get && !strcmp(r->path, "/api/car-name")) {
+		struct sb b; sb_init(&b); car_name_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (post && !strcmp(r->path, "/api/car-name")) {
+		char err[200] = "";
+		int rc = car_name_set(r->body, r->body_len, err, sizeof err);
+		if (rc != 200) { json_error(c, rc, err); return; }
+		struct sb b; sb_init(&b); car_name_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
 	if (get && !strcmp(r->path, "/api/dsp")) { const char *a[] = { "get", NULL }; api_dsp(c, g_dsp_cmd, a, NULL, 0); return; }
 	if (get && !strcmp(r->path, "/api/dsp/recording")) { api_dsp_recording(c); return; }
 	if (post && !strcmp(r->path, "/api/logout")) {

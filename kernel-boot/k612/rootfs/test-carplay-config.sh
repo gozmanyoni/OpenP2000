@@ -297,8 +297,27 @@ printf 'hand=0\n' > "$S"; run CP_HAND=left
 [ "$rc" = 2 ] && [ ! -e "$T/config.json" ] && ok "a bad CP_HAND is still refused (exit 2), whatever the file says" || bad "CP_HAND=left: rc $rc"
 rm -f "$S"
 
-echo "== the button back to the car (the web interface's files)"
+echo "== the car's name for the phones (the web interface's car-name.conf)"
 mkdir -p "$B"
+# named NAME TEXT: with TEXT in the file carName is NAME, and nothing else differs
+named() {
+	printf "$2" > "$B/car-name.conf"; back=$(pwd); cd "$T" || exit 1; run; cd "$back" || exit 1
+	sed "s/^  \"carName\": \"$1\",\$/  \"carName\": \"OpenP2000\",/" "$T/config.json" > "$T/c"
+	[ "$rc" = 0 ] && grep -q "^  \"carName\": \"$1\",\$" "$T/config.json" && mv "$T/c" "$T/config.json" && same_as_before || bad "$2 is not $1: $(grep carName "$T/config.json")"
+}
+n=$fail
+named 'Make Model 4S' 'make=Make\nmodel=Model 4S\n'; named 'Make Model' 'model=Model\nmake=Make'
+named 'Make' 'make=Make\n'; named 'Model' 'model=Model\n'
+named '123456789012345678901234 123456789012345678901234' 'make=123456789012345678901234\nmodel=123456789012345678901234\n'
+[ "$fail" = "$n" ] && ok "make and model, in any order, one alone, 24 characters each: carName, nothing else changes"
+n=$fail
+for l in '' 'make=\n' 'make=1234567890123456789012345\n' 'make=a"b\n' 'make=a\\b\n' 'make= a\n' 'model=a \n' 'make=$(touch PWNED)\n' 'model=a;b\n' 'name=x\n' 'make=caf\303\251\n'; do
+	named OpenP2000 "$l"
+done
+[ "$fail" = "$n" ] && [ ! -e "$T/PWNED" ] && ok "anything else in the file: OpenP2000, as without it" || bad "a refused car name"
+rm -f "$B/car-name.conf"
+
+echo "== the button back to the car (the web interface's files)"
 for n in 120 180 256; do cp "$BR/carplay-icon-$n.png" "$B/"; done
 printf 'label=My car\n' > "$B/carplay-label.conf"; run
 b64() { base64 < "$1" | tr -d '\n'; }

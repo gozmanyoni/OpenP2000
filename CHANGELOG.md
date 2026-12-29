@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- Your car's make and model for the phones: web interface, CarPlay tab, **Your car**. CarPlay, Android Auto and the phones' Bluetooth lists then show it instead of "OpenP2000", from the next start of the unit. The web interface also names the CarPlay button's real default on a PCM 3.0, "Porsche PCM" (*offline*).
 
 ## 0.13.0 (2026-12-29)
 
