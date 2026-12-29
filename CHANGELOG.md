@@ -13,10 +13,16 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-- The telemetry panel shows its glass as soon as it is wanted at start; the gauges follow when they are read. *Offline.*
-- Turning the knob in the Settings menu redraws about a fifth of what it did: the large picture on the right follows when the knob rests. Other menus do less work for each step. *Offline.*
-- A list that scrolls writes 43 % fewer pixels to memory for each step, with the same picture. How much faster that is on the unit is not measured. *Offline.*
-- The highlighted row is painted once instead of twice. Its colours differ by at most 3 of 255 levels on the wide screen. *Offline.*
+Nothing yet.
+
+## 0.13.1 (2026-12-30)
+
+A test image with the first four changes worked *on the car* (BMW M3 with CIC, 30 December 2026) and felt faster, by my own report. No log was read and no times were measured there, and not every change was noted on its own.
+
+- The telemetry panel shows its glass as soon as it is wanted at start; the gauges follow when they are read.
+- Settings menus do less work for each step of the knob. In the Settings menu the large picture on the right follows when the knob rests.
+- Lists scroll with 43 % fewer pixels written to memory for each step (counted in the simulator).
+- The highlighted row is painted once instead of twice. Its colours differ by at most 3 of 255 levels on the wide screen.
 
 By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)):
 

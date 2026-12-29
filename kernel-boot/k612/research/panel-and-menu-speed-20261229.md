@@ -1,7 +1,10 @@
 # The telemetry panel at start, and the menus (2026-12-29)
 
-**Offline only.** Patches 0562 to 0564 and 0566, built for ARM and run in the simulator and
-under qemu-arm. None has run on a unit. The qemu times below compare two builds;
+**On the car as a whole (2026-12-30):** a test image with all four patches worked and felt faster,
+by the owner's report. No log of that run was found, so there are no times from the unit.
+
+Everything measured below is offline: patches 0562 to 0564 and 0566, built for ARM and run in the simulator and
+under qemu-arm. The qemu times below compare two builds;
 they are not times of the unit.
 
 ## The panel came after CarPlay
