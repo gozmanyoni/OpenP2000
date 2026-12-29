@@ -989,6 +989,8 @@ struct Controller {
     setup_rows: Option<(setup::Step, usize)>,
     /// What the MCU has said it can do, whether the driver accepted it or not.
     mcu: telemetry_setting::Mcu,
+    /// Which one it is (`cardata::build`), empty until it speaks.
+    mcu_build: String,
     /// The setup was put off: it does not open again in this start.
     setup_later: bool,
     /// Settings > System > Setup's "Run again" was pushed (`first_setup::take`).
@@ -1077,6 +1079,7 @@ impl Controller {
             setup_table: Vec::new(),
             setup_rows: None,
             mcu: telemetry_setting::Mcu::Silent,
+            mcu_build: String::new(),
             setup_later: false,
             setup_again: false,
             setup_chosen: None,
@@ -2210,7 +2213,7 @@ impl Controller {
         setup::Vehicle {
             car: livi_core_proto::car::current(),
             mcu: self.mcu,
-            accepted: record.mcu_accepted(),
+            accepted: record.mcu_accepted(&self.mcu_build),
             engine_asked: record.engine || engine.is_some(),
             engine,
             blower,
@@ -2220,10 +2223,13 @@ impl Controller {
 
     /// The MCU has said what it can do: used once the driver has accepted that
     /// it is a modified one. Whether something of it changed.
-    fn mcu_heard(&mut self, ui: &AppWindow, mcu: telemetry_setting::Mcu) -> bool {
+    /// `build`: which one it is (`cardata::build`); accepted is one of them.
+    fn mcu_heard(&mut self, ui: &AppWindow, mcu: telemetry_setting::Mcu, build: &str) -> bool {
         self.mcu = mcu;
+        let accepted = (self.mcu_build != build).then(|| first_setup::record().mcu_accepted(build));
+        self.mcu_build = build.to_string();
         if let Some(flow) = &mut self.setup {
-            flow.heard(mcu);
+            flow.heard(mcu, accepted);
             self.show_setup(ui);
         }
         self.use_mcu(ui)
@@ -2232,7 +2238,7 @@ impl Controller {
     /// Settings and gauges follow the MCU's word and the driver's.
     fn use_mcu(&mut self, ui: &AppWindow) -> bool {
         use telemetry_setting::Mcu;
-        let mcu = if self.mcu == Mcu::Ready && !first_setup::mcu_accepted() { Mcu::NotAccepted } else { self.mcu };
+        let mcu = if self.mcu == Mcu::Ready && !first_setup::mcu_accepted(&self.mcu_build) { Mcu::NotAccepted } else { self.mcu };
         // (the panel is drawn for the wide screen only)
         let new = ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu);
         if new {
@@ -2284,7 +2290,8 @@ impl Controller {
                 let accepted = outcome == setup::Outcome::Accepted;
                 println!("[ui] setup: the modified MCU: {outcome:?}");
                 let said = if accepted { first_setup::MCU_NOTICE } else { 0 };
-                if let Err(e) = first_setup::update(|r| r.mcu = said) {
+                let build = if accepted { self.mcu_build.clone() } else { String::new() };
+                if let Err(e) = first_setup::update(|r| (r.mcu, r.mcu_build) = (said, build)) {
                     eprintln!("openp2000-ui: the answer about the MCU was not recorded: {e}");
                 }
                 self.use_mcu(ui);
@@ -5731,10 +5738,11 @@ fn setup_checks(
     telemetry_setting::choose(telemetry_setting::BOOST, "6");
     // (the gauges are for the wide screen: another one never uses such an MCU)
     let wide = ui.window().size().width == 1280;
-    let speak = |mcu| {
-        c.borrow_mut().mcu_heard(ui, mcu);
+    let speak_as = |mcu, build: &str| {
+        c.borrow_mut().mcu_heard(ui, mcu, build);
         c.borrow_mut().setup_vehicle(ui);
     };
+    let speak = |mcu| speak_as(mcu, if mcu == Mcu::Silent { "" } else { "bmw-cic 2.1.5" });
     c.borrow_mut().setup_later = false;
     speak(Mcu::Silent);
     assert!(c.borrow().setup.is_none(), "the maker's own: nothing to ask");
@@ -5745,14 +5753,14 @@ fn setup_checks(
     capture("setup-mcu")?;
     tap(ui, "Right")?;
     tap(ui, "Enter")?;
-    assert!(c.borrow().setup.is_none() && !first_setup::record().mcu_accepted(), "Not now");
+    assert!(c.borrow().setup.is_none() && !first_setup::mcu_accepted("bmw-cic 2.1.5"), "Not now");
     speak(Mcu::Ready);
     assert!(c.borrow().setup.is_none(), "not again in this start");
     assert!(!wide || !telemetry_setting::mcu_ready());
     c.borrow_mut().setup_later = false;
     speak(Mcu::Ready);
     tap(ui, "Enter")?;
-    assert!(first_setup::record().mcu_accepted() && first_setup::done(), "recorded, and the rest kept");
+    assert!(first_setup::mcu_accepted("bmw-cic 2.1.5") && first_setup::done(), "recorded, and the rest kept");
     assert!(!wide || telemetry_setting::mcu_ready(), "used from now on");
     if livi_core_proto::car::current().gauges() {
         assert_eq!((step(), s().get_rows().row_count()), (Some(setup::Step::Engines), 5));
@@ -5784,6 +5792,21 @@ fn setup_checks(
     assert!(c.borrow().setup.is_none());
     speak(Mcu::Ready);
     assert!(c.borrow().setup.is_none(), "asked once");
+    // Another build of the MCU: the notice again and only that; the engine stays.
+    let engine = telemetry_setting::engine().map(|e| e.key);
+    speak_as(Mcu::Ready, "bmw-cic 2.1.6");
+    assert_eq!(step(), Some(setup::Step::Notice));
+    assert!(!wide || !telemetry_setting::mcu_ready(), "not used before it is accepted");
+    tap(ui, "Enter")?;
+    assert_eq!(step(), Some(setup::Step::Done));
+    tap(ui, "Enter")?;
+    assert!(c.borrow().setup.is_none() && first_setup::mcu_accepted("bmw-cic 2.1.6"));
+    assert!(!wide || telemetry_setting::mcu_ready());
+    assert_eq!(telemetry_setting::engine().map(|e| e.key), engine);
+    // The maker's in between changes nothing.
+    speak(Mcu::Silent);
+    speak_as(Mcu::Ready, "bmw-cic 2.1.6");
+    assert!(c.borrow().setup.is_none(), "accepted for this one");
 
     // 9. A first start on which it speaks while the setup is open, and the
     //    engine set in Settings before: the notice is one of the steps.
@@ -7306,7 +7329,7 @@ fn run_with_core(
                         if c.mcu != mcu {
                             println!("[ui] the MCU is a modified one: {mcu:?} ({event})");
                         }
-                        let new = c.mcu_heard(ui, mcu);
+                        let new = c.mcu_heard(ui, mcu, &cardata::build(&event));
                         if welcomed {
                             if new {
                                 c.arrange_telemetry(false);

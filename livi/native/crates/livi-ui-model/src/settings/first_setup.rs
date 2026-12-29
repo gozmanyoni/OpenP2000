@@ -11,6 +11,8 @@
 //     mcu=N     the driver accepted the notice about a modified MCU, in its
 //               wording N (`MCU_NOTICE`); without the one of this build
 //               nothing is asked of such an MCU, and the notice shows
+//     mcu_build=X  the build of that MCU, as it names itself; with another
+//               one the notice shows again
 //     engine=1  the setup has asked for the engine
 //
 // Settings > System > Setup shows the Wi-Fi country in use and runs the setup
@@ -56,17 +58,20 @@ pub fn available() -> bool {
 pub const MCU_NOTICE: u32 = 1;
 
 /// What the file says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
     pub done: bool,
     /// The wording of the notice that was accepted; 0: none.
     pub mcu: u32,
+    /// The MCU it was accepted for (`mcu_build`).
+    pub mcu_build: String,
     pub engine: bool,
 }
 
 impl Record {
-    pub fn mcu_accepted(self) -> bool {
-        self.mcu == MCU_NOTICE
+    /// Accepted in this build's wording, for the MCU that is there now.
+    pub fn mcu_accepted(&self, build: &str) -> bool {
+        self.mcu == MCU_NOTICE && self.mcu_build == build
     }
 }
 
@@ -77,6 +82,7 @@ pub fn parse(text: &str) -> Record {
         match line.split_once('=') {
             Some(("done", v)) => record.done = v == "1",
             Some(("mcu", v)) => record.mcu = v.parse().unwrap_or(0),
+            Some(("mcu_build", v)) => record.mcu_build = v.to_string(),
             Some(("engine", v)) => record.engine = v == "1",
             _ => {}
         }
@@ -96,17 +102,18 @@ pub fn done() -> bool {
 
 /// Whether what a modified MCU can do may be used. Where there is no setup
 /// (a computer) nobody could accept it.
-pub fn mcu_accepted() -> bool {
-    !available() || record().mcu_accepted()
+pub fn mcu_accepted(build: &str) -> bool {
+    !available() || record().mcu_accepted(build)
 }
 
-pub fn render(record: Record) -> String {
+pub fn render(record: &Record) -> String {
     format!(
         "# Written by the OpenP2000 first-start setup; without done=1 it shows at the start.\n\
          # Settings > System > Setup runs it again.\n\
-         done={}\nmcu={}\nengine={}\n",
+         done={}\nmcu={}\nmcu_build={}\nengine={}\n",
         u8::from(record.done),
         record.mcu,
+        record.mcu_build,
         u8::from(record.engine)
     )
 }
@@ -114,15 +121,15 @@ pub fn render(record: Record) -> String {
 /// Changes the record (a new file in the same directory, flushed, renamed).
 pub fn update(change: impl FnOnce(&mut Record)) -> std::io::Result<()> {
     let before = record();
-    let mut now = before;
+    let mut now = before.clone();
     change(&mut now);
     if now == before {
         return Ok(());
     }
-    write_to(&file_path(), now)
+    write_to(&file_path(), &now)
 }
 
-fn write_to(path: &Path, record: Record) -> std::io::Result<()> {
+fn write_to(path: &Path, record: &Record) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
@@ -227,10 +234,10 @@ mod tests {
         for record in [
             Record::default(),
             Record { done: true, ..Record::default() },
-            Record { done: true, mcu: MCU_NOTICE, engine: true },
+            Record { done: true, mcu: MCU_NOTICE, mcu_build: "bmw-cic 2.1.5".into(), engine: true },
             Record { mcu: 7, ..Record::default() },
         ] {
-            assert_eq!(parse(&render(record)), record);
+            assert_eq!(parse(&render(&record)), record);
         }
         assert!(parse("done=1\r\n").done);
         for not in ["done=0\n", "# done=1\n", "done=yes\n", ""] {
@@ -242,9 +249,17 @@ mod tests {
     fn a_unit_from_before_the_notice_has_not_accepted_it() {
         let old = parse("# Written by the OpenP2000 first-start setup\ndone=1\n");
         assert_eq!(old, Record { done: true, ..Record::default() });
-        assert!(!old.mcu_accepted());
-        assert!(!parse("mcu=x\n").mcu_accepted() && !parse("mcu=0\n").mcu_accepted());
-        assert!(!parse("mcu=99\n").mcu_accepted(), "another wording");
+        assert!(!old.mcu_accepted("") && !old.mcu_accepted("bmw-cic 2.1.5"));
+        assert!(!parse("mcu=x\n").mcu_accepted("") && !parse("mcu=0\n").mcu_accepted(""));
+        assert!(!parse("mcu=99\nmcu_build=a 1\n").mcu_accepted("a 1"), "another wording");
+    }
+
+    #[test]
+    fn it_is_accepted_for_one_build_of_the_mcu() {
+        let five = parse("done=1\nmcu=1\nmcu_build=bmw-cic 2.1.5\nengine=1\n");
+        assert!(five.mcu_accepted("bmw-cic 2.1.5"));
+        assert!(!five.mcu_accepted("bmw-cic 2.1.6") && !five.mcu_accepted(""));
+        assert!(!parse("mcu=1\n").mcu_accepted("bmw-cic 2.1.5"), "recorded without its build");
     }
 
     #[test]
@@ -253,10 +268,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("var/lib/openp2000/setup.conf");
         let record = Record { done: true, ..Record::default() };
-        write_to(&path, record).unwrap();
+        write_to(&path, &record).unwrap();
         assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()), record);
         assert!(!dir.join("var/lib/openp2000/setup.conf.new").exists());
-        write_to(&path, Record::default()).unwrap();
+        write_to(&path, &Record::default()).unwrap();
         assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()), Record::default());
         let _ = std::fs::remove_dir_all(&dir);
     }

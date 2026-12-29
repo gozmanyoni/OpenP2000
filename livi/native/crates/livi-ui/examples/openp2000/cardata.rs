@@ -187,6 +187,16 @@ pub fn mcu(line: &Value) -> Option<(Mcu, Option<Box<dyn Decoder>>)> {
     })
 }
 
+/// Which build of an MCU the line is from ("bmw-cic 2.1.5": platform, format,
+/// minor number, build), to tell it from another; what it does not say is a "?".
+pub fn build(line: &Value) -> String {
+    let number = |key: &str| line[key].as_u64().map_or("?".into(), |n| n.to_string());
+    // (it goes on one line of a file)
+    let plain = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
+    let platform: String = line["platform"].as_str().unwrap_or("?").chars().filter(plain).collect();
+    format!("{platform} {}.{}.{}", number("format"), number("minor"), number("build"))
+}
+
 /// The line above, of an MCU that can hold buttons back (minor number 1).
 pub fn holds(line: &Value) -> bool {
     line["minor"].as_u64().is_some_and(|minor| minor >= 1)
@@ -368,6 +378,15 @@ pub mod tests {
         assert_eq!(said(json!({"signal": "mcu", "car": 255, "relay": true})), Some((Mcu::TooOld, false)), "an earlier kernel image");
         assert_eq!(said(json!({"signal": "mcu", "format": 3, "platform": "bmw-cic"})), Some((Mcu::TooNew, false)));
         assert_eq!(said(json!({"signal": "reverse", "on": true})), None);
+    }
+
+    #[test]
+    fn each_build_of_an_mcu_has_its_name() {
+        let line = |minor, build| json!({"signal": "mcu", "format": 2, "minor": minor, "build": build, "slots": 32, "platform": "bmw-cic"});
+        assert_eq!(build(&line(1, 5)), "bmw-cic 2.1.5");
+        assert_ne!(build(&line(0, 4)), build(&line(1, 5)));
+        assert_eq!(build(&json!({"signal": "mcu", "platform": "a\nmcu=1"})), "amcu1 ?.?.?");
+        assert!(!build(&json!({"signal": "mcu"})).is_empty());
     }
 
     #[test]

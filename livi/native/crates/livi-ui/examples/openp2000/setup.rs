@@ -291,8 +291,13 @@ impl Flow {
     }
 
     /// The MCU has said what it can do: its steps are there from now on.
-    pub fn heard(&mut self, mcu: Mcu) {
+    /// `accepted`: for a build not heard before, whether the notice was for it.
+    pub fn heard(&mut self, mcu: Mcu, accepted: Option<bool>) {
         self.vehicle.mcu = mcu;
+        if let Some(accepted) = accepted {
+            self.vehicle.accepted = accepted;
+            self.ask_mcu = self.kind == Kind::Again || !accepted;
+        }
     }
 
     /// Whether the step is one of this run, by what is known now.
@@ -860,7 +865,7 @@ mod tests {
         let mut f = on(Kind::First, STOCK);
         assert_eq!(f.steps(), [Welcome, Time, Done], "the maker's MCU software: nothing of it");
         f.key(Key::Push);
-        f.heard(Mcu::Ready);
+        f.heard(Mcu::Ready, Some(false));
         assert_eq!(f.steps(), [Welcome, Time, Notice, Engines, Engine, Supercharger, Done], "it spoke while the setup was open");
         assert_eq!(f.view(None).step_text, "Setup 2 of 6");
         assert_eq!(f.key(Key::Push), Outcome::Moved);
@@ -884,6 +889,21 @@ mod tests {
         assert_eq!(f.key(Key::Push), Outcome::Picked("boost", "7"));
         assert!(f.step() == Done && f.engine_done());
         assert_eq!(f.view(None).lines[0], "Engine: S65 4.0 V8 (M3)");
+    }
+
+    #[test]
+    fn the_notice_follows_the_build_that_speaks() {
+        use Step::*;
+        let mut f = on(Kind::First, STOCK);
+        f.heard(Mcu::Ready, Some(true));
+        assert!(!f.steps().contains(&Notice), "accepted for this one before");
+        f.heard(Mcu::Ready, None);
+        assert!(!f.steps().contains(&Notice), "it says it again");
+        f.heard(Mcu::Ready, Some(false));
+        assert!(f.steps().contains(&Notice), "another one");
+        let known = Vehicle { engine_asked: true, ..MODIFIED };
+        assert!(known.open_steps());
+        assert_eq!(on(Kind::Vehicle, known).steps(), [Notice, Done], "the engine is not asked for again");
     }
 
     #[test]
