@@ -110,16 +110,17 @@ export component RowFrame inherits Rectangle {
     callback clicked();
 
     height: Metrics.row-h;
-    background: root.highlighted ? Theme.selection : transparent;
+    background: !root.highlighted ? transparent : touch.pressed ? Theme.row-pressed : Theme.row;
     Rectangle {
         x: 0px;
         width: 4px;
-        background: root.highlighted ? Theme.selection-edge : transparent;
+        background: !root.highlighted ? transparent : touch.pressed ? Theme.row-edge-pressed : Theme.row-edge;
     }
     opacity: root.enabled ? 1 : 0.45;
 
     Rectangle {
-        background: !root.lit ? transparent : touch.pressed ? Theme.lit-pressed : Ui.compact ? transparent : Theme.lit;
+        // Only the small panel's: the wide one's tint is in Theme.row-pressed.
+        background: Ui.compact && root.lit && touch.pressed ? Theme.lit-pressed : transparent;
         border-top-left-radius: root.border-top-left-radius;
         border-top-right-radius: root.border-top-right-radius;
         border-bottom-left-radius: root.border-bottom-left-radius;

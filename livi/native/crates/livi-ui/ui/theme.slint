@@ -33,7 +33,15 @@ export global Theme {
     out property <brush> backdrop: background;
     out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
     out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);
-    out property <color> lit: text.with-alpha(0.07);
+    // The row under the knob: `selection` with the text's colour at `tint`
+    // over it, mixed here so that the row is painted once and not twice.
+    pure function tinted(alpha: float, tint: float) -> color {
+        return text.mix(primary, tint / (tint + alpha * (1 - tint))).with-alpha(tint + alpha * (1 - tint));
+    }
+    out property <brush> row: Ui.compact ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
+    out property <brush> row-pressed: Ui.compact ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
+    out property <color> row-edge: Ui.compact ? selection-edge : tinted(1, 0.07);
+    out property <color> row-edge-pressed: Ui.compact ? selection-edge : tinted(1, 0.1);
     out property <color> lit-pressed: text.with-alpha(0.1);
     out property <color> surface: dark ? #ffffff0f : #0000000f;
     out property <color> button: dark ? #ffffff29 : #0000001a;
