@@ -11,7 +11,7 @@ them by hand.
 <https://github.com/ThomasHack/OpenP2000> (2026-12-24), with his authorship; since 2026-12-25 fitted to LIVI 11
 where it conflicted. 0520 is left out: LIVI 11 does the same itself. `0537` to `0539` are this repository's own;
 `0538` puts the PCM 3.0's values behind a car profile. `0540` to `0543` fit the
-series to LIVI 11. New patches continue from 0564.
+series to LIVI 11. New patches continue from 0565.
 
 ```bash
 git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 85a9bd23
@@ -216,6 +216,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0561 | Vehicle > Fault codes: what clearing did, for each unit; lost and busy requests are sent again; status in words; every answer in the log; engine, gearbox and stability control are not asked any more. On the car 2026-12-29: two codes cleared, none left at the next reading; no refusal, busy unit or lost clearing came up there |
 | 0562 | Telemetry panel: plain glass is up at once, from the UI's thread; the panel's thread runs at normal priority until its first page is up and needs only that page's picture for it. Unit tests, simulator only (2026-12-29); not on a unit. `../panel-and-menu-speed-20261229.md` |
 | 0563 | Menus: the settings menu's large picture follows 120 ms after the knob rests; the look for seams reads edges only; no frame fingerprint in the unit's loop; the framebuffer is mapped. Settled pictures identical to before on 780 knob steps; simulator only (2026-12-29); not on a unit. Same note |
+| 0564 | The software renderer does not fill a plain ground that the next one covers: 43 % fewer pixels written for a step of a scrolled list, 33 % for a step between rows. Same picture on 1,487 knob steps at both screen sizes; simulator only (2026-12-29); not on a unit. Same note |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 

@@ -15,6 +15,7 @@ To release, add bullets under "Unreleased" and run
 
 - The telemetry panel shows its glass as soon as it is wanted at start; the gauges follow when they are read. *Offline.*
 - Turning the knob in the Settings menu redraws about a fifth of what it did: the large picture on the right follows when the knob rests. Other menus do less work for each step. *Offline.*
+- A list that scrolls writes 43 % fewer pixels to memory for each step, with the same picture. How much faster that is on the unit is not measured. *Offline.*
 
 By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)):
 

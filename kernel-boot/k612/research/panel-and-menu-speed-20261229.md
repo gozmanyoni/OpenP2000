@@ -1,7 +1,7 @@
 # The telemetry panel at start, and the menus (2026-12-29)
 
-**Offline only.** Patches 0562 and 0563, built for ARM and run in the simulator and
-under qemu-arm. Neither has run on a unit. The qemu times below compare two builds;
+**Offline only.** Patches 0562 to 0564, built for ARM and run in the simulator and
+under qemu-arm. None has run on a unit. The qemu times below compare two builds;
 they are not times of the unit.
 
 ## The panel came after CarPlay
@@ -63,8 +63,29 @@ scrolls. **A long list that scrolls is still the slowest case**: all of it is dr
 - **Other 2D crates:** the search found none that is a drop-in for Slint's renderer and shown to
   be faster on ARMv7. It was a search, not a benchmark of each.
 
-Next, if scrolling still feels slow on the car: move the rows that stay by copying
-them in the buffer and draw only the new one. That needs work in the renderer.
+## Scrolling
+
+**Tried and dropped: copying the rows that stay** and drawing only the new one. It
+worked (the pictures were right but for the smoothing of one icon), and it was not faster:
+5.4-5.7 ms a step under qemu against 4.8-5.0. A list is mostly plain ground, which is cheap
+to fill; copying reads and writes the same memory, and the page has to be walked twice.
+It also needed care with everything that depends on the scroll position. Do not try it
+again without a measurement on the unit that says drawing is the slow part.
+
+**Patch 0564: each ground was filled up to three times** (the cleared window, the app's
+black, the page's black). The renderer now holds an opaque fill back until something else is
+drawn, and drops it if another opaque fill covers it. This helps every page.
+
+| Step | Pixels written before | after |
+|---|---|---|
+| About, list scrolls | about 1,176,000 | about 672,000 |
+| About, row to row | about 446,000 | about 300,000 |
+| Settings, row to row | about 217,000 | about 147,000 |
+
+These are counts, not times. Under qemu a scrolled step went from 4.8-5.0 to 4.5-4.7 ms,
+which is near the noise; qemu does not show slow memory. On the unit the gain should be
+larger, but that is an expectation. The frame log (`OPENP2000_FRAME_LOG=1`) on the car
+would tell. Copying the frame to the display (504,300 pixels a step) is unchanged.
 
 ## Checks
 
@@ -74,7 +95,10 @@ them in the buffer and draw only the new one. That needs work in the renderer.
 - `--check` at 1280x480 (cic) and 400x240 (pcm30): passed.
 - The framebuffer of the build before and after, compared after each of 780 knob steps
   over Home and the Settings pages, 400 ms after the step: no byte differs.
-- Both patches apply on the series up to 0561.
+- 0564: 48 tests of the renderer passed, with a new one for the fills. The framebuffer before
+  and after it compared on 1,487 knob steps, at 1280x480 and 400x240, right after the press
+  and 400 ms later: no byte differs. `--check` again for both cars: passed.
+- The three patches apply on the series up to 0561.
 
 Not run: anything on a unit, a release image, the link order made again (`build.sh order`),
 the tests of core and the video path (not changed).
