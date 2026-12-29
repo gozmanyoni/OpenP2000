@@ -985,6 +985,12 @@ struct Controller {
     /// about the Wi-Fi once a country has been chosen.
     setup: Option<setup::Flow>,
     setup_table: Vec<wifi_country::Country>,
+    /// The step and list whose rows are drawn, and the rows.
+    setup_rows: Option<(setup::Step, usize)>,
+    /// What the MCU has said it can do, whether the driver accepted it or not.
+    mcu: telemetry_setting::Mcu,
+    /// The setup was put off: it does not open again in this start.
+    setup_later: bool,
     /// Settings > System > Setup's "Run again" was pushed (`first_setup::take`).
     setup_again: bool,
     /// A country chosen in this run of the setup, not yet applied.
@@ -1069,6 +1075,9 @@ impl Controller {
             restart_tool: restart_tool(),
             setup: None,
             setup_table: Vec::new(),
+            setup_rows: None,
+            mcu: telemetry_setting::Mcu::Silent,
+            setup_later: false,
             setup_again: false,
             setup_chosen: None,
             wifi_apply: std::sync::Arc::default(),
@@ -1873,7 +1882,7 @@ impl Controller {
         }
         self.change([change]);
         if std::mem::take(&mut self.setup_again) {
-            return self.start_setup(ui, true);
+            return self.start_setup(ui, setup::Kind::Again);
         }
         match self.touch_ask.take() {
             Some(touch_panel::Ask::Calibrate) => return self.start_calibration(ui, std::time::Instant::now()),
@@ -2189,15 +2198,65 @@ impl Controller {
     /// (`first_setup::available`) and it has not been finished on this unit.
     fn setup_at_start(&mut self, ui: &AppWindow) {
         if first_setup::available() && !first_setup::done() {
-            self.start_setup(ui, false);
+            self.start_setup(ui, setup::Kind::First);
         }
     }
 
-    /// Opens the setup over the page shown (`again`: from Settings).
-    fn start_setup(&mut self, ui: &AppWindow, again: bool) {
+    /// What the setup needs to know of the vehicle now.
+    fn vehicle(&self) -> setup::Vehicle {
+        let record = first_setup::record();
+        let engine = telemetry_setting::engine();
+        let (blower, boost) = telemetry_setting::blower_keys();
+        setup::Vehicle {
+            car: livi_core_proto::car::current(),
+            mcu: self.mcu,
+            accepted: record.mcu_accepted(),
+            engine_asked: record.engine || engine.is_some(),
+            engine,
+            blower,
+            boost,
+        }
+    }
+
+    /// The MCU has said what it can do: used once the driver has accepted that
+    /// it is a modified one. Whether something of it changed.
+    fn mcu_heard(&mut self, ui: &AppWindow, mcu: telemetry_setting::Mcu) -> bool {
+        self.mcu = mcu;
+        if let Some(flow) = &mut self.setup {
+            flow.heard(mcu);
+            self.show_setup(ui);
+        }
+        self.use_mcu(ui)
+    }
+
+    /// Settings and gauges follow the MCU's word and the driver's.
+    fn use_mcu(&mut self, ui: &AppWindow) -> bool {
+        use telemetry_setting::Mcu;
+        let mcu = if self.mcu == Mcu::Ready && !first_setup::mcu_accepted() { Mcu::NotAccepted } else { self.mcu };
+        // (the panel is drawn for the wide screen only)
+        let new = ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu);
+        if new {
+            println!("[ui] telemetry: the MCU and the car's messages: {mcu:?}");
+            self.telemetry_fitted(ui);
+        }
+        new
+    }
+
+    /// A finished unit whose vehicle has steps it has not been through (a
+    /// modified MCU flashed since): only those. With `--core` once core is
+    /// there: before, what the unit keeps may not be in place.
+    fn setup_vehicle(&mut self, ui: &AppWindow) {
+        if first_setup::available() && self.setup.is_none() && !self.setup_later && first_setup::done() && self.vehicle().open_steps() {
+            self.start_setup(ui, setup::Kind::Vehicle);
+        }
+    }
+
+    /// Opens the setup over the page shown.
+    fn start_setup(&mut self, ui: &AppWindow, kind: setup::Kind) {
         self.setup_table = wifi_country::load_table();
         self.setup_chosen = None;
-        let mut flow = setup::Flow::new(&self.setup_table, &wifi_country::saved(), again);
+        let mut flow = setup::Flow::new(&self.setup_table, &wifi_country::saved(), kind, self.vehicle());
+        self.setup_rows = None;
         // Behind CarPlay if it has the screen now (a start with a session on).
         flow.hidden = ui.get_page() == Page::Projection;
         self.setup = Some(flow);
@@ -2221,22 +2280,53 @@ impl Controller {
                     }
                 }
             }
-            setup::Outcome::Finished => {
-                if let Err(e) = first_setup::mark_done() {
-                    eprintln!("openp2000-ui: the setup was not recorded as done: {e}");
+            setup::Outcome::Accepted | setup::Outcome::Declined => {
+                let accepted = outcome == setup::Outcome::Accepted;
+                println!("[ui] setup: the modified MCU: {outcome:?}");
+                let said = if accepted { first_setup::MCU_NOTICE } else { 0 };
+                if let Err(e) = first_setup::update(|r| r.mcu = said) {
+                    eprintln!("openp2000-ui: the answer about the MCU was not recorded: {e}");
                 }
-                self.apply_wifi(ui);
+                self.use_mcu(ui);
+                self.arrange_telemetry(!accepted);
+                if !accepted && self.setup.as_ref().is_some_and(|f| f.kind() == setup::Kind::Vehicle) {
+                    return self.setup_outcome(ui, setup::Outcome::Later);
+                }
+                self.setup_finished(ui);
             }
+            setup::Outcome::Picked(row, key) => {
+                telemetry_setting::choose(row, key);
+                self.setup_finished(ui);
+            }
+            setup::Outcome::Finished => self.setup_finished(ui),
             setup::Outcome::Close | setup::Outcome::Later => {
+                self.setup_later |= outcome == setup::Outcome::Later;
                 self.setup = None;
                 ui.global::<SetupState>().set_shown(false);
                 if ui.get_page() == Page::Settings {
                     self.settings_screen(ui);
                 }
+                // (the MCU may have spoken on the last step only)
+                self.setup_vehicle(ui);
                 return;
             }
         }
         self.show_setup(ui);
+    }
+
+    /// The last step was reached: recorded, and the Wi-Fi follows the country.
+    fn setup_finished(&mut self, ui: &AppWindow) {
+        let Some(flow) = self.setup.as_ref().filter(|f| f.step() == setup::Step::Done) else {
+            return;
+        };
+        let engine = flow.engine_done();
+        if let Err(e) = first_setup::update(|r| {
+            r.done = true;
+            r.engine |= engine;
+        }) {
+            eprintln!("openp2000-ui: the setup was not recorded as done: {e}");
+        }
+        self.apply_wifi(ui);
     }
 
     /// Opens the touch panel's calibration over the page shown. The phone's
@@ -2389,6 +2479,11 @@ impl Controller {
             setup::Step::Welcome => SetupStep::Welcome,
             setup::Step::Country => SetupStep::Country,
             setup::Step::Time => SetupStep::Time,
+            setup::Step::Notice => SetupStep::Mcu,
+            setup::Step::Engines => SetupStep::Engines,
+            setup::Step::Engine => SetupStep::Engine,
+            setup::Step::Supercharger => SetupStep::Supercharger,
+            setup::Step::Boost => SetupStep::Boost,
             setup::Step::Done => SetupStep::Done,
         });
         s.set_step_text(view.step_text.into());
@@ -2403,21 +2498,17 @@ impl Controller {
         s.set_buttons(strings(view.buttons));
         s.set_can_back(view.can_back);
         s.set_letters(strings(view.letters.into_iter().map(|(l, _)| l).collect()));
-        if view.step == setup::Step::Country {
-            // Drawn once per visit of the step; the focus moves over it.
-            if s.get_rows().row_count() != flow.entries.len() {
-                s.set_rows(ModelRc::from(Rc::new(VecModel::from(
-                    flow.entries
-                        .iter()
-                        .map(|e| SetupRow {
-                            name: e.name.as_str().into(),
-                            detail: e.detail.as_str().into(),
-                        })
-                        .collect::<Vec<_>>(),
-                ))));
-            }
-        } else if s.get_rows().row_count() > 0 {
-            s.set_rows(ModelRc::default());
+        s.set_list(view.step.list());
+        // Drawn once per visit of the step; the focus moves over it.
+        let rows = view.step.list().then_some((view.step, flow.group));
+        if self.setup_rows != rows {
+            self.setup_rows = rows;
+            s.set_rows(ModelRc::from(Rc::new(VecModel::from(
+                flow.rows()
+                    .into_iter()
+                    .map(|r| SetupRow { name: r.name.into(), detail: r.detail.into() })
+                    .collect::<Vec<_>>(),
+            ))));
         }
         s.set_focus(flow.focus as i32);
         s.set_shown(!flow.hidden);
@@ -2427,7 +2518,7 @@ impl Controller {
     fn setup_state(&self) -> Value {
         self.setup.as_ref().map_or(Value::Null, |f| {
             json!({"step":format!("{:?}",f.step()),"focus":f.focus,"hidden":f.hidden,
-                "country":f.country,"again":f.again,"wifi":f.wifi,
+                "country":f.country,"kind":format!("{:?}",f.kind()),"wifi":f.wifi,
                 "steps":f.steps().iter().map(|s|format!("{s:?}")).collect::<Vec<_>>()})
         })
     }
@@ -5591,7 +5682,7 @@ fn setup_checks(
     capture("setup-settings")?;
     down_enter(ui, 1 + index_of("First-start setup").ok_or("no Run again")?)?;
     assert!(s().get_shown());
-    assert!(c.borrow().setup.as_ref().is_some_and(|f| f.again && f.steps().len() == 4));
+    assert!(c.borrow().setup.as_ref().is_some_and(|f| f.kind() == setup::Kind::Again && f.steps().len() == 4));
     tap(ui, "Enter")?;
     assert_eq!(focused(), "Austria", "the saved country has the focus");
     tap(ui, "Escape")?;
@@ -5600,6 +5691,81 @@ fn setup_checks(
     assert!(c.borrow().setup.is_none());
     assert_eq!((ui.get_page(), ui.global::<SettingsState>().get_title().to_string()), (Page::Settings, "Setup".into()));
     tap(ui, "Home")?;
+
+    // 8. A modified MCU speaks on this finished unit: only the vehicle's steps,
+    //    and nothing is asked of it before the driver has accepted.
+    use telemetry_setting::Mcu;
+    telemetry_setting::choose(telemetry_setting::ENGINE, "none");
+    telemetry_setting::choose(telemetry_setting::BLOWER, "off");
+    telemetry_setting::choose(telemetry_setting::BOOST, "6");
+    // (the gauges are for the wide screen: another one never uses such an MCU)
+    let wide = ui.window().size().width == 1280;
+    let speak = |mcu| {
+        c.borrow_mut().mcu_heard(ui, mcu);
+        c.borrow_mut().setup_vehicle(ui);
+    };
+    c.borrow_mut().setup_later = false;
+    speak(Mcu::Silent);
+    assert!(c.borrow().setup.is_none(), "the maker's own: nothing to ask");
+    speak(Mcu::Ready);
+    assert_eq!(step(), Some(setup::Step::Notice));
+    assert!(s().get_shown() && !s().get_can_back());
+    assert!(!wide || !telemetry_setting::mcu_ready(), "not used yet");
+    capture("setup-mcu")?;
+    tap(ui, "Right")?;
+    tap(ui, "Enter")?;
+    assert!(c.borrow().setup.is_none() && !first_setup::record().mcu_accepted(), "Not now");
+    speak(Mcu::Ready);
+    assert!(c.borrow().setup.is_none(), "not again in this start");
+    assert!(!wide || !telemetry_setting::mcu_ready());
+    c.borrow_mut().setup_later = false;
+    speak(Mcu::Ready);
+    tap(ui, "Enter")?;
+    assert!(first_setup::record().mcu_accepted() && first_setup::done(), "recorded, and the rest kept");
+    assert!(!wide || telemetry_setting::mcu_ready(), "used from now on");
+    if livi_core_proto::car::current().gauges() {
+        assert_eq!((step(), s().get_rows().row_count()), (Some(setup::Step::Engines), 5));
+        capture("setup-engines")?;
+        tap(ui, "Right")?;
+        tap(ui, "Right")?;
+        tap(ui, "Enter")?;
+        assert_eq!((step(), s().get_rows().row_count()), (Some(setup::Step::Engine), 6));
+        for _ in 0..3 {
+            tap(ui, "Right")?;
+        }
+        capture("setup-engine")?;
+        tap(ui, "Enter")?;
+        assert_eq!(telemetry_setting::engine().map(|e| e.key), Some("s65"), "saved when chosen");
+        assert_eq!(step(), Some(setup::Step::Supercharger));
+        tap(ui, "Right")?;
+        capture("setup-supercharger")?;
+        tap(ui, "Enter")?;
+        assert_eq!(step(), Some(setup::Step::Boost));
+        capture("setup-boost")?;
+        assert!(!first_setup::record().engine, "not through yet");
+        tap(ui, "Enter")?;
+        assert_eq!(telemetry_setting::blower_keys(), ("flat", "6"));
+        assert!(first_setup::record().engine);
+    }
+    assert_eq!(step(), Some(setup::Step::Done));
+    capture("setup-vehicle-done")?;
+    tap(ui, "Enter")?;
+    assert!(c.borrow().setup.is_none());
+    speak(Mcu::Ready);
+    assert!(c.borrow().setup.is_none(), "asked once");
+
+    // 9. A first start on which it speaks while the setup is open, and the
+    //    engine set in Settings before: the notice is one of the steps.
+    std::fs::remove_file(&marker)?;
+    speak(Mcu::Silent);
+    c.borrow_mut().setup_at_start(ui);
+    let count = || c.borrow().setup.as_ref().map(|f| f.steps().len());
+    let before = count();
+    speak(Mcu::TooOld);
+    assert_eq!(count(), before.map(|n| n + 1), "the notice, and no engine: this MCU cannot be read");
+    s().invoke_button(1);
+    assert!(c.borrow().setup.is_none() && first_setup::record() == first_setup::Record::default());
+    speak(Mcu::Silent);
     Ok(())
 }
 
@@ -7078,6 +7244,10 @@ fn run_with_core(
             Msg::Seen(now) => {
                 if !welcomed {
                     tell_night(&client, night.core_is_back());
+                    // What the unit keeps is in place now: what was accepted, and the engine.
+                    let mut c = controller.borrow_mut();
+                    c.use_mcu(ui);
+                    c.setup_vehicle(ui);
                 }
                 welcomed = true;
                 follow_core(ui, controller, &mut seen, &mut phone, now);
@@ -7100,12 +7270,17 @@ fn run_with_core(
                     if telemetry_setting::set_holds(holds) && mcu == telemetry_setting::Mcu::Ready {
                         controller.borrow_mut().telemetry_fitted(ui);
                     }
-                    // (the panel is drawn for the wide screen only)
-                    if ui.window().size().width == 1280 && telemetry_setting::set_mcu(mcu) {
-                        println!("[ui] telemetry: the MCU and the car's messages: {mcu:?} ({event})");
-                        controller.borrow_mut().telemetry_fitted(ui);
+                    {
+                        let mut c = controller.borrow_mut();
+                        if c.mcu != mcu {
+                            println!("[ui] the MCU is a modified one: {mcu:?} ({event})");
+                        }
+                        let new = c.mcu_heard(ui, mcu);
                         if welcomed {
-                            controller.borrow_mut().arrange_telemetry(false);
+                            if new {
+                                c.arrange_telemetry(false);
+                            }
+                            c.setup_vehicle(ui);
                         }
                     }
                     ask_car(&mut asker, &car, &wheel, &gauges, holds);
@@ -7501,14 +7676,19 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
 /// Asks for the messages the car's decoder needs now, if there is one.
 fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: bool) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
-    if let Some(car) = car
-        && !telemetry_setting::demo()
-    {
+    if telemetry_setting::demo() {
+        return;
+    }
+    if !telemetry_setting::mcu_ready() {
+        return asker.stop();
+    }
+    if let Some(car) = car {
         let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
         let now = std::time::Instant::now();
         asker.follow(cardata::Wish {
             list: car.list(up, wheel::wanted(&chosen), now),
             buttons: if holds { wheel.held(&chosen, up, car.wheel_bits(), now) } else { Vec::new() },
+            quiet: false,
         });
     }
 }

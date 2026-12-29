@@ -50,6 +50,11 @@ impl Car {
         }
     }
 
+    /// The gauges are made for its screen and engines, so the first-start setup asks for the engine.
+    pub fn gauges(self) -> bool {
+        self == Self::Cic
+    }
+
     /// The MCU reads parking sensors. The PCM 3.0's reads none but reports "nothing near".
     pub fn parking_sensors(self) -> bool {
         self == Self::Cic
@@ -98,5 +103,6 @@ mod tests {
     fn the_cic_has_parking_sensors_and_no_touch() {
         assert!(!Car::Cic.touch() && Car::Cic.parking_sensors());
         assert!(Car::Pcm30.touch() && !Car::Pcm30.parking_sensors());
+        assert!(Car::Cic.gauges() && !Car::Pcm30.gauges());
     }
 }

@@ -208,6 +208,9 @@ pub struct Wish {
     pub list: Vec<Entry>,
     /// Held back from the head unit now; only for an MCU that [`holds`].
     pub buttons: Vec<Button>,
+    /// Nothing is to be asked (any more): the driver withdrew it. What the MCU
+    /// still passes on ends with its lease; buttons are let go at once.
+    pub quiet: bool,
 }
 
 /// Asks the MCU for the car's messages over and over, on a thread of its own.
@@ -217,6 +220,13 @@ pub struct Asker {
 }
 
 impl Asker {
+    /// Asks for nothing more, if it ever did.
+    pub fn stop(&mut self) {
+        if self.shared.is_some() {
+            self.follow(Wish { quiet: true, ..Wish::default() });
+        }
+    }
+
     pub fn follow(&mut self, wish: Wish) {
         let Some(shared) = &self.shared else {
             let shared = Arc::new((Mutex::new(wish), Condvar::new()));
@@ -259,6 +269,13 @@ impl Turn {
     fn due(&mut self, wish: &Wish, now: Instant) -> Vec<Vec<String>> {
         let line = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         let mut out = Vec::new();
+        if wish.quiet {
+            self.asked = None;
+            if self.held.take().is_some() {
+                out.push(line(&["--hold", "0", "--send"]));
+            }
+            return out;
+        }
         if !self.asked.as_ref().is_some_and(|(list, at)| *list == wish.list && now < *at + ASK_EVERY) {
             out.push(line(&["--car-data", LEASE, "--listen", &words(&wish.list), "--send"]));
             self.asked = Some((wish.list.clone(), now));
@@ -278,7 +295,7 @@ impl Turn {
     fn rest(&self, now: Instant) -> Duration {
         let ask = self.asked.as_ref().map(|(_, at)| *at + ASK_EVERY);
         let hold = self.held.as_ref().map(|(_, at)| *at + HOLD_EVERY);
-        ask.into_iter().chain(hold).min().map_or(Duration::ZERO, |at| at.saturating_duration_since(now))
+        ask.into_iter().chain(hold).min().map_or(ASK_EVERY, |at| at.saturating_duration_since(now))
     }
 }
 
@@ -378,6 +395,11 @@ pub mod tests {
         let other = Wish { buttons: vec![Button { bit: 0x10, ..button }], ..Wish::default() };
         assert_eq!(said(&other, s(11)), ["--hold 0", "--hold 6"]);
         assert_eq!(turn.rest(t + s(12)), s(2));
+        let quiet = Wish { quiet: true, ..Wish::default() };
+        let mut said = |wish: &Wish, at| turn.due(wish, t + at).iter().map(|l| l[..2].join(" ")).collect::<Vec<_>>();
+        assert_eq!(said(&quiet, s(13)), ["--hold 0"], "withdrawn: let go");
+        assert_eq!(said(&quiet, s(60)), [""; 0], "and nothing more is asked");
+        assert_eq!(said(&off, s(61)), ["--car-data 30"], "until it is accepted again");
         assert!(holds(&json!({"signal": "mcu", "format": 2, "minor": 1})));
         assert!(!holds(&json!({"signal": "mcu", "format": 2, "minor": 0})) && !holds(&json!({"signal": "mcu", "format": 2})));
     }

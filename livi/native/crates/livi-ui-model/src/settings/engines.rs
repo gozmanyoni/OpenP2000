@@ -49,7 +49,7 @@ impl Engine {
     }
 }
 
-type Groups = &'static [(&'static str, &'static [Engine])];
+pub type Groups = &'static [(&'static str, &'static [Engine])];
 
 /// CIC.
 const BMW: Groups = &[
@@ -134,7 +134,8 @@ const PORSCHE: Groups = &[
     ]),
 ];
 
-fn of(car: Car) -> Groups {
+/// The lists for a car, with their titles.
+pub fn of(car: Car) -> Groups {
     match car {
         Car::Cic => BMW,
         Car::Pcm30 => PORSCHE,

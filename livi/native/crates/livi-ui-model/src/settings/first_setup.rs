@@ -5,10 +5,13 @@
 // Wi-Fi country, the clock; the flow itself is the P2000 UI's,
 // examples/openp2000/setup.rs). This is its record and its Settings page.
 //
-//   /var/lib/openp2000/setup.conf   `done=1` once the setup has been finished;
-//                                   kept in the NAND state like the other
-//                                   settings (NAND_STATE_COPY). Without it the
-//                                   setup shows at the start.
+//   /var/lib/openp2000/setup.conf   kept in the NAND state like the other
+//                                   settings (NAND_STATE_COPY)
+//     done=1    the setup has been finished; without it, it shows at the start
+//     mcu=N     the driver accepted the notice about a modified MCU, in its
+//               wording N (`MCU_NOTICE`); without the one of this build
+//               nothing is asked of such an MCU, and the notice shows
+//     engine=1  the setup has asked for the engine
 //
 // Settings > System > Setup shows the Wi-Fi country in use and runs the setup
 // again ("Run again": a change `openp2000Setup.run` that `take` hands to the
@@ -48,29 +51,78 @@ pub fn available() -> bool {
     }
 }
 
-/// `done=1` on a line of its own.
-pub fn parse(text: &str) -> bool {
-    text.lines().any(|l| l.trim_end_matches('\r') == "done=1")
+/// The wording of the notice about a modified MCU. Raised when such an MCU may
+/// do more than the driver has agreed to: then it is asked for again.
+pub const MCU_NOTICE: u32 = 1;
+
+/// What the file says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Record {
+    pub done: bool,
+    /// The wording of the notice that was accepted; 0: none.
+    pub mcu: u32,
+    pub engine: bool,
+}
+
+impl Record {
+    pub fn mcu_accepted(self) -> bool {
+        self.mcu == MCU_NOTICE
+    }
+}
+
+/// Each on a line of its own; what is not known is left out.
+pub fn parse(text: &str) -> Record {
+    let mut record = Record::default();
+    for line in text.lines().map(|l| l.trim_end_matches('\r')) {
+        match line.split_once('=') {
+            Some(("done", v)) => record.done = v == "1",
+            Some(("mcu", v)) => record.mcu = v.parse().unwrap_or(0),
+            Some(("engine", v)) => record.engine = v == "1",
+            _ => {}
+        }
+    }
+    record
+}
+
+/// The record of this unit.
+pub fn record() -> Record {
+    std::fs::read_to_string(file_path()).map_or_else(|_| Record::default(), |t| parse(&t))
 }
 
 /// Whether the setup has been finished on this unit.
 pub fn done() -> bool {
-    std::fs::read_to_string(file_path()).is_ok_and(|t| parse(&t))
+    record().done
 }
 
-pub fn render() -> String {
-    "# Written by the OpenP2000 first-start setup; without it the setup shows at the start.\n\
-     # Settings > System > Setup runs it again.\n\
-     done=1\n"
-        .into()
+/// Whether what a modified MCU can do may be used. Where there is no setup
+/// (a computer) nobody could accept it.
+pub fn mcu_accepted() -> bool {
+    !available() || record().mcu_accepted()
 }
 
-/// Records the setup as finished (a new file in the same directory, flushed, renamed).
-pub fn mark_done() -> std::io::Result<()> {
-    write_to(&file_path())
+pub fn render(record: Record) -> String {
+    format!(
+        "# Written by the OpenP2000 first-start setup; without done=1 it shows at the start.\n\
+         # Settings > System > Setup runs it again.\n\
+         done={}\nmcu={}\nengine={}\n",
+        u8::from(record.done),
+        record.mcu,
+        u8::from(record.engine)
+    )
 }
 
-fn write_to(path: &Path) -> std::io::Result<()> {
+/// Changes the record (a new file in the same directory, flushed, renamed).
+pub fn update(change: impl FnOnce(&mut Record)) -> std::io::Result<()> {
+    let before = record();
+    let mut now = before;
+    change(&mut now);
+    if now == before {
+        return Ok(());
+    }
+    write_to(&file_path(), now)
+}
+
+fn write_to(path: &Path, record: Record) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
@@ -83,7 +135,7 @@ fn write_to(path: &Path) -> std::io::Result<()> {
             .write(true)
             .create_new(true)
             .open(&tmp)?;
-        f.write_all(render().as_bytes())?;
+        f.write_all(render(record).as_bytes())?;
         f.sync_all()?;
         std::fs::rename(&tmp, path)
     })();
@@ -171,12 +223,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_record_is_one_line() {
-        assert!(parse(&render()));
-        assert!(parse("done=1\r\n"));
-        assert!(!parse("done=0\n"));
-        assert!(!parse("# done=1\n"));
-        assert!(!parse(""));
+    fn the_record_is_read_back() {
+        for record in [
+            Record::default(),
+            Record { done: true, ..Record::default() },
+            Record { done: true, mcu: MCU_NOTICE, engine: true },
+            Record { mcu: 7, ..Record::default() },
+        ] {
+            assert_eq!(parse(&render(record)), record);
+        }
+        assert!(parse("done=1\r\n").done);
+        for not in ["done=0\n", "# done=1\n", "done=yes\n", ""] {
+            assert!(!parse(not).done, "{not:?}");
+        }
+    }
+
+    #[test]
+    fn a_unit_from_before_the_notice_has_not_accepted_it() {
+        let old = parse("# Written by the OpenP2000 first-start setup\ndone=1\n");
+        assert_eq!(old, Record { done: true, ..Record::default() });
+        assert!(!old.mcu_accepted());
+        assert!(!parse("mcu=x\n").mcu_accepted() && !parse("mcu=0\n").mcu_accepted());
+        assert!(!parse("mcu=99\n").mcu_accepted(), "another wording");
     }
 
     #[test]
@@ -184,10 +252,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("first-setup-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("var/lib/openp2000/setup.conf");
-        write_to(&path).unwrap();
-        assert!(parse(&std::fs::read_to_string(&path).unwrap()));
+        let record = Record { done: true, ..Record::default() };
+        write_to(&path, record).unwrap();
+        assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()), record);
         assert!(!dir.join("var/lib/openp2000/setup.conf.new").exists());
-        write_to(&path).unwrap();
+        write_to(&path, Record::default()).unwrap();
+        assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()), Record::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

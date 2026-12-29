@@ -42,7 +42,9 @@ component Countries inherits Rectangle {
             flick.content-y = flick.height - (root.at + 1) * root.row-h;
         }
     }
+    property <SetupStep> of: SetupState.step;
     changed at => { root.reveal(); }
+    changed of => { flick.content-y = 0px; root.reveal(); }
     init => { root.reveal(); }
 
     flick := Flickable {
@@ -69,7 +71,7 @@ component Countries inherits Rectangle {
             }
             Text {
                 x: 14px;
-                width: parent.width * 0.62;
+                width: r.detail == "" ? parent.width - 24px : parent.width * 0.62;
                 text: r.name;
                 color: Theme.text;
                 font-size: 16px;
@@ -108,7 +110,7 @@ component Countries inherits Rectangle {
 }
 
 export component CompactSetupPage inherits Rectangle {
-    property <bool> country: SetupState.step == SetupStep.country;
+    property <bool> country: SetupState.list;
     property <length> head-h: 38px;
     property <length> pad: 12px;
     background: Theme.background;

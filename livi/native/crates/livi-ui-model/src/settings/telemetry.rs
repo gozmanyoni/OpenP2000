@@ -52,7 +52,7 @@ pub const FILE_ENV: &str = "OPENP2000_TELEMETRY_FILE";
 pub const CONFIG_KEY: &str = "openp2000Telemetry";
 const SHOWN: &str = "shown";
 const PATH: &str = "openp2000Telemetry.shown";
-const ENGINE: &str = "engine";
+pub const ENGINE: &str = "engine";
 const ENGINE_PATH: &str = "openp2000Telemetry.engine";
 /// The chosen engine's name, for the row that opens the lists.
 const ENGINE_NAME: &str = "engineName";
@@ -63,9 +63,9 @@ const FORCED: &str = "forced";
 const NO_BLOWER: Condition = Condition::Matches(&[("openp2000Telemetry.forced", &["yes"])]);
 const ELSEWHERE: &str = "elsewhere";
 const ELSEWHERE_PATH: &str = "openp2000Telemetry.elsewhere";
-const BLOWER: &str = "blower";
+pub const BLOWER: &str = "blower";
 const BLOWER_PATH: &str = "openp2000Telemetry.blower";
-const BOOST: &str = "boost";
+pub const BOOST: &str = "boost";
 const BOOST_PATH: &str = "openp2000Telemetry.boost";
 /// The most a supercharger may give, in psi, as the driver can choose it.
 const BOOSTS: [(u8, &str, &str); 8] = [
@@ -103,6 +103,9 @@ pub enum Mcu {
     TooNew,
     /// From a car this build cannot read.
     OtherCar,
+    /// It could, but the driver has not accepted the notice about such an MCU
+    /// (`first_setup::mcu_accepted`): nothing is asked of it.
+    NotAccepted,
     /// It passes them on, and this build can read them.
     Ready,
 }
@@ -115,6 +118,7 @@ impl Mcu {
             Self::TooOld => Some("Update the MCU"),
             Self::TooNew => Some("Update OpenP2000"),
             Self::OtherCar => Some("Not for this car yet"),
+            Self::NotAccepted => Some("See System > Setup"),
         }
     }
 }
@@ -280,6 +284,11 @@ pub fn set_mcu(mcu: Mcu) -> bool {
     with(|s| std::mem::replace(&mut s.mcu, mcu) != mcu)
 }
 
+/// The car's messages may be asked for.
+pub fn mcu_ready() -> bool {
+    with(|s| s.mcu == Mcu::Ready)
+}
+
 /// Whether it can keep buttons from the radio; whether that is news.
 pub fn set_holds(holds: bool) -> bool {
     with(|s| std::mem::replace(&mut s.holds, holds) != holds)
@@ -317,6 +326,28 @@ pub fn engine() -> Option<&'static engines::Engine> {
 /// engine that has a turbo; the choice made before stays in the file.
 pub fn blower() -> Option<(Blower, u8)> {
     with(|s| (s.blower != Blower::None && !s.engine.is_some_and(|e| e.forced())).then_some((s.blower, s.boost)))
+}
+
+/// The kinds of supercharger, for the setup: key, name, examples.
+pub const BLOWER_LIST: [(&str, &str, &str); 3] = [
+    ("off", "None", ""),
+    ("flat", "Even boost", "Harrop, twin screw"),
+    ("rising", "Rising with revs", "ESS VT, Vortech"),
+];
+
+/// The choices of its most, for the setup: key, name.
+pub fn boost_list() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BOOSTS.iter().map(|b| (b.1, b.2))
+}
+
+/// The supercharger as it was chosen, whatever the engine: the keys of both choices.
+pub fn blower_keys() -> (&'static str, &'static str) {
+    with(|s| (s.blower.key(), BOOSTS.iter().find(|b| b.0 == s.boost).map_or("6", |b| b.1)))
+}
+
+/// Takes one of the setup's choices ([`ENGINE`], [`BLOWER`], [`BOOST`]), as its row would.
+pub fn choose(row: &str, key: &str) {
+    take(vec![Change::Config(json!({ CONFIG_KEY: { row: key } }))]);
 }
 
 fn fitted(state: &State) -> bool {
@@ -628,7 +659,7 @@ mod tests {
         // It has: the driver's side, and the other when that changes.
         let labels = || rows(&with(|s| *s)).iter().map(|n| n.path).collect::<Vec<_>>();
         assert!(labels().is_empty(), "the maker's own application");
-        for (mcu, note) in [(Mcu::TooOld, "Update the MCU"), (Mcu::TooNew, "Update OpenP2000"), (Mcu::OtherCar, "Not for this car yet")] {
+        for (mcu, note) in [(Mcu::TooOld, "Update the MCU"), (Mcu::TooNew, "Update OpenP2000"), (Mcu::OtherCar, "Not for this car yet"), (Mcu::NotAccepted, "See System > Setup")] {
             assert!(set_mcu(mcu) && !set_mcu(mcu) && !on() && !warnings());
             assert_eq!((labels(), super::value()[NOTE].as_str()), (vec![NOTE_PATH], Some(note)));
             assert_eq!(areas(arrange(&config(1, 0, 0))), None, "no room either");

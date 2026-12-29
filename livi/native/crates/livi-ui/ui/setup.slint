@@ -5,12 +5,12 @@
 // OpenP2000 (fork only): the first-start setup (examples/openp2000/setup.rs
 // holds the flow and every text; this only draws it). Over the whole window,
 // under the reverse view. The knob's stop is SetupState.focus: a button, or a
-// row of the country list. Touch: the buttons, the rows, the letters beside
+// row of the list. Touch: the buttons, the rows, the letters beside
 // the list and the back chevron.
 
 import { Art, Theme, Ui } from "theme.slint";
 
-export enum SetupStep { welcome, country, time, done }
+export enum SetupStep { welcome, country, time, mcu, engines, engine, supercharger, boost, done }
 
 export struct SetupRow {
     name: string,
@@ -20,6 +20,8 @@ export struct SetupRow {
 export global SetupState {
     in property <bool> shown;
     in property <SetupStep> step;
+    // The step shows the rows, not the buttons.
+    in property <bool> list;
     in property <string> step-text;
     in property <string> title;
     in property <[string]> lines;
@@ -74,7 +76,10 @@ component CountryList inherits Rectangle {
             flick.content-y = flick.height - (root.at + 1) * root.row-h;
         }
     }
+    property <SetupStep> of: SetupState.step;
     changed at => { root.reveal(); }
+    // (one list after another: from its top)
+    changed of => { flick.content-y = 0px; root.reveal(); }
     init => { root.reveal(); }
 
     Rectangle {
@@ -109,7 +114,7 @@ component CountryList inherits Rectangle {
                 }
                 Text {
                     x: 22px * root.s;
-                    width: parent.width * 0.62;
+                    width: r.detail == "" ? parent.width - 44px * root.s : parent.width * 0.62;
                     text: r.name;
                     color: parent.lit ? #ffffff : Theme.text;
                     font-size: 26px * root.s;
@@ -228,14 +233,14 @@ export component SetupPage inherits Rectangle {
         }
     }
 
-    // Right: the buttons, or the country list.
-    if SetupState.step == SetupStep.country: CountryList {
+    // Right: the buttons, or the list.
+    if SetupState.list: CountryList {
         x: root.left-w + root.pad;
         y: root.head-h + 20px * root.s;
         width: root.width - self.x - root.pad;
         height: root.height - self.y - 20px * root.s;
     }
-    if SetupState.step != SetupStep.country: VerticalLayout {
+    if !SetupState.list: VerticalLayout {
         x: root.left-w + root.pad * 2;
         y: root.head-h;
         width: root.width - self.x - root.pad * 2;
