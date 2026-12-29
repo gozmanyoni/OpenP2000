@@ -774,12 +774,14 @@ class CarPlaySettings(unittest.TestCase):
         return sorted(os.listdir(d)) if os.path.isdir(d) else []
 
     def test_needs_pairing_csrf_and_origin(self):
-        for path, body in (("/api/driving-side", {"side": "rhd"}), ("/api/carplay-brand", {"label": "x"})):
+        for path, body in (("/api/driving-side", {"side": "rhd"}), ("/api/carplay-brand", {"label": "x"}),
+                           ("/api/car-name", {"make": "x", "model": ""})):
             self.assertEqual(self.u.req("GET", path)[0], 401)
             self.assertEqual(self.u.req("POST", path, body)[0], 401)
         self.u.pair()
         csrf, self.u.csrf = self.u.csrf, None
-        for path, body in (("/api/driving-side", {"side": "rhd"}), ("/api/carplay-brand", {"label": "x"})):
+        for path, body in (("/api/driving-side", {"side": "rhd"}), ("/api/carplay-brand", {"label": "x"}),
+                           ("/api/car-name", {"make": "x", "model": ""})):
             self.assertEqual(self.u.req("POST", path, body)[0], 403)
             st = self.u.req("POST", path, body, headers={"Origin": "http://evil.example", "X-CSRF-Token": csrf})[0]
             self.assertEqual(st, 403)
@@ -847,6 +849,14 @@ class CarPlaySettings(unittest.TestCase):
         self.assertEqual((j["label"], j["icons"], j["default_label"], j["label_max"], j["icon_max_bytes"], j["sizes"]),
                          (None, False, "OpenP2000", 20, 24576, [120, 180, 256]))
         self.assertNotIn("icon120", j)
+        # the default name is LIVI's for the car this image is for
+        profile = os.path.join(self.u.dir, "tree/newroot/etc/openp2000/car-profile")
+        os.makedirs(os.path.dirname(profile), exist_ok=True)
+        for car, name in (("pcm30", "Porsche PCM"), ("cic", "OpenP2000"), ("other", "OpenP2000")):
+            with open(profile, "w") as f:
+                f.write(car + "\n")
+            self.assertEqual(self.u.req("GET", "/api/carplay-brand")[2]["default_label"], name)
+        os.remove(profile)
         st, _, j, _ = self.u.req("POST", "/api/carplay-brand", {"label": "My car"})
         self.assertEqual((st, j["label"], j["icons"]), (200, "My car", False), j)
         self.assertEqual(self.read("carplay-label.conf"), "label=My car\n")
@@ -868,6 +878,25 @@ class CarPlaySettings(unittest.TestCase):
         st, _, j, _ = self.u.req("POST", "/api/carplay-brand", {"reset": True})
         self.assertEqual((st, j["label"], j["icons"]), (200, None, False))
         self.assertEqual(self.files(), [])
+
+    def test_car_name(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/car-name")
+        self.assertEqual((st, j["make"], j["model"], j["default_name"], j["max"]), (200, None, None, "OpenP2000", 24))
+        for make, model, text in (("Make", "Model 4S", "make=Make\nmodel=Model 4S\n"), ("", "x" * 24, "model=" + "x" * 24 + "\n"),
+                                  ("It's (1)", "", "make=It's (1)\n")):
+            st, _, j, _ = self.u.req("POST", "/api/car-name", {"make": make, "model": model})
+            self.assertEqual((st, j["make"], j["model"]), (200, make or None, model or None), j)
+            self.assertEqual(self.read("car-name.conf"), text)
+        for bad in ({}, {"make": "a"}, {"make": "a", "model": "x" * 25}, {"make": " a", "model": ""}, {"make": 'a"', "model": ""},
+                    {"make": "a\nmodel=b", "model": ""}, {"make": "a", "model": "caf\u00e9"}, {"make": None, "model": "b"}):
+            self.assertEqual(self.u.req("POST", "/api/car-name", bad)[0], 400, bad)
+            self.assertEqual(self.read("car-name.conf"), "make=It's (1)\n")
+        self.assertEqual(self.u.req("POST", "/api/car-name", {"make": "", "model": ""})[2]["make"], None)
+        self.assertEqual(self.files(), [])
+        # a file changed by hand: only what the start scripts take too
+        self.put("car-name.conf", "make=a;b\nother=x\nmodel=Good")
+        self.assertEqual([self.u.req("GET", "/api/car-name")[2][k] for k in ("make", "model")], [None, "Good"])
 
     def test_button_refusals_write_nothing(self):
         self.u.pair()
@@ -912,7 +941,7 @@ class CarPlaySettings(unittest.TestCase):
 
     def test_page_says_when_it_applies(self):
         page = self.u.req("GET", "/")[3].decode()
-        for text in ("Driving side", "CarPlay button", "it applies at the next start of the unit",
+        for text in ("Driving side", "Your car", "CarPlay button", "it applies at the next start of the unit",
                      "Settings &gt; CarPlay &gt; Driving side changes it at once", "OpenP2000 comes with no car maker's logo"):
             self.assertIn(text, page)
         self.assertNotIn("certified", page.lower())
@@ -925,6 +954,7 @@ class CarPlaySettings(unittest.TestCase):
         self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "lhd"})[0], 200)
         body = {"label": "My car", "icons": dict((str(n), self.b64(d)) for n, d in p.items())}
         self.assertEqual(self.u.req("POST", "/api/carplay-brand", body)[0], 200)
+        self.assertEqual(self.u.req("POST", "/api/car-name", {"make": "Make", "model": "Model 4S"})[0], 200)
         cc = os.path.join(TOP, "..", "rootfs/outer/carplay-config.sh")
         ap = os.path.join(self.u.dir, "hostapd.conf")
         with open(ap, "w") as f:
@@ -938,7 +968,7 @@ class CarPlaySettings(unittest.TestCase):
         with open(out) as f:
             c = json.load(f)
         import base64
-        self.assertEqual((c["hand"], c["autoConn"], c["oemName"]), (0, False, "My car"))
+        self.assertEqual((c["hand"], c["autoConn"], c["oemName"], c["carName"]), (0, False, "My car", "Make Model 4S"))
         for n, d in p.items():
             self.assertEqual(base64.b64decode(c["carplayIcon%d" % n]), d)
         self.assertNotIn("made-up-test-value", r.stderr + r.stdout)

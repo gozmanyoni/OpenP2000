@@ -322,11 +322,12 @@ done
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/ui-settings.conf: the file the UI is told to write and carplay-config.sh reads" || bad "ui-settings.conf: NAND_STATE_COPY, the UI's environment and carplay-config.sh disagree"
 # CarPlay's button back to the car: the files the web interface writes, in the root the
 # autostart uses, kept; carplay-config.sh reads them from there
-(. "$K/install/nand-root.sh"; for f in var/lib/openp2000/carplay-label.conf var/lib/openp2000/carplay-icon-120.png var/lib/openp2000/carplay-icon-180.png var/lib/openp2000/carplay-icon-256.png; do
+(. "$K/install/nand-root.sh"; for f in var/lib/openp2000/carplay-label.conf var/lib/openp2000/carplay-icon-120.png var/lib/openp2000/carplay-icon-180.png var/lib/openp2000/carplay-icon-256.png var/lib/openp2000/car-name.conf; do
 	case " $NAND_STATE_COPY " in *" $f "*) state_path_ok "$f" || exit 1 ;; *) exit 1 ;; esac; done) &&
 	grep -q '^CARPLAY_BUTTON_DIR=\${CARPLAY_BUTTON_DIR:-/newroot/var/lib/openp2000}$' "$K/rootfs/outer/carplay-config.sh" &&
+	grep -q '^NAMEF=\${OPENP2000_CAR_NAME_FILE:-/var/lib/openp2000/car-name.conf}$' "$K/rootfs/files/usr/local/sbin/openp2000-carplay" &&
 	grep -q '"/var/lib/openp2000"' "$K/webui/src/carplay.c" &&
-	ok "NAND_STATE_COPY keeps carplay-label.conf and carplay-icon-{120,180,256}.png: the files the web interface writes and carplay-config.sh reads" ||
+	ok "NAND_STATE_COPY keeps car-name.conf, carplay-label.conf and carplay-icon-{120,180,256}.png: the files the web interface writes and carplay-config.sh reads" ||
 	bad "CarPlay button files: NAND_STATE_COPY, carplay-config.sh and the web interface disagree"
 # LIVI's CarPlay accessory identity and pairings (approved 2026-12-07): kept, allowed; its config never
 (. "$K/install/nand-root.sh"; for f in root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/airplay-pairings.json root/.config/LIVI/cp/accessory-id; do

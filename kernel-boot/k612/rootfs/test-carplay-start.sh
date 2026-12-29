@@ -25,6 +25,20 @@ for fn in running pid autostart_running webui_enabled; do
 done
 ok "running, pid, autostart_running and webui_enabled run no pgrep or grep"
 
+# ---- the car's make and model, by carplay-config.sh's rules ------------------------------
+f=$(sed -n "/^car_name() {/,/^}/p" "$CP"); [ -n "$f" ] || { echo "FAIL  no car_name() in $CP"; exit 1; }
+eval "$f"
+NAMEF=$T/car-name.conf
+rule='*[!A-Za-z0-9\ .,:\'"'"'\&+\(\)/!?_-]*) continue ;; esac'
+grep -qF -- "$rule" "$CP" && grep -qF -- "$rule" "$HERE/outer/carplay-config.sh" && ok "car_name: the same characters as in carplay-config.sh" || bad "car_name: the two scripts differ"
+make=x model=x; car_name; [ -z "$make$model" ] && ok "car_name: no file, no names" || bad "car_name without a file: $make/$model"
+printf 'make=Make\nmodel=Model (4S)' > "$NAMEF"; car_name; [ "$make/$model" = "Make/Model (4S)" ] && ok "car_name: make and model" || bad "car_name: $make/$model"
+printf 'make=a;b\nmodel=1234567890123456789012345\nLIVI_X=1\n' > "$NAMEF"; car_name; [ -z "$make$model" ] && ok "car_name: other characters and more than 24 are left out" || bad "car_name: $make/$model"
+a=$(sed -n '/^\t\tcar_name$/,/^\t\trotate/p' "$CP"); rotate() { :; }
+printf 'make=Make\nmodel=Model 4S\n' > "$NAMEF"; set -- LIVI_CAR_MAKE=env; eval "${a%rotate*}"
+[ "$#:$1:$2:$3" = "3:LIVI_CAR_MAKE=Make:LIVI_CAR_MODEL=Model 4S:LIVI_CAR_MAKE=env" ] && ok "core gets LIVI_CAR_MAKE and LIVI_CAR_MODEL as one word each, carplay.env still wins" || bad "core's variables: $*"
+set --
+
 # ---- a made-up /proc ----------------------------------------------------------------------
 P=$T/proc
 mk() { mkdir -p "$P/$1"; [ $# -lt 2 ] || printf '%s\n' "$2" > "$P/$1/comm"; }
