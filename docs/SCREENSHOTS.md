@@ -8,6 +8,27 @@ works on the car is in [STATUS.md](STATUS.md).
 
 ## The unit's screen
 
+### Drive recorder (not released yet)
+
+Off by default, in Settings > Car, and only with [the MCU extension](https://github.com/ygoz88/openp2000-mcu).
+From the simulator and from the web interface's code in a browser; the drives and times are made up.
+
+| Drives | One drive |
+| --- | --- |
+| <img src="images/ui-drives.png" width="420" alt="List of drives, with the speed curve and the figures of the chosen one"> | <img src="images/ui-drive.png" width="420" alt="Speed of one drive over time with a cursor, and six figures below"> |
+
+| Timers | The setting |
+| --- | --- |
+| <img src="images/ui-timers.png" width="420" alt="List of five timers, with the best and the last five times of 0-100 km/h"> | <img src="images/ui-settings-drive-recorder.png" width="420" alt="Drive recorder settings: the switch, what it records, and Delete all drives"> |
+
+The fourth telemetry page, waiting, timing, with a new best and with a slower run:
+
+<img src="images/ui-timers-panel.png" width="840" alt="Four states of the Timers page beside each other: Ready, Timing, 4.5 s Best, 4.7 s">
+
+On the phone, a drive saved as a file:
+
+<img src="images/web-drive-replay.png" width="300" alt="Graphs of speed, engine, power and temperatures with one cursor, and the acceleration as a dot in a circle">
+
 ### Telemetry in three pages (0.11.0)
 
 A button of the steering wheel, chosen in Settings, goes to the next page. The pictures
