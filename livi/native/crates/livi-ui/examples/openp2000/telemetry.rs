@@ -10,7 +10,7 @@
 //! decoder's [`Readings`].
 //!
 //! Three pages: Engine (coolant, oil, battery), Performance (load) and Trip (range,
-//! fuel, outside). A button of the steering wheel, chosen in Settings > Car > Wheel
+//! fuel, outside); with the drive recorder on a fourth, Timers (`timers.rs`). A button of the steering wheel, chosen in Settings > Car > Wheel
 //! buttons, goes to the next or the one before ([`Panel::turn`]); nothing changes them by itself. The engine's speed is on none: the car's own dial has it. It is
 //! what power and boost are worked out from.
 //!
@@ -63,6 +63,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::cardata::{Readings, at};
+use super::timers::{Board, Stage, tenths as shown_tenths};
+use livi_ui_model::settings::drives::recording;
 use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, engine as chosen_engine};
 
 pub const W: usize = 384;
@@ -91,6 +93,7 @@ pub struct Values {
     off: bool,
     /// The car says that a tyre is flat. Which one it does not say.
     flat: bool,
+    board: Board,
 }
 
 impl Values {
@@ -114,6 +117,7 @@ impl Values {
             boost: None,
             off,
             flat: at(car.flat, now) == Some(true),
+            board: Board::default(),
         }
     }
 }
@@ -167,20 +171,17 @@ enum View {
     Engine,
     Performance,
     Trip,
+    /// The drive recorder's, while it records.
+    Timers,
 }
+const VIEWS: [View; 4] = [View::Engine, View::Performance, View::Trip, View::Timers];
 
 impl View {
-    fn next(self) -> Self {
-        match self {
-            Self::Engine => Self::Performance,
-            Self::Performance => Self::Trip,
-            Self::Trip => Self::Engine,
-        }
-    }
-
-    /// (there are three)
-    fn before(self) -> Self {
-        self.next().next()
+    /// One on, or back, of the pages there are.
+    fn turned(self, on: bool, four: bool) -> Self {
+        let count = if four { 4 } else { 3 };
+        let at = VIEWS.iter().position(|v| *v == self).unwrap_or(0).min(count - 1);
+        VIEWS[(at + if on { 1 } else { count - 1 }) % count]
     }
 }
 
@@ -193,17 +194,22 @@ struct Look {
     blower: Option<(Blower, u8)>,
     /// The chosen engine's redline, rpm, if one is known.
     red: Option<u16>,
+    /// The drive recorder records: a red dot, a fourth page and a mark for it.
+    four: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { view: View::Engine, side: Side::Right, blower: None, red: None }
+        Self { view: View::Engine, side: Side::Right, blower: None, red: None, four: false }
     }
 }
 
 impl Look {
     fn chosen(view: View, side: Side) -> Self {
-        Self { view, side, blower: fitted_blower(), red: chosen_engine().and_then(|e| e.red) }
+        let four = recording();
+        // (switched off while its page was up)
+        let view = if view == View::Timers && !four { View::Engine } else { view };
+        Self { view, side, blower: fitted_blower(), red: chosen_engine().and_then(|e| e.red), four }
     }
 }
 
@@ -244,14 +250,14 @@ fn power(rpm: f32, torque: f32) -> f32 {
     torque * rpm / 7024.0
 }
 
-/// What the car said last.
-type Heard = Arc<Mutex<Option<Readings>>>;
+/// What the car said last, and the drive recorder of it.
+type Heard = Arc<Mutex<Option<(Readings, Board)>>>;
 
 /// What to show: whether it is the car's, and the values.
 fn shown(heard: &Heard, now: Instant, demo_time: Option<f32>) -> (bool, Values) {
     match (*heard.lock().unwrap_or_else(|e| e.into_inner()), demo_time) {
         (None, Some(t)) => (false, demo(t)),
-        (car, _) => (true, car.map_or_else(Values::default, |car| Values::of(&car, now))),
+        (car, _) => (true, car.map_or_else(Values::default, |(car, board)| Values { board, ..Values::of(&car, now) })),
     }
 }
 
@@ -280,6 +286,7 @@ fn demo(t: f32) -> Values {
         boost: None,
         off: false,
         flat: false,
+        board: Board { stage: Stage::Result, time: Some(470), rows: [Some(1180), Some(1290), Some(450)] },
     }
 }
 
@@ -315,19 +322,48 @@ const ROWS: usize = 304;
 const BAR: (usize, usize, usize) = (240, 94, 7);
 const SEGMENTS: usize = 36;
 /// The heading: (left, top, width, height), and in its picture, from the top, a flat
-/// tyre (in the title's place), demo, engine off, no car data (beside the title).
+/// tyre (in the title's place), demo, engine off, no car data (beside the title), and
+/// the last again in fewer words, for the pages with four marks.
 const NOTE: (usize, usize, usize, usize) = (24, 12, 264, 40);
-const NOTES: usize = 4;
+const NOTES: usize = 5;
 const FLAT_TYRE: usize = 0;
 /// The others' part of it: the title ends before.
 const BESIDE: usize = 160;
+/// With four marks: it ends as much further left, and begins as much further on.
+const CLOSER: usize = 14;
+/// The four marks: where the first is, from one to the next, a mark's size, the longer one of
+/// this page. Those of three are in the pictures, from 24 further right on.
+const MARKS: (usize, usize, usize, usize) = (273, 30, 23, 5);
+const MARK: (usize, usize) = (10, 18);
+const MARKED: Area = (MARKS.0, MARKS.1, 88, MARKS.3);
+/// The red dot above their right end: left, top and across.
+const RED: (usize, usize, usize) = (247, 26, 14);
+
+/// The Timers page's words, below each other in their picture: top, width and height.
+type Word = (usize, usize, usize);
+const WORDS: (u32, u32) = (238, 272);
+const TIMING: Word = (0, 238, 60);
+const NOTED: [Word; 4] = [(60, 156, 28), (88, 156, 28), (116, 156, 28), (144, 156, 28)];
+const HERO_S: Word = (172, 16, 18);
+const ROW_S: Word = (190, 14, 16);
+const BEST_WAS: [Word; 2] = [(206, 135, 33), (239, 135, 33)];
+/// The page's rows: from one to the next, the right edge of the numbers and the first's base.
+const RUNS: (usize, usize, usize) = (78, 336, 297);
+/// A word and where: left and top.
+type Placed = (Word, usize, usize);
 
 const fn argb(a: u32, r: u32, g: u32, b: u32) -> u32 {
     a << 24 | r << 16 | g << 8 | b
 }
 const AMBER: u32 = argb(255, 255, 154, 60);
 const UNLIT: u32 = argb(255, 83, 84, 87);
+const GREY_MARK: u32 = argb(255, 119, 122, 130);
 const INK: [u32; 3] = [244, 240, 236];
+/// The recorder's red where it covers `cover` of 255 of the glass.
+fn red_over_glass(cover: u32) -> u32 {
+    let mix = |ink: u32, at: u32| (ink * cover + (GLASS >> at & 0xff) * (255 - cover)) / 255;
+    argb(mix(255, 24), mix(236, 16), mix(58, 8), mix(46, 0))
+}
 /// What the phone's picture shows through (93 % there).
 const GLASS: u32 = argb(237, 8, 10, 14);
 
@@ -418,6 +454,39 @@ struct Shown {
     numbers: [Option<Number>; 4],
     /// The bar's top and height, and how many of its segments are lit.
     bar: Option<(usize, usize, usize)>,
+    /// State, "Timing", the units, and what the last row compares with.
+    words: [Option<Placed>; 7],
+}
+
+/// The Timers page. What it says while the car moves is the same all the time.
+fn timing(board: &Board) -> Shown {
+    let text = |t: Option<u16>| t.map_or_else(|| "--".into(), |t| format!("{}.{}", shown_tenths(t) / 10, shown_tenths(t) % 10));
+    let hero = text(board.time);
+    let left = if board.time.is_some() && hero.len() < 4 { 55 } else { 24 };
+    let right = left + SIZES[HUGE].width(&hero);
+    let run = |i: usize| Some(Number { size: LOAD, right: RUNS.1, base: RUNS.2 + RUNS.0 * i, text: text(board.rows[i]) });
+    let unit = |i: usize| board.rows[i].map(|_| (ROW_S, 345, RUNS.2 + RUNS.0 * i - 14));
+    let noted = match board.stage {
+        Stage::Ready => Some(0),
+        Stage::Best => Some(1),
+        Stage::NotCounted => Some(2),
+        Stage::NoData => Some(3),
+        Stage::Timing | Stage::Result => None,
+    };
+    let running = board.stage == Stage::Timing;
+    Shown {
+        numbers: [(!running).then_some(Number { size: HUGE, right, base: 193, text: hero }), run(0), run(1), run(2)],
+        bar: Some((217, 10, board.lit(SEGMENTS))),
+        words: [
+            noted.map(|i| (NOTED[i], 204, 72)),
+            running.then_some((TIMING, 24, 193 - 46)),
+            board.time.map(|_| (HERO_S, right + 9, 192 - 16)),
+            unit(0),
+            unit(1),
+            unit(2),
+            Some((BEST_WAS[usize::from(board.stage == Stage::Best)], 81, 425)),
+        ],
+    }
 }
 
 fn whole(v: Option<f32>) -> String {
@@ -446,10 +515,12 @@ fn shown_on(look: &Look, v: &Values) -> Shown {
         (View::Engine, _) => Shown {
             numbers: [fitting(whole(v.coolant), 229), row(whole(v.oil), 348, ROW), row(tenths(v.battery), 446, ROW), None],
             bar: None,
+            words: [None; 7],
         },
         (View::Trip, _) => Shown {
             numbers: [fitting(whole(v.range), 229), row(whole(v.fuel), 348, ROW), row(tenths(v.outside), 446, ROW), None],
             bar: None,
+            words: [None; 7],
         },
         (View::Performance, Some((_, most))) => Shown {
             numbers: [
@@ -460,11 +531,14 @@ fn shown_on(look: &Look, v: &Values) -> Shown {
                 row(whole(v.throttle), 456, LOAD),
             ],
             bar: Some((217, 10, lit(v.boost.map(|psi| psi / f32::from(most))))),
+            words: [None; 7],
         },
         (View::Performance, None) => Shown {
             numbers: [fitting(whole(v.power), 229), row(whole(v.torque), 348, LOAD), row(whole(v.throttle), 446, LOAD), None],
             bar: Some((464, 6, lit(v.throttle.map(|percent| percent / 100.0)))),
+            words: [None; 7],
         },
+        (View::Timers, _) => timing(&v.board),
     }
 }
 
@@ -490,22 +564,25 @@ struct Drawn {
     look: Option<Look>,
     note: Option<usize>,
     numbers: [Option<Number>; 4],
+    words: [Option<Placed>; 7],
     lit: usize,
 }
 
 /// The pages' pictures, as [`Art::at`] numbers them: Engine, Performance with even
-/// boost, with rising boost and without, Trip.
-const STILLS: [&[u8]; 5] = [
+/// boost, with rising boost and without, Trip, Timers.
+const STILLS: [&[u8]; 6] = [
     include_bytes!("../p2000-art/telemetry-engine.png"),
     include_bytes!("../p2000-art/telemetry-flat.png"),
     include_bytes!("../p2000-art/telemetry-rising.png"),
     include_bytes!("../p2000-art/telemetry-power.png"),
     include_bytes!("../p2000-art/telemetry-trip.png"),
+    include_bytes!("../p2000-art/telemetry-timers.png"),
 ];
 
 struct Art {
     /// Each read when it is first drawn, or before by [`Art::read_next`].
-    stills: [OnceCell<Still>; 5],
+    stills: [OnceCell<Still>; 6],
+    words: Vec<u32>,
     note: Vec<u32>,
     sheet: Vec<u8>,
     /// The ink on the glass, by how much of a pixel it covers.
@@ -516,12 +593,18 @@ impl Art {
     fn load() -> Option<Self> {
         let sheet = image::load_from_memory(include_bytes!("../p2000-art/telemetry-glyphs.png")).ok()?.into_luma8();
         let note = image::load_from_memory(include_bytes!("../p2000-art/telemetry-note.png")).ok()?.into_rgba8();
+        let words = image::load_from_memory(include_bytes!("../p2000-art/telemetry-words.png")).ok()?.into_rgba8();
+        if words.dimensions() != WORDS {
+            return None;
+        }
+        let pixels = |p: &image::Rgba<u8>| argb(p[3].into(), p[0].into(), p[1].into(), p[2].into());
         if sheet.dimensions() != SHEET || note.dimensions() != (NOTE.2 as u32, (NOTES * NOTE.3) as u32) {
             return None;
         }
         Some(Self {
             stills: Default::default(),
-            note: note.pixels().map(|p| argb(p[3].into(), p[0].into(), p[1].into(), p[2].into())).collect(),
+            words: words.pixels().map(pixels).collect(),
+            note: note.pixels().map(pixels).collect(),
             sheet: sheet.into_raw(),
             ink: std::array::from_fn(|cover| over_glass(cover as u32)),
         })
@@ -530,7 +613,7 @@ impl Art {
     /// The memory it takes, in bytes.
     fn bytes(&self) -> usize {
         let still = |s: &Still| size_of_val(&s.runs[..]) + size_of_val(&s.pixels[..]);
-        self.stills.iter().filter_map(OnceCell::get).map(still).sum::<usize>() + size_of_val(&self.note[..]) + self.sheet.len() + size_of_val(&self.ink)
+        self.stills.iter().filter_map(OnceCell::get).map(still).sum::<usize>() + size_of_val(&self.note[..]) + size_of_val(&self.words[..]) + self.sheet.len() + size_of_val(&self.ink)
     }
 
     /// The page's picture; read now if it was not before. One that does not fit
@@ -552,6 +635,7 @@ impl Art {
             (View::Performance, Some((Blower::Rising, _))) => 2,
             (View::Performance, Some(_)) => 1,
             (View::Trip, _) => 4,
+            (View::Timers, _) => 5,
         })
     }
 
@@ -566,33 +650,54 @@ impl Art {
             for y in 0..H {
                 page.put(edge, y, &[over_glass(EDGE as u32)]);
             }
+            self.marks(&look, page);
             *was = Drawn { look: Some(look), ..Drawn::default() };
         }
+        let timers = look.view == View::Timers;
         let note = match () {
             () if v.flat => Some(FLAT_TYRE),
             () if !live => Some(1),
+            // (Timers says so in a place of its own)
+            () if timers => None,
             () if v.off => Some(2),
-            () if *v == Values::default() => Some(3),
+            () if (Values { board: Board::default(), ..*v }) == Values::default() => Some(if look.four { 4 } else { 3 }),
             () => None,
         };
         if was.note != note {
             // The title first, where the last one was over it.
             count += still.draw(NOTE, page);
             if let Some(at) = note {
-                let skip = if at == FLAT_TYRE { 0 } else { BESIDE };
+                let closer = if look.four && at != FLAT_TYRE { CLOSER } else { 0 };
+                let skip = if at == FLAT_TYRE { 0 } else { BESIDE + closer };
                 for y in 0..NOTE.3 {
-                    page.put(NOTE.0 + skip, NOTE.1 + y, &self.note[(at * NOTE.3 + y) * NOTE.2..][skip..NOTE.2]);
+                    page.put(NOTE.0 + skip - closer, NOTE.1 + y, &self.note[(at * NOTE.3 + y) * NOTE.2..][skip..NOTE.2]);
                 }
                 count += (NOTE.2 - skip) * NOTE.3;
             }
+            self.marks(&look, page);
             was.note = note;
         }
         let shown = shown_on(&look, v);
+        // The words that go first, then the numbers, then the words that come: they share places.
+        for (new, old) in shown.words.iter().zip(&was.words) {
+            if let Some(((_, w, h), x, y)) = old.filter(|_| new != old) {
+                count += still.draw((x, y, w, h), page);
+            }
+        }
         for (new, old) in shown.numbers.into_iter().zip(&mut was.numbers) {
             if new != *old {
                 count += self.number(old.as_ref(), new.as_ref(), page);
                 *old = new;
             }
+        }
+        for (new, old) in shown.words.into_iter().zip(&mut was.words) {
+            if let Some(((top, w, h), x, y)) = new.filter(|_| new != *old) {
+                for line in 0..h {
+                    page.put(x, y + line, &self.words[(top + line) * WORDS.0 as usize..][..w]);
+                }
+                count += w * h;
+            }
+            *old = new;
         }
         if let Some((top, height, lit)) = shown.bar {
             for i in was.lit.min(lit)..was.lit.max(lit) {
@@ -605,6 +710,33 @@ impl Art {
             was.lit = lit;
         }
         count
+    }
+
+    /// The four marks of the pages; the pictures have their own three.
+    fn marks(&self, look: &Look, page: &mut impl Page) {
+        if !look.four {
+            return;
+        }
+        let mut line = [GLASS; MARKED.2];
+        for (i, view) in VIEWS.into_iter().enumerate() {
+            let (wide, ink) = if view == look.view { (MARK.1, AMBER) } else { (MARK.0, GREY_MARK) };
+            line[MARKS.2 * i..][..wide].fill(ink);
+        }
+        for y in MARKED.1..MARKED.1 + MARKED.3 {
+            page.put(MARKED.0, y, &line);
+        }
+        let middle = RED.2 as f32 / 2.0;
+        for y in 0..RED.2 {
+            let mut line = [GLASS; RED.2];
+            for (x, to) in line.iter_mut().enumerate() {
+                let far = (x as f32 + 0.5 - middle).hypot(y as f32 + 0.5 - middle);
+                let cover = (middle - far + 0.5).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    *to = red_over_glass((cover * 255.0) as u32);
+                }
+            }
+            page.put(RED.0, RED.1 + y, &line);
+        }
     }
 
     /// The characters of `new` that differ from `old`, right-aligned.
@@ -907,10 +1039,15 @@ pub struct Panel {
     heard: Heard,
 }
 
+/// The chosen engine's redline, 1/min, if one is known.
+pub fn redline() -> Option<f32> {
+    chosen_engine().and_then(|e| e.red).map(f32::from)
+}
+
 impl Panel {
     /// Car data; the panel's thread shows it at its next step.
-    pub fn hear(&mut self, car: Readings) {
-        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some(car);
+    pub fn hear(&mut self, car: Readings, board: Board) {
+        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some((car, board));
     }
 
     /// Where the panel shall be up, if it shall. Off, or no longer there, takes
@@ -948,7 +1085,7 @@ impl Panel {
         if let Some(shared) = &self.shared {
             let mut want = shared.want();
             if want.wanted.is_some() {
-                want.view = if on { want.view.next() } else { want.view.before() };
+                want.view = want.view.turned(on, recording());
                 want.hasten();
                 shared.changed.notify_one();
             }
@@ -1173,14 +1310,32 @@ mod tests {
     const RISING: Option<(Blower, u8)> = Some((Blower::Rising, 12));
 
     /// Every page as it can be.
-    fn looks() -> [Look; 5] {
-        let look = |view, side, blower| Look { view, side, blower, red: Some(8300) };
+    fn looks() -> [Look; 7] {
+        let look = |view, side, blower| Look { view, side, blower, red: Some(8300), four: false };
         [
             look(View::Engine, Side::Right, FLAT),
             look(View::Performance, Side::Left, FLAT),
             look(View::Performance, Side::Right, RISING),
             look(View::Performance, Side::Right, None),
             look(View::Trip, Side::Left, None),
+            Look { four: true, ..look(View::Performance, Side::Left, FLAT) },
+            Look { four: true, ..look(View::Timers, Side::Right, None) },
+        ]
+    }
+
+    /// The Timers page as it can be: the artwork's six, two digits, and rows without a best.
+    fn boards() -> [Board; 9] {
+        let b = |stage, time, rows| Board { stage, time, rows };
+        [
+            b(Stage::Ready, None, [Some(1180), Some(1290), Some(460)]),
+            b(Stage::Timing, None, [None, None, Some(460)]),
+            b(Stage::Best, Some(450), [Some(1180), Some(1270), Some(460)]),
+            b(Stage::Result, Some(470), [Some(1180), Some(1290), Some(450)]),
+            b(Stage::NotCounted, None, [None, None, Some(460)]),
+            Board::default(),
+            b(Stage::Result, Some(1184), [None, Some(2065), Some(996)]),
+            b(Stage::Best, Some(999), [None; 3]),
+            b(Stage::Ready, None, [None; 3]),
         ]
     }
 
@@ -1207,7 +1362,7 @@ mod tests {
             let (mut total, mut most) = (0, 0);
             for step in 0..60 {
                 let v = if step % 20 == 19 { Values::default() } else { demo(step as f32 * 0.7) };
-                let v = Values { flat: step % 7 == 2, off: step % 11 == 5, ..v.with_boost(look) };
+                let v = Values { flat: step % 7 == 2, off: step % 11 == 5, board: boards()[step % 9], ..v.with_boost(look) };
                 let count = art.draw(step % 9 != 4, look, &v, &mut drawn, &mut page);
                 if step > 0 {
                     total += count;
@@ -1219,7 +1374,9 @@ mod tests {
             }
             art.draw(true, look, &demo(9.0), &mut drawn, &mut page);
             assert_eq!(art.draw(true, look, &demo(9.0), &mut drawn, &mut page), 0, "nothing new, nothing written");
-            assert!(most < W * H / 4, "{look:?}: {most}, with everything new at once");
+            // (Timers: only as the car sets off or halts, words and all)
+            let limit = if look.view == View::Timers { W * H / 2 } else { W * H / 4 };
+            assert!(most < limit, "{look:?}: {most}, with everything new at once");
             if from == look {
                 println!("{:?} {:?}: {} pixels on average, {most} at most", look.view, look.blower, total / 59);
             }
@@ -1268,19 +1425,20 @@ mod tests {
                 boost: look.blower.map(|b| f32::from(b.1)),
                 ..Values::default()
             };
-            for v in [most, Values::default(), Values { range: Some(888.0), power: Some(888.0), ..most }] {
+            let timers = boards().map(|board| Values { board, ..most });
+            for v in [most, Values::default(), Values { range: Some(888.0), power: Some(888.0), ..most }].into_iter().chain(timers) {
                 let shown = shown_on(&look, &v);
                 for n in shown.numbers.iter().flatten() {
                     let s = &SIZES[n.size];
                     let left = n.right - s.width(&n.text);
-                    assert!(left >= if n.right == ROWS { 165 } else { 24 }, "{look:?} {n:?}");
+                    assert!(left >= if [ROWS, RUNS.1].contains(&n.right) { 165 } else { 24 }, "{look:?} {n:?}");
                     let clear = |y: usize| back.0[y * W + left..y * W + n.right].iter().all(|p| *p == GLASS);
                     assert!((n.base + 2 - s.height..n.base + 2).all(clear), "{look:?} {n:?}");
                 }
                 if let Some((top, height, _)) = shown.bar {
-                    let grey = back.0.iter().filter(|p| **p == UNLIT).count();
+                    let grey = back.0[top * W..(top + height) * W].iter().filter(|p| **p == UNLIT).count();
                     let (mut drawn, mut page) = (Drawn::default(), Memory(back.0.clone()));
-                    let full = Values { boost: Some(99.0), throttle: Some(100.0), ..v };
+                    let full = Values { boost: Some(99.0), throttle: Some(100.0), board: boards()[2], ..v };
                     art.draw(true, look, &full, &mut drawn, &mut page);
                     assert_eq!((drawn.lit, grey), (SEGMENTS, SEGMENTS * BAR.2 * height));
                     assert!(page.0[top * W..(top + height) * W].iter().all(|p| *p != UNLIT));
@@ -1310,7 +1468,7 @@ mod tests {
             let texts: Vec<String> = shown.numbers.iter().flatten().map(|n| format!("{}/{}", n.text, n.size)).collect();
             (texts.join(" "), shown.bar.map(|b| b.2))
         };
-        let [engine, flat, rising, plain, trip] = looks();
+        let [engine, flat, rising, plain, trip, ..] = looks();
         assert_eq!(says(&engine, &v), ("88/0 97/2 14.1/2".into(), None));
         assert_eq!(says(&flat, &v), ("4.5/0 355/3 390/3 78/3".into(), Some(27)));
         assert_eq!(says(&rising, &v), ("4.5/1 355/3 390/3 78/3".into(), Some(14)), "room for 12.0 from the start");
@@ -1319,6 +1477,19 @@ mod tests {
         for look in looks() {
             let (texts, bar) = says(&look, &Values::default());
             assert!(texts.split(' ').all(|t| t.starts_with("--/")) && bar.unwrap_or(0) == 0, "{texts}");
+        }
+    }
+
+    /// The Timers page's states as pictures, to lay beside the artwork: OPENP2000_TIMERS_OUT=DIR.
+    #[test]
+    fn the_timers_page_as_pictures() {
+        let Some(dir) = std::env::var_os("OPENP2000_TIMERS_OUT") else { return };
+        let art = Art::load().expect("the pictures");
+        for (i, board) in boards().into_iter().enumerate() {
+            let look = Look { four: true, view: View::Timers, ..Look::default() };
+            let page = fresh(&art, true, look, &Values { board, fuel: Some(1.0), ..Values::default() });
+            let bytes = page.0.iter().flat_map(|p| [p >> 16, p >> 8, *p, p >> 24].map(|b| b as u8)).collect();
+            image::RgbaImage::from_raw(W as u32, H as u32, bytes).unwrap().save(std::path::Path::new(&dir).join(format!("timers-{i}.png"))).unwrap();
         }
     }
 
@@ -1448,9 +1619,14 @@ mod tests {
                 drawn.note
             };
             let off = Values { off: true, fuel: Some(47.0), ..Values::default() };
+            if look.view == View::Timers {
+                assert_eq!((heading(true, off), heading(true, Values::default())), (None, None), "it says so below");
+                assert_eq!((heading(false, off), heading(true, Values { flat: true, ..off })), (Some(1), Some(FLAT_TYRE)));
+                continue;
+            }
             assert_eq!((heading(true, demo(1.0)), heading(false, demo(1.0))), (None, Some(1)));
             assert_eq!((heading(true, off), heading(true, Values { flat: true, ..off })), (Some(2), Some(FLAT_TYRE)));
-            assert_eq!(heading(true, Values::default()), Some(3));
+            assert_eq!(heading(true, Values::default()), Some(if look.four { 4 } else { 3 }));
         }
     }
 
@@ -1462,7 +1638,7 @@ mod tests {
         assert_eq!(shown(&panel.heard, now, Some(3.0)), (false, demo(3.0)));
         assert_eq!(shown(&panel.heard, now, None), (true, Values::default()), "nor before, on a car");
         let now = Instant::now();
-        panel.hear(Readings { rpm: known(900.0, 3, now), ..Readings::default() });
+        panel.hear(Readings { rpm: known(900.0, 3, now), ..Readings::default() }, Board::default());
         let v = Values { rpm: Some(900.0), ..Values::default() };
         assert_eq!(shown(&panel.heard, now, Some(3.0)), (true, v));
         assert_eq!(shown(&panel.heard, now + Duration::from_secs(3), Some(3.0)), (true, Values::default()));
@@ -1543,7 +1719,7 @@ mod tests {
         assert_eq!(art.stills.iter().filter(|s| s.get().is_some()).count(), 0);
         fresh(&art, true, looks()[0], &demo(2.0));
         assert_eq!(art.stills.iter().filter(|s| s.get().is_some()).count(), 1);
-        assert_eq!((0..6).filter(|_| art.read_next()).count(), 4);
+        assert_eq!((0..7).filter(|_| art.read_next()).count(), 5);
         for (at, png) in STILLS.into_iter().enumerate() {
             assert!(Still::read(png).is_some_and(|s| s.pixels.len() > 1000), "{at}");
         }

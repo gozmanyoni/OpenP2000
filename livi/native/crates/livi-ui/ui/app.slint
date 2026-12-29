@@ -25,11 +25,12 @@ import { HomePage, HomeTile } from "home.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
 import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
+import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState, DrivesView } from "drives.slint";
 import { CompactHome } from "home_compact.slint";
 import { CompactSetupPage } from "setup_compact.slint";
 import { Links, TopBar } from "top_bar.slint";
 
-export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView }
+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -51,8 +52,9 @@ export component AppWindow inherits Window {
     }
     in-out property <Page> page: Page.home;
     // The home tiles in screen order; the knob's focus index is a position here.
-    // The car can be asked something: there is a Vehicle entry.
+    // The car can be asked something, or is recorded: there is a Vehicle entry, and what it has.
     in property <bool> home-vehicle;
+    in property <string> home-vehicle-text;
     in property <[HomeTile]> home-tiles: Ui.compact ? [
         HomeTile.android-auto, HomeTile.carplay, HomeTile.media, HomeTile.settings,
     ] : root.home-vehicle ? [HomeTile.carplay, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
@@ -275,6 +277,7 @@ export component AppWindow inherits Window {
                 has-artwork: root.has-artwork;
                 media-enabled: root.home-media-enabled;
                 gauges: root.home-gauges;
+                vehicle-text: root.home-vehicle-text;
                 open(i) => { root.home-open(i); }
             }
             if Ui.compact && root.page == Page.home: CompactHome {
@@ -401,9 +404,12 @@ export component AppWindow inherits Window {
                 art-stop: root.media-art-stop;
                 back => { root.media-back(); }
             }
-            if root.page == Page.settings: SettingsView {
+            if root.page == Page.settings && SettingsState.kind != ScreenKind.drives: SettingsView {
                 width: parent.width;
                 height: parent.height;
+            }
+            if root.page == Page.settings && SettingsState.kind == ScreenKind.drives: DrivesView {
+                top: root.chrome-height;
             }
             if root.page == Page.interaction: InteractionPage {
                 width: parent.width;

@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, camera_view, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, drives as drives_setting, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::buttons::{Act, Holds};
 use livi_ui_model::settings::view::{
@@ -93,6 +93,14 @@ mod telemetry;
 // `--core`: the car's own messages, and its warnings over the phone's picture.
 #[path = "openp2000/engine.rs"]
 mod engine;
+#[path = "openp2000/timers.rs"]
+mod timers;
+#[path = "openp2000/laps.rs"]
+mod laps;
+#[path = "openp2000/drives.rs"]
+mod drives;
+#[path = "openp2000/drives_ui.rs"]
+mod drives_ui;
 #[path = "openp2000/cardata.rs"]
 mod cardata;
 #[path = "openp2000/wheel.rs"]
@@ -1000,6 +1008,9 @@ struct Controller {
     /// The build of the fault codes' rows that `settings` has, and what the driver asked for there.
     faults_built: (u32, &'static str),
     faults_ask: Option<faults_setting::Ask>,
+    /// The drive recorder and its pages.
+    drives: drives::Recorder,
+    drive_pages: drives_ui::Pages,
     /// The setup was put off: it does not open again in this start.
     setup_later: bool,
     /// Settings > System > Setup's "Run again" was pushed (`first_setup::take`).
@@ -1092,6 +1103,8 @@ impl Controller {
             mcu_asks: false,
             faults_built: (0, ""),
             faults_ask: None,
+            drives: drives::Recorder::default(),
+            drive_pages: drives_ui::Pages::default(),
             setup_later: false,
             setup_again: false,
             setup_chosen: None,
@@ -1125,8 +1138,11 @@ impl Controller {
 
     /// The MCU has said what it can do: the pages are built with the gauges' row.
     fn telemetry_fitted(&mut self, ui: &AppWindow) {
-        // Home's Vehicle comes and goes with the car's fault codes; the focus stays on its entry.
-        let (had, has) = (ui.get_home_vehicle(), faults_setting::fitted());
+        // Home's Vehicle comes and goes with the car's fault codes and the drive recorder; the focus
+        // stays on its entry.
+        let says = if ui.window().size().width == 1280 { faults_setting::vehicle_says() } else { None };
+        let (had, has) = (ui.get_home_vehicle(), says.is_some());
+        ui.set_home_vehicle_text(says.unwrap_or_default().into());
         if had != has {
             let f = ui.global::<Focus>();
             let on = home_tile(ui, f.get_main_index()).filter(|_| ui.get_page() == Page::Home);
@@ -1185,6 +1201,9 @@ impl Controller {
         }
         // Settings > Car > Telemetry: a file; core hears of it in `arrange_telemetry`.
         let changes = telemetry_setting::take(changes);
+        if drives_setting::delete_asked() {
+            self.drives.forget();
+        }
         // Vehicle > Fault codes: the `--core` loop asks the car (`faults::Asker`).
         let (changes, ask) = faults_setting::take(changes);
         self.faults_ask = ask.or(self.faults_ask);
@@ -1667,6 +1686,20 @@ impl Controller {
         s.set_can_back(true);
         s.set_show_apply(false);
         s.set_capture_open(false);
+        // The drive recorder's pages have no rows of Settings.
+        let key = self.settings().node(&self.route).and_then(livi_ui_model::settings::node::Node::route_key);
+        let ours = [drives_setting::RECORD, drives_setting::DRIVES, drives_setting::TIMERS];
+        if let Some(key) = ours.into_iter().find(|k| Some(*k) == key) {
+            // (a page that is up and drawn again stays where it is)
+            if s.get_kind() == ScreenKind::Drives && self.drive_pages.is(key) {
+                return;
+            }
+            self.rows.clear();
+            s.set_kind(ScreenKind::Drives);
+            let now = std::time::Instant::now();
+            self.drive_pages.open(key, &mut self.drives, now);
+            return self.drive_pages.show(ui, 0, &mut self.drives, now);
+        }
         let Some(screen) = self
             .settings()
             .screen(&self.route, &self.state, &Strings::new("en"))
@@ -1973,11 +2006,78 @@ impl Controller {
         self.settings_screen(ui);
     }
 
-    fn enter_main(&self, ui: &AppWindow) {
+    fn enter_main(&mut self, ui: &AppWindow) {
         let f = ui.global::<Focus>();
         f.set_zone(FocusZone::Main);
         f.set_editing(false);
-        f.set_main_index(0);
+        // (the recorder's pages begin with their first row, as there is something to see of it)
+        let drives = self.on_drives(ui) && self.drive_pages.stops() > 0;
+        f.set_main_index(i32::from(drives));
+        self.drives_moved(ui);
+    }
+
+    fn on_drives(&self, ui: &AppWindow) -> bool {
+        ui.get_page() == Page::Settings && ui.global::<SettingsState>().get_kind() == ScreenKind::Drives
+    }
+
+    /// The knob is at another stop of the drive recorder's pages.
+    fn drives_moved(&mut self, ui: &AppWindow) {
+        if self.on_drives(ui) {
+            let stop = ui.global::<Focus>().get_main_index().max(0) as usize;
+            self.drive_pages.show(ui, stop, &mut self.drives, std::time::Instant::now());
+        }
+    }
+
+    /// A push or a touch on one of their stops.
+    fn drives_push(&mut self, ui: &AppWindow, stop: usize) {
+        if self.on_drives(ui) {
+            let f = ui.global::<Focus>();
+            f.set_zone(FocusZone::Main);
+            let to = self.drive_pages.push(stop, &mut self.drives, std::time::Instant::now());
+            f.set_main_index(to.unwrap_or(stop) as i32);
+            self.drives_moved(ui);
+            self.drives_follow(ui);
+        }
+    }
+
+    /// The live view turned away from: to the phone, or else Home, where the gauges are.
+    fn drives_away(&mut self, ui: &AppWindow) -> bool {
+        if !self.on_drives(ui) || !self.drive_pages.turns_away(&self.drives) {
+            return false;
+        }
+        match self.status.session.as_str() {
+            "carplay" => self.open_tile(ui, HomeTile::Carplay),
+            "androidauto" => self.open_tile(ui, HomeTile::AndroidAuto),
+            _ => self.home(ui),
+        }
+        true
+    }
+
+    /// A step of the live view, if that is up: true for something to draw.
+    fn drives_live(&mut self, ui: &AppWindow, now: std::time::Instant) -> bool {
+        self.drives.look(now);
+        let up = self.on_drives(ui) && self.drive_pages.listens() == drives::Open::Live;
+        if up && let Some(stop) = self.drive_pages.live(ui, &mut self.drives, now) {
+            ui.global::<Focus>().set_main_index(stop as i32);
+            self.drives_moved(ui);
+        }
+        self.drives_follow(ui);
+        up
+    }
+
+    /// The recorder knows which page is up, and Home and the gauges whether it records.
+    fn drives_follow(&mut self, ui: &AppWindow) {
+        let open = if self.on_drives(ui) { self.drive_pages.listens() } else { drives::Open::None };
+        self.drives.attend(open);
+        if drives_setting::set_recording(self.drives.recording()) {
+            self.telemetry_fitted(ui);
+        }
+    }
+
+    /// The live view is drawn again after so long without a word from the car.
+    fn drives_wait(&self, ui: &AppWindow) -> Option<Duration> {
+        let up = self.on_drives(ui) && self.drive_pages.listens() == drives::Open::Live;
+        (up || self.drives.recording()).then_some(Duration::from_secs(1))
     }
 
     fn open_page(&mut self, ui: &AppWindow, page: Page) {
@@ -2029,6 +2129,13 @@ impl Controller {
             // (Back there leads Home, not to Settings)
             self.route = vec![at];
             self.entry = 1;
+            // While it records, the live view at once.
+            let record = |n: &livi_ui_model::settings::node::Node| n.route_key() == Some(drives_setting::RECORD);
+            if self.drives.recording()
+                && let Some(row) = self.settings().node(&self.route).and_then(|v| v.children().iter().position(record))
+            {
+                self.route.push(row);
+            }
             self.settings_screen(ui);
             self.enter_main(ui);
         }
@@ -2059,6 +2166,7 @@ impl Controller {
                     ScreenKind::Text | ScreenKind::Color | ScreenKind::Slider => 1,
                     // Preset, Reset and the bands (Back is the base).
                     ScreenKind::Equalizer => dsp_eq::STOPS as i32 - 1,
+                    ScreenKind::Drives => self.drive_pages.stops() as i32,
                     _ => 0,
                 }
             }
@@ -2067,6 +2175,12 @@ impl Controller {
     }
 
     fn back(&mut self, ui: &AppWindow) {
+        if self.on_drives(ui)
+            && let Some(stop) = self.drive_pages.back()
+        {
+            ui.global::<Focus>().set_main_index(stop as i32);
+            return self.drives_moved(ui);
+        }
         if ui.get_page() == Page::Settings && self.route.len() > self.entry {
             let popped = self.route.pop();
             self.settings_screen(ui);
@@ -2136,6 +2250,7 @@ impl Controller {
                         self.enter_main(ui);
                         self.refocus(ui, popped);
                     }
+                    ScreenKind::Drives => self.drives_push(ui, index + 1),
                     ScreenKind::Number if index == 0 || index == 2 => {
                         self.adjust(ui, if index == 0 { -1 } else { 1 });
                     }
@@ -2584,6 +2699,7 @@ impl Controller {
     fn tick_clock(&mut self, ui: &AppWindow) -> bool {
         if let Some(offset) = clock::offset_of(&self.state) {
             self.clock.1 = Some(offset);
+            self.drives.offset = Some(offset);
         }
         let text = clock::text(clock::now_ms() / 1000, self.clock.1).unwrap_or_default();
         if text == self.clock.0 {
@@ -2732,11 +2848,13 @@ impl Controller {
         match outcome {
             Outcome::EnterMain => self.enter_main(ui),
             Outcome::ToNav => self.back(ui),
+            Outcome::MainStep(_) | Outcome::RowStep(_) if self.drives_away(ui) => {}
             Outcome::MainStep(d) | Outcome::RowStep(d) => {
                 let count = self.target_count(ui);
                 if count > 0 {
                     let to = (f.get_main_index() + d).clamp(0, count - 1);
                     f.set_main_index(to);
+                    self.drives_moved(ui);
                     if self.media_own(ui) {
                         f.set_editing(false);
                         self.media_moved(ui, to as usize);
@@ -3757,6 +3875,187 @@ fn phone_name_checks(
 
 /// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
 /// calibration and Settings > System has no page for it.
+/// The drive recorder (drives_ui.rs): Home's entry, the live view, the three other pages with the
+/// knob and a finger, by day too, and the deletion. From Home and back there.
+fn drives_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("openp2000-drives-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let state = || ui.global::<DrivesState>();
+    let stop = || ui.global::<Focus>().get_main_index();
+    let title = || ui.global::<SettingsState>().get_title().to_string();
+    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+    let turn = |key: &str, count: usize| (0..count).try_for_each(|_| tap(ui, key));
+    let to = |label: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let row = index_of(label).ok_or_else(|| format!("no row {label}"))? as i32 + 1;
+        turn("Down", (row - stop()).max(0) as usize)?;
+        turn("Up", (stop() - row).max(0) as usize)?;
+        Ok(())
+    };
+    let open = |label: &str| -> Result<(), Box<dyn std::error::Error>> { to(label).and_then(|()| Ok(tap(ui, "Enter")?)) };
+    let was_ready = telemetry_setting::mcu_ready();
+    telemetry_setting::set_mcu(telemetry_setting::Mcu::Ready);
+    c.borrow_mut().telemetry_fitted(ui);
+    let live = || ui.global::<LiveState>();
+    let dark = ui.global::<Theme>().get_dark();
+    ui.global::<Theme>().set_dark(true);
+    // Record: the live view, and nothing is recorded by that.
+    c.borrow_mut().drives = drives::sample(&dir.join("live"))?;
+    c.borrow_mut().drives.forget();
+    turn_to(ui, HomeTile::Vehicle)?;
+    capture("home-vehicle-drives")?;
+    tap(ui, "Enter")?;
+    capture("vehicle-drives")?;
+    let rows: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).filter(|l| l != "Fault codes").collect();
+    assert_eq!(rows[..4], ["Record", "Timers", "Drives", "Delete all drives"]);
+    open("Record")?;
+    assert_eq!((state().get_page(), stop(), live().get_recording(), live().get_talks()), (DrivesPage::Live, 1, false, false));
+    capture("live-no-data")?;
+    let step = || {
+        let now = std::time::Instant::now();
+        (0..10).for_each(|_| assert!(c.borrow_mut().drives_live(ui, now)));
+    };
+    let rehearse = |seconds| drives::rehearse(&mut c.borrow_mut().drives, seconds, std::time::Instant::now());
+    c.borrow_mut().drives_follow(ui);
+    rehearse(5);
+    step();
+    assert_eq!((live().get_talks(), live().get_places().as_str(), c.borrow_mut().drives.drives().len()), (true, "GPS: 2 per second", 0));
+    capture("live-ready")?;
+    turn("Up", 1)?;
+    assert_eq!((stop(), state().get_at()), (0, -1), "the way back");
+    turn("Down", 1)?;
+    tap(ui, "Enter")?;
+    assert!(live().get_recording() && drives_setting::recording());
+    rehearse(125);
+    step();
+    assert_eq!((live().get_speed().as_str(), live().get_laps().row_count(), live().get_offers().row_count()), ("144", 3, 0));
+    capture("live-recording")?;
+    ui.global::<Theme>().set_dark(false);
+    capture("live-recording-day")?;
+    ui.global::<Theme>().set_dark(true);
+    // A push asks; the way back from that is to go on.
+    tap(ui, "Enter")?;
+    assert_eq!((live().get_offers().row_count(), stop(), c.borrow().target_count(ui)), (3, 1, 4));
+    capture("live-offers")?;
+    tap(ui, "Escape")?;
+    assert_eq!((live().get_offers().row_count(), state().get_page()), (0, DrivesPage::Live));
+    // A turn leaves, and it goes on; Vehicle leads straight back.
+    turn("Down", 1)?;
+    assert_eq!((ui.get_page(), ui.get_home_vehicle_text().as_str()), (Page::Home, "Recording"));
+    capture("home-recording")?;
+    turn_to(ui, HomeTile::Vehicle)?;
+    tap(ui, "Enter")?;
+    assert_eq!((state().get_page(), live().get_recording()), (DrivesPage::Live, true));
+    tap(ui, "Escape")?;
+    assert_eq!((title().as_str(), drives_setting::recording()), ("Vehicle", true));
+    open("Record")?;
+    tap(ui, "Enter")?;
+    turn("Down", 1)?;
+    tap(ui, "Enter")?;
+    assert_eq!((state().get_page(), drives_setting::recording(), stop()), (DrivesPage::Drive, false, 1));
+    assert!(state().get_note().contains("2 laps, best 0:5"), "{}", state().get_note());
+    capture("live-saved")?;
+    tap(ui, "Escape")?;
+    assert_eq!((title().as_str(), ui.get_home_vehicle_text() == "Recording"), ("Vehicle", false));
+    tap(ui, "Home")?;
+    ui.global::<Theme>().set_dark(dark);
+    // None at all.
+    c.borrow_mut().drives = drives::sample(&dir.join("none"))?;
+    c.borrow_mut().drives.forget();
+    turn_to(ui, HomeTile::Vehicle)?;
+    tap(ui, "Enter")?;
+    open("Drives")?;
+    assert_eq!((state().get_empty(), stop(), c.borrow().target_count(ui)), (true, 0, 1));
+    ui.global::<Theme>().set_dark(true);
+    capture("drives-empty")?;
+    tap(ui, "Enter")?;
+    assert_eq!(title(), "Vehicle", "the chevron leads back");
+    open("Timers")?;
+    assert_eq!((state().get_empty(), stop()), (true, 1));
+    tap(ui, "Escape")?;
+    // Eight, the newest first; two of them with their logs.
+    c.borrow_mut().drives = drives::sample(&dir.join("some"))?;
+    let name = || state().get_name().to_string();
+    open("Drives")?;
+    assert_eq!((stop(), name().as_str(), state().get_plotted(), state().get_rows().row_count()), (1, "Today, 17:58", true, 6));
+    capture("drives")?;
+    turn("Down", 5)?;
+    assert_eq!((state().get_at(), name().as_str(), state().get_plotted()), (5, "Fri 25 Dec, 11:40", false));
+    turn("Down", 4)?;
+    assert_eq!((stop(), state().get_at(), name().as_str()), (8, 5, "Drive 9"), "the list ends, and scrolls by a row");
+    capture("drives-last")?;
+    turn("Up", 4)?;
+    assert_eq!((stop(), state().get_at()), (4, 1));
+    turn("Up", 4)?;
+    assert_eq!((stop(), state().get_at()), (0, -1), "the way back");
+    capture("drives-back")?;
+    turn("Down", 1)?;
+    tap(ui, "Enter")?;
+    assert_eq!((state().get_page(), state().get_title().as_str(), stop()), (DrivesPage::Drive, "Today, 17:58", 1));
+    turn("Down", 55)?;
+    assert_eq!(state().get_cursor_x().round(), 706.0);
+    capture("one-drive")?;
+    turn("Down", 2)?;
+    assert_eq!(state().get_reading(), "--", "the hole in this drive");
+    turn("Down", 60)?;
+    assert_eq!((state().get_cursor_x(), state().get_reading_left()), (1234.0, true), "the end");
+    capture("one-drive-end")?;
+    touch_at(ui, 300.0, 250.0);
+    assert!((state().get_cursor_x() - 300.0).abs() <= 6.0);
+    ui.global::<Theme>().set_dark(false);
+    capture("one-drive-day")?;
+    tap(ui, "Escape")?;
+    assert_eq!((state().get_page(), stop()), (DrivesPage::Drives, 1));
+    capture("drives-day")?;
+    ui.global::<Theme>().set_dark(true);
+    // A finger, on one with nothing but its summary.
+    touch_at(ui, 300.0, 125.0 + 58.0 * 3.5);
+    assert_eq!((state().get_page(), state().get_plotted(), stop(), c.borrow().target_count(ui)), (DrivesPage::Drive, false, 0, 1));
+    capture("one-drive-summary")?;
+    touch_at(ui, 100.0, 90.0);
+    assert_eq!((state().get_page(), stop()), (DrivesPage::Drives, 4));
+    capture("drives-summary")?;
+    tap(ui, "Escape")?;
+    open("Timers")?;
+    assert_eq!((state().get_page(), stop(), state().get_best().as_str(), state().get_runs().row_count()), (DrivesPage::Timers, 1, "4.5", 5));
+    capture("timers")?;
+    tap(ui, "Enter")?;
+    assert_eq!((state().get_page(), stop()), (DrivesPage::Timers, 1), "nothing to open");
+    ui.global::<Theme>().set_dark(false);
+    capture("timers-day")?;
+    ui.global::<Theme>().set_dark(true);
+    turn("Down", 1)?;
+    assert_eq!(state().get_best(), "11.8");
+    capture("timers-two-digits")?;
+    turn("Down", 1)?;
+    assert!(state().get_empty());
+    capture("timers-empty")?;
+    ui.global::<Theme>().set_dark(dark);
+    // Deleting: a page that asks, Cancel first.
+    tap(ui, "Escape")?;
+    open("Delete all drives")?;
+    assert_eq!(title(), "Delete all drives?");
+    capture("drives-delete")?;
+    turn("Down", 1)?;
+    tap(ui, "Enter")?;
+    assert_eq!((title().as_str(), c.borrow_mut().drives.drives().len()), ("Vehicle", 8), "Cancel");
+    open("Delete all drives")?;
+    turn("Down", 2)?;
+    tap(ui, "Enter")?;
+    assert_eq!((title().as_str(), c.borrow_mut().drives.drives().len()), ("Vehicle", 0));
+    assert!(!dir.join("some/drives.dat").exists() && std::fs::read_dir(dir.join("some/drives"))?.next().is_none());
+    if !was_ready {
+        telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
+    }
+    c.borrow_mut().telemetry_fitted(ui);
+    tap(ui, "Home")?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 fn no_touch_checks(ui: &AppWindow, c: &Rc<RefCell<Controller>>) {
     use touch::Signal::{Down, Up};
     let now = std::time::Instant::now();
@@ -4960,10 +5259,14 @@ fn car_rows_checks(
     // (the small panel has neither the gauges nor this)
     if !ui.global::<Ui>().get_compact() {
         let car_page = c.borrow().route.clone();
-        let three = ui.get_home_tiles().row_count();
-        assert!(ui.get_home_tiles().iter().all(|t| t != HomeTile::Vehicle), "this MCU cannot");
+        let three = ui.get_home_tiles().row_count() - 1;
+        assert_eq!(ui.get_home_vehicle_text(), "Record and drives", "this MCU cannot");
+        telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
+        c.borrow_mut().telemetry_fitted(ui);
+        assert!(ui.get_home_tiles().iter().all(|t| t != HomeTile::Vehicle), "nor does it say anything of the car");
         c.borrow_mut().home(ui);
         turn_to(ui, HomeTile::Settings)?;
+        telemetry_setting::set_mcu(telemetry_setting::Mcu::Ready);
         faults_setting::set_fitted(true);
         c.borrow_mut().telemetry_fitted(ui);
         assert_eq!(home_tile(ui, ui.global::<Focus>().get_main_index()), Some(HomeTile::Settings), "the focus is where it was");
@@ -5082,7 +5385,7 @@ fn car_rows_checks(
         assert_eq!(ui.get_page(), Page::Home, "Back leads Home");
         faults_setting::set_fitted(false);
         c.borrow_mut().telemetry_fitted(ui);
-        assert_eq!(ui.get_home_tiles().row_count(), three);
+        assert_eq!(ui.get_home_tiles().row_count(), three + 1, "the recorder is still there");
         // (and on where the checks were)
         c.borrow_mut().open_page(ui, Page::Settings);
         c.borrow_mut().route = car_page;
@@ -6092,6 +6395,9 @@ fn check(
     profile_checks(ui, c, &mut capture)?;
     toggle_checks(ui, c, &mut capture)?;
     car_setting_checks(ui, c, &mut capture)?;
+    // (with one that says what the car does Home has a Vehicle entry: `drives_checks`)
+    telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
+    c.borrow_mut().telemetry_fitted(ui);
     dsp_eq_checks(ui, c, &mut capture)?;
     if Profile::detect().p2000 {
         about_checks(ui, c, &mut capture)?;
@@ -6175,6 +6481,7 @@ fn check(
     }
     if !compact {
         phone_name_checks(ui, c, &mut capture)?;
+        drives_checks(ui, c, &mut capture)?;
     }
     if compact {
         compact_checks(ui, c, &mut capture)?;
@@ -6847,6 +7154,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             c.borrow_mut().open_touch(&ui, node.max(0) as usize);
         }
     });
+    // The drive recorder's pages: the way back, a row, a place along a drive.
+    let d = ui.global::<DrivesState>();
+    let (weak, c) = (ui.as_weak(), controller.clone());
+    d.on_back(move || {
+        if let Some(ui) = weak.upgrade() {
+            c.borrow_mut().back(&ui);
+        }
+    });
+    let (weak, c) = (ui.as_weak(), controller.clone());
+    d.on_open(move |row| {
+        if let Some(ui) = weak.upgrade() {
+            let stop = c.borrow().drive_pages.touched(row.max(0) as usize);
+            c.borrow_mut().drives_push(&ui, stop);
+        }
+    });
+    let (weak, c) = (ui.as_weak(), controller.clone());
+    d.on_move_to(move |x| {
+        if let Some(ui) = weak.upgrade() {
+            let stop = c.borrow().drive_pages.along(x);
+            ui.global::<Focus>().set_main_index(stop as i32);
+            c.borrow_mut().drives_moved(&ui);
+        }
+    });
     // Touching an option of a choice (Tyres, Gear, ...) or a number's minus and plus.
     let weak = ui.as_weak();
     let c = controller.clone();
@@ -7246,7 +7576,7 @@ fn run_with_core(
     std::thread::Builder::new().name("keys".into()).spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
-            if tx.send(Msg::Line(line)).is_err() {
+            if tx.send(Msg::Line(line, std::time::Instant::now())).is_err() {
                 return;
             }
         }
@@ -7402,6 +7732,7 @@ fn run_with_core(
                     .into_iter()
                     .chain(controller.media_wait())
                     .chain(warnings.wait(waited_from))
+                    .chain(controller.drives_wait(ui))
                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
             }) {
                 Ok(msg) => msg,
@@ -7426,7 +7757,7 @@ fn run_with_core(
                 Msg::Connected(_) => "core-connected",
                 Msg::Gone(_) => "core-gone",
                 Msg::Seen(_) => "core-seen",
-                Msg::Line(_) => "input",
+                Msg::Line(..) => "input",
             });
         }
         // Frame log: this pass's own timing (`frame_log::pass_line`).
@@ -7473,7 +7804,9 @@ fn run_with_core(
             Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
             Msg::Cover => {}
             // The connecting overlay is stepped below, on every pass.
-            Msg::Tick => {}
+            Msg::Tick => {
+                controller.borrow_mut().drives_live(ui, std::time::Instant::now());
+            }
             Msg::InputClosed if exit_with_input => break,
             Msg::InputClosed => {
                 eprintln!("openp2000-ui: key input closed; running without keys");
@@ -7518,7 +7851,7 @@ fn run_with_core(
                 follow_core(ui, controller, &mut seen, &mut phone, now);
                 connecting.follow(phone.look(now), std::time::Instant::now());
             }
-            Msg::Line(line) => {
+            Msg::Line(line, came) => {
                 let Ok(event) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
@@ -7549,7 +7882,7 @@ fn run_with_core(
                             c.setup_vehicle(ui);
                         }
                     }
-                    ask_car(&mut asker, &car, &wheel, &gauges, holds);
+                    ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
                     continue;
                 }
                 if let Some(line) = faults::Line::read(&event) {
@@ -7559,7 +7892,7 @@ fn run_with_core(
                     continue;
                 }
                 let now = std::time::Instant::now();
-                if let Some(message) = cardata::Message::read(&event, now) {
+                if let Some(message) = cardata::Message::read(&event, came) {
                     let (Some(decoder), Some(message)) = (&mut car, message) else {
                         continue;
                     };
@@ -7583,22 +7916,32 @@ fn run_with_core(
                             wheel::Heard::Press(act) if reversing.on() && act != Act::Call => {}
                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
                         }
-                        ask_car(&mut asker, &car, &wheel, &gauges, holds);
+                        ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
                         continue;
                     }
                     let news = decoder.hear(&message, now);
+                    // (not before core has spoken: what the unit keeps is not in place then)
+                    let on = welcomed && controller.borrow().drives.listens();
+                    let told = decoder.drive(&message).filter(|_| on);
+                    if let Some(told) = told {
+                        let warning = decoder.warnings(now).and_then(|codes| codes.first().copied());
+                        controller.borrow_mut().drives.hear(told, &message, &decoder.readings(), warning, now);
+                    }
+                    // A step of the live view with each word on the motion, ten a second.
+                    let live = matches!(told, Some(cardata::Told::Motion(_))) && controller.borrow_mut().drives_live(ui, now);
                     // (what it needs next may follow from what it heard)
-                    ask_car(&mut asker, &car, &wheel, &gauges, holds);
+                    ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
                     let Some(car) = &car else {
                         continue;
                     };
-                    if news == cardata::News::Nothing {
+                    if news == cardata::News::Nothing && told.is_none() {
                         continue;
                     }
                     // (which they draw themselves, if they are up)
                     // The gauges draw it on their own layer: no frame here.
-                    gauges.hear(car.readings());
-                    if news == cardata::News::Gauges {
+                    let board = if on { controller.borrow_mut().drives.board(now) } else { timers::Board::default() };
+                    gauges.hear(car.readings(), board);
+                    if news != cardata::News::All && !live {
                         continue;
                     }
                     if welcomed && let Some(core) = &client {
@@ -7611,9 +7954,8 @@ fn run_with_core(
                     let new = car.warnings(now).is_some_and(|codes| warnings.hear(&codes, now));
                     if !telemetry_setting::warnings() {
                         warnings.quiet();
-                        continue;
                     }
-                    if !new {
+                    if !(new && telemetry_setting::warnings()) && !live {
                         continue;
                     }
                     // (a new warning: on to the frame)
@@ -7787,9 +8129,10 @@ fn run_with_core(
         if welcomed {
             controller.borrow_mut().arrange_telemetry(begun.elapsed() >= MCU_SPEAKS);
         }
+        controller.borrow_mut().drives_follow(ui);
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
-        ask_car(&mut asker, &car, &wheel, &gauges, holds);
+        ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
         let ask = controller.borrow_mut().faults_ask.take();
         if let Some(ask) = ask {
             fault_asker.start(ask, redraw_later());
@@ -7972,6 +8315,7 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
                 core.act(Action::AnswerOrEndCall);
             }
         }
+        Act::Lap => controller.borrow_mut().drives.lap(std::time::Instant::now()),
         // (as the knob's own Home: what is open there decides)
         Act::Home => {
             if let Err(e) = tap(ui, "Home") {
@@ -7982,7 +8326,7 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
 }
 
 /// Asks for the messages the car's decoder needs now, if there is one.
-fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds) {
+fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds, drives: bool) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if telemetry_setting::demo() {
         return;
@@ -7994,7 +8338,7 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, 
         let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
         let now = std::time::Instant::now();
         asker.follow(cardata::Wish {
-            list: car.list(up, wheel::wanted(&chosen, holds), now),
+            list: car.list(cardata::For { gauges: up, buttons: wheel::wanted(&chosen, holds), drives }, now),
             buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, up, car.button_bits(holds), now) },
             quiet: false,
         });

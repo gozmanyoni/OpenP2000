@@ -329,6 +329,28 @@ restarts and runs as a stand-alone UI while there is no core.
   on: off, reverse gear leaves the page as it is, and turning it off while
   the view is up takes it down.
 
+## Drive recorder
+
+Home > Vehicle > Record, on the 1280x480 screen, with an MCU that passes on the car's messages
+(`openp2000/drives.rs`, `drives_ui.rs`, `laps.rs`, `timers.rs`, `ui/drives.slint`). Nothing is
+recorded until Record is pushed there.
+
+- The page shows speed, engine speed, estimated power, acceleration, temperatures and laps. A push
+  starts; a push while recording offers Lap, Stop and Keep recording. Turning the knob goes to the
+  phone, with a red dot on the gauges, and Home > Vehicle comes back. It stops by itself when the
+  engine is off or the messages end.
+- A lap line is where Lap was pushed first (or a wheel button set to "Lap, while recording"); going
+  over it again is a lap. Without a position each push is a lap.
+- One 144 byte record a second goes to `/run/openp2000-drives/<number>.log`, ten samples and two
+  positions in each; summaries and timer results are kept in `/newroot/var/lib/openp2000/drives.dat`
+  (`OPENP2000_DRIVES_DIR` and `OPENP2000_DRIVES_FILE` move them). The position is only in the log and
+  is never printed.
+- The timers (0-100, 100-200, 80-120 km/h, 0-60 mph, the quarter mile) run while recording and while
+  their page is up, there or as the gauges' fourth page.
+
+`--check` goes through all of it. `OPENP2000_TIMERS_OUT=DIR` lets the unit test
+`the_timers_page_as_pictures` write the panel page's states there.
+
 ## A phone asks to pair
 
 When a phone pairs, BlueZ asks the helper's agent, the helper asks core, and

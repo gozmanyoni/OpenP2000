@@ -42,7 +42,7 @@ use livi_core_proto::message::Action;
 use serde_json::{Value, json};
 
 use crate::settings::buttons::{self, Buttons};
-use crate::settings::{car_setting, engines};
+use crate::settings::{car_setting, drives, engines};
 use crate::settings::node::{Condition, Kind, Label, Node, text_choice};
 use crate::settings::view::Change;
 
@@ -317,6 +317,11 @@ pub fn warnings() -> bool {
     with(|s| s.mcu == Mcu::Ready && !s.quiet)
 }
 
+/// The car says enough for the drive recorder.
+pub fn drives_fitted() -> bool {
+    with(|s| fitted(s))
+}
+
 /// The engine in the car, if the driver chose one.
 pub fn engine() -> Option<&'static engines::Engine> {
     with(|s| s.engine)
@@ -510,6 +515,7 @@ pub fn with_values(state: &Value) -> Value {
         out["config"] = json!({});
     }
     out["config"][CONFIG_KEY] = value();
+    out["config"][drives::CONFIG_KEY] = drives::value();
     out
 }
 
@@ -571,6 +577,10 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Picked) {
             };
             if let Some(ours) = patch.get(buttons::CONFIG_KEY) {
                 picked.buttons.push(ours.clone());
+                return false;
+            }
+            if let Some(ours) = patch.get(drives::CONFIG_KEY) {
+                drives::take(ours);
                 return false;
             }
             let Some(ours) = patch.get(CONFIG_KEY) else {

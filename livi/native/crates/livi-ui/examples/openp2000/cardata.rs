@@ -79,10 +79,13 @@ pub struct Message {
     pub len: usize,
     /// When the car sent it, to a second.
     pub sent: Instant,
+    /// When it came here.
+    pub heard: Instant,
 }
 
 impl Message {
     /// A listener line, if it is one: `None` for any other, `Some(None)` for one that is not whole.
+    /// `now`: when the line came.
     pub fn read(line: &Value, now: Instant) -> Option<Option<Self>> {
         if line["signal"] != "can" {
             return None;
@@ -105,6 +108,7 @@ impl Message {
                 len: bytes.len(),
                 // (a machine that has run for less than that: as if it came now)
                 sent: now.checked_sub(age).unwrap_or(now),
+                heard: now,
             })
         };
         Some(read())
@@ -153,12 +157,59 @@ pub struct Knock {
     pub count: u8,
 }
 
+/// The car's motion as it says so itself, ten times a second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    /// 0.1 km/h
+    pub speed: u16,
+    /// 0.025 m/s²: getting faster, and to the right in a right turn.
+    pub along: i16,
+    pub across: i16,
+    pub backwards: bool,
+    /// The message's own count, 0 to 14 (`timers::Steps`).
+    pub count: u8,
+}
+
+/// Latitude and longitude, 180/2^31 degrees.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Position(pub i32, pub i32);
+
+/// Not where: that is not to end up in a printed line.
+impl std::fmt::Debug for Position {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a position")
+    }
+}
+
+/// What only the drive recorder uses (`drives.rs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Told {
+    Motion(Motion),
+    /// The fuel injected so far, µl; it goes round.
+    Fuel(u16),
+    /// The car's clock, s since 1970 as if its local time were UTC.
+    Clock(i64),
+    Place(Position),
+}
+
+/// Who listens now.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct For {
+    /// The gauges are to be seen.
+    pub gauges: bool,
+    /// The buttons that have a purpose here: the steering wheel's, or the controller's too.
+    pub buttons: Holds,
+    /// The drive recorder records, or one of its live pages is open.
+    pub drives: bool,
+}
+
 /// What the messages of one family of cars mean.
 pub trait Decoder {
-    /// Which messages it needs now, [`Mcu`]'s slots at most. `gauges`: they are to be seen;
-    /// `buttons`: those of the wheel's as well, or also of the controller's.
-    fn list(&self, gauges: bool, buttons: Holds, now: Instant) -> Vec<Entry>;
+    /// Which messages it needs now, [`Mcu`]'s slots at most.
+    fn list(&self, for_: For, now: Instant) -> Vec<Entry>;
     fn hear(&mut self, message: &Message, now: Instant) -> News;
+    /// What the drive recorder uses of it, after [`Decoder::hear`].
+    fn drive(&self, message: &Message) -> Option<Told>;
     /// The messages with the steering wheel's buttons, a bit each that is set while
     /// it is down, on the car's own bus and without a checksum (`wheel.rs`).
     fn wheel(&self) -> &'static [u32];

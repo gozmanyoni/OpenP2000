@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 //
-// OpenP2000 (fork only): Vehicle > Fault codes, opened from Home. Each of the car's units
+// OpenP2000 (fork only): Home's Vehicle (with the drive recorder's pages, drives.rs), and
+// Vehicle > Fault codes. Each of the car's units
 // keeps a list of faults; the page reads those lists and clears them, a unit's or
 // all of them, never a single code. There only with an MCU application that can
 // ask the car (openp2000-mcu, minor number 2). Nothing is read or cleared unless
@@ -26,7 +27,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::settings::node::{Kind, Label, Node, text_choice};
-use crate::settings::telemetry;
+use crate::settings::{drives, telemetry};
 use crate::settings::view::Change;
 
 /// The config object of the rows (never sent to core).
@@ -384,7 +385,27 @@ pub fn vehicle() -> Option<Node> {
         return None;
     }
     let engine = telemetry::engine().map(|e| e.key);
-    with(|s| s.fitted.then(|| Node::route(VEHICLE, Label::plain("Vehicle"), vec![page(s, engine)]).icon("car")))
+    let mut rows = Vec::new();
+    let recorder = telemetry::drives_fitted();
+    if recorder {
+        rows.extend(drives::pages());
+    }
+    with(|s| if s.fitted { rows.push(page(s, engine)) });
+    if recorder {
+        rows.extend(drives::delete());
+    }
+    (!rows.is_empty()).then(|| Node::route(VEHICLE, Label::plain("Vehicle"), rows).icon("car"))
+}
+
+/// Home has a Vehicle entry, and what it says there.
+pub fn vehicle_says() -> Option<&'static str> {
+    match (telemetry::drives_fitted(), fitted()) {
+        (true, _) if drives::recording() => Some("Recording"),
+        (true, true) => Some("Record, fault codes"),
+        (true, false) => Some("Record and drives"),
+        (false, true) => Some("Fault codes"),
+        (false, false) => None,
+    }
 }
 
 pub fn is_vehicle(node: &Node) -> bool {

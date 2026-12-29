@@ -19,7 +19,9 @@ import { NoticeCard } from "../notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
 
-export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels, equalizer }
+export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels, equalizer,
+    // The drive recorder's pages, drawn by drives.slint.
+    drives }
 
 export global SettingsState {
     // The large picture is still that of the row before (`SettingsView`).

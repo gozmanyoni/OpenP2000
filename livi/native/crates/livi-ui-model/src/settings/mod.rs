@@ -10,6 +10,7 @@ pub mod car_setting;
 pub mod color;
 pub mod custom;
 pub mod mask;
+pub mod drives;
 pub mod dsp_eq;
 pub mod faults;
 pub mod first_setup;

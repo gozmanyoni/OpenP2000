@@ -54,9 +54,11 @@ pub enum Act {
     PreviousTrack,
     Home,
     Call,
+    /// Of the drive recorder, while it records.
+    Lap,
 }
 
-const ACTS: [(Act, &str, &str); 8] = [
+const ACTS: [(Act, &str, &str); 9] = [
     (Act::Nothing, "nothing", "Nothing"),
     (Act::NextPage, "next-page", "Next telemetry page"),
     (Act::PreviousPage, "previous-page", "Previous telemetry page"),
@@ -65,6 +67,7 @@ const ACTS: [(Act, &str, &str); 8] = [
     (Act::PreviousTrack, "previous-track", "Previous track"),
     (Act::Home, "home", "Home screen"),
     (Act::Call, "call", "Answer or end call"),
+    (Act::Lap, "lap", "Lap, while recording"),
 ];
 
 impl Act {
@@ -83,6 +86,15 @@ impl Act {
     /// It is for the gauges: only while they are up.
     pub fn of_gauges(self) -> bool {
         matches!(self, Self::NextPage | Self::PreviousPage)
+    }
+
+    /// It does something now. `gauges`: they are up.
+    pub fn does(self, gauges: bool) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Lap => super::drives::recording(),
+            _ => gauges || !self.of_gauges(),
+        }
     }
 }
 

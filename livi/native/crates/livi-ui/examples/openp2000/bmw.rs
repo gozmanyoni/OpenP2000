@@ -16,7 +16,10 @@
 //! * `1D0` the fuel injected, `388` the car's type: the log (`engine.rs`);
 //! * `1D6` the steering wheel's buttons, a bit each, while one has a purpose here or is
 //!   to get one (`wheel.rs`). Seen on an E90 M3: at rest C0 0C;
-//! * `34A` from the CIC, where the car is: the phone. Never in a log or a file.
+//! * `1A0` the car's speed and acceleration, `2F8` its clock: only with the drive recorder on
+//!   (`drives.rs`), which also counts `1D0`'s fuel. Read in a recording of an M3;
+//! * `34A` from the CIC, where the car is: the phone, and a recording the driver started
+//!   (`drives.rs`). Never in a printed line.
 //!
 //! The layouts are those published by superwofy/E9X-M-CAN-Integration-Module and
 //! mr-perfekt/bmw-cic-tpms. Of the rest `336` was seen in a recording of an M3 (a
@@ -29,7 +32,8 @@ use std::time::{Duration, Instant};
 use livi_core_proto::vss::paths as p;
 use serde_json::{Map, Value, json};
 
-use super::cardata::{Decoder, Entry, Knock, Message, News, Readings, at, of_car};
+use super::cardata::{Decoder, Entry, For, Knock, Message, Motion, News, Position, Readings, Told, at, of_car};
+use super::drives::{date, days};
 use super::engine::Engine;
 use livi_ui_model::settings::buttons::{Button, CONTROLLER, Holds};
 
@@ -39,6 +43,9 @@ const PARTS: usize = 3;
 const FLAT: u16 = 63;
 /// The flat tyre monitor's message comes every 5 s.
 const MONITOR_LIFE: u64 = 15;
+/// `1A0`'s sideways acceleration goes up with the steering angle and the yaw rate, which are
+/// taken to count to the left. Not checked on a car: one left turn tells.
+const TO_THE_RIGHT: i16 = -1;
 
 
 /// Its bytes, unless it was sent longer than `limit` seconds ago.
@@ -118,9 +125,10 @@ impl Bmw {
 }
 
 impl Decoder for Bmw {
-    fn list(&self, gauges: bool, buttons: Holds, now: Instant) -> Vec<Entry> {
-        let quick = if gauges { 2 } else { 10 };
-        let fuel = if self.engine.wants(now) { 1 } else { 10 };
+    fn list(&self, for_: For, now: Instant) -> Vec<Entry> {
+        let quick = if for_.drives { 1 } else if for_.gauges { 2 } else { 10 };
+        // (the MCU has room for 40 messages a second; the recorder needs 37)
+        let fuel = if self.engine.wants(now) && !for_.drives { 1 } else { 10 };
         let mut list = vec![
             of_car(0x0aa, quick),
             of_car(0x0a8, quick),
@@ -137,10 +145,13 @@ impl Decoder for Bmw {
         ];
         list.extend((0..PARTS as u8).map(|part| Entry { mask: 0x0f, value: part, ..of_car(0x336, 1) }));
         // (at the end: the others keep their places)
-        if buttons >= Holds::Wheel {
+        if for_.drives {
+            list.extend([of_car(0x1a0, 1), of_car(0x2f8, 10)]);
+        }
+        if for_.buttons >= Holds::Wheel {
             list.extend(self.wheel().iter().map(|id| of_car(*id, 1)));
         }
-        if buttons == Holds::Controller {
+        if for_.buttons == Holds::Controller {
             list.push(of_car(CONTROLLER, 1));
         }
         list
@@ -175,6 +186,35 @@ impl Decoder for Bmw {
             _ => return News::Nothing,
         }
         News::All
+    }
+
+    fn drive(&self, m: &Message) -> Option<Told> {
+        let d = m.d;
+        match (m.bus, m.id, m.len) {
+            (0, 0x1a0, 8) => {
+                let all = u64::from_le_bytes(d);
+                // (twelve bits with a sign)
+                let signed = |at: u32| ((all >> at) as i16) << 4 >> 4;
+                let direction = d[1] >> 4 & 7;
+                // 0 standing, 1 forward, 2 backward, 3 moving, 7 not valid
+                (direction < 4).then_some(Told::Motion(Motion {
+                    speed: all as u16 & 0xfff,
+                    along: signed(16),
+                    across: signed(28) * TO_THE_RIGHT,
+                    backwards: direction == 2,
+                    count: d[6] >> 4,
+                }))
+            }
+            (0, 0x1d0, 6..) => Some(Told::Fuel(u16::from_le_bytes([d[4], d[5]]))),
+            (0, 0x2f8, 7..) => {
+                let [hour, minute, second, day] = [d[0], d[1], d[2], d[3]].map(i64::from);
+                let (month, year) = (i64::from(d[4] >> 4), i64::from(u16::from_le_bytes([d[5], d[6]]) & 0xfff));
+                let set = hour < 24 && minute < 60 && second < 60 && (1..=31).contains(&day) && (1..=12).contains(&month) && (2024..2100).contains(&year);
+                set.then(|| Told::Clock(days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second))
+            }
+            (1, 0x34a, 8) => position(&d).filter(|_| m.sent == m.heard).map(|(lat, lng)| Told::Place(Position(lat, lng))),
+            _ => None,
+        }
     }
 
     fn wheel(&self) -> &'static [u32] {
@@ -282,19 +322,24 @@ impl Decoder for Bmw {
 /// "2026-12-27T03:04:05.678Z"
 fn utc(ms: i64) -> String {
     let (days, of_day) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    // Howard Hinnant's civil_from_days, for days since 1970 (never before)
-    let z = days + 719_468;
-    let (era, of_era) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    let years = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * years + years / 4 - years / 100);
-    let shifted = (5 * of_year + 2) / 153;
-    let (day, month) = (of_year - (153 * shifted + 2) / 5 + 1, (shifted + 2) % 12 + 1);
-    let year = years + era * 400 + i64::from(month <= 2);
+    let (year, month, day) = date(days);
     let s = of_day / 1000;
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s / 60 % 60, s % 60, of_day % 1000)
 }
 
 // ------------------------------------------------------------- where the car is
+
+fn degrees(raw: i32) -> f64 {
+    f64::from(raw) * 180.0 / 2_147_483_648.0
+}
+
+/// Latitude and longitude of `34A`; `None`: nothing yet, or no satellites, zeros or ones.
+fn position(d: &[u8; 8]) -> Option<(i32, i32)> {
+    let word = |i: usize| i32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+    let (lng, lat) = (word(0), word(4));
+    let known = degrees(lat).abs() <= 90.0 && (degrees(lat).abs() > 1e-3 || degrees(lng).abs() > 1e-3) && *d != [0xff; 8];
+    known.then_some((lat, lng))
+}
 
 /// No `Debug`: a position is not to end up in a log.
 #[derive(Clone, Copy)]
@@ -322,14 +367,9 @@ impl Track {
     const OLD: Duration = Duration::from_secs(12);
 
     fn hear(&mut self, m: &Message, now: Instant) {
-        let d = m.d;
-        let degrees = |from: usize| {
-            f64::from(i32::from_le_bytes([d[from], d[from + 1], d[from + 2], d[from + 3]])) * 180.0 / 2_147_483_648.0
-        };
-        let (lng, lat) = (degrees(0), degrees(4));
-        // (nothing yet, or no satellites: zeros or ones)
-        let known = lat.abs() <= 90.0 && (lat.abs() > 1e-3 || lng.abs() > 1e-3) && d != [0xff; 8];
-        if !known || now.saturating_duration_since(m.sent) > Duration::from_secs(1) {
+        let Some(raw) = position(&m.d) else { return };
+        let (lat, lng) = (degrees(raw.0), degrees(raw.1));
+        if now.saturating_duration_since(m.sent) > Duration::from_secs(1) {
             return;
         }
         if self.places.back().is_some_and(|last| now.saturating_duration_since(last.at) > Self::GAP) {
@@ -403,11 +443,12 @@ mod tests {
     #[test]
     fn the_wheel_is_asked_for_only_when_wanted() {
         let (t, r) = start();
-        let (with, without) = (r.list(true, Holds::Wheel, t), r.list(true, Holds::None, t));
+        let gauges = For { gauges: true, ..For::default() };
+        let (with, without) = (r.list(For { buttons: Holds::Wheel, ..gauges }, t), r.list(gauges, t));
         assert!(!without.iter().any(|e| e.id == 0x1d6));
         assert_eq!(with.last().map(|e| (e.bus, e.id, e.every)), Some((0, 0x1d6, 1)));
         assert_eq!(with[..without.len()], without[..], "the others keep their places");
-        let all = r.list(true, Holds::Controller, t);
+        let all = r.list(For { buttons: Holds::Controller, ..gauges }, t);
         assert_eq!((all[..with.len()] == with[..], all.last().map(|e| e.id)), (true, Some(0x267)));
         assert!(all.len() <= 32, "the MCU's slots");
     }
@@ -422,6 +463,45 @@ mod tests {
         }
         assert_eq!((said(1, 0x267, "e1fd0701c008"), said(0, 0x1d6, "c00c")), (None, None));
         assert_eq!([Holds::None, Holds::Wheel, Holds::Controller].map(|h| r.button_bits(h).len()), [0, 2, 3]);
+    }
+
+    /// The recorder has to fit the MCU's 40 messages a second and 32 slots.
+    #[test]
+    fn the_recorder_is_not_too_much() {
+        let (t, mut r) = start();
+        r.hear(&message(0, 0x0a8, 0, "01800c", t), t);
+        r.hear(&message(0, 0x0aa, 0, "010203fe70170000", t), t);
+        assert!(r.engine.wants(t), "full throttle");
+        let all = r.list(For { gauges: true, buttons: Holds::Controller, drives: true }, t);
+        let every = |id: u32| all.iter().find(|e| e.id == id).unwrap().every;
+        assert_eq!([0x1a0, 0x0aa, 0x0a8, 0x1d0, 0x2f8].map(every), [1, 1, 1, 10, 10]);
+        // (the slow ones: what the car sends, at least every 5 s by the MCU)
+        let fast: f32 = [0x1a0, 0x0aa, 0x0a8, 0x1d0, 0x2ca, 0x34a, 0x1d6, 0x267].iter().map(|id| 10.0 / f32::from(every(*id).max(if matches!(*id, 0x1d6 | 0x267) { 10 } else { 1 }))).sum();
+        assert!(all.len() <= 19 && fast + 0.2 * (all.len() - 8) as f32 <= 40.0, "{} {fast}", all.len());
+        assert!(!r.list(For { gauges: true, buttons: Holds::Controller, drives: false }, t).iter().any(|e| matches!(e.id, 0x1a0 | 0x2f8)), "not when it is off");
+    }
+
+    #[test]
+    fn what_the_recorder_hears() {
+        let (t, r) = start();
+        let told = |id, hex| r.drive(&message(0, id, 0, hex, t));
+        // from the recording, standing
+        let still = Motion { speed: 0, along: 0, across: 8, backwards: false, count: 11 };
+        assert_eq!(told(0x1a0, "00800080ff16b069"), Some(Told::Motion(still)));
+        // 100.5 km/h, 0.4 g and to the left (made up)
+        let word = 1005u64 | 1 << 12 | 157 << 16 | 40 << 28 | 14 << 52;
+        let hex: String = word.to_le_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(told(0x1a0, &hex), Some(Told::Motion(Motion { speed: 1005, along: 157, across: -40, backwards: false, count: 14 })));
+        assert_eq!(told(0x1a0, "1420000000000000").map(|m| matches!(m, Told::Motion(m) if m.backwards)), Some(true));
+        assert_eq!((told(0x1a0, "0070000000000000"), told(0x1a0, "0000")), (None, None));
+        assert_eq!(told(0x1d0, "8898000060ea0000"), Some(Told::Fuel(60_000)));
+        assert_eq!(told(0x2f8, "110213056fea07fd"), Some(Told::Clock(days(2026, 6, 5) * 86_400 + 17 * 3600 + 2 * 60 + 19)), "as recorded");
+        let nowhere = [("0000000000000000", 0), ("ffffffffffffffff", 0), ("00000020000000f0", 1)];
+        assert!(nowhere.iter().all(|(hex, age)| r.drive(&message(1, 0x34a, *age, hex, t)).is_none()));
+        let here = r.drive(&message(1, 0x34a, 0, "00000020000000f0", t));
+        assert_eq!(here, Some(Told::Place(Position(-(1 << 28), 1 << 29))));
+        assert!(!format!("{here:?}").contains(|c: char| c.is_ascii_digit()), "a position is not printed");
+        assert_eq!((told(0x2f8, "ffffffffffffffff"), told(0x2f8, "0c0000011fda07fd")), (None, None), "never set");
     }
 
     #[test]
@@ -463,13 +543,13 @@ mod tests {
     #[test]
     fn what_is_asked_for() {
         let (t, mut r) = start();
-        let every = |r: &Bmw, gauges: bool, id: u32| r.list(gauges, Holds::Controller, t).iter().find(|e| e.id == id).unwrap().every;
-        assert!(r.list(true, Holds::Controller, t).len() <= 32, "as many as the MCU has room for");
+        let every = |r: &Bmw, gauges: bool, id: u32| r.list(For { gauges, buttons: Holds::Controller, drives: false }, t).iter().find(|e| e.id == id).unwrap().every;
+        assert!(r.list(For { gauges: true, buttons: Holds::Controller, drives: true }, t).len() <= 32, "as many as the MCU has room for");
         assert_eq!((every(&r, true, 0x0aa), every(&r, false, 0x0aa), every(&r, true, 0x1d0)), (2, 10, 10));
         r.hear(&message(0, 0x0a8, 0, "01800c0000000000", t), t);
         r.hear(&message(0, 0x0aa, 0, "010203fe70170000", t), t);
         assert_eq!(every(&r, true, 0x1d0), 1, "full throttle: the fuel is logged");
-        assert!(!r.list(true, Holds::Controller, t).iter().any(|e| e.id == 0x380), "never the chassis number");
+        assert!(!r.list(For { gauges: true, buttons: Holds::Controller, drives: true }, t).iter().any(|e| e.id == 0x380), "never the chassis number");
     }
 
     #[test]

@@ -102,7 +102,7 @@ impl Wheel {
         if self.listens(chosen, now) {
             return all.to_vec();
         }
-        let does = |s: &&Slot| s.act != Act::Nothing && (gauges || !s.act.of_gauges());
+        let does = |s: &&Slot| s.act.does(gauges);
         let can = |b: &Button| all.iter().any(|a| a.id == b.id);
         chosen.slots.iter().filter(does).filter_map(|s| s.button).filter(can).collect()
     }

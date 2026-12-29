@@ -83,6 +83,7 @@ export component HomePage inherits Rectangle {
     in property <bool> media-enabled: true;
     // The gauges' panel lies over this much at the right (a display layer of its own).
     in property <length> gauges;
+    in property <string> vehicle-text;
     callback open(HomeTile);
     property <int> hovered-tile: -1;
     property <float> s: Ui.nbt-scale;
@@ -186,7 +187,7 @@ export component HomePage inherits Rectangle {
                 width: preview.width * 0.96 - self.x;
                 y: preview.height * 0.40;
                 height: preview.height * 0.16;
-                text: parent.media ? root.artist : parent.vehicle ? "Fault codes" : "Devices, car and audio";
+                text: parent.media ? root.artist : parent.vehicle ? root.vehicle-text : "Devices, car and audio";
                 font-size: min(35px * root.s, self.width * 0.10);
                 color: Theme.text-secondary;
                 overflow: elide;

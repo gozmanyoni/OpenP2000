@@ -206,8 +206,8 @@ pub fn waiting(rx: &mpsc::Receiver<Msg>, taken: &mut usize) -> Option<Msg> {
 
 #[derive(Debug)]
 pub enum Msg {
-    /// One line from the key source.
-    Line(String),
+    /// A line from stdin, and when it came: a frame may keep it waiting.
+    Line(String, Instant),
     InputClosed,
     /// The first connection attempt failed: no core is running (yet).
     Absent,
@@ -546,15 +546,15 @@ mod tests {
     fn knob_steps_that_wait_are_applied_together_before_one_frame() {
         let (tx, rx) = mpsc::channel();
         for _ in 0..10 {
-            tx.send(Msg::Line(r#"{"key":"Right","pressed":true}"#.into()))
+            tx.send(Msg::Line(r#"{"key":"Right","pressed":true}"#.into(), Instant::now()))
                 .unwrap();
-            tx.send(Msg::Line(r#"{"key":"Right","pressed":false}"#.into()))
+            tx.send(Msg::Line(r#"{"key":"Right","pressed":false}"#.into(), Instant::now()))
                 .unwrap();
         }
         let mut taken = 0;
         let mut applied = 0;
         while let Some(msg) = waiting(&rx, &mut taken) {
-            assert!(matches!(msg, Msg::Line(_)));
+            assert!(matches!(msg, Msg::Line(..)));
             applied += 1;
         }
         // All twenty lines before the one frame; the count starts again after it.
@@ -744,7 +744,7 @@ mod tests {
         // Past the limit the caller waits no longer, then releases.
         assert_eq!(hold.left(t0 + CORE_WAIT + second), Some(Duration::ZERO));
         // Keys and the connection itself say nothing about what is in front.
-        assert!(!hold.ends_with(&Msg::Line("{}".into())));
+        assert!(!hold.ends_with(&Msg::Line("{}".into(), Instant::now())));
         assert!(!hold.ends_with(&Msg::InputClosed));
         // Core's state, no core at all, or a refusal end it.
         assert!(hold.ends_with(&seen));

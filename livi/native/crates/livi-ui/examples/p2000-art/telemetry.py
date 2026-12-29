@@ -3,10 +3,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rebuild the pictures of the telemetry panel (../openp2000/telemetry.rs):
 
-    telemetry.py <OpenP2000>/design/telemetry/instruments/metal
+    telemetry.py <OpenP2000>/design
 
 telemetry-engine, -flat, -rising, -power and -trip.png: the pages without their
 values, as the display blends them (straight alpha: glass, and what is on it).
+telemetry-timers.png: the same of the drive recorder's page, from its artwork
+(design/drive-recorder), with the words that never change.
+telemetry-words.png: those that do, each on glass.
 telemetry-note.png: what the heading can say. telemetry-glyphs.png: the digits,
 8-bit coverage. The metal icons are only read here, and are in the pages at the
 size they have on the screen. Needs Pillow and numpy.
@@ -117,9 +120,10 @@ def page(name, title, mark, hero, rows, bar=None):
 
 
 def notes():
-    """Below each other, in the title's place: a flat tyre; beside the title: demo, engine off, no data."""
-    all_ = Image.new("RGBA", (NOTE[0], 4 * NOTE[1]))
-    for i, text in enumerate(["Flat tyre", "Demo", "Engine off", "No car data"]):
+    """Below each other, in the title's place: a flat tyre; beside the title: demo, engine off, no data (the last where there are four pages: less room)."""
+    texts = ["Flat tyre", "Demo", "Engine off", "No car data", "No data"]
+    all_ = Image.new("RGBA", (NOTE[0], len(texts) * NOTE[1]))
+    for i, text in enumerate(texts):
         s = Sheet(*NOTE)
         if i == 0:
             # (the icon's amber would be lost on the red)
@@ -130,6 +134,39 @@ def notes():
             s.text(257, 27, text, GREY, 500, 17, right=True)
         all_.paste(s.picture(), (0, i * NOTE[1]))
     all_.save(HERE / "telemetry-note.png", optimize=True)
+
+
+def timers(still):
+    """The artwork's plate has the title, the marks, the icons, the lines and the unlit bar."""
+    s = Sheet()
+    plate = np.asarray(Image.open(still).convert("RGBA")).astype(float)
+    assert plate.shape == (H, W, 4)
+    s.rgb, s.a = plate[..., :3], plate[..., 3:] / 255
+    s.text(24, 102, "0-100 km/h", AMBER, 500, 25)
+    s.text(81, 293, "100-200", GREY, 500, 23)
+    s.text(81, 371, "1/4 mile", GREY, 500, 23)
+    s.picture().save(HERE / "telemetry-timers.png", optimize=True)
+    # (width, height, base, weight, size, colour, at the right), below each other at the left
+    note = lambda text, weight=500, colour=GREY: (text, 156, 28, 24, weight, 20, colour, True)
+    words = [
+        ("Timing", 238, 60, 46, 700, 60, WHITE, False),
+        note("Ready"),
+        note("Best", 700, AMBER),
+        note("Not counted"),
+        note("No car data"),
+        ("s", 16, 18, 16, 500, 27, GREY, False),
+        ("s", 14, 16, 14, 500, 22, GREY, False),
+        ("Best 0-100", 135, 33, 24, 500, 23, GREY, False),
+        ("Before", 135, 33, 24, 500, 23, GREY, False),
+    ]
+    sheet = Image.new("RGBA", (238, sum(w[2] for w in words)))
+    top = 0
+    for text, w, h, base, weight, size, colour, right in words:
+        cell = Sheet(w, h)
+        cell.text(w if right else 0, base, text, colour, weight, size, right=right)
+        sheet.paste(cell.picture(), (0, top))
+        top += h
+    sheet.save(HERE / "telemetry-words.png", optimize=True)
 
 
 def glyphs():
@@ -155,12 +192,14 @@ def glyphs():
 
 
 if __name__ == "__main__":
-    METAL = Path(sys.argv[1])
+    DESIGN = Path(sys.argv[1])
+    METAL = DESIGN / "telemetry/instruments/metal"
     page("engine", "Engine", 0, ("Coolant", "°C", "coolant", 229), [("Oil", "°C", "oil"), ("Battery", "V", "battery")])
     load = [("Power", "hp", "power"), ("Torque", "Nm", "torque"), ("Pedal", "%", "pedal")]
     page("flat", "Performance", 1, ("Boost (est.)", "psi", "flat", 193), load, (217, 10))
     page("rising", "Performance", 1, ("Boost (est.)", "psi", "rising", 193), load, (217, 10))
     page("power", "Performance", 1, ("Power", "hp", "power", 229), load[1:], (464, 6))
     page("trip", "Trip", 2, ("Range", "km", "range", 229), [("Fuel", "L", "fuel"), ("Outside", "°C", "outside")])
+    timers(DESIGN / "drive-recorder/panel/ready-still.png")
     notes()
     glyphs()
