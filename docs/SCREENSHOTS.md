@@ -8,7 +8,7 @@ works on the car is in [STATUS.md](STATUS.md).
 
 ## The unit's screen
 
-### Drive recorder (not released yet)
+### Drive recorder (0.14.0)
 
 Home > Vehicle > Record, only with [the MCU extension](https://github.com/ygoz88/openp2000-mcu). Nothing is recorded until it is started there.
 From the simulator and from the web interface's code in a browser; the drives, the track and the times are made up.
