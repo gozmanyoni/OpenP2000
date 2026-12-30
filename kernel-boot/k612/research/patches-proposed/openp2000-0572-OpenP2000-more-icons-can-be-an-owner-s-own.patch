@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 30 Dec 2026 11:34:07 +0100
+Subject: [PATCH] OpenP2000: more icons can be an owner's own
+
+An owner's folder, video, radio and airplay icons are used on Media and in its
+settings, usb-status in the top row, and music-note for Media in Settings, as
+on Home's bar. Without such files every icon is as before.
+
+Tested: --check at 400x240 with pcm30 and at 1280x480 with cic, with and
+without own icons, on a Mac. Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-ui/build.rs                      | 13 +++++++++++--
+ .../crates/livi-ui/examples/openp2000_simulator.rs  |  7 +++++++
+ native/crates/livi-ui/ui/openp2000_media.slint      | 11 +++++------
+ native/crates/livi-ui/ui/theme.slint                |  5 +++++
+ native/crates/livi-ui/ui/top_bar.slint              |  2 +-
+ 5 files changed, 29 insertions(+), 9 deletions(-)
+
+diff --git a/native/crates/livi-ui/build.rs b/native/crates/livi-ui/build.rs
+index 48c62c4a..e58afe9a 100644
+--- a/native/crates/livi-ui/build.rs
++++ b/native/crates/livi-ui/build.rs
+@@ -14,6 +14,10 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
+     ("HomeOutlined", "home"),
+     ("SettingsOutlined", "configurate"),
+     ("SmartphoneOutlined", "mobile"),
++    // Media and its settings: a stick's folders, the radio, AirPlay
++    ("FolderOutlined", "folder"),
++    ("RadioOutlined", "radio"),
++    ("TvOutlined", "airplay"),
+     // Settings > Connections
+     ("LinkOutlined", "mobile"),
+     ("DeleteOutlined", "delete"),
+@@ -25,6 +29,8 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
+     ("SkipNext", "skip-forward"),
+     // Settings
+     ("PhoneIphoneOutlined", "logo-apple-carplay"),
++    // Media, as on Home's bar
++    ("PlayCircleOutlined", "music-note"),
+     ("DirectionsCarOutlined", "coupe"),
+     ("VolumeUpOutlined", "volume-up"),
+     ("MemoryOutlined", "configurate"),
+@@ -61,13 +67,16 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
+ 
+ /// The bar on the small panel's Home, and the phone in its top row, under names
+ /// of their own: LIVI has no icon for the first two, its music note stands for a
+-/// volume above, and the top row's phone is drawn for 18 pixels: each line
+-/// lies in one row or column of them.
++/// volume above, and the top row's phone and USB are drawn for 18 pixels: each
++/// line lies in one row or column of them.
+ const BAR_ICONS: &[(&str, &str)] = &[
+     ("bar-android-auto", "logo-android-auto"),
+     ("bar-carplay", "logo-apple-carplay"),
+     ("bar-music", "music-note"),
++    // Media: a film on a stick; LIVI has a monitor there, which stands for other things too.
++    ("film", "video"),
+     ("link-phone", "mobile-status"),
++    ("link-usb", "usb-status"),
+ ];
+ 
+ /// The small panel's font weights (text, strong, bold) from `theme.conf`: ours,
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index fda57164..f54d7aec 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -895,6 +895,12 @@ fn set_late_icons(ui: &AppWindow) {
+         icons.set_down(icon("ExpandMore"));
+         icons.set_home(icon("HomeOutlined"));
+         icons.set_check(icon("Check"));
++        icons.set_folder(icon("FolderOutlined"));
++        icons.set_radio(icon("RadioOutlined"));
++        icons.set_airplay(icon("TvOutlined"));
++        if icon_bytes("film").is_some() {
++            icons.set_film(icon("film"));
++        }
+         icons.set_phone(icon("SmartphoneOutlined"));
+         icons.set_previous(icon("SkipPrevious"));
+         icons.set_play(icon("PlayArrow"));
+@@ -7063,6 +7069,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         icons.set_link_phone(icon(if icon_bytes("link-phone").is_some() { "link-phone" } else { "SmartphoneOutlined" }));
+         icons.set_bluetooth(icon("BluetoothOutlined"));
+         icons.set_usb(icon("Usb"));
++        icons.set_link_usb(icon(if icon_bytes("link-usb").is_some() { "link-usb" } else { "Usb" }));
+         if icon_bytes("bar-music").is_some() {
+             icons.set_music(icon("bar-music"));
+         }
+diff --git a/native/crates/livi-ui/ui/openp2000_media.slint b/native/crates/livi-ui/ui/openp2000_media.slint
+index 217eb423..818cb182 100644
+--- a/native/crates/livi-ui/ui/openp2000_media.slint
++++ b/native/crates/livi-ui/ui/openp2000_media.slint
+@@ -199,10 +199,10 @@ component MenuList inherits Rectangle {
+             has-icon: !r.has-badge && r.icon != MediaMenuIcon.none;
+             icon: r.icon == MediaMenuIcon.phone ? Icons.phone :
+                 r.icon == MediaMenuIcon.usb ? Icons.usb :
+-                r.icon == MediaMenuIcon.radio ? @image-url("icons/RadioOutlined.svg") :
+-                r.icon == MediaMenuIcon.airplay ? @image-url("icons/TvOutlined.svg") :
+-                r.icon == MediaMenuIcon.folder ? @image-url("icons/FolderOutlined.svg") :
+-                r.icon == MediaMenuIcon.film ? @image-url("icons/MonitorOutlined.svg") :
++                r.icon == MediaMenuIcon.radio ? Icons.radio :
++                r.icon == MediaMenuIcon.airplay ? Icons.airplay :
++                r.icon == MediaMenuIcon.folder ? Icons.folder :
++                r.icon == MediaMenuIcon.film ? Icons.film :
+                 r.icon == MediaMenuIcon.scan ? @image-url("icons/AutorenewOutlined.svg") :
+                 Icons.music;
+             icon-tint: Ui.compact ? Theme.text : r.on ? Theme.primary : Theme.icon-dim;
+@@ -349,8 +349,7 @@ component CompactPlayer inherits Rectangle {
+         if !root.has-artwork && !root.badge: Image {
+             width: parent.width * 0.5;
+             height: self.width;
+-            source: root.airplay ? @image-url("icons/TvOutlined.svg") :
+-                root.station ? @image-url("icons/RadioOutlined.svg") : Icons.music;
++            source: root.airplay ? Icons.airplay : root.station ? Icons.radio : Icons.music;
+             colorize: Theme.text;
+             image-fit: contain;
+         }
+diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
+index 4b0f6f51..487010c3 100644
+--- a/native/crates/livi-ui/ui/theme.slint
++++ b/native/crates/livi-ui/ui/theme.slint
+@@ -90,9 +90,14 @@ export global Icons {
+     in property <image> phone: @image-url("icons/SmartphoneOutlined.svg");
+     // The top row's: phone, hands-free link, USB stick.
+     in property <image> link-phone: @image-url("icons/SmartphoneOutlined.svg");
++    in property <image> link-usb: @image-url("icons/Usb.svg");
+     in property <image> bluetooth: @image-url("icons/BluetoothOutlined.svg");
+     in property <image> usb: @image-url("icons/Usb.svg");
+     in property <image> music: @image-url("icons/MusicNoteOutlined.svg");
++    in property <image> folder: @image-url("icons/FolderOutlined.svg");
++    in property <image> film: @image-url("icons/MonitorOutlined.svg");
++    in property <image> radio: @image-url("icons/RadioOutlined.svg");
++    in property <image> airplay: @image-url("icons/TvOutlined.svg");
+     in property <image> previous: @image-url("icons/SkipPrevious.svg");
+     in property <image> play: @image-url("icons/PlayArrow.svg");
+     in property <image> pause: @image-url("icons/Pause.svg");
+diff --git a/native/crates/livi-ui/ui/top_bar.slint b/native/crates/livi-ui/ui/top_bar.slint
+index ebdb58b5..d90cb611 100644
+--- a/native/crates/livi-ui/ui/top_bar.slint
++++ b/native/crates/livi-ui/ui/top_bar.slint
+@@ -137,7 +137,7 @@ export component TopBar inherits Rectangle {
+     }
+     if root.on-home: Link {
+         x: root.links-x + 42px;
+-        source: Icons.usb;
++        source: Icons.link-usb;
+         on: Links.usb;
+     }
+     if !root.on-home: Rectangle {
