@@ -131,7 +131,7 @@ export component CompactSetupPage inherits Rectangle {
         width: root.width - self.x - 92px;
         height: root.head-h;
         text: SetupState.title;
-        color: SetupState.can-back && way-back.pressed ? Theme.primary : Theme.text;
+        color: SetupState.can-back && way-back.lit ? Theme.primary : Theme.text;
         font-size: 16px;
         font-weight: Theme.weight-strong;
         vertical-alignment: center;

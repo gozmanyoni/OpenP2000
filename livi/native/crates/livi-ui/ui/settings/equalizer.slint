@@ -101,7 +101,7 @@ export component EqualizerBody inherits Rectangle {
             clicked => { root.open-reset(); }
         }
         Rectangle { horizontal-stretch: 1; }
-        // The small panel has room for the band's value only.
+        // The small panel has room for one: the band's name, its value while adjusting.
         if !Ui.compact: Text {
             text: !root.has-sel ? "Turn to choose a band" : root.adjusting ? "Turn to set, push to finish" : "Push to adjust";
             color: Theme.text-secondary;
@@ -109,7 +109,7 @@ export component EqualizerBody inherits Rectangle {
             vertical-alignment: center;
         }
         if root.has-sel: Text {
-            text: Ui.compact ? root.names[root.sel] : root.texts[root.sel] + " at " + root.names[root.sel];
+            text: Ui.compact ? (root.adjusting ? root.texts[root.sel] : root.names[root.sel]) : root.texts[root.sel] + " at " + root.names[root.sel];
             color: root.adjusting && !Theme.flat ? Theme.primary : Theme.text;
             font-size: Metrics.row-font;
             font-weight: Theme.weight-strong;
@@ -117,15 +117,20 @@ export component EqualizerBody inherits Rectangle {
         }
     }
 
-    // The selected band's column.
+    // The selected band's column (small panel: a lit tile while adjusting).
     if root.has-sel: Rectangle {
         x: root.plot-x + root.sel * root.col-w;
         y: root.plot-y;
         width: root.col-w;
         height: root.plot-h + root.label-h;
-        background: root.adjusting ? (Theme.flat ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.16)) : #ffffff12;
+        background: root.adjusting && !Theme.flat ? Theme.primary.with-alpha(0.16) : #ffffff12;
         border-width: root.adjusting && !Theme.flat ? 1px : 0px;
         border-color: Theme.primary;
+        if Theme.flat && root.adjusting: TileFace {
+            width: 100%;
+            height: 100%;
+            lit: true;
+        }
     }
 
     // dB lines and their labels: +12, +6, 0, -6, -12.
@@ -206,17 +211,16 @@ export component EqualizerBody inherits Rectangle {
     }
 
     // The dots, the selected one larger (white-edged while adjusting). The small
-    // panel: red, the selected one a lit tile's grey (solid, the
-    // curve runs behind it).
+    // panel: red and smaller, the selected one white.
     for g[i] in root.gains: Rectangle {
         property <bool> on: i == root.sel;
-        property <length> size: self.on ? 18px : 12px;
+        property <length> size: Ui.compact ? (self.on ? 14px : 9px) : self.on ? 18px : 12px;
         x: root.plot-x + (i + 0.5) * root.col-w - self.size / 2;
         y: root.plot-y + root.gy(g) - self.size / 2;
         width: self.size;
         height: self.size;
         border-radius: self.size / 2;
-        background: self.on != Theme.flat ? Theme.primary : Theme.flat ? Theme.background.mix(Theme.text, 0.58) : Theme.text;
+        background: self.on != Theme.flat ? Theme.primary : Theme.text;
         border-width: Theme.flat ? 0px : 2px;
         border-color: self.on && root.adjusting ? #ffffff : Theme.primary;
     }

@@ -994,6 +994,11 @@ struct Controller {
     // Built on first use: the schema is only needed once Settings is opened.
     settings: std::cell::OnceCell<Settings>,
     route: Vec<usize>,
+    /// The small panel: the focus and the scroll position of each page above the open one.
+    trail: Vec<(i32, f32)>,
+    /// `--check` only: the small panel's pages start on Back, without the Home stop, as the
+    /// wide one's do, so that the same checks go through both. `small_order_checks` is without.
+    from_back: bool,
     /// The route's length on the page a Home tile opened: Back there leads Home,
     /// not to the settings page above it.
     entry: usize,
@@ -1118,6 +1123,8 @@ impl Controller {
         Self {
             settings: std::cell::OnceCell::new(),
             route: vec![],
+            trail: vec![],
+            from_back: false,
             entry: 0,
             rows: vec![],
             state: Self::stand_alone_state(),
@@ -1674,9 +1681,7 @@ impl Controller {
         let Some(next) = next.filter(|_| ui.get_page() == Page::Settings) else {
             return self.redraw_settings(ui);
         };
-        self.route.push(next);
-        self.settings_screen(ui);
-        self.enter_main(ui);
+        self.enter_child(ui, next);
     }
 
     /// Settings > Car > Wheel buttons or a page of it is on the screen.
@@ -1787,6 +1792,7 @@ impl Controller {
             .screen(&self.route, &self.state, &Strings::new("en"))
         else {
             self.route.clear();
+            self.trail.clear();
             return self.settings_screen(ui);
         };
         match screen {
@@ -1992,10 +1998,41 @@ impl Controller {
     /// Opens a child page of the open page (the Equalizer's Preset and Reset).
     fn open_child(&mut self, ui: &AppWindow, child: usize) {
         if self.settings().opens(&self.route, child) {
-            self.route.push(child);
-            self.settings_screen(ui);
-            self.enter_main(ui);
+            self.enter_child(ui, child);
         }
+    }
+
+    /// The small panel's order: a page starts on its first item, before it are Home and Back,
+    /// and the way back leads to where the page was left.
+    fn small_order(&self, ui: &AppWindow) -> bool {
+        ui.global::<Ui>().get_compact() && !self.from_back
+    }
+
+    /// The open page's child `node`, from its top.
+    fn enter_child(&mut self, ui: &AppWindow, node: usize) {
+        let s = ui.global::<SettingsState>();
+        self.trail.push((ui.global::<Focus>().get_main_index(), s.get_scroll()));
+        self.route.push(node);
+        // An empty wheel button's page waits for its press at once.
+        let waits = self.settings().node(&self.route).and_then(|n| buttons::opened(n, &telemetry_setting::wheel_buttons()));
+        self.change(waits);
+        self.settings_screen(ui);
+        s.set_scroll(0.0);
+        self.enter_main(ui);
+    }
+
+    /// The page above the open one; on the small panel as it was left.
+    fn leave_child(&mut self, ui: &AppWindow) {
+        let popped = self.route.pop();
+        let left = self.trail.pop();
+        self.settings_screen(ui);
+        self.enter_main(ui);
+        if let Some((focus, scroll)) = left.filter(|_| self.small_order(ui)) {
+            let last = (self.target_count(ui) - 1).max(0);
+            ui.global::<Focus>().set_main_index(focus.clamp(0, last));
+            ui.global::<SettingsState>().set_scroll(scroll);
+        }
+        self.refocus(ui, popped);
     }
 
     /// Back on the Equalizer graph from its Preset or Reset page: the focus
@@ -2092,10 +2129,14 @@ impl Controller {
         let f = ui.global::<Focus>();
         f.set_zone(FocusZone::Main);
         f.set_editing(false);
+        f.set_top_home(false);
         // (the recorder's pages begin with their first row, as there is something to see of it)
         let drives = self.on_drives(ui) && self.drive_pages.stops() > 0;
         let gauge = self.drive_pages.gauge_stop().filter(|_| drives);
-        f.set_main_index(gauge.map_or(i32::from(drives), |stop| stop as i32));
+        // The small panel's pages begin with their first item too, if they have one; Back and
+        // Home are before it.
+        let first = self.small_order(ui) && ui.get_page() != Page::Home && self.target_count(ui) > 1;
+        f.set_main_index(gauge.map_or(i32::from(drives || first), |stop| stop as i32));
         self.drives_moved(ui);
     }
 
@@ -2241,6 +2282,7 @@ impl Controller {
             ui.global::<SetupState>().set_shown(!flow.hidden);
         }
         self.route.clear();
+        self.trail.clear();
         self.entry = 0;
         ui.set_simulator_replay_active(false);
         ui.set_page(page);
@@ -2248,6 +2290,7 @@ impl Controller {
             // Also the parts whose changes do not redraw the pages (signals).
             self.follow_core_state(ui);
             self.settings_screen(ui);
+            ui.global::<SettingsState>().set_scroll(0.0);
         } else {
             // Settings left: a password shown on SSH access, or the Wi-Fi password on
             // Web interface, is forgotten.
@@ -2281,6 +2324,7 @@ impl Controller {
         };
         // (Back there leads Home, not to Settings)
         self.route = vec![at];
+        self.trail.clear();
         self.entry = 1;
         let is = |n: &livi_ui_model::settings::node::Node| page.is_some() && n.route_key() == page;
         if let Some(row) = self.settings().node(&self.route).and_then(|v| v.children().iter().position(is)) {
@@ -2376,10 +2420,7 @@ impl Controller {
             return self.drives_moved(ui);
         }
         if ui.get_page() == Page::Settings && self.route.len() > self.entry {
-            let popped = self.route.pop();
-            self.settings_screen(ui);
-            self.enter_main(ui);
-            self.refocus(ui, popped);
+            self.leave_child(ui);
         } else if ui.get_page() == Page::Media {
             // One step up; Home from the sources, or from the phone when it is the only one.
             self.media_back(ui);
@@ -2428,13 +2469,13 @@ impl Controller {
                             } else if self.is_restart(row.node) {
                                 return self.ask(ui, phones::Confirm::restart());
                             } else if self.settings().opens(&self.route, row.node) {
-                                self.route.push(row.node);
-                                // An empty wheel button's page waits for its press at once.
-                                let waits = self.settings().node(&self.route).and_then(|n| buttons::opened(n, &telemetry_setting::wheel_buttons()));
-                                self.change(waits);
+                                return self.enter_child(ui, row.node);
                             }
                             self.settings_screen(ui);
-                            self.enter_main(ui);
+                            // (the small panel: it stays on the row)
+                            if !self.small_order(ui) {
+                                self.enter_main(ui);
+                            }
                         }
                     }
                     ScreenKind::Select => {
@@ -2444,10 +2485,7 @@ impl Controller {
                             &self.state,
                             &Strings::new("en"),
                         ));
-                        let popped = self.route.pop();
-                        self.settings_screen(ui);
-                        self.enter_main(ui);
-                        self.refocus(ui, popped);
+                        self.leave_child(ui);
                     }
                     ScreenKind::Drives => self.drives_push(ui, index + 1),
                     ScreenKind::Number if index == 0 || index == 2 => {
@@ -2914,6 +2952,51 @@ impl Controller {
         true
     }
 
+    /// The small panel's Home button, at the right of the top row. The knob's order is
+    /// the screen's: Back, Home, then the page's own stops. Whether the key was for it.
+    fn top_home_key(&mut self, ui: &AppWindow, code: &str) -> bool {
+        let f = ui.global::<Focus>();
+        let on = f.get_top_home();
+        f.set_top_home(false);
+        // (the Car page's only stop is Home already)
+        let there = self.small_order(ui)
+            && !ui.get_nav_hidden()
+            && !matches!(ui.get_page(), Page::Home | Page::Interaction | Page::Car)
+            && !self.on_drives(ui)
+            && f.get_zone() == FocusZone::Main
+            && !f.get_editing();
+        if !there {
+            return false;
+        }
+        let back = matches!(code, "ArrowLeft" | "ArrowUp");
+        let on_way = matches!(code, "ArrowRight" | "ArrowDown");
+        match f.get_main_index() {
+            0 if on && code == "Enter" => {
+                self.activations += 1;
+                self.home(ui);
+                true
+            }
+            // To Back, which is the stop it already has.
+            0 if on && back => true,
+            // On to the page's first stop, if it has one.
+            0 if on && on_way => {
+                let last = self.target_count(ui) <= 1;
+                f.set_top_home(last);
+                last
+            }
+            0 if on_way => {
+                f.set_top_home(true);
+                true
+            }
+            // From the first stop: the page's own step takes the knob off it.
+            1 if back => {
+                f.set_top_home(true);
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn key(&mut self, ui: &AppWindow, text: &str, down: bool) -> bool {
         let Some(code) = key_code(text) else {
             return false;
@@ -2986,6 +3069,13 @@ impl Controller {
         if repeat && code == "Enter" {
             return true;
         }
+        // Over a film the first turn or push only brings the controls up.
+        if self.media_own(ui) && code != "Escape" && self.media_wake(ui) {
+            return true;
+        }
+        if self.top_home_key(ui, code) {
+            return true;
+        }
         // The Equalizer graph has its own knob handling (`dsp_eq::knob`):
         // turning (Left/Right on the P2000) or tilting moves or adjusts.
         if ui.get_page() == Page::Settings
@@ -3001,10 +3091,6 @@ impl Controller {
                 _ => return true,
             };
             self.equalizer_knob(ui, input);
-            return true;
-        }
-        // Over a film the first turn or push only brings the controls up.
-        if self.media_own(ui) && code != "Escape" && self.media_wake(ui) {
             return true;
         }
         let f = ui.global::<Focus>();
@@ -3053,7 +3139,15 @@ impl Controller {
             Outcome::MainStep(d) | Outcome::RowStep(d) => {
                 let count = self.target_count(ui);
                 if count > 0 {
-                    let to = (f.get_main_index() + d).clamp(0, count - 1);
+                    let at = f.get_main_index();
+                    let to = if ui.get_page() == Page::Home && ui.global::<CarState>().get_fitted() {
+                        // The Car page's button, the last one, is at the top left: before the first tile.
+                        let car = count - 1;
+                        let to = (if at == car { -1 } else { at } + d).clamp(-1, car - 1);
+                        if to < 0 { car } else { to }
+                    } else {
+                        (at + d).clamp(0, count - 1)
+                    };
                     f.set_main_index(to);
                     self.drives_moved(ui);
                     if self.media_own(ui) {
@@ -3327,6 +3421,7 @@ fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
 
 fn dispatch(ui: &AppWindow, name: &str, down: bool) -> Result<(), String> {
     let text = key_text(name)?;
+    ui.global::<Focus>().set_touched(false);
     ui.window().dispatch_event(if down {
         WindowEvent::KeyPressed { text }
     } else {
@@ -3339,6 +3434,11 @@ fn dispatch(ui: &AppWindow, name: &str, down: bool) -> Result<(), String> {
 /// Hands the window what a touch line came to; whether there was anything.
 fn dispatch_touch(ui: &AppWindow, events: Vec<WindowEvent>) -> bool {
     let any = !events.is_empty();
+    if any {
+        let f = ui.global::<Focus>();
+        f.set_touched(true);
+        f.set_top_home(false);
+    }
     for event in events {
         ui.window().dispatch_event(event);
         advance(16);
@@ -3896,7 +3996,15 @@ fn car_page_checks(
     assert_eq!(ui.get_page(), Page::Home);
     assert!(c.borrow_mut().porsche_fitted(ui) && !c.borrow_mut().porsche_fitted(ui), "a frame for the first word only");
     turn_past()?;
-    assert_eq!(f.get_main_index(), tiles, "the last stop");
+    assert_eq!(f.get_main_index(), tiles - 1, "not after the last tile");
+    tap(ui, "Home")?;
+    assert_eq!(f.get_main_index(), 0, "Home starts on its first tile");
+    tap(ui, "Left")?;
+    tap(ui, "Left")?;
+    assert_eq!(f.get_main_index(), tiles, "before the first tile, as on the screen");
+    tap(ui, "Right")?;
+    assert_eq!(f.get_main_index(), 0);
+    tap(ui, "Left")?;
     capture("compact-home-car")?;
     tap(ui, "Enter")?;
     assert_eq!((ui.get_page(), f.get_main_index()), (Page::Car, 0));
@@ -3935,6 +4043,97 @@ fn car_page_checks(
     Ok(())
 }
 
+/// The knob's order on the small panel (`Controller::small_order`): a page starts on its first
+/// item, before that are Home and Back; the way back leads to the row and the scroll position the
+/// page was left with; a finger takes the light off the top row. From and back to Home.
+fn small_order_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let f = ui.global::<Focus>();
+    let s = ui.global::<SettingsState>();
+    let at = || (f.get_main_index(), f.get_top_home());
+    let depth = || c.borrow().route.len();
+    let print = |v: &Value| v["frame_fingerprint"].clone();
+    c.borrow_mut().from_back = false;
+    tap(ui, "Home")?;
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), at()), (Page::Settings, (1, false)), "on the first row");
+    let first = capture("compact-order-first")?;
+    tap(ui, "Left")?;
+    assert_eq!(at(), (0, true), "then Home");
+    let home = capture("compact-order-home")?;
+    tap(ui, "Left")?;
+    assert_eq!(at(), (0, false), "then Back");
+    let back = capture("compact-order-back")?;
+    assert!(print(&first) != print(&home) && print(&home) != print(&back) && print(&first) != print(&back), "each is lit");
+    tap(ui, "Left")?;
+    assert_eq!(at(), (0, false), "and no further");
+    tap(ui, "Right")?;
+    assert_eq!(at(), (0, true));
+    tap(ui, "Right")?;
+    assert_eq!(at(), (1, false));
+    // The last row of a list that scrolls, and back: the same picture. By the key, then by Back.
+    let rows = c.borrow().rows.len() as i32;
+    for _ in 0..rows {
+        tap(ui, "Right")?;
+    }
+    assert_eq!(at(), (rows, false));
+    let left = capture("compact-order-last-row")?;
+    assert!(s.get_scroll() < 0.0, "the list scrolls");
+    for by_key in [true, false] {
+        tap(ui, "Enter")?;
+        assert_eq!((depth(), at(), s.get_scroll()), (1, (1, false), 0.0), "a child page from its top");
+        if by_key {
+            tap(ui, "Escape")?;
+        } else {
+            tap(ui, "Left")?;
+            tap(ui, "Left")?;
+            tap(ui, "Enter")?;
+        }
+        assert_eq!((depth(), at()), (0, (rows, false)), "the row it was left on");
+        assert_eq!(print(&capture("compact-order-returned")?), print(&left), "scrolled as before");
+    }
+    // Settings opened anew starts at the top; Home by a push on it.
+    for _ in 0..rows {
+        tap(ui, "Left")?;
+    }
+    assert_eq!(at(), (0, true));
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), at()), (Page::Home, (0, false)), "a push on Home");
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    assert_eq!((at(), s.get_scroll()), ((1, false), 0.0));
+    // A finger: neither Home nor Back stays lit.
+    tap(ui, "Left")?;
+    dispatch_touch(ui, vec![WindowEvent::PointerExited]);
+    assert!(!f.get_top_home() && f.get_touched());
+    tap(ui, "Home")?;
+    assert!(!f.get_touched());
+    // The phone's page starts on play, and has the same way out.
+    turn_to(ui, HomeTile::Media)?;
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), at()), (Page::Media, (2, false)), "on play");
+    tap(ui, "Left")?;
+    tap(ui, "Left")?;
+    assert_eq!(at(), (0, true));
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Home);
+    // A page with nothing but Back and Home.
+    turn_to(ui, HomeTile::Phone)?;
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), at()), (Page::Projection, (0, false)));
+    tap(ui, "Right")?;
+    tap(ui, "Right")?;
+    assert_eq!(at(), (0, true));
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Home);
+    c.borrow_mut().from_back = true;
+    Ok(())
+}
+
 /// The small panel's Home and top row (`Ui.compact`): every tile opens
 /// its own page, pushed and touched where it is drawn; Back leads Home from
 /// there and up one page from a page below it; the top row's Home and
@@ -3953,7 +4152,10 @@ fn compact_checks(
         if ui.get_page() == Page::Settings {
             assert_eq!(s.get_title(), "Settings", "tile {i}");
         }
-        assert_eq!(f.get_main_index(), 0, "tile {i}: on Back, as every page starts");
+        // (the phone's page: on play)
+        let start = if tile == Some(HomeTile::Media) { 2 } else { 0 };
+        assert_eq!(f.get_main_index(), start, "tile {i}: on Back, as every page starts here");
+        f.set_main_index(0);
     };
     let (width, height) = (ui.global::<Ui>().get_width(), ui.global::<Ui>().get_height());
     let home_button = (width - 20.0, 18.0);
@@ -3981,6 +4183,7 @@ fn compact_checks(
     touch_at(ui, width / 2.0, height / 3.0);
     assert_eq!(ui.get_page(), Page::Home);
     car_page_checks(ui, c, capture)?;
+    small_order_checks(ui, c, capture)?;
     // From Settings itself Back on Connections leads to Settings.
     tap(ui, "Home")?;
     turn_to(ui, HomeTile::Settings)?;
@@ -5987,7 +6190,11 @@ fn media_checks(
     let index = || ui.global::<Focus>().get_main_index();
     assert_eq!(ui.get_page(), Page::Media);
     assert_eq!(c.borrow().target_count(ui), MEDIA_STOPS);
-    assert_eq!(index(), 0, "the page opens on the back chevron");
+    let start = if ui.global::<Ui>().get_compact() { 2 } else { 0 };
+    assert_eq!(index(), start, "the page opens on the back chevron, the small panel's on play");
+    for _ in 0..start {
+        tap(ui, "Left")?;
+    }
     c.borrow_mut().media_sent.clear();
     let mut prints = Vec::new();
     for (i, name) in ["back", "prev", "play", "next"].into_iter().enumerate() {
@@ -6784,6 +6991,7 @@ fn check(
     };
     let zone = || ui.global::<Focus>().get_zone();
     let index = || ui.global::<Focus>().get_main_index();
+    c.borrow_mut().from_back = true;
     c.borrow_mut().home(ui);
     let first = capture("home")?;
     assert_eq!(ui.get_page(), Page::Home);

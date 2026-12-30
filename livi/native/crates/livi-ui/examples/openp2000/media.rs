@@ -651,9 +651,16 @@ impl Menu {
             View::Player | View::Video => self.stop_of(Stop::Play).unwrap_or(0),
             View::Stations => self.tuned_stop(),
             View::Files => self.file_stop(),
-            View::Sources | View::Phone => usize::from(view == View::Sources),
+            View::Sources => 1,
+            View::Phone => self.phone_stop(),
         };
         self.set_focus(start);
+    }
+
+    /// Where the phone's page starts: on the small panel its play button (after Back
+    /// and previous), as the player does; else Back.
+    fn phone_stop(&self) -> usize {
+        if self.short_way { 2 } else { 0 }
     }
 
     pub fn set_focus(&mut self, stop: usize) {
@@ -779,7 +786,7 @@ impl Menu {
             // Drives that turn up while the page has just opened on the phone
             // for want of them: the list, unless the phone plays or is used.
             let fresh = self.asked.is_some_and(|t| now < t + LOOKING);
-            if fresh && stop == 0 && !self.phone_playing && self.sources.len() > 1 {
+            if fresh && stop == self.phone_stop() && !self.phone_playing && self.sources.len() > 1 {
                 self.asked = Some(now - LOOKING);
                 self.go(View::Sources, None);
             }

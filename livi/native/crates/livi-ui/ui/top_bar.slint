@@ -9,8 +9,8 @@
 // and Home ends at the content's margin, Ui.margin; what takes the touch
 // reaches the panel's edge.
 
-import { TileFace } from "tile.slint";
 import { Icons, Theme, Ui } from "theme.slint";
+import { Focus } from "focus.slint";
 
 // What is connected. As on the unit's original system the symbols are always
 // there, and lit while it is so: a phone in CarPlay or Android Auto, a phone's
@@ -35,6 +35,7 @@ export component WayBack inherits Rectangle {
     in property <length> reach;
     // The title beside it is lit with it (the page draws it).
     out property <bool> pressed: touch.pressed;
+    out property <bool> lit: touch.pressed || (root.focused && !Focus.top-home && !Focus.touched);
     callback clicked();
     width: max(Ui.margin + (Ui.compact ? 34px : 52px), root.reach);
     height: Ui.top-row;
@@ -45,8 +46,7 @@ export component WayBack inherits Rectangle {
         width: Ui.compact ? 8px : 14px;
         height: Ui.compact ? 12px : 21px;
         source: @image-url("icons/TitleBack.svg");
-        // The flat look: white with the knob on it too, no item of the page is marked then.
-        colorize: touch.pressed || (root.focused && !Theme.flat) ? Theme.primary : Theme.text;
+        colorize: root.lit ? Theme.primary : Theme.text;
     }
     touch := TouchArea {
         clicked => { root.clicked(); }
@@ -87,7 +87,7 @@ export component PageHeader inherits Rectangle {
         // A title too long for one line gets two smaller ones.
         property <bool> long: self.text.character-count * Ui.top-font * 0.475 > self.width;
         text: root.title;
-        color: root.can-back && way-back.pressed ? Theme.primary : Theme.text;
+        color: root.can-back && (way-back.pressed || (Theme.flat && way-back.lit)) ? Theme.primary : Theme.text;
         font-size: self.long ? Ui.top-font * 0.8125 : Ui.top-font;
         wrap: self.long ? word-wrap : no-wrap;
         font-weight: Theme.weight-strong;
@@ -124,6 +124,7 @@ export component TopBar inherits Rectangle {
     in property <string> clock;
     // On Home the connections, on the other pages the button.
     in property <bool> on-home;
+    in property <bool> home-focused;
     callback home();
     // On Home, at the left: the Car page's button, and the knob on it.
     in property <bool> car;
@@ -162,15 +163,11 @@ export component TopBar inherits Rectangle {
         // Wider than the icon, up to the panel's corner.
         x: 0px;
         width: 2 * Ui.margin + 26px;
-        if root.car-focused || car-touch.pressed: TileFace {
-            lit: true;
-            pressed: car-touch.pressed;
-        }
         Image {
             width: 26px;
             height: 26px;
             source: Icons.car;
-            colorize: Theme.text;
+            colorize: root.car-focused || car-touch.pressed ? Theme.primary : Theme.text;
         }
         car-touch := TouchArea {
             clicked => { root.open-car(); }
@@ -182,7 +179,7 @@ export component TopBar inherits Rectangle {
         Glyph {
             x: parent.width - Ui.margin - self.width * 20 / 24;
             source: Icons.home;
-            lit: touch.pressed;
+            lit: touch.pressed || (root.home-focused && !Focus.touched);
         }
         touch := TouchArea {
             clicked => { root.home(); }

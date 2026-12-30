@@ -81,6 +81,9 @@ export global SettingsState {
     in property <string> eq-curve;
     in property <string> eq-preset;
     in property <[string]> preset-curves;
+    // OpenP2000 (fork only): how far the page is scrolled (0 or less), to be put back
+    // when the knob or a finger comes back to it.
+    in-out property <length> scroll;
     out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
 
     callback back();
@@ -260,6 +263,7 @@ export component SettingsView inherits Rectangle {
 
         flick := Flickable {
             interactive: !SliderGrab.held;
+            content-y <=> SettingsState.scroll;
             vertical-stretch: 1;
             content-height: body.preferred-height;
             body := VerticalLayout {

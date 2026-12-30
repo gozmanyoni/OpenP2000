@@ -125,7 +125,7 @@ export component AppWindow inherits Window {
     callback seek(float);
     callback spectrum-changed(bool);
 
-    property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && (root.local-video || MediaMenu.view == MediaMenuView.video));
+    out property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && (root.local-video || MediaMenu.view == MediaMenuView.video));
     property <bool> nav-asleep;
     // While reversing the reverse view covers the window: what lies under it
     // is not drawn (no cost, and no picture under a see-through camera area).
@@ -374,6 +374,8 @@ export component AppWindow inherits Window {
         clock: root.clock;
         car: CarState.fitted;
         car-focused: Focus.zone == FocusZone.main && Focus.main-index == root.home-tiles.length;
+        // (the Car page has no Back: Home is its only stop)
+        home-focused: (Focus.top-home || root.page == Page.car) && Focus.main(0);
         open-car => { CarState.open(); }
         home => {
             root.page = Page.home;
