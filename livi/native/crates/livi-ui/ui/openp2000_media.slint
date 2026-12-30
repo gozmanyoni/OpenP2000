@@ -19,6 +19,7 @@ import { RoundButton, Transport } from "media_parts.slint";
 import { StationBadge } from "dab.slint";
 import { Progress } from "media.slint";
 import { CompactHeader } from "top_bar.slint";
+import { TileFace } from "tile.slint";
 
 export enum MediaMenuView { off, list, player, video }
 export enum MediaMenuIcon { none, phone, usb, radio, airplay, folder, note, film, scan }
@@ -31,6 +32,10 @@ export struct MediaMenuRow {
     icon: MediaMenuIcon,
     // This is what plays.
     on: bool,
+    // The small panel's sources: a red dot before the icon of the one that plays
+    // (only that icon makes room), and "Now playing", a lit tile with a gap under it.
+    dot: bool,
+    now: bool,
     star: bool,
     opens: bool,
     has-badge: bool,
@@ -169,10 +174,27 @@ component MenuList inherits Rectangle {
         x: Metrics.pad-x + (Ui.compact ? 0px : 0.5rem);
         y: Ui.compact ? Ui.top-row + 4px + (MediaMenu.notice == "" ? 0px : Metrics.row-h) : head.y + head.height + Metrics.header-mb;
         width: root.list-w - 2 * Metrics.pad-x - (Ui.compact ? 0px : 1rem);
-        height: Metrics.row-h * MediaMenu.rows.length;
-        for r[i] in MediaMenu.rows: row := RowFrame {
-            y: i * Metrics.row-h;
+        property <length> gap: MediaMenu.rows.length > 0 && MediaMenu.rows[0].now ? 10px : 0px;
+        // With the gap a full list has slightly lower rows.
+        property <length> row-h: self.gap == 0px ? Metrics.row-h :
+            min(Metrics.row-h, floor((MediaMenu.fit * Metrics.row-h - self.gap) / MediaMenu.rows.length / 1px) * 1px);
+        pure function row-at(y: length) -> int {
+            return self.gap == 0px ? floor(y / self.row-h) :
+                y < self.row-h + self.gap / 2 ? 0 : max(1, floor((y - self.gap) / self.row-h));
+        }
+        height: self.row-h * MediaMenu.rows.length + self.gap;
+        if self.gap > 0px: TileFace {
+            y: 0px;
             width: parent.width;
+            height: list.row-h;
+            lit: true;
+        }
+        for r[i] in MediaMenu.rows: row := RowFrame {
+            y: i * list.row-h + (i > 0 ? list.gap : 0px);
+            width: parent.width;
+            height: list.row-h;
+            lead: r.dot ? 13px : 0px;
+            dot: r.dot;
             label: r.label;
             has-icon: !r.has-badge && r.icon != MediaMenuIcon.none;
             icon: r.icon == MediaMenuIcon.phone ? Icons.phone :
@@ -191,7 +213,7 @@ component MenuList inherits Rectangle {
             badge-color: r.badge;
             badge-has-logo: r.has-logo;
             badge-logo: r.logo;
-            last: MediaMenu.first + i + 1 >= MediaMenu.total;
+            last: r.now || MediaMenu.first + i + 1 >= MediaMenu.total;
             focused: Focus.main(MediaMenu.first + i + 1);
             if r.star: Image {
                 y: (parent.height - self.height) / 2;
@@ -213,7 +235,7 @@ component MenuList inherits Rectangle {
         if Ui.compact: Rectangle {
             for r[i] in MediaMenu.rows: Rectangle {
                 x: Metrics.row-pad;
-                y: (i + 1) * Metrics.row-h - 2px;
+                y: (i + 1) * list.row-h + (i > 0 ? list.gap : 0px) - 2px;
                 width: r.on ? parent.width - 2 * Metrics.row-pad : 0px;
                 height: 2px;
                 background: Theme.primary;
@@ -240,7 +262,7 @@ component MenuList inherits Rectangle {
             }
             clicked => {
                 if (!self.dragged) {
-                    MediaMenu.pick(MediaMenu.first + 1 + floor(self.mouse-y / Metrics.row-h));
+                    MediaMenu.pick(MediaMenu.first + 1 + list.row-at(self.mouse-y));
                 }
             }
         }

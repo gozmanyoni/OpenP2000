@@ -485,6 +485,8 @@ mod frame_log {
     }
 }
 
+/// `--demo`: the phone's song is paused, or another source plays.
+static DEMO_PHONE_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The sample data's pairing request (0: none); a new number is a new request.
 static DEMO_PAIRING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -1062,6 +1064,7 @@ impl Controller {
         }
         let mut state = Self::stand_alone_state();
         let ask = DEMO_PAIRING.load(std::sync::atomic::Ordering::Relaxed);
+        let playing = !DEMO_PHONE_PAUSED.load(std::sync::atomic::Ordering::Relaxed);
         if ask > 0 {
             state["interaction"] = json!({"kind":"pairing","id":ask,"name":"Demo phone","mac":"AA:00:00:00:00:01","passkey":123456});
         }
@@ -1070,7 +1073,7 @@ impl Controller {
                 {"id":"aa:00:00:00:00:01","name":"Demo phone","protocol":"androidauto","status":"active","session":1,"bluetooth":true},
                 {"id":"aa:00:00:00:00:02","name":"Second phone","protocol":"carplay","status":"offline"},
             ],
-            "nowPlaying": {"title":"A Rather Long Title of a Song","artist":"The Artist","album":"The Album","playing":true},
+            "nowPlaying": {"title":"A Rather Long Title of a Song","artist":"The Artist","album":"The Album","playing":playing},
             "library": {"volumes":[{"kind":"removable","path":"/media/usb/MUSIC"}]},
             "system": {"utcOffsetMinutes":60},
         }));
@@ -2287,9 +2290,11 @@ impl Controller {
         if let (Some(core), Some(action)) = (&self.core, local) {
             return core.act(action);
         }
-        match &self.core {
-            Some(core) => core.act(Action::PhoneMedia { control }),
-            None => self.unavailable_actions += 1,
+        let action = Action::PhoneMedia { control };
+        if let Some(core) = &self.core {
+            core.act(action);
+        } else if !self.media_demo_phone(&action) {
+            self.unavailable_actions += 1;
         }
     }
 

@@ -163,3 +163,58 @@ fn the_controls_go_by_themselves_only_while_the_film_runs() {
     assert_eq!(m.wait(now), None, "paused: they stay");
     assert!(m.overlay);
 }
+
+fn small(state: &Value) -> Menu {
+    let mut m = Menu { fit: 5, short_way: true, ..Menu::default() };
+    m.open(state);
+    m
+}
+
+#[test]
+fn the_small_panel_goes_from_what_plays_to_the_sources_and_home() {
+    let mut phone = drive(json!({}));
+    phone["nowPlaying"] = json!({"playing": true, "player": "phone", "title": "Song"});
+    let stick = drive(json!({"active": true, "playing": true, "file": format!("{ROOT}/A/a.mp3")}));
+    for (state, player) in [(&phone, View::Phone), (&stick, View::Player), (&radio(true, 2), View::Player)] {
+        let mut m = small(state);
+        assert_eq!(m.view, player);
+        assert!(!m.back().leave);
+        assert_eq!((m.view, m.focus, m.items()[0]), (View::Sources, Some(1), Item::Playing));
+        // "Now playing" leads to the same player, and Back from it to the sources again.
+        assert_eq!(m.activate(1), Step::default());
+        assert_eq!(m.view, player);
+        assert!(!m.back().leave);
+        assert!(m.back().leave, "Home from the sources");
+    }
+    // Paused: the sources, with the row.
+    let m = small(&drive(json!({"active": true, "playing": false, "file": format!("{ROOT}/A/a.mp3")})));
+    assert_eq!((m.view, m.items()[0], m.now()), (View::Sources, Item::Playing, Some((Kind::Usb, false))));
+    // Nothing loaded: no row.
+    assert_eq!(small(&drive(json!({}))).items()[0], Item::Source(0));
+    // The phone alone: its page, then Home.
+    let mut m = small(&State::filled(json!({})));
+    assert_eq!(m.view, View::Phone);
+    assert!(m.back().leave);
+}
+
+#[test]
+fn on_the_small_panel_a_source_opens_on_its_list_and_starts_nothing() {
+    let find = |m: &Menu, kind| m.items().iter().position(|i| matches!(i, Item::Source(n) if m.sources[*n].kind == kind)).unwrap() + 1;
+    for playing in [true, false] {
+        let mut m = small(&drive(json!({"active": true, "playing": playing, "file": format!("{ROOT}/A/a.mp3")})));
+        if playing {
+            m.back();
+        }
+        let step = m.activate(find(&m, Kind::Usb));
+        assert_eq!((m.view, step.actions), (View::Files, vec![Action::FilesOpen { path: ROOT.into() }]));
+        assert!(!m.items().contains(&Item::Now));
+        let mut m = small(&radio(playing, 2));
+        if playing {
+            m.back();
+        }
+        let step = m.activate(find(&m, Kind::Dab));
+        assert_eq!((m.view, step.actions), (View::Stations, vec![]));
+        assert!(!m.back().leave, "to the sources");
+        assert_eq!(m.view, View::Sources);
+    }
+}

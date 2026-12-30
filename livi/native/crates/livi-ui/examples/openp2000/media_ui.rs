@@ -137,6 +137,15 @@ impl Controller {
         }
     }
 
+    /// The phone page's buttons with `--demo`. Returns whether they were taken.
+    pub fn media_demo_phone(&mut self, action: &Action) -> bool {
+        if self.core.is_none() && self.media.demo {
+            media_demo::answer(&mut self.media.fed, action);
+            self.media.demo_changed = true;
+        }
+        self.media.demo_changed
+    }
+
     fn media_send(&mut self, actions: Vec<Action>) {
         for action in actions {
             match &self.core {
@@ -168,6 +177,7 @@ impl Controller {
             self.media.fed = media_demo::start();
         }
         self.media.menu.fit = ui.global::<MediaMenu>().get_fit().max(1) as usize;
+        self.media.menu.short_way = ui.global::<super::Ui>().get_compact();
         let actions = self.with_media(Menu::open);
         self.media_send(actions);
         self.media_show(ui);
@@ -355,6 +365,8 @@ impl Controller {
 
     pub fn media_tick(&mut self, ui: &AppWindow) {
         if std::mem::take(&mut self.media.demo_changed) {
+            super::DEMO_PHONE_PAUSED.store(!media_demo::phone_plays(&self.media.fed), Ordering::Relaxed);
+            self.follow_core_state(ui);
             self.media_changed(ui);
         }
         if self.media.menu.tick(Instant::now()) {
@@ -608,6 +620,15 @@ impl Controller {
     }
 }
 
+/// A name for a row's right side.
+fn short(name: &str) -> slint::SharedString {
+    const MOST: usize = 24;
+    if name.chars().count() <= MOST {
+        return name.into();
+    }
+    format!("{}…", name.chars().take(MOST - 1).collect::<String>().trim_end()).into()
+}
+
 fn row(menu: &Menu, logos: &mut HashMap<u32, (ArtKey, Option<slint::Image>)>, item: Item) -> MediaMenuRow {
     let plain = |label: &str, icon| MediaMenuRow {
         label: label.into(),
@@ -615,6 +636,12 @@ fn row(menu: &Menu, logos: &mut HashMap<u32, (ArtKey, Option<slint::Image>)>, it
         ..Default::default()
     };
     match item {
+        Item::Playing => MediaMenuRow {
+            opens: true,
+            now: true,
+            detail: short(&menu.now_name()),
+            ..plain("Now playing", MediaMenuIcon::Note)
+        },
         Item::Source(i) => {
             let src = &menu.sources[i];
             let usb = src.kind == Kind::Usb;
@@ -628,6 +655,21 @@ fn row(menu: &Menu, logos: &mut HashMap<u32, (ArtKey, Option<slint::Image>)>, it
                 Kind::AirPlay => ("AirPlay", MediaMenuIcon::Airplay, menu.air.active),
             };
             let on = on || (usb && menu.files.playing && file.starts_with(src.root.as_str()));
+            if menu.short_way {
+                // One source at a time.
+                let plays = on && menu.now() == Some((src.kind, true));
+                return MediaMenuRow {
+                    opens: true,
+                    dot: plays,
+                    detail: match src.kind {
+                        Kind::Dab if menu.slow => "Stick too slow".into(),
+                        Kind::AirPlay if on && !plays => "Connected".into(),
+                        Kind::Usb => short(&src.name),
+                        _ => Default::default(),
+                    },
+                    ..plain(if usb { "USB" } else { label }, icon)
+                };
+            }
             MediaMenuRow {
                 on,
                 opens: true,

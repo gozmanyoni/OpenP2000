@@ -99,6 +99,11 @@ impl Bench<'_> {
         MediaMenu::get(self.ui).get_rows().iter().map(|r| r.label.into()).collect()
     }
 
+    /// The small panel: its sources begin with "Now playing" (`Menu::short_way`).
+    fn small(&self) -> bool {
+        crate::Ui::get(self.ui).get_compact()
+    }
+
     fn message(&self) -> String {
         MediaMenu::get(self.ui).get_message().into()
     }
@@ -190,7 +195,13 @@ fn sources(b: &Bench, capture: Capture) -> Check {
     b.feed(all.clone());
     b.open()?;
     assert_eq!((b.view(), b.title().as_str(), b.at()), (MediaMenuView::List, "Media", 1));
-    assert_eq!(b.labels(), ["Phone", "DAB+ radio", "ROADTRIP", "WORK", "AirPlay"]);
+    if b.small() {
+        assert_eq!(b.labels(), ["Phone", "DAB+ radio", "USB", "USB", "AirPlay"]);
+        let names: Vec<_> = MediaMenu::get(b.ui).get_rows().iter().map(|r| r.detail.to_string()).collect();
+        assert_eq!(names, ["", "", "ROADTRIP", "WORK", ""], "the drives' names at the right");
+    } else {
+        assert_eq!(b.labels(), ["Phone", "DAB+ radio", "ROADTRIP", "WORK", "AirPlay"]);
+    }
     let one = capture("media-menu-sources")?["frame_fingerprint"].clone();
     b.to(3)?;
     assert_ne!(capture("media-menu-sources-usb")?["frame_fingerprint"], one);
@@ -216,13 +227,26 @@ fn sources(b: &Bench, capture: Capture) -> Check {
     assert_eq!(b.view(), MediaMenuView::Off);
     b.ui.invoke_media_back();
     assert_eq!((b.view(), b.at()), (MediaMenuView::List, 1), "touching the chevron");
-    assert_eq!(MediaMenu::get(b.ui).get_rows().row_data(0).unwrap().detail.as_str(), "Playing");
+    let row = |i| MediaMenu::get(b.ui).get_rows().row_data(i).unwrap();
+    let below = i32::from(b.small());
+    if b.small() {
+        assert_eq!((row(0).label.as_str(), row(0).detail.as_str(), row(0).now), ("Now playing", "Song", true));
+        let dots: Vec<_> = MediaMenu::get(b.ui).get_rows().iter().map(|r| r.dot).collect();
+        assert_eq!(dots, [false, true, false, false, false], "one dot, on the phone; five rows fit");
+        capture("media-menu-sources-playing")?;
+        b.push(1)?;
+        assert_eq!(b.view(), MediaMenuView::Off, "Now playing: the phone's page");
+        tap(b.ui, "Escape")?;
+        assert_eq!((b.view(), b.at()), (MediaMenuView::List, 1));
+    } else {
+        assert_eq!(row(0).detail.as_str(), "Playing");
+    }
     // Touch: a row opens, the chevron leads back.
-    MediaMenu::get(b.ui).invoke_pick(3);
+    MediaMenu::get(b.ui).invoke_pick(3 + below);
     assert_eq!((b.view(), b.title().as_str()), (MediaMenuView::List, "ROADTRIP"));
     assert_eq!(b.sent(), [Action::FilesOpen { path: ROOT.into() }]);
     MediaMenu::get(b.ui).invoke_pick(0);
-    assert_eq!((b.title().as_str(), b.at()), ("Media", 3));
+    assert_eq!((b.title().as_str(), b.at()), ("Media", 3 + below));
     Ok(())
 }
 
@@ -350,17 +374,37 @@ fn drive(b: &Bench, capture: Capture) -> Check {
     // Back: the folder, on the song, with a way back to now playing.
     tap(b.ui, "Escape")?;
     assert!(b.sent().is_empty(), "the folder is open already");
-    assert_eq!((b.view(), b.at()), (MediaMenuView::List, 7), "the song's row, one below the way back");
-    assert_eq!(MediaMenu::get(b.ui).get_total(), TOP.len() as i32 + 1);
-    capture("media-usb-browser-playing")?;
-    b.to(1)?;
-    assert_eq!(b.labels()[0], "Harbour");
-    capture("media-usb-browser-now")?;
+    if b.small() {
+        // That way is the first of the sources here.
+        assert_eq!((b.view(), b.at()), (MediaMenuView::List, 6), "the song's row");
+        assert_eq!(MediaMenu::get(b.ui).get_total(), TOP.len() as i32);
+        capture("media-usb-browser-playing")?;
+        tap(b.ui, "Escape")?;
+        assert_eq!((b.title().as_str(), b.at()), ("Media", 3), "the sources, on the drive");
+        tap(b.ui, "Enter")?;
+        assert_eq!((b.title().as_str(), b.view()), ("ROADTRIP", MediaMenuView::List), "its folders, not the player");
+        b.sent();
+        tap(b.ui, "Escape")?;
+    } else {
+        assert_eq!((b.view(), b.at()), (MediaMenuView::List, 7), "the song's row, one below the way back");
+        assert_eq!(MediaMenu::get(b.ui).get_total(), TOP.len() as i32 + 1);
+        capture("media-usb-browser-playing")?;
+        b.to(1)?;
+        assert_eq!(b.labels()[0], "Harbour");
+        capture("media-usb-browser-now")?;
+    }
     b.push(1)?;
     assert_eq!(b.view(), MediaMenuView::Player);
     // Home and Media again: straight to what plays.
     b.open()?;
     assert_eq!((b.view(), b.title().as_str()), (MediaMenuView::Player, "ROADTRIP"));
+    if b.small() {
+        tap(b.ui, "Escape")?;
+        assert_eq!((b.title().as_str(), b.at()), ("Media", 1), "Back: the sources, on Now playing");
+        tap(b.ui, "Escape")?;
+        assert_eq!(b.ui.get_page(), Page::Home, "and Home");
+        b.open()?;
+    }
     b.feed(on_drive(song(false, json!({}))));
     b.push(3)?;
     assert_eq!(b.sent(), [Action::FilesResume]);
@@ -495,7 +539,7 @@ fn video(b: &Bench, capture: Capture) -> Check {
     // Back: pauses, and the folder is there on the film.
     tap(b.ui, "Escape")?;
     assert_eq!(b.sent(), [Action::FilesPause]);
-    assert_eq!((b.view(), b.at()), (MediaMenuView::List, 9));
+    assert_eq!((b.view(), b.at()), (MediaMenuView::List, if b.small() { 8 } else { 9 }));
     assert!(!b.c.borrow().media_through(b.ui));
     // The question is not asked again; the paused film goes on.
     b.feed(on_drive(film(false, 15_000)));
@@ -508,6 +552,10 @@ fn video(b: &Bench, capture: Capture) -> Check {
     // A CarPlay session: the video layer is let go at once.
     b.feed(on_drive(film(false, 16_000)));
     b.open()?;
+    if b.small() {
+        assert_eq!((b.view(), b.at()), (MediaMenuView::List, 1), "paused: the sources, on Now playing");
+        b.push(1)?;
+    }
     b.push(3)?;
     assert_eq!((b.view(), b.sent()), (MediaMenuView::Video, vec![Action::FilesResume]));
     b.feed(on_drive(film(true, 16_000)));

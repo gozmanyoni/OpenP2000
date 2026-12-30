@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-//! `openp2000_window --demo`: a made-up USB stick, DAB+ receiver and AirPlay switch for the
-//! Media page. The page's actions change this state the way core would, so that folders open
+//! `openp2000_window --demo`: a phone that plays, a made-up USB stick, DAB+ receiver and
+//! AirPlay switch for the Media page. The page's actions change this state the way core would, so that folders open
 //! and songs start. Nothing plays, and nothing of this runs beside a core.
 
-use livi_core_proto::message::Action;
+use livi_core_proto::message::{Action, MediaControl};
 use serde_json::{Value, json};
 
 use super::media_checks::{full, stations};
@@ -26,6 +26,7 @@ const FILES: &[&str] = &[
 pub fn start() -> Value {
     let stick = json!([{"kind": "removable", "name": "MUSIC", "path": ROOT, "tracks": 0}]);
     full(json!({
+        "nowPlaying": {"player": "phone", "playing": true, "title": "A Rather Long Title of a Song"},
         "library": {"volumes": stick},
         "dab": {"receiver": "DAB stick", "stations": stations()},
         "config": {"airplayEnabled": true, "carName": "OpenP2000"},
@@ -47,8 +48,34 @@ fn folder(path: &str) -> Value {
     super::media_checks::folder_at(ROOT, path, &names)
 }
 
-/// What core would make of `action`.
+/// What core would make of `action`. One source plays at a time, the phone included.
 pub fn answer(state: &mut Value, action: &Action) {
+    match action {
+        Action::FilesPlay { .. } | Action::FilesResume => {
+            state["nowPlaying"]["playing"] = json!(false);
+            state["nowPlaying"]["player"] = json!("files");
+            state["dab"]["playing"] = json!(false);
+        }
+        Action::DabPlay { .. } | Action::DabResume => {
+            state["nowPlaying"]["playing"] = json!(false);
+            state["nowPlaying"]["player"] = json!("dab");
+            state["files"]["playing"] = json!(false);
+        }
+        Action::PhoneResume => {
+            state["nowPlaying"]["playing"] = json!(true);
+            state["nowPlaying"]["player"] = json!("phone");
+            state["files"]["playing"] = json!(false);
+            state["dab"]["playing"] = json!(false);
+        }
+        Action::PhoneMedia { control: MediaControl::PlayPause } => {
+            if phone_plays(state) {
+                state["nowPlaying"]["playing"] = json!(false);
+            } else {
+                return answer(state, &Action::PhoneResume);
+            }
+        }
+        _ => {}
+    }
     match action {
         Action::FilesOpen { path } => {
             let path = if path.is_empty() { ROOT } else { path };
@@ -105,6 +132,10 @@ pub fn answer(state: &mut Value, action: &Action) {
     }
 }
 
+pub fn phone_plays(state: &Value) -> bool {
+    state["nowPlaying"]["playing"] == true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +154,13 @@ mod tests {
         assert_eq!(s["files"]["folder"]["parent"], ROOT);
         answer(&mut s, &Action::FilesPlay { path: format!("{ROOT}/Road trip/02 Coast.mp3") });
         assert_eq!((&s["files"]["playing"], &s["files"]["title"]), (&json!(true), &json!("02 Coast")));
+        assert!(!phone_plays(&s), "the stick took over from the phone");
+        answer(&mut s, &Action::PhoneMedia { control: MediaControl::PlayPause });
+        assert!(phone_plays(&s) && s["files"]["playing"] == false);
+        answer(&mut s, &Action::PhoneMedia { control: MediaControl::PlayPause });
+        assert!(!phone_plays(&s));
+        answer(&mut s, &Action::DabResume);
+        assert!(s["dab"]["playing"] == true && s["files"]["playing"] == false, "one source at a time");
         // Core's own type takes all of it.
         assert_eq!(livi_core_proto::state::State::filled(s.clone())["files"]["title"], "02 Coast");
     }

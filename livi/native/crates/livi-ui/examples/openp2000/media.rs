@@ -73,6 +73,8 @@ pub struct Source {
 /// One row of a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
+    /// The small panel's first source: the player of what plays or was paused.
+    Playing,
     Source(usize),
     /// Back to what plays from the drive.
     Now,
@@ -235,6 +237,14 @@ pub struct Menu {
     /// The video's controls: shown, and until when (`None`: they stay).
     pub overlay: bool,
     until: Option<Instant>,
+    /// The small panel: the sources begin with "Now playing", and a drive or the radio
+    /// always opens on its list, which starts nothing.
+    pub short_way: bool,
+    /// The player was not opened from a list of its source: Back leads to the sources.
+    straight: bool,
+    /// `nowPlaying`'s player and title.
+    on_air: String,
+    now_title: String,
 }
 
 /// What a knob push, a touch or Back leads to.
@@ -481,6 +491,8 @@ impl Menu {
         self.scan = Option::<DabScan>::deserialize(&state[band]["scan"]).unwrap_or_default();
         let s = &state["sessions"];
         let now = &state["nowPlaying"];
+        self.on_air = text(&now["player"]).to_string();
+        self.now_title = text(&now["title"]).to_string();
         let from_phone = now["playing"] == true && matches!(text(&now["player"]), "" | "phone");
         let air = text(&s["active"]) == "airplay";
         self.air = Air {
@@ -490,6 +502,47 @@ impl Menu {
         };
         self.phone_playing = !air && from_phone;
         self.held = s["held"] == true;
+    }
+
+    /// What plays, or else what is paused, and whether it plays.
+    pub fn now(&self) -> Option<(Kind, bool)> {
+        let phone = matches!(self.on_air.as_str(), "" | "phone");
+        let all = [
+            (Kind::Usb, self.files.playing, self.files.active, self.on_air == "files"),
+            (Kind::Dab, self.dab.playing && !self.slow, self.dab.active && !self.slow, self.on_air == "dab"),
+            (Kind::Fm, self.fm.playing, self.fm.active, self.on_air == "fm"),
+            (Kind::AirPlay, self.air.playing, self.air.active, self.air.active),
+            (Kind::Phone, self.phone_playing, phone && !self.now_title.is_empty(), phone),
+        ];
+        let here = || all.iter().filter(|a| self.sources.iter().any(|s| s.kind == a.0));
+        if let Some(a) = here().find(|a| a.1) {
+            return Some((a.0, true));
+        }
+        here().find(|a| a.2 && a.3).or_else(|| here().find(|a| a.2)).map(|a| (a.0, false))
+    }
+
+    /// The title of `now`, or its source's name.
+    pub fn now_name(&self) -> String {
+        let named = |s: &str, or: &str| if s.is_empty() { or.to_string() } else { s.to_string() };
+        match self.now().map(|n| n.0) {
+            Some(Kind::Usb) => named(&self.files.title, file_name(self.files.file.as_deref().unwrap_or_default())),
+            Some(Kind::Dab) => named(self.dab.title.as_deref().unwrap_or_default(), "DAB+ radio"),
+            Some(Kind::Fm) => named(self.fm.title.as_deref().unwrap_or_default(), "FM radio"),
+            Some(Kind::AirPlay) => named(&self.now_title, "AirPlay"),
+            Some(Kind::Phone) => named(&self.now_title, "Phone"),
+            None => String::new(),
+        }
+    }
+
+    /// The player of `now`; Back leads to the sources from there.
+    fn to_player(&mut self) {
+        let Some((kind, _)) = self.now() else { return };
+        self.gone = false;
+        if kind == Kind::Usb {
+            self.drive_of_file();
+        }
+        self.go(if kind == Kind::Phone { View::Phone } else { View::Player }, Some(kind));
+        self.straight = true;
     }
 
     fn radio(&self) -> &Radio {
@@ -509,6 +562,14 @@ impl Menu {
         self.kind = None;
         self.read(state);
         self.failure = failure_of(&state["files"]);
+        if self.short_way && self.sources.len() > 1 {
+            // What plays, else the sources.
+            match self.now() {
+                Some((_, true)) => self.to_player(),
+                _ => self.go(View::Sources, None),
+            }
+            return self.look_for_drives();
+        }
         let on_air = text(&state["nowPlaying"]["player"]);
         let has = |k: Kind| self.sources.iter().any(|s| s.kind == k);
         let kind = if self.files.playing || (self.files.active && on_air == "files") {
@@ -584,6 +645,7 @@ impl Menu {
     fn go(&mut self, view: View, kind: Option<Kind>) {
         self.view = view;
         self.kind = kind;
+        self.straight = false;
         self.first = 0;
         let start = match view {
             View::Player | View::Video => self.stop_of(Stop::Play).unwrap_or(0),
@@ -661,10 +723,13 @@ impl Menu {
 
     pub fn items(&self) -> Vec<Item> {
         match self.view {
-            View::Sources => (0..self.sources.len()).map(Item::Source).collect(),
+            View::Sources => {
+                let first = self.now().filter(|_| self.short_way).map(|_| Item::Playing);
+                first.into_iter().chain((0..self.sources.len()).map(Item::Source)).collect()
+            }
             View::Files => {
                 let n = self.open_folder().map_or(0, |f| f.entries.len());
-                let now = self.files.active && !self.gone;
+                let now = self.files.active && !self.gone && !self.short_way;
                 now.then_some(Item::Now)
                     .into_iter()
                     .chain((0..n).map(Item::Entry))
@@ -970,7 +1035,8 @@ impl Menu {
             Kind::Usb => {
                 (self.name, self.root) = (src.name, src.root);
                 let file = self.files.file.as_deref().unwrap_or_default();
-                if self.files.active && below(file, &self.root) {
+                // On the small panel always the folders: what plays has a row of its own.
+                if !self.short_way && self.files.active && below(file, &self.root) {
                     self.go(View::Player, Some(Kind::Usb));
                     return Vec::new();
                 }
@@ -983,7 +1049,7 @@ impl Menu {
             Kind::Dab | Kind::Fm => {
                 self.go(View::Stations, Some(src.kind));
                 let r = self.radio();
-                if self.slow || r.playing || r.stations.is_empty() || self.scan.is_some() {
+                if self.short_way || self.slow || r.playing || r.stations.is_empty() || self.scan.is_some() {
                     return Vec::new();
                 }
                 vec![self.resume()]
@@ -1020,6 +1086,10 @@ impl Menu {
             return Step::default();
         };
         Step::acts(match item {
+            Item::Playing => {
+                self.to_player();
+                Vec::new()
+            }
             Item::Source(i) => self.enter(i),
             Item::Now => {
                 self.go(View::Player, Some(Kind::Usb));
@@ -1143,6 +1213,7 @@ impl Menu {
             ..Step::default()
         };
         match (self.view, self.kind) {
+            _ if self.straight => self.to_sources(),
             (View::Sources, _) => leave,
             (View::Phone, _) if self.sources.len() <= 1 => leave,
             (View::Files, _) => {
@@ -1183,9 +1254,13 @@ impl Menu {
             .sources
             .iter()
             .position(|s| Some(s.kind) == self.kind && (s.kind != Kind::Usb || s.root == self.root));
+        let stop = match at {
+            Some(i) if !self.straight => i + 1 + usize::from(self.short_way && self.now().is_some()),
+            _ => 1,
+        };
         self.gone = false;
         self.go(View::Sources, None);
-        self.set_focus(at.map_or(1, |i| i + 1));
+        self.set_focus(stop);
         Step {
             leave: self.sources.len() <= 1,
             ..Step::default()

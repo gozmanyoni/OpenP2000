@@ -94,7 +94,10 @@ export component RowFrame inherits Rectangle {
     in property <bool> two-lines;
     // The small panel: no room for icons in a list that has none.
     in property <bool> icon-slot: true;
-    property <length> inset: root.icon-slot ? Metrics.row-inset : Metrics.row-pad;
+    // Room before the icon, for a red dot.
+    in property <length> lead: 0px;
+    in property <bool> dot;
+    property <length> inset: root.lead + (root.icon-slot ? Metrics.row-inset : Metrics.row-pad);
     in property <color> icon-tint: Ui.compact ? Theme.text : Theme.icon-dim;
     in property <bool> has-badge;
     in property <string> badge-initials;
@@ -133,7 +136,7 @@ export component RowFrame inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: Metrics.row-pad;
+        padding-left: Metrics.row-pad + root.lead;
         padding-right: Metrics.row-pad;
         spacing: Metrics.row-gap;
         if root.icon-slot: Rectangle {
@@ -172,6 +175,15 @@ export component RowFrame inherits Rectangle {
             }
         }
         @children
+    }
+
+    if root.dot: Rectangle {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.primary;
     }
 
     if !root.last: Rectangle {
