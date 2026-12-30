@@ -15,6 +15,7 @@ To release, add bullets under "Unreleased" and run
 
 By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)):
 
+- PCM 3.0: the camera settings are sent to the MCU at every start. Before, their file was refused, so the camera could stay black in reverse after the unit had been without power. *Offline, not confirmed on the car.*
 - PCM 3.0 screen: Media on Home opens what is playing; Back leads to the sources, then Home. The sources begin with "Now playing", a red dot marks the one that plays, and a USB drive or the radio always opens on its list. Opening the radio's list no longer starts it. *Offline, not confirmed on the car.*
 - PCM 3.0 screen: a touched Back button lights up with its title, and the red line on Home is thicker. *Offline, not confirmed on the car.*
 - For builders: `ASSETS` takes five more icons: `folder`, `video`, `radio`, `airplay` and `usb-status`. *Offline, not confirmed on the car.*
