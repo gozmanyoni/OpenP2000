@@ -5,10 +5,11 @@
 // OpenP2000 (fork only): the top row of every page, on every screen:
 // Back and the title on the left (each page draws its own, `PageHeader`),
 // the clock in the middle, Home on the right (`TopBar`; on Home itself the
-// connections instead, and nothing on the left). What is seen of Back
+// connections instead, and on the left the Car page's button, if there is one). What is seen of Back
 // and Home ends at the content's margin, Ui.margin; what takes the touch
 // reaches the panel's edge.
 
+import { TileFace } from "tile.slint";
 import { Icons, Theme, Ui } from "theme.slint";
 
 // What is connected. As on the unit's original system the symbols are always
@@ -124,6 +125,10 @@ export component TopBar inherits Rectangle {
     // On Home the connections, on the other pages the button.
     in property <bool> on-home;
     callback home();
+    // On Home, at the left: the Car page's button, and the knob on it.
+    in property <bool> car;
+    in property <bool> car-focused;
+    callback open-car();
     property <length> step: Ui.compact ? 21px : 34px;
     property <length> links-x: root.width - (Ui.compact ? 5px : 17px) - 3 * self.step;
     height: Ui.top-row;
@@ -152,6 +157,24 @@ export component TopBar inherits Rectangle {
         x: root.links-x + 2 * root.step;
         source: Icons.link-usb;
         on: Links.usb;
+    }
+    if root.on-home && root.car: Rectangle {
+        // Wider than the icon, up to the panel's corner.
+        x: 0px;
+        width: 2 * Ui.margin + 26px;
+        if root.car-focused || car-touch.pressed: TileFace {
+            lit: true;
+            pressed: car-touch.pressed;
+        }
+        Image {
+            width: 26px;
+            height: 26px;
+            source: Icons.car;
+            colorize: Theme.text;
+        }
+        car-touch := TouchArea {
+            clicked => { root.open-car(); }
+        }
     }
     if !root.on-home: Rectangle {
         x: parent.width - self.width;

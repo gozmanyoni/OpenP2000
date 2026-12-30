@@ -26,11 +26,12 @@ import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.sl
 import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
 import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, DrivesView } from "drives.slint";
+import { CarBar, CarPage, CarState, CarValue } from "car.slint";
 import { GaugesState } from "gauges.slint";
 import { CompactSetupPage } from "setup_compact.slint";
 import { Links, TopBar } from "top_bar.slint";
 
-export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, GaugesState }
+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, GaugesState, CarBar, CarState, CarValue }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -262,6 +263,10 @@ export component AppWindow inherits Window {
                 phone-name: root.phone-name;
                 back => { root.projection-back(); }
             }
+            if root.page == Page.car: CarPage {
+                width: parent.width;
+                height: parent.height;
+            }
             if root.page == Page.media && root.local-video: Rectangle {
                 if root.held: VideoHeld {}
                 VideoControls {
@@ -367,6 +372,9 @@ export component AppWindow inherits Window {
         y: 0px;
         width: root.bar-end;
         clock: root.clock;
+        car: CarState.fitted;
+        car-focused: Focus.zone == FocusZone.main && Focus.main-index == root.home-tiles.length;
+        open-car => { CarState.open(); }
         home => {
             root.page = Page.home;
             root.page-chosen(Page.home);

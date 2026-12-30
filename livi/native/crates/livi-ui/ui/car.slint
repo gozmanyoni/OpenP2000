@@ -1,0 +1,120 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the small panel's Car page (Ui.compact), values of the
+// car's own messages: three with a bar, and three as numbers below. No round gauges and
+// no fine marks: the panel has 400x240 pixels. What it shows comes finished
+// from porsche.rs.
+
+import { PageHeader } from "top_bar.slint";
+import { Theme, Ui } from "theme.slint";
+
+export struct CarBar { label: string, note: string, value: string, level: float, hot: bool }
+export struct CarValue { label: string, value: string }
+
+export global CarState {
+    // The MCU passes on this car's messages: Home has the way here.
+    in property <bool> fitted;
+    in property <[CarBar]> bars;
+    in property <[CarValue]> values;
+    callback open();
+}
+
+component BarRow inherits Rectangle {
+    in property <CarBar> bar;
+    height: 43px;
+    name := Text {
+        x: 0px;
+        y: 2px;
+        height: 24px;
+        text: root.bar.label;
+        color: Theme.text-secondary;
+        font-size: 16px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: name.preferred-width + 10px;
+        y: 2px;
+        height: 24px;
+        text: root.bar.note;
+        color: Theme.text-disabled;
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: parent.width - self.width;
+        y: 0px;
+        width: 120px;
+        height: 26px;
+        text: root.bar.value;
+        color: Theme.text;
+        font-size: 21px;
+        font-weight: Theme.weight-bold;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: 0px;
+        y: 29px;
+        height: 8px;
+        background: Theme.text.with-alpha(0.18);
+        Rectangle {
+            x: 0px;
+            // On whole pixels, so that its end is sharp.
+            width: round(parent.width * root.bar.level / 1px) * 1px;
+            background: root.bar.hot ? Theme.primary : Theme.text;
+        }
+    }
+}
+
+export component CarPage inherits Rectangle {
+    PageHeader {
+        x: 0px;
+        y: 0px;
+        title: "Car";
+        // Home is its only way out, and that is in the top row.
+        can-back: false;
+    }
+    for bar[i] in CarState.bars: BarRow {
+        x: Ui.margin;
+        y: Ui.top-row + 3px + i * self.height;
+        width: root.width - 2 * Ui.margin;
+        bar: bar;
+    }
+    Rectangle {
+        x: Ui.margin;
+        y: 172px;
+        width: root.width - 2 * Ui.margin;
+        height: 1px;
+        background: Theme.text.with-alpha(0.45);
+    }
+    for value[i] in CarState.values: Rectangle {
+        property <length> cell: (root.width - 2 * Ui.margin) / 3;
+        x: Ui.margin + i * self.cell;
+        y: 176px;
+        width: self.cell;
+        height: 60px;
+        Text {
+            y: 3px;
+            width: parent.width;
+            height: 20px;
+            text: value.label;
+            color: Theme.text-secondary;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            y: 23px;
+            width: parent.width;
+            height: 32px;
+            text: value.value;
+            color: Theme.text;
+            font-size: 25px;
+            font-weight: Theme.weight-bold;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

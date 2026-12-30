@@ -29,7 +29,7 @@ use livi_ui_model::settings::telemetry::Mcu;
 use serde_json::{Map, Value};
 
 /// The format this build speaks. An MCU with another one is not asked.
-const FORMAT: u64 = 2;
+pub const FORMAT: u64 = 2;
 
 // ------------------------------------------------------------------- the car
 

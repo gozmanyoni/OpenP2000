@@ -22,7 +22,7 @@
 //! `--panel shifted,mirrored,swapped` (one or more: a touch panel that is off,
 //! for the calibration), `--state DIR` (keep the settings and the calibration
 //! there for the next start; without it they are gone with the window),
-//! `--demo` (a phone, a track and a USB stick, made up),
+//! `--demo` (a phone, a track and a USB stick, made up; on the small panel the car's values too),
 //! `--mcu DIR` (a checkout of OpenP2000: mouse and keys go through its
 //! simulated MCU and the real listener instead of straight to the UI).
 //! Keys: arrows, Enter, Escape (Back), H (Home), R (reverse gear on/off); with
@@ -334,6 +334,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak = panel.as_weak();
     let mut last = Vec::new();
     let u = unit.clone();
+    let car = slint::Timer::default();
+    if demo && width < 600 && openp2000.is_none() {
+        let (u, mut n) = (unit.clone(), 0);
+        car.start(slint::TimerMode::Repeated, Duration::from_millis(1000), move || {
+            car_says(n).iter().for_each(|line| u.borrow_mut().send(line));
+            n += 1;
+        });
+    }
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(25), move || {
         if let Ok(Some(status)) = u.borrow_mut().child.try_wait() {
             eprintln!("the UI ended: {status}");
@@ -348,6 +356,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     panel.run()?;
     Ok(())
+}
+
+/// A made-up Porsche, second by second: the oil gets warm, and then hot.
+fn car_says(n: u32) -> Vec<Value> {
+    let (oil, coolant) = (13 + (n * 2).min(110), 18 + (n * 3).min(72));
+    let pressure = [55, 70, 95, 88, 62][n as usize % 5];
+    let lever = [0x70, 0x80, 0x90, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4][(n / 4).min(7) as usize];
+    let volts = 1410 + n % 7 * 5;
+    let can = |id: u32, d: [u32; 8]| json!({"signal":"can","bus":0,"id":id,"age":0,"d":d});
+    vec![
+        json!({"signal":"mcu","format":2,"minor":0,"build":2,"slots":9,"platform":"porsche-pcm30"}),
+        can(0x311, [0, 128, 0, 0, 0, oil + 60, pressure, 40]),
+        can(0x211, [0, 16, 128, 0, volts >> 4, volts << 4 & 0xff, lever, 0]),
+        can(0x372, [0, 0, (coolant + 48) * 4 / 3, 0, 0, 0, 0, 0]),
+        can(0x301, [150, 3, 0, 0, 14 + n / 3600 % 10, n / 60 % 60, n % 60, 0]),
+    ]
 }
 
 /// The framebuffer's picture if it is not the one last seen.

@@ -111,6 +111,8 @@ mod wheel;
 mod faults;
 #[path = "openp2000/bmw.rs"]
 mod bmw;
+#[path = "openp2000/porsche.rs"]
+mod porsche;
 #[path = "openp2000/notice.rs"]
 mod notice;
 // OpenP2000: the media host's first-picture mark
@@ -1033,6 +1035,9 @@ struct Controller {
     faults_ask: Option<faults_setting::Ask>,
     /// The drive recorder and its pages.
     drives: drives::Recorder,
+    /// The small panel: the car's values, once the MCU has said that it passes them on.
+    porsche: Option<porsche::Porsche>,
+    porsche_page: porsche::Page,
     drive_pages: drives_ui::Pages,
     /// The setup was put off: it does not open again in this start.
     setup_later: bool,
@@ -1132,6 +1137,8 @@ impl Controller {
             faults_built: (0, ""),
             faults_ask: None,
             drives: drives::Recorder::default(),
+            porsche: None,
+            porsche_page: porsche::Page::default(),
             drive_pages: drives_ui::Pages::default(),
             setup_later: false,
             setup_again: false,
@@ -2252,6 +2259,7 @@ impl Controller {
         if page == Page::Media {
             self.media_enter(ui);
         }
+        self.porsche_shows(ui, std::time::Instant::now());
     }
 
     /// A Home tile, pushed or touched.
@@ -2283,18 +2291,63 @@ impl Controller {
         true
     }
 
+    /// The MCU passes on the messages of a Porsche: Home has the Car page's button.
+    /// Whether that is news.
+    fn porsche_fitted(&mut self, ui: &AppWindow) -> bool {
+        let new = self.porsche.is_none();
+        self.porsche.get_or_insert_default();
+        ui.global::<CarState>().set_fitted(true);
+        new
+    }
+
+    /// A message of the car; whether something on the screen follows it.
+    fn porsche_hears(&mut self, ui: &AppWindow, message: &cardata::Message, now: std::time::Instant) -> bool {
+        if let Some(car) = &mut self.porsche {
+            car.hear(message);
+        }
+        let clock = self.tick_clock(ui);
+        self.porsche_shows(ui, now) || clock
+    }
+
+    /// The Car page's values, if it is up; whether one is another than before.
+    fn porsche_shows(&mut self, ui: &AppWindow, now: std::time::Instant) -> bool {
+        let Some(car) = self.porsche.as_ref().filter(|_| ui.get_page() == Page::Car) else {
+            return false;
+        };
+        let page = car.page(now);
+        if page == self.porsche_page {
+            return false;
+        }
+        let state = ui.global::<CarState>();
+        let bars = page.bars.iter().map(|b| CarBar { label: b.label.into(), note: b.note.into(), value: b.value.as_str().into(), level: b.level, hot: b.hot });
+        state.set_bars(ModelRc::new(VecModel::from_iter(bars)));
+        let values = page.values.iter().map(|(label, value)| CarValue { label: (*label).into(), value: value.as_str().into() });
+        state.set_values(ModelRc::new(VecModel::from_iter(values)));
+        self.porsche_page = page;
+        true
+    }
+
+    /// When to look again without a message: a value grows old, the car's next minute.
+    fn porsche_wait(&self, ui: &AppWindow) -> Option<Duration> {
+        let minute = self.porsche.as_ref().and_then(|car| car.next_minute(std::time::Instant::now()));
+        let page = (ui.get_page() == Page::Car).then_some(Duration::from_secs(2));
+        minute.into_iter().chain(page).min()
+    }
+
     fn home(&mut self, ui: &AppWindow) {
         self.open_page(ui, Page::Home);
     }
 
     fn target_count(&self, ui: &AppWindow) -> i32 {
         match ui.get_page() {
-            Page::Home => ui.get_home_tiles().row_count() as i32,
+            // (the Car page's button after the tiles)
+            Page::Home => ui.get_home_tiles().row_count() as i32 + i32::from(ui.global::<CarState>().get_fitted()),
             // Back, previous, play/pause, next (the cover is not a stop: `media-art-stop`).
             Page::Media if self.media_own(ui) => self.media.menu.count() as i32,
             Page::Media => MEDIA_STOPS,
             // The back chevron while no phone streams (the phone has the keys then).
             Page::Projection if ui.get_phone() != PhoneState::Streaming => 1,
+            Page::Car => 1,
             Page::Settings => {
                 let s = ui.global::<SettingsState>();
                 let base = i32::from(s.get_can_back());
@@ -2343,6 +2396,8 @@ impl Controller {
             Page::Home => {
                 if let Some(tile) = home_tile(ui, index as i32) {
                     self.open_tile(ui, tile);
+                } else if ui.global::<CarState>().get_fitted() && index == ui.get_home_tiles().row_count() {
+                    self.open_page(ui, Page::Car);
                 }
             }
             Page::Settings => {
@@ -2410,6 +2465,7 @@ impl Controller {
                 _ => {}
             },
             Page::Projection if index == 0 && ui.get_phone() != PhoneState::Streaming => self.back(ui),
+            Page::Car => self.back(ui),
             _ => {
                 self.unavailable_actions += 1;
             }
@@ -2844,7 +2900,9 @@ impl Controller {
             self.clock.1 = Some(offset);
             self.drives.offset = Some(offset);
         }
-        let text = clock::text(clock::now_ms() / 1000, self.clock.1).unwrap_or_default();
+        // The car's own time first: it is there without a phone.
+        let of_car = self.porsche.as_ref().and_then(|car| car.clock(std::time::Instant::now()));
+        let text = of_car.or_else(|| clock::text(clock::now_ms() / 1000, self.clock.1)).unwrap_or_default();
         if text == self.clock.0 {
             return false;
         }
@@ -3817,6 +3875,66 @@ fn touch_at(ui: &AppWindow, x: f32, y: f32) {
     settle(ui);
 }
 
+/// The Car page: its button on Home is there once the MCU has said that it passes on
+/// the car's messages; the knob and a finger open it, and it shows what the car says.
+fn car_page_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let f = ui.global::<Focus>();
+    let state = ui.global::<CarState>();
+    let tiles = ui.get_home_tiles().row_count() as i32;
+    let (button, home) = ((20.0, 18.0), (ui.global::<Ui>().get_width() - 20.0, 18.0));
+    let turn_past = || -> Result<(), String> {
+        tap(ui, "Home")?;
+        (0..tiles + 2).try_for_each(|_| tap(ui, "Right"))
+    };
+    turn_past()?;
+    assert_eq!(f.get_main_index(), tiles - 1, "no button without such an MCU");
+    touch_at(ui, button.0, button.1);
+    assert_eq!(ui.get_page(), Page::Home);
+    assert!(c.borrow_mut().porsche_fitted(ui) && !c.borrow_mut().porsche_fitted(ui), "a frame for the first word only");
+    turn_past()?;
+    assert_eq!(f.get_main_index(), tiles, "the last stop");
+    capture("compact-home-car")?;
+    tap(ui, "Enter")?;
+    assert_eq!((ui.get_page(), f.get_main_index()), (Page::Car, 0));
+    assert!(state.get_bars().iter().all(|b| b.value == "–") && state.get_values().iter().all(|v| v.value == "–"));
+    let now = std::time::Instant::now();
+    let hear = |id: u32, d: [u8; 8]| {
+        let line = json!({"signal": "can", "bus": 0, "id": id, "age": 0, "d": d});
+        let message = cardata::Message::read(&line, now).flatten().expect("a message");
+        c.borrow_mut().porsche_hears(ui, &message, now)
+    };
+    let engine = [0, 0x80, 113, 128, 0, 155, 85, 40];
+    assert!(hear(0x311, engine) && !hear(0x311, engine), "a frame for news only");
+    assert!(hear(0x211, [0xbc, 0x10, 0x80, 0, 0x58, 0xd0, 0x70, 0]));
+    let shown: Vec<_> = state.get_bars().iter().map(|b| b.value).chain(state.get_values().iter().map(|v| v.value)).collect();
+    assert_eq!(shown, ["95 °C", "3.4 bar", "–", "P", "–", "14.2 V"]);
+    let clock = ui.get_clock();
+    assert!(hear(0x301, [0x96, 3, 0, 0, 13, 58, 4, 0]) && ui.get_clock() == "13:58", "the car's time");
+    capture("compact-car")?;
+    assert!(hear(0x311, [0, 0x80, 113, 128, 0, 185, 85, 40]) && state.get_bars().iter().next().is_some_and(|b| b.hot));
+    capture("compact-car-hot")?;
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Home, "a push leads Home");
+    assert!(!hear(0x311, engine), "nothing to draw on Home");
+    touch_at(ui, button.0, button.1);
+    assert_eq!(ui.get_page(), Page::Car, "touched");
+    assert_eq!(state.get_bars().iter().next().map(|b| b.value), Some("95 °C".into()), "what came meanwhile");
+    touch_at(ui, 30.0, 18.0);
+    assert_eq!(ui.get_page(), Page::Car, "the title is no way back");
+    touch_at(ui, home.0, home.1);
+    assert_eq!(ui.get_page(), Page::Home, "the top row's Home");
+    // As before for the checks after this one.
+    c.borrow_mut().porsche = None;
+    state.set_fitted(false);
+    ui.set_clock(clock);
+    tap(ui, "Home")?;
+    Ok(())
+}
+
 /// The small panel's Home and top row (`Ui.compact`): every tile opens
 /// its own page, pushed and touched where it is drawn; Back leads Home from
 /// there and up one page from a page below it; the top row's Home and
@@ -3862,6 +3980,7 @@ fn compact_checks(
     tap(ui, "Home")?;
     touch_at(ui, width / 2.0, height / 3.0);
     assert_eq!(ui.get_page(), Page::Home);
+    car_page_checks(ui, c, capture)?;
     // From Settings itself Back on Connections leads to Settings.
     tap(ui, "Home")?;
     turn_to(ui, HomeTile::Settings)?;
@@ -7603,6 +7722,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_next(media(controller.clone(), MediaControl::Next));
     let weak = ui.as_weak();
     let c = controller.clone();
+    ui.global::<CarState>().on_open(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<Focus>().set_main_index(ui.get_home_tiles().row_count() as i32);
+            c.borrow_mut().activate(&ui);
+        }
+    });
+    let (c, weak) = (controller.clone(), ui.as_weak());
     ui.on_page_chosen(move |page| {
         if let Some(ui) = weak.upgrade() {
             c.borrow_mut().open_page(&ui, page);
@@ -7949,6 +8075,7 @@ fn run_with_core(
     // What the car's messages mean, once the MCU has said which car it is.
     let mut car: Option<Box<dyn cardata::Decoder>> = None;
     let mut asker = cardata::Asker::default();
+    let mut porsche_asker = cardata::Asker::default();
     let mut fault_asker = faults::Asker::default();
     // the MCU can keep a button from the car's own head unit
     let mut holds = Holds::None;
@@ -8074,6 +8201,7 @@ fn run_with_core(
                     .chain(controller.media_wait())
                     .chain(warnings.wait(waited_from))
                     .chain(controller.drives_wait(ui))
+                    .chain(controller.porsche_wait(ui))
                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
             }) {
                 Ok(msg) => msg,
@@ -8147,8 +8275,10 @@ fn run_with_core(
             // The connecting overlay is stepped below, on every pass.
             Msg::Tick => {
                 let now = std::time::Instant::now();
-                controller.borrow_mut().drives_live(ui, now);
-                controller.borrow_mut().gauges_live(ui, now);
+                let mut c = controller.borrow_mut();
+                c.drives_live(ui, now);
+                c.gauges_live(ui, now);
+                c.porsche_shows(ui, now);
             }
             Msg::InputClosed if exit_with_input => break,
             Msg::InputClosed => {
@@ -8202,6 +8332,11 @@ fn run_with_core(
                     tell_night(&client, night.heard(on));
                     continue;
                 }
+                // (to all else it stays another car's MCU: no gauges, no setup)
+                if porsche::speaks(&event) && ui.global::<Ui>().get_compact() {
+                    owed |= controller.borrow_mut().porsche_fitted(ui);
+                    porsche_asker.follow(cardata::Wish { list: porsche::list(), ..cardata::Wish::default() });
+                }
                 if let Some((mcu, decoder)) = cardata::mcu(&event) {
                     // (one that says it again: what is known stays)
                     if car.is_none() || decoder.is_none() {
@@ -8235,7 +8370,14 @@ fn run_with_core(
                     continue;
                 }
                 let now = std::time::Instant::now();
-                if let Some(message) = cardata::Message::read(&event, came) {
+                let message = cardata::Message::read(&event, came);
+                if let Some(message) = &message && controller.borrow().porsche.is_some() {
+                    let news = message.is_some_and(|m| controller.borrow_mut().porsche_hears(ui, &m, now));
+                    // (under the camera's picture nothing of it is seen)
+                    if !news || reversing.on() {
+                        continue;
+                    }
+                } else if let Some(message) = message {
                     let (Some(decoder), Some(message)) = (&mut car, message) else {
                         continue;
                     };
