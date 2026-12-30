@@ -1,0 +1,59 @@
+--- a/drivers/usb/fotg210/fotg210-udc.c
++++ b/drivers/usb/fotg210/fotg210-udc.c
+@@ -1184,6 +1184,10 @@ int fotg210_udc_remove(struct platform_device *pdev)
+ 		usb_unregister_notifier(fotg210->phy,
+ 					&fotg210->phy_notifier);
+ 	free_irq(platform_get_irq(pdev, 0), fotg210);
++
++	if (fotg210->irq2)
++		free_irq(fotg210->irq2, fotg210);
++
+ 	usb_phy_shutdown(fotg210->phy);
+ 
+ 	fotg210_ep_free_request(&fotg210->ep[0]->ep, fotg210->ep0_req);
+@@ -1200,7 +1204,7 @@ int fotg210_udc_probe(struct platform_device *pdev, struct fotg210 *fotg)
+ {
+ 	struct fotg210_udc *fotg210 = NULL;
+ 	struct device *dev = &pdev->dev;
+-	int irq;
++	int irq, irq2;
+ 	int ret = 0;
+ 	int i;
+ 
+@@ -1296,6 +1300,16 @@ int fotg210_udc_probe(struct platform_device *pdev, struct fotg210 *fotg)
+ 		goto err_req;
+ 	}
+ 
++	/*
++	 * Some boards list a second line for the same core (AX520: SPI 25 and 22) without saying
++	 * which one the device controller raises. The handler reads the status registers and is
++	 * shared, so hooking both is harmless.
++	 */
++	irq2 = platform_get_irq_optional(pdev, 1);
++	if (irq2 > 0 && irq2 != irq &&
++	    !request_irq(irq2, fotg210_irq, IRQF_SHARED, udc_name, fotg210))
++		fotg210->irq2 = irq2;
++
+ 	if (!IS_ERR_OR_NULL(fotg210->phy)) {
+ 		fotg210->phy_notifier.notifier_call = fotg210_phy_event;
+ 		ret = usb_register_notifier(fotg210->phy,
+@@ -1319,6 +1333,8 @@ err_add_udc:
+ 		usb_unregister_notifier(fotg210->phy,
+ 					&fotg210->phy_notifier);
+ err_notifier:
++	if (fotg210->irq2)
++		free_irq(fotg210->irq2, fotg210);
+ 	free_irq(irq, fotg210);
+ 
+ err_req:
+--- a/drivers/usb/fotg210/fotg210-udc.h
++++ b/drivers/usb/fotg210/fotg210-udc.h
+@@ -249,6 +249,8 @@ struct fotg210_udc {
+ 	u8			ep0_dir;	/* 0/0x80  out/in */
+ 
+ 	u8			reenum;		/* if re-enumeration */
++
++	int			irq2;		/* optional second line, 0 if none */
+ };
+ 
+ #define gadget_to_fotg210(g)	container_of((g), struct fotg210_udc, gadget)

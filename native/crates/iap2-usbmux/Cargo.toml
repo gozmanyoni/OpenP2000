@@ -1,0 +1,25 @@
+[package]
+name = "iap2-usbmux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+livi-base.workspace = true
+livi-session-io.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "io-util", "time"] }
+tokio-util = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nusb.workspace = true
+libc.workspace = true
+livi-netstack = { workspace = true, features = ["host"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+nusb-android.workspace = true
+libc.workspace = true
+livi-netstack = { workspace = true, features = ["host"] }
+
+[lints]
+workspace = true

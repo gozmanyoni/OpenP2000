@@ -1,0 +1,31 @@
+[package]
+name = "livi-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "livi"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+livi-netstack = { workspace = true, features = ["host"] }
+jni = "0.22.4"
+libc.workspace = true
+livi-aaudio.workspace = true
+livi-core.workspace = true
+livi-core-client.workspace = true
+livi-output.workspace = true
+livi-helper = { workspace = true, features = ["blink"] }
+livi-helper-stack.workspace = true
+livi-output-proto.workspace = true
+livi-ui.workspace = true
+livi-ui-model.workspace = true
+livi-video-player.workspace = true
+livi-video-view.workspace = true
+livi-wifi.workspace = true
+slint = { workspace = true, features = ["backend-android-activity-06"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true
