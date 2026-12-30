@@ -1,0 +1,22 @@
+[package]
+name = "livi-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustix = { version = "1", features = ["system"] }
+
+[lints]
+workspace = true
+
+[features]
+# OpenP2000: `lane`, a named thread with its own tokio runtime for latency-critical tasks
+lane = ["dep:tokio"]
+
+[dependencies]
+libc.workspace = true
+tokio = { workspace = true, optional = true, features = ["rt", "net", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }

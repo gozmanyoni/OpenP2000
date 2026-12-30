@@ -1,0 +1,523 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import "fonts/Roboto-300.ttf";
+import "fonts/Roboto-400.ttf";
+import "fonts/Roboto-500.ttf";
+import "fonts/Roboto-700.ttf";
+import { Art, Icons, Theme, Ui } from "theme.slint";
+import { Amber } from "amber.slint";
+import { Focus, FocusZone } from "focus.slint";
+import { Page, PhoneState, TabData } from "nav.slint";
+import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
+import { SpectrumState } from "media_parts.slint";
+import { ProjectionPage, TouchPhase } from "projection.slint";
+import { VideoControls, VideoHeld } from "video_controls.slint";
+import { SettingsView, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData } from "settings/view.slint";
+import { Band, Dashboard, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData } from "dashboard.slint";
+import { LevelOverlay, PhoneOverlay, ConnectOverlay, OverlayState } from "overlays.slint";
+import { MaskData, ViewArea } from "mask.slint";
+import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint";
+import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
+import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
+import { HomePage, HomeTile } from "home.slint";
+import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
+import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
+import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
+import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState, DrivesView } from "drives.slint";
+import { CompactHome } from "home_compact.slint";
+import { CompactSetupPage } from "setup_compact.slint";
+import { Links, TopBar } from "top_bar.slint";
+
+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState }
+
+export component AppWindow inherits Window {
+    in property <string> product-name: "OpenP2000";
+    // Explicitly opt-in simulator surface; never represents a connected phone.
+    in-out property <bool> simulator-replay-active: false;
+    in property <image> simulator-replay-image;
+    in property <string> simulator-replay-label;
+    // Embedded platforms can forward real Slint key events without a winit window.
+    // The default false result retains normal focused-widget handling.
+    callback platform-key(string, bool) -> bool;
+    forward-focus: platform-input;
+    platform-input := FocusScope {
+        key-pressed(event) => {
+            return root.platform-key(event.text, true) ? accept : reject;
+        }
+        key-released(event) => {
+            return root.platform-key(event.text, false) ? accept : reject;
+        }
+    }
+    in-out property <Page> page: Page.home;
+    // The home tiles in screen order; the knob's focus index is a position here.
+    // The car can be asked something, or is recorded: there is a Vehicle entry, and what it has.
+    in property <bool> home-vehicle;
+    in property <string> home-vehicle-text;
+    in property <[HomeTile]> home-tiles: Ui.compact ? [
+        HomeTile.android-auto, HomeTile.carplay, HomeTile.media, HomeTile.settings,
+    ] : root.home-vehicle ? [HomeTile.carplay, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
+        : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
+    // The tile that opened the projection page (Ui.compact names the page after it).
+    in property <bool> projection-android: false;
+    // Sizes at which home artwork is drawn (see the Art global).
+    out property <length> home-media-note-size: home.media-note-size;
+    // The Settings preview (settings/view.slint) fills the page right of
+    // Amber.split; a square picture with image-fit contain gets this side.
+    out property <length> settings-preview-size: min(page-area.width - page-area.width * Amber.split, page-area.height);
+    in property <bool> home-media-enabled: true;
+    // OpenP2000: how much of Home, at the right, is the gauges' (home.slint).
+    in property <length> home-gauges;
+    property <length> bar-end: root.width - (root.page == Page.home && !Ui.compact ? root.home-gauges : 0px);
+    callback home-open(HomeTile);
+    // There is no side menu; the desktop's key model still reads its list.
+    in property <[TabData]> tabs;
+    in property <image> projection-icon;
+    in property <PhoneState> phone;
+    // The wide Home's first tile and its page: "CarPlay" or "Android Auto" while one runs.
+    in property <string> phone-name: "Phone";
+    in property <string> clock;
+    in property <string> calendar-day;
+    in property <string> calendar-month;
+    in property <string> calendar-year;
+    in property <bool> right-hand;
+    in property <int> stream-width: 1280;
+    in property <int> stream-height: 720;
+    in property <MaskData> main-mask;
+    in property <ViewArea> view-area;
+    in property <bool> video-shown;
+    in property <bool> video-playing;
+    in property <float> video-elapsed-ms;
+    in property <float> video-total-ms;
+    in property <bool> mirrored;
+    in property <bool> local-video;
+    in property <bool> held;
+    in-out property <bool> mirror-shown: true;
+    in-out property <int> mirror-idle;
+    in property <bool> camera-found;
+    in property <string> no-camera: "No camera found";
+
+    in property <string> track-title;
+    in property <string> artist;
+    in property <string> album;
+    in property <string> app;
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <float> elapsed-ms;
+    in property <float> total-ms;
+    in property <bool> can-seek;
+    in-out property <bool> show-spectrum;
+    // OpenP2000 (fork only): a back chevron on the Media page and on CarPlay's page while no
+    // phone streams (`media-back`, `projection-back`), the cover out of the knob's stops.
+    in property <bool> media-can-back: false;
+    in property <bool> media-art-stop: true;
+    in property <bool> projection-can-back: false;
+    callback media-back();
+    callback projection-back();
+
+    callback page-chosen(Page);
+    callback touch(TouchPhase, float, float);
+    callback video-play-pause();
+    callback video-seek(float);
+    callback video-close();
+    callback mirror-leave();
+    callback play-pause();
+    callback prev();
+    callback next();
+    callback seek(float);
+    callback spectrum-changed(bool);
+
+    property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && (root.local-video || MediaMenu.view == MediaMenuView.video));
+    property <bool> nav-asleep;
+    // While reversing the reverse view covers the window: what lies under it
+    // is not drawn (no cost, and no picture under a see-through camera area).
+    property <bool> reversing: ReverseState.shown;
+
+    // The dashboard's page dots show for a moment after a key.
+    public function wake-nav() {
+        DashState.dots-shown = true;
+        if (root.page == Page.dashboard) {
+            nav-timer.start();
+            nav-timer.restart();
+        } else {
+            nav-timer.stop();
+        }
+    }
+
+    nav-timer := Timer {
+        interval: 3s;
+        running: false;
+        triggered => {
+            self.stop();
+            DashState.dots-shown = false;
+        }
+    }
+    changed page => {
+        if (root.page != Page.projection) { root.simulator-replay-active = false; }
+        root.wake-nav();
+    }
+
+    title: root.product-name;
+    default-font-family: Theme.font;
+    default-font-weight: Theme.weight-text;
+    preferred-width: 1600px;
+    preferred-height: 600px;
+    min-width: 320px;
+    min-height: 200px;
+    background: transparent;
+
+    in property <bool> keep-safe-area: true;
+    property <length> inset-left: root.keep-safe-area ? self.safe-area-insets.left : 0px;
+    property <length> inset-top: root.keep-safe-area ? self.safe-area-insets.top : 0px;
+    property <length> inset-right: root.keep-safe-area ? self.safe-area-insets.right : 0px;
+    property <length> inset-bottom: root.keep-safe-area ? self.safe-area-insets.bottom : 0px;
+    out property <length> content-left: root.inset-left;
+    out property <length> content-top: root.inset-top;
+    out property <length> content-width: self.width - root.inset-left - root.inset-right;
+    out property <length> content-height: self.height - root.inset-top - root.inset-bottom;
+    property <length> area-left: root.content-left + root.view-area.left * 1phx;
+    property <length> area-top: root.content-top + root.view-area.top * 1phx;
+    property <length> area-width: max(1px, root.content-width - (root.view-area.left + root.view-area.right) * 1phx);
+    property <length> area-height: max(1px, root.content-height - (root.view-area.top + root.view-area.bottom) * 1phx);
+
+    changed area-height => { Ui.height = self.area-height; }
+    changed area-width => { Ui.width = self.area-width; }
+    init => {
+        Ui.height = self.area-height;
+        Ui.width = self.area-width;
+        root.wake-nav();
+    }
+
+    property <bool> banded: root.page == Page.dashboard && DashState.enabled && DashState.strip;
+    changed banded => {
+        if !self.banded {
+            DashState.band({});
+        }
+    }
+
+    if root.page == Page.dashboard && !root.reversing: Dashboard {
+        y: root.chrome-height;
+        width: root.width;
+        height: root.height - root.chrome-height;
+        view-area: root.view-area;
+    }
+
+    property <length> chrome-height: root.nav-hidden || Ui.compact ? 0px : 62px * Ui.nbt-scale;
+    if !root.nav-hidden && !root.reversing && !Ui.compact: Rectangle {
+        y: 0px;
+        height: root.chrome-height;
+        background: Theme.background;
+        Image {
+            x: 24px * Ui.nbt-scale;
+            y: 7px * Ui.nbt-scale;
+            width: Art.emblem-size;
+            height: self.width;
+            source: Art.emblem;
+        }
+        // Touch: the emblem goes Home from any other page.
+        TouchArea {
+            x: 12px * Ui.nbt-scale;
+            width: 88px * Ui.nbt-scale;
+            enabled: root.page != Page.home;
+            clicked => {
+                root.page = Page.home;
+                root.page-chosen(Page.home);
+                Focus.zone = FocusZone.none;
+            }
+        }
+        Text {
+            x: 85px * Ui.nbt-scale;
+            width: min(root.width * 0.56, 580px * Ui.nbt-scale);
+            text: root.app != "" ? root.app : root.product-name;
+            color: Theme.text-secondary;
+            font-size: 32px * Ui.nbt-scale;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.phone != PhoneState.none: Image {
+            x: root.bar-end - 208px * Ui.nbt-scale;
+            width: 26px * Ui.nbt-scale;
+            height: self.width;
+            source: @image-url("icons/BluetoothOutlined.svg");
+            colorize: Theme.text-secondary;
+        }
+        Text {
+            x: root.bar-end - 162px * Ui.nbt-scale;
+            width: 128px * Ui.nbt-scale;
+            text: root.clock;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            font-size: 29px * Ui.nbt-scale;
+        }
+    }
+    HorizontalLayout {
+        x: 0px;
+        y: root.chrome-height;
+        width: root.width;
+        height: root.height - root.chrome-height;
+        page-area := Rectangle {
+            horizontal-stretch: 1;
+            visible: !root.reversing;
+            home := HomePage {
+                visible: root.page == Page.home && !Ui.compact;
+                interactive: root.page == Page.home && !Ui.compact;
+                width: parent.width;
+                height: parent.height;
+                tiles: root.home-tiles;
+                phone: root.phone;
+                phone-name: root.phone-name;
+                track-title: root.track-title;
+                artist: root.artist;
+                artwork: root.artwork;
+                has-artwork: root.has-artwork;
+                media-enabled: root.home-media-enabled;
+                gauges: root.home-gauges;
+                vehicle-text: root.home-vehicle-text;
+                open(i) => { root.home-open(i); }
+            }
+            if Ui.compact && root.page == Page.home: CompactHome {
+                width: parent.width;
+                height: parent.height;
+                tiles: root.home-tiles;
+                open(i) => { root.home-open(i); }
+            }
+            if root.page == Page.projection && !root.simulator-replay-active: ProjectionPage {
+                width: parent.width;
+                height: parent.height;
+                streaming: root.phone == PhoneState.streaming;
+                waiting: root.phone == PhoneState.connected;
+                idle-icon: root.projection-icon;
+                stream-width: root.stream-width;
+                stream-height: root.stream-height;
+                mask: root.main-mask;
+                view-area: root.view-area;
+                video-shown: root.video-shown;
+                video-playing: root.video-shown ? root.video-playing : root.playing;
+                video-elapsed-ms: root.video-total-ms > 0 ? root.video-elapsed-ms : root.elapsed-ms;
+                video-total-ms: root.video-total-ms > 0 ? root.video-total-ms : root.total-ms;
+                video-can-seek: root.video-total-ms > 0 || root.can-seek;
+                touch(phase, x, y) => { root.touch(phase, x, y); }
+                video-play-pause => { root.video-play-pause(); }
+                video-seek(f) => {
+                    if (root.video-total-ms > 0) {
+                        root.video-seek(f);
+                    } else {
+                        root.seek(f);
+                    }
+                }
+                video-close => { root.video-close(); }
+                mirrored: root.mirrored;
+                held: root.held;
+                mirror-shown <=> root.mirror-shown;
+                mirror-idle <=> root.mirror-idle;
+                mirror-leave => { root.mirror-leave(); }
+                can-back: root.projection-can-back;
+                phone-name: root.phone-name;
+                android: root.projection-android;
+                back => { root.projection-back(); }
+            }
+            if root.page == Page.other-phone: ProjectionPage {
+                width: parent.width;
+                height: parent.height;
+                can-back: true;
+                other: true;
+                android: root.projection-android;
+                back => { root.projection-back(); }
+            }
+            if root.page == Page.media && root.local-video: Rectangle {
+                if root.held: VideoHeld {}
+                VideoControls {
+                    x: root.view-area.left * 1phx;
+                    y: root.view-area.top * 1phx;
+                    width: max(1px, parent.width - (root.view-area.left + root.view-area.right) * 1phx);
+                    height: max(1px, parent.height - (root.view-area.top + root.view-area.bottom) * 1phx);
+                    playing: root.video-playing;
+                    elapsed-ms: root.video-elapsed-ms;
+                    total-ms: root.video-total-ms;
+                    can-seek: root.video-total-ms > 0;
+                    shown <=> root.mirror-shown;
+                    idle <=> root.mirror-idle;
+                    play-pause => { root.video-play-pause(); }
+                    seek(f) => { root.video-seek(f); }
+                    close => { root.video-close(); }
+                }
+            }
+            if root.page == Page.projection && root.simulator-replay-active: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #000000;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.simulator-replay-image;
+                    image-fit: contain;
+                }
+                Rectangle {
+                    x: 14px;
+                    y: parent.height - 44px;
+                    width: replay-label.preferred-width + 24px;
+                    height: 30px;
+                    background: #08080de0;
+                    border-radius: 4px;
+                    replay-label := Text {
+                        x: 12px;
+                        text: root.simulator-replay-label;
+                        color: #f3f1ed;
+                        font-size: 16px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            // OpenP2000: the sources, folders, stations and film of the P2000's Media page.
+            if root.page == Page.media && MediaMenu.view != MediaMenuView.off: MediaMenuPage {
+                width: parent.width;
+                height: parent.height;
+                artwork: root.artwork;
+                has-artwork: root.has-artwork;
+            }
+            if root.page == Page.media && !root.local-video && MediaMenu.view == MediaMenuView.off: MediaPage {
+                width: parent.width;
+                height: parent.height;
+                track-title: root.track-title;
+                artist: root.artist;
+                album: root.album;
+                app: root.app;
+                artwork: root.artwork;
+                has-artwork: root.has-artwork;
+                playing: root.playing;
+                progress: root.progress;
+                elapsed-ms: root.elapsed-ms;
+                total-ms: root.total-ms;
+                can-seek: root.can-seek;
+                show-spectrum <=> root.show-spectrum;
+                play-pause => { root.play-pause(); }
+                prev => { root.prev(); }
+                next => { root.next(); }
+                seek(f) => { root.seek(f); }
+                spectrum-changed(on) => { root.spectrum-changed(on); }
+                can-back: root.media-can-back;
+                art-stop: root.media-art-stop;
+                back => { root.media-back(); }
+            }
+            if root.page == Page.settings && SettingsState.kind != ScreenKind.drives: SettingsView {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.page == Page.settings && SettingsState.kind == ScreenKind.drives: DrivesView {
+                top: root.chrome-height;
+            }
+            if root.page == Page.interaction: InteractionPage {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.page == Page.camera && !root.camera-found: Rectangle {
+                background: Theme.background;
+                Text {
+                    text: root.no-camera;
+                    color: Theme.text-secondary;
+                    font-size: 20px;
+                }
+            }
+        }
+    }
+
+    // The small panel: clock and Home (on Home the connections) over every page, but not over a question.
+    if Ui.compact && !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
+        on-home: root.page == Page.home;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        clock: root.clock;
+        home => {
+            root.page = Page.home;
+            root.page-chosen(Page.home);
+        }
+    }
+
+    // OpenP2000: the first-start setup, over the pages and under the volume,
+    // the connecting overlay and the reverse view.
+    if SetupState.shown && !root.reversing && !Ui.compact: SetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
+    if SetupState.shown && !root.reversing && Ui.compact: CompactSetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
+
+    LevelOverlay {
+        window-width: root.width;
+        visible: !root.reversing;
+        x: (root.width - self.width) / 2;
+        y: 16px;
+    }
+    PhoneOverlay {
+        window-width: root.width;
+        visible: !root.reversing;
+        x: root.width - self.width - 16px;
+        y: 16px;
+    }
+    // Not while reversing: the camera's picture shows through the view above.
+    if TouchCalibrationState.active && !root.reversing: TouchCalibration {
+        width: root.width;
+        height: root.height;
+    }
+
+    if !root.reversing && OverlayState.connect-alpha > 0: Rectangle {
+        background: #00000066;
+    }
+    ConnectOverlay {
+        window-width: root.width;
+        visible: !root.reversing && OverlayState.connect-alpha > 0;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
+
+    // Over everything, CarPlay's page included.
+    if root.reversing: ReverseView {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
+}
+
+export component SecondaryWindow inherits Window {
+    in property <bool> has-dashboard;
+    in property <ViewArea> view-area;
+    in property <string> window-title;
+    title: root.window-title;
+    in property <string> empty-label: "No content on this screen";
+    default-font-family: Theme.font;
+    default-font-weight: Theme.weight-text;
+    background: root.has-dashboard ? transparent : #000000;
+
+    property <bool> banded: root.has-dashboard && DashState.enabled && DashState.strip;
+    changed banded => {
+        if !self.banded {
+            DashState.band({});
+        }
+    }
+
+    if root.has-dashboard: Dashboard {
+        width: root.width;
+        height: root.height;
+        view-area: root.view-area;
+    }
+    if !root.has-dashboard: Text {
+        x: root.view-area.left * 1phx + (root.width - (root.view-area.left + root.view-area.right) * 1phx - self.width) / 2;
+        y: root.view-area.top * 1phx + (root.height - (root.view-area.top + root.view-area.bottom) * 1phx - self.height) / 2;
+        text: root.empty-label;
+        color: #ffffff73;
+        font-size: 20px;
+    }
+}

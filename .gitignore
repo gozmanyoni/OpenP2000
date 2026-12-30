@@ -120,6 +120,13 @@ wrong-key.*
 !/kernel-boot/k612/research/drive-recorder/mockups/*.png
 !/kernel-boot/k612/research/screens-openp2000/*/*.png
 
+# LIVI (livi/) has its own .gitignore; its pictures and crate versions are source.
+!/livi/**/*.png
+!/livi/**/*.jpg
+!/livi/**/*.jpeg
+!/livi/**/*.gif
+!/livi/**/Cargo.lock
+
 # Rebuildable compiled applications, objects and test helpers.
 *.o
 *.obj

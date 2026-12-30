@@ -1,0 +1,159 @@
+{
+  "format": 2,
+  "assessment_date": "2026-11-05",
+  "conclusion": "Native Rust/Slint OpenP2000 is credible as a P2000 platform port reusing actual UI and CP/AA source; ARK framebuffer/input and Hantro media backends plus ARM32/runtime validation required.",
+  "source_correction": {
+    "intended_checkout": "<workspace>/PiMost/LIVI",
+    "excluded_checkout": "<workspace>/LIVI",
+    "reason": "The excluded checkout is Electron-based and was not the user-intended Rust LIVI source. Earlier Electron/React/Node and C++ screen receiver conclusions do not apply to this target.",
+    "old_evidence_superseded": "The format1 LIVI portion of this report and prior source-coverage claims for the wrong checkout are superseded; original P2000 binary and ARK SDK findings remain valid."
+  },
+  "sources": {
+    "livi": {
+      "root": "<workspace>/PiMost/LIVI",
+      "commit": "1041ca40a7297ec76c5510e022dd09302db5b4a1",
+      "architecture": "Native Rust/Slint10.2 OpenP2000 fork",
+      "audited_files_clean": true,
+      "files": [
+        {
+          "path": "native/Cargo.toml",
+          "sha256": "2c01868a1e6aaead6c57a056a3a8efb4f657a4b5a459b3e53a4850db2fc2d0ce",
+          "bytes": 2853
+        },
+        {
+          "path": "native/crates/livi-ui/Cargo.toml",
+          "sha256": "009c3bd88ab0c50ae6e84bd8909f0f28482af78459e0adcc7e81325eb400202b",
+          "bytes": 1018
+        },
+        {
+          "path": "native/crates/livi-ui/examples/openp2000_preview.rs",
+          "sha256": "24731f6d05c267786117559a86319b7c9b14ae2b829d36bd395157a4524e2ce6",
+          "bytes": 36295
+        },
+        {
+          "path": "native/crates/livi-ui/src/main.rs",
+          "sha256": "5592becdde44b2469ddfc48a358d9462e3f409322d4733bf7cf3a55c58de039e",
+          "bytes": 21332
+        },
+        {
+          "path": "native/crates/livi-screen-stream/src/lib.rs",
+          "sha256": "8fc893ee24f6e58d128a1c05aefaaa7e716010ad15405bbe189c083c87f62f24",
+          "bytes": 12229
+        },
+        {
+          "path": "native/crates/livi-crypto/src/lib.rs",
+          "sha256": "2ba23818aff67ac79558902a2787760657f87ed1db5dcd90a981f907ec8c8b03",
+          "bytes": 3794
+        },
+        {
+          "path": "native/crates/livi-gst-host/src/lib.rs",
+          "sha256": "36117fe64ac5f7722d0ace32fa90cdb39acc50d7e79cbdc9389aa8eee51258ad",
+          "bytes": 16754
+        },
+        {
+          "path": "native/crates/livi-video-player/src/lib.rs",
+          "sha256": "10b8fba33d8adc128b0038a64cb6f5bf0af9d0f7bba36a13dc56a9e7f450a96d",
+          "bytes": 18367
+        },
+        {
+          "path": "native/crates/livi-video/src/nal.rs",
+          "sha256": "c197bf78b52cc259411d980186200c20c84ceef0973c3943ef93e21d46e812e7",
+          "bytes": 8187
+        },
+        {
+          "path": "native/crates/livi-video/src/codec.rs",
+          "sha256": "8f1e7782656fd5f74a03587e022a3c83394440af5e92383dd8ae473ea8211512",
+          "bytes": 12790
+        },
+        {
+          "path": "native/crates/livi-aa/src/av.rs",
+          "sha256": "3d5dc1d7ecf0132666aaed9997511c969a771054304a63846112076ee3e159ff",
+          "bytes": 2256
+        },
+        {
+          "path": "native/crates/livi-aa/src/session.rs",
+          "sha256": "d7b4a471b2b71f97536946079d01e2efcec6d4fba9641467d615f906f1bd301d",
+          "bytes": 22333
+        },
+        {
+          "path": "native/crates/livi-aa-stack/Cargo.toml",
+          "sha256": "29534205234a02d0e4b17cbd8caba102e09d4f75faecab6beee21c5aae391ffe",
+          "bytes": 497
+        },
+        {
+          "path": "native/crates/livi-cp/Cargo.toml",
+          "sha256": "b4f3c7c08f184feefd9c4fe7a78d94749379624be038f90fc89221ac7f63e787",
+          "bytes": 1143
+        }
+      ]
+    },
+    "ark_sdk": {
+      "root": ".local/research/linux-arkmicro",
+      "commit": "6a717a73bec1f0f1134d7fcf443ba71f6706cdda",
+      "files": [
+        {
+          "path": "buildroot-external/package/hx170dec/software/include/h264decapi.h",
+          "sha256": "b60ac6d147f03ed5dc1582e5b2f71bf8ce1bc63f449618041d9fe2f7a1be6557",
+          "bytes": 7630
+        },
+        {
+          "path": "buildroot-external/package/hx170dec/software/src/dwl_linux.c",
+          "sha256": "4ebb9e938d47fa59ec0cebf0fd9826414059959c4cb94f5c9605471da9b424e2",
+          "bytes": 41522
+        },
+        {
+          "path": "buildroot-external/package/hx170dec/software/src/mfcapi.c",
+          "sha256": "6d08f9026e85b74df8d9e1e5d536074600a2838832f3334978a8bc4cd0b47ffd",
+          "bytes": 58959
+        },
+        {
+          "path": "buildroot-external/package/hx170dec/software/src/h264hwd_dpb.c",
+          "sha256": "9a1b86b2fc072bb55c6157b958ef7f7321118a146d124bfbdad75d7c51c4ebc5",
+          "bytes": 70917
+        },
+        {
+          "path": "buildroot-external/package/libarkapi/software/src/ark_video.c",
+          "sha256": "5868a41428262cc29b3e14575faca18858ad6ad38e35eaf5c60b5ba6b6aab20a",
+          "bytes": 26126
+        },
+        {
+          "path": "buildroot-external/package/libarkapi/software/src/ark_display.c",
+          "sha256": "c2fc04e61b50c8cf99d53670f3c7a97bcdef074c3e5398d2ad95d808eb4458e4",
+          "bytes": 32808
+        }
+      ]
+    },
+    "p2000_video_baseline": "docs/evidence/carplay-video.json"
+  },
+  "findings": {
+    "ui": "Actual Slint screens can be reused. Cargo enables software renderer; preview implements custom Platform/MinimalSoftwareWindow. Production ARK framebuffer/input integration not present.",
+    "protocols": "Rust CP and AA protocol/session source is present; not limited to SDK binary cores.",
+    "backend_seam": "livi-gst-host Plane trait accepts start/push/flush and Outside creates planes; CP and AA route into this abstraction.",
+    "screen_copy_path": [
+      "TCP chunks appended to Vec accumulator",
+      "crypto ct.to_vec then decrypt/authenticate in place",
+      "ScreenSink borrows temporary plaintext",
+      "GStreamer sink data.to_vec creates another buffer"
+    ],
+    "ownership": "Async ARK sink must copy or gain ownership of pooled DMA-addressable storage until ASIC consumption completes.",
+    "output": "Stock inspected P2000 passes decoded YUV bus addresses to display without an observed userspace pixel copy; explicit DPB/display holds still needed for pipelining.",
+    "h264": "Restrict initial port to supported H264 configuration; source HEVC support does not prove ARK HEVC hardware.",
+    "framing": "NAL classification assumes4-byte lengths; direct backend must handle negotiated avcC length size and SPS/PPS.",
+    "queue_policy": "Preserve reference decoding; bound pools/backpressure, drop stale decoded presentation and use controlled keyframe recovery.",
+    "runtime": "ARMv7 livid target is radio/link companion only; full UI/core cross-build, transitive dependency and kernel3.4 validation remains.",
+    "randomness": "getrandom0.4.3 default Linux ARM backend documents an entropy-gated /dev/urandom fallback when syscall absent; no forced incompatible backend identified."
+  },
+  "primary_dependency_reference": "https://docs.rs/getrandom/0.4.3/getrandom/#devurandom-fallback-on-linux-and-android",
+  "implementation_boundary": "Rust CP/AA session -> owned H264 input pool -> ARK Hantro via stock-compatible DWL -> ARK YUV display plane; native Slint UI -> framebuffer/input platform; existing vehicle/audio services retained initially.",
+  "validation": {
+    "source_files_read_and_hashed": true,
+    "replacement_pipeline_compiled": false,
+    "full_arm32_ui_core_compiled": false,
+    "device_accessed": false,
+    "firmware_modified": false,
+    "latency_measured": false,
+    "cpu_gain_measured": false,
+    "p2000_ui_memory_measured": false
+  },
+  "report": "docs/VIDEO.md"
+}

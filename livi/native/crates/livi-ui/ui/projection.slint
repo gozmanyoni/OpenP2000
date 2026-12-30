@@ -1,0 +1,209 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Amber } from "amber.slint";
+import { Art, Theme, Ui } from "theme.slint";
+import { CompactHeader } from "top_bar.slint";
+import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
+import { VideoControls, VideoHeld } from "video_controls.slint";
+import { Focus } from "focus.slint";
+import { NoticeCard } from "notice.slint";
+import { Metrics } from "settings/metrics.slint";
+
+export enum TouchPhase { down, move, up, cancel }
+
+export component ProjectionPage inherits Rectangle {
+    in property <int> stream-width: 1280;
+    in property <int> stream-height: 720;
+    in property <bool> streaming;
+    in property <bool> waiting;
+    in property <MaskData> mask;
+    in property <ViewArea> view-area;
+    in property <image> idle-icon;
+    in property <bool> video-shown;
+    in property <bool> video-playing;
+    in property <float> video-elapsed-ms;
+    in property <float> video-total-ms;
+    in property <bool> video-can-seek;
+    in property <bool> mirrored;
+    in property <bool> held;
+    in-out property <bool> mirror-shown;
+    in-out property <int> mirror-idle;
+    callback touch(TouchPhase, float, float);
+    callback video-play-pause();
+    callback video-seek(float);
+    callback video-close();
+    callback mirror-leave();
+    // OpenP2000 (fork only): the settings pages' back chevron, the first knob stop, while no
+    // phone streams (the phone's picture then has the whole page). Off by default.
+    in property <bool> can-back;
+    // The wide page's title: "Phone", or what the connected phone runs.
+    in property <string> phone-name: "Phone";
+    // The small panel's page is Android Auto's (its Home has a tile for each).
+    in property <bool> android;
+    // ... and the other one runs.
+    in property <bool> other;
+    callback back();
+
+    background: root.streaming ? transparent : Theme.background;
+
+    Rectangle {
+        width: min(root.width, root.height * root.stream-width / root.stream-height);
+        height: min(root.height, root.width * root.stream-height / root.stream-width);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+
+        TouchArea {
+            enabled: root.streaming && !root.video-shown && !root.mirrored;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    root.touch(TouchPhase.down, self.mouse-x / self.width, self.mouse-y / self.height);
+                } else if (e.kind == PointerEventKind.up) {
+                    root.touch(TouchPhase.up, self.mouse-x / self.width, self.mouse-y / self.height);
+                } else if (e.kind == PointerEventKind.cancel) {
+                    root.touch(TouchPhase.cancel, self.mouse-x / self.width, self.mouse-y / self.height);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.touch(TouchPhase.move, self.mouse-x / self.width, self.mouse-y / self.height);
+                }
+            }
+        }
+    }
+
+    if root.streaming: ViewAreaMask {
+        mask: root.mask;
+    }
+
+    if root.streaming && root.held: VideoHeld {}
+
+    if root.streaming && (root.video-shown || root.mirrored): VideoControls {
+        x: root.view-area.left * 1phx;
+        y: root.view-area.top * 1phx;
+        width: max(1px, root.width - (root.view-area.left + root.view-area.right) * 1phx);
+        height: max(1px, root.height - (root.view-area.top + root.view-area.bottom) * 1phx);
+        playing: root.video-playing;
+        elapsed-ms: root.video-elapsed-ms;
+        total-ms: root.video-total-ms;
+        can-seek: root.video-can-seek;
+        mirrored: root.mirrored && !root.video-shown;
+        shown <=> root.mirror-shown;
+        idle <=> root.mirror-idle;
+        play-pause => { root.video-play-pause(); }
+        seek(f) => { root.video-seek(f); }
+        close => {
+            if (root.video-shown) {
+                root.video-close();
+            } else {
+                root.mirror-leave();
+            }
+        }
+    }
+
+    if !root.streaming && root.can-back && Ui.compact: Rectangle {
+        CompactHeader {
+            x: 0px;
+            y: 0px;
+            title: root.android ? "Android Auto" : "CarPlay";
+            back-focused: Focus.main(0);
+            back => { root.back(); }
+        }
+        NoticeCard {
+            x: Ui.margin;
+            y: Ui.top-row;
+            width: parent.width - 2 * Ui.margin;
+            height: parent.height - self.y;
+            icon: root.android ? Art.android-auto : Art.carplay;
+            tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
+            title: root.other ? (root.android ? "CarPlay is running" : "Android Auto is running")
+                : root.waiting ? "Connecting…" : "No phone connected";
+            text: root.other ? "Choose another phone in Settings > Connections."
+                : root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
+        }
+    }
+    if !root.streaming && root.can-back && !Ui.compact: Rectangle {
+        if Theme.dark: Image {
+            x: parent.width * 0.46;
+            width: parent.width - self.x;
+            height: parent.height;
+            image-fit: fill;
+            source: Amber.illustration("CarPlay");
+        }
+        Text {
+            x: Metrics.pad-x + Metrics.slot-left + 8px;
+            y: Metrics.pad-top;
+            height: Metrics.header-h;
+            text: root.phone-name;
+            font-size: Metrics.title-px;
+            vertical-alignment: center;
+            color: Theme.text;
+        }
+        Text {
+            x: parent.width * 0.055;
+            width: parent.width * 0.40;
+            y: parent.height * 0.31;
+            height: parent.height * 0.22;
+            text: root.waiting ? "Connecting…" : "Connect your phone";
+            font-size: min(58px * Ui.nbt-scale, root.width * 0.045);
+            font-weight: Theme.weight-bold;
+            vertical-alignment: center;
+            overflow: elide;
+            color: Theme.text;
+        }
+        Text {
+            x: parent.width * 0.055;
+            width: parent.width * 0.40;
+            y: parent.height * 0.55;
+            height: parent.height * 0.28;
+            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Connections";
+            font-size: min(34px * Ui.nbt-scale, root.width * 0.03);
+            color: Theme.text-secondary;
+        }
+    }
+    if !root.streaming && !root.can-back: VerticalLayout {
+        alignment: center;
+        spacing: root.height < 300px ? 10px : 22px;
+        Rectangle {
+            height: min(root.width, root.height) * 0.17;
+            Image {
+                x: (parent.width - self.width) / 2;
+                source: root.idle-icon;
+                width: parent.height;
+                height: self.width;
+                colorize: Theme.primary;
+                opacity: root.waiting ? 0.6 + 0.4 * sin(animation-tick() / 1600ms * 360deg) : 1;
+            }
+        }
+        Text {
+            text: "Connect a phone to begin";
+            color: Theme.text;
+            font-size: root.height < 300px ? 20px : 30px;
+            font-weight: 300;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Pair and choose phones in Settings > Devices";
+            color: Theme.text-secondary;
+            font-size: root.height < 300px ? 13px : 18px;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.can-back && !root.streaming && !Ui.compact: Rectangle {
+        x: Metrics.pad-x + 0.5rem;
+        y: Metrics.pad-top;
+        width: Metrics.slot-left;
+        height: Metrics.header-h;
+        Image {
+            width: Metrics.icon-px;
+            height: Metrics.icon-px;
+            source: @image-url("icons/ArrowBackIosOutlined.svg");
+            colorize: back-touch.has-hover || back-touch.pressed || Focus.main(0) ? Theme.primary : Theme.text;
+        }
+        back-touch := TouchArea {
+            clicked => { root.back(); }
+        }
+    }
+}

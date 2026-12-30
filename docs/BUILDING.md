@@ -9,8 +9,8 @@ In short:
 1. **Build.** The kernel, the initramfs, the root images and the tools are
    built in Docker from [kernel-boot/](../kernel-boot/README.md). The kernel
    is Linux 6.12 from kernel.org plus the patches and drivers in
-   `kernel-boot/k612/`. The UI and the CarPlay stack are built from LIVI plus
-   the patch series in `kernel-boot/k612/research/patches-proposed/`.
+   `kernel-boot/k612/`. The UI and the CarPlay stack are built from
+   [`livi/`](../livi/OPENP2000.md), the OpenP2000 fork of LIVI.
    See [kernel-boot/k612/README.md](../kernel-boot/k612/README.md).
 2. **Make the installer stick.** `kernel-boot/k612/install/make-stick.sh`
    writes the kernel, the root image and an `update` file to a FAT32 USB
@@ -75,9 +75,7 @@ time); the kernel (`kernel-boot/k612/build.sh`, whose `zImage-spike` must equal
 the one pinned in `cars/cic/BASE`, then `MCU_TX=1 NAND=1
 install/build.sh`); Dropbear, the web interface, the echo canceller (checked
 against its pin) and the slim FFmpeg; a first Debian root; the LIVI fork
-(upstream `f-io/LIVI` at the commit in
-`kernel-boot/k612/research/patches-proposed/README.md` plus the
-`openp2000-*.patch` series, applied with `git am`) against that root; the root
+(`livi/`) against that root; the root
 again with the LIVI binaries; the NAND root (`rootfs-nand/build.sh`) with
 `MCU_READY=1 STATE_FLASH=1 DSP_EQ=1`, no access point passphrase, the root's own GStreamer
 registry (`GST_REGISTRY=auto`: the unit-made file committed as `rootfs-nand/gst-registry-unit.dat` when the build's check
@@ -98,12 +96,12 @@ same and each file still has the hash recorded when it was stored:
 
 | Output | Built again when |
 | --- | --- |
-| Kernels and modules (`kernel-out`) | another car (`CAR`), or any file under `kernel-boot/k612/` or `kernel-boot/k419/` changed, except the notes and UI patches in `k612/research/` and Markdown files. That includes the root's scripts and the web interface: the kernel build's own checks read some of them, and three UI patches (`openp2000-0011-*`, `0527-*` and `0530-*`), which count too. |
+| Kernels and modules (`kernel-out`) | another car (`CAR`), or any file under `kernel-boot/k612/` or `kernel-boot/k419/` changed, except the notes in `k612/research/` and Markdown files. That includes the root's scripts and the web interface: the kernel build's own checks read some of them. |
 | First Debian root (`root1-out`), only linked against and never shipped | `k612/rootfs/`, the k419 Dockerfile, the call helper, a licence notice, or a built file that goes into it changed |
 | Slim FFmpeg (`ffslim-out`) | `ffmpeg-slim/build.sh` or the root's Debian snapshot changed |
 | Dropbear and the echo canceller (`tools-out`) | the SHA-256 the repository pins for them changed |
 
-So a change to UI patches alone reuses all of them. The `BASE` and `VERIFIED`
+So a change in `livi/` alone reuses all of them. The `BASE` and `VERIFIED`
 checks also run on a reused kernel, and `BUILDINFO` says what was reused and
 which build made it. The kernel is built from a copy of the repository that
 holds only the files in its key, so a file the key misses makes the build fail
@@ -162,7 +160,7 @@ repository.
 
 **The UI on the computer.** The LIVI fork's `openp2000_simulator` example runs
 the real screens without a unit, takes key presses as JSON lines and writes
-what the screen shows as PNG files. In a LIVI checkout, with the build image
+what the screen shows as PNG files. In `livi/`, with the build image
 and the crates a release build leaves behind (`C` is the cache directory, `OUT`
 a directory for the pictures):
 
@@ -180,12 +178,12 @@ docker run --rm -i --network none -v "$PWD:/src:ro" -v "$C/livi-build/cargo:/car
 
 The compiler output stays in the Docker volume `openp2000-ui-sim`. The commands
 are listed in the fork's `openp2000_simulator.md`. There is no desktop window
-for the UI in this patch series, and the `openp2000_preview` example does not
+for the UI in this fork, and the `openp2000_preview` example does not
 compile with it.
 
-**The dev image.** `--dev-ui` builds `HEAD`'s patch series. `--dev-ui --livi
-DIR` builds the LIVI checkout `DIR` as it is, uncommitted and new files
-included (for example `--livi .local/mrlivi`); the checkout is only read. The
+**The dev image.** `--dev-ui` builds `HEAD`'s `livi/`. `--dev-ui --livi livi`
+builds the directory as it is, uncommitted and new files included (another
+LIVI checkout works too); it is only read. The
 rest of the image always comes from this repository's `HEAD`. It is quicker
 than a release build in two places. The compiler output of the last `--dev-ui`
 run is kept, so only what changed is compiled. And the LIVI binaries go into
@@ -194,7 +192,7 @@ the first Debian root with the script the full build uses for it
 of a release build runs. The result is marked: the version ends in `-dev`
 (About page, `/etc/p2000-root-nand`, archive names), the second line of
 `BUILDINFO` says `DEV BUILD, NOT A RELEASE`, and with `--livi` it also says
-that the UI is not this repository's. CI refuses to build or publish one.
+that the UI is not the commit's. CI refuses to build or publish one.
 Before you give an image to anyone, make a release build.
 
 Apart from the version string, a dev root was compared file by file with a
@@ -260,7 +258,7 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    over between runs: the downloads, the finished outputs described above
    (kernel, first root, slim FFmpeg) and `release/image-cache` (`docker save`
    archives of the build images, keyed by their Dockerfiles, loaded instead
-   of built). `release/ci-cache-keys.sh` makes their keys, so that a UI patch
+   of built). `release/ci-cache-keys.sh` makes their keys, so that a UI change
    stores none of them again. Versioned releases reuse outputs like any other
    build. To build one without, start the workflow by hand with **fresh**
    ticked (or `gh workflow run release.yml -f fresh=true`). GitHub never
@@ -319,7 +317,7 @@ images. The web interface can be run on a computer against a mock unit with
 | Path | Contents |
 | --- | --- |
 | [`kernel-boot/`](../kernel-boot/README.md) | The operating system: Linux 6.12 kernel patches and drivers, BusyBox initramfs, root images, installer stick, OTA tool, web interface, branding, and the dated research notes. |
-| `kernel-boot/k612/research/patches-proposed/` | The OpenP2000 fork of LIVI, kept as a patch series. |
+| [`livi/`](../livi/OPENP2000.md) | The user interface and the CarPlay and Android Auto stack: the OpenP2000 fork of LIVI. |
 | [`docs/`](README.md) | Status, safety, recovery, history of the port, SSH, and research on the original system. |
 | [`audio/aec3-spa/`](../audio/aec3-spa/README.md) | Call echo cancellation as a PipeWire module. |
 | [`ssh/`](../ssh/README.md) | Dropbear build and operator key setup. |

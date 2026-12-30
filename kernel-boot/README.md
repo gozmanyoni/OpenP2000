@@ -5,7 +5,7 @@ MMI head units (aftermarket CarPlay and Android Auto units for BMW CIC-era cars,
 It holds the Linux 6.12 kernel with its own and ported drivers, the BusyBox initramfs, the
 trimmed Debian root for the unit's NAND, the installer stick, the OTA tool, the web interface
 and the branding. The UI and the CarPlay stack come from the OpenP2000 fork of LIVI (by Lasse
-Heitgres, GPL-3.0), kept as a patch series in `k612/research/patches-proposed/`.
+Heitgres, GPL-3.0), in [`livi/`](../livi/OPENP2000.md).
 
 OpenP2000 contains no vendor software. It runs on the unit's original boot loaders (Nboot,
 Stepldr, U-Boot), installs through the unit's U-Boot updater, talks to the original MCU

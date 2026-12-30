@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+export global Theme {
+    // OpenP2000 (fork only): a platform with a font of its own names it here.
+    in property <string> font: "Roboto";
+    // Its weights: running text and rows; the top row, buttons and the bar; titles
+    // and the row under the knob. The small panel's come from assets/theme.conf.
+    in property <int> weight-text: 500;
+    in property <int> weight-strong: 600;
+    in property <int> weight-bold: 700;
+    in property <bool> dark: true;
+    in property <color> primary-override: transparent;
+    in property <color> highlight-override: transparent;
+    in property <color> background-override: transparent;
+    in property <color> text-override: transparent;
+
+    out property <color> background: background-override.alpha > 0 ? background-override : (dark ? #000000 : #ecebea);
+    out property <color> paper: dark ? #151517 : #ffffff;
+    out property <color> text: text-override.alpha > 0 ? text-override : (dark ? #f3f1ed : #111111);
+    out property <color> text-secondary: text.with-alpha(dark ? 0.84 : 0.8);
+    out property <color> text-disabled: text.with-alpha(dark ? 0.5 : 0.38);
+    out property <color> primary: primary-override.alpha > 0 ? primary-override : (dark ? #ff922f : #ae441d);
+    out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #ff922f : #ae441d);
+    out property <color> divider: dark ? #a7abb24a : #0000001f;
+    in property <bool> motion: true;
+    // The small panel: the row under the knob is flat dark grey, as a button
+    // that is off (tile.slint), without an edge.
+    out property <color> selection-edge: Ui.compact ? transparent : primary;
+    out property <brush> selection: Ui.compact ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
+    out property <brush> panel: dark ? #151517 : #ffffff;
+    out property <brush> backdrop: background;
+    out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
+    out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);
+    // The row under the knob: `selection` with the text's colour at `tint`
+    // over it, mixed here so that the row is painted once and not twice.
+    pure function tinted(alpha: float, tint: float) -> color {
+        return text.mix(primary, tint / (tint + alpha * (1 - tint))).with-alpha(tint + alpha * (1 - tint));
+    }
+    out property <brush> row: Ui.compact ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
+    out property <brush> row-pressed: Ui.compact ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
+    out property <color> row-edge: Ui.compact ? selection-edge : tinted(1, 0.07);
+    out property <color> row-edge-pressed: Ui.compact ? selection-edge : tinted(1, 0.1);
+    out property <color> lit-pressed: text.with-alpha(0.1);
+    out property <color> surface: dark ? #ffffff0f : #0000000f;
+    out property <color> button: dark ? #ffffff29 : #0000001a;
+    out property <color> button-active: dark ? #ffffff3d : #0000002e;
+    out property <color> track: dark ? #ffffff47 : #00000033;
+}
+
+// Bitmap scaled offline for the 1280 x 480 display. The framebuffer
+// backend can still substitute pre-rasterised note and emblem textures.
+export global Art {
+    in property <bool> sources: true;
+    in property <image> ridge: @image-url("assets/ridge.png");
+    in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
+    in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
+    // The picture on the small panel's Home, 400x186; none: the emblem.
+    in property <image> home;
+    // The phones on the small panel. A platform that has the logos sets
+    // them and clears the tint; these are plain icons. `-bar`: at bar-icon's
+    // size, as the software renderer scales pictures without smoothing.
+    out property <length> bar-icon: 28px;
+    in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
+    in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
+    // They are line icons, in the text's colour as the bar's others; false: logos
+    // in their own colours.
+    in property <bool> bar-lines: true;
+    in property <image> carplay: @image-url("icons/PlayCircleOutlined.svg");
+    in property <color> carplay-tint: #4cd964;
+    in property <image> android-auto: @image-url("icons/NavigationOutlined.svg");
+    in property <color> android-auto-tint: #4da3ff;
+    out property <length> emblem-size: 46px * Ui.nbt-scale;
+    // Settings preview for pages without an illustration (settings/view.slint),
+    // drawn at AppWindow.settings-preview-size.
+    in property <image> preview-emblem: @image-url("assets/emblem.svg");
+}
+
+// OpenP2000 (fork only): the icons of the pages themselves, for a platform with
+// a set of its own (the settings rows' come from the platform anyway).
+export global Icons {
+    in property <image> back: @image-url("icons/ArrowBackIosOutlined.svg");
+    in property <image> forward: @image-url("icons/ArrowForwardIosOutlined.svg");
+    in property <image> up: @image-url("icons/ExpandLess.svg");
+    in property <image> down: @image-url("icons/ExpandMore.svg");
+    in property <image> home: @image-url("icons/HomeOutlined.svg");
+    in property <image> settings: @image-url("icons/SettingsOutlined.svg");
+    in property <image> check: @image-url("icons/Check.svg");
+    in property <image> phone: @image-url("icons/SmartphoneOutlined.svg");
+    // The top row's: phone, hands-free link, USB stick.
+    in property <image> link-phone: @image-url("icons/SmartphoneOutlined.svg");
+    in property <image> link-usb: @image-url("icons/Usb.svg");
+    in property <image> bluetooth: @image-url("icons/BluetoothOutlined.svg");
+    in property <image> usb: @image-url("icons/Usb.svg");
+    in property <image> music: @image-url("icons/MusicNoteOutlined.svg");
+    in property <image> folder: @image-url("icons/FolderOutlined.svg");
+    in property <image> film: @image-url("icons/MonitorOutlined.svg");
+    in property <image> radio: @image-url("icons/RadioOutlined.svg");
+    in property <image> airplay: @image-url("icons/TvOutlined.svg");
+    in property <image> previous: @image-url("icons/SkipPrevious.svg");
+    in property <image> play: @image-url("icons/PlayArrow.svg");
+    in property <image> pause: @image-url("icons/Pause.svg");
+    in property <image> next: @image-url("icons/SkipNext.svg");
+}
+
+export global Ui {
+    in property <length> width: 1280px;
+    in property <length> height: 720px;
+    in property <float> zoom: 1;
+    out property <float> nbt-scale: max(0.45, min(width / 1600px, height / 600px));
+    out property <bool> xs-icons: height * zoom <= 320px;
+    out property <bool> show-clock: height > 220px;
+    out property <length> icon-size: xs-icons ? 28px : 40px;
+    out property <length> nav-width: xs-icons ? 56px : 88px;
+    out property <length> nav-pad: 7px;
+    // OpenP2000 (fork only): a small panel (the Porsche PCM 3.0's 400x240). It has
+    // layouts of its own: a picture and a bar on Home, and a top row with
+    // the way back, the title, the clock and Home (top_bar.slint).
+    out property <bool> compact: width < 600px && height < 320px;
+    // Of these pages: the content's distance from the left and right edge, the
+    // top row's height, and what Home takes of it at the right.
+    out property <length> margin: 12px;
+    out property <length> top-row: 36px;
+    out property <length> top-right: 40px;
+}

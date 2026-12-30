@@ -1,0 +1,92 @@
+# Builds & bundles
+dist/
+build/
+out/
+release/
+tmp/
+temp/
+
+# Cargo
+native/**/target/
+
+# Test/coverage
+coverage/
+
+# Caches
+.cache/
+
+# Packaging artifacts
+*.AppImage
+*.dmg
+*.dmg.blockmap
+*.snap
+*.deb
+*.rpm
+*.exe
+*.msi
+*.nupkg
+*.zip
+*.7z
+*.tar.gz
+*.tar.xz
+*.blockmap
+latest*.yml
+app-update.yml
+
+# Android/archives
+*.apk
+.gradle/
+local.properties
+*.tgz
+
+# IDE
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+*.log*
+
+# GStreamer bundles, fetched from the assets release
+/assets/gstreamer/*/*
+!/assets/gstreamer/LICENSES/*
+!/assets/gstreamer/*/version.txt
+!/assets/gstreamer/*/packages.txt
+!/assets/gstreamer/*/sha256.txt
+
+# LIVI Link and LIVI OS firmware, fetched from the assets release
+assets/livi-link/*/*.gz
+assets/livi-link/*/*.lfwb
+assets/livi-link/imx6ul/transition.zimg
+assets/livi-link/imx6ul/u-boot.bin
+assets/livi-os/**/*.lfwb
+assets/livi-link/*/MANIFEST.md5
+native/crates/livi-link-provision/assets/bindshell/*
+# Local session state and language caches
+.omx/
+__pycache__/
+*.py[cod]
+.build/
+.swiftpm/
+xcuserdata/
+
+# Private local test identities and generated access files
+certificate.p7b
+identity.pk8
+access.json
+START-HERE.txt
+
+# Dependencies retained from the archived Electron checkout
+node_modules/
+
+# Phone logos (trademarks), only on the owner's machine: see ui/assets/README.md
+/native/crates/livi-ui/ui/assets/local/

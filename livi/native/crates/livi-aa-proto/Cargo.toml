@@ -1,0 +1,15 @@
+[package]
+name = "livi-aa-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prost.workspace = true
+
+[build-dependencies]
+prost-build = "0.14.6"
+protox = "0.10.0"
+
+[lints]
+workspace = true

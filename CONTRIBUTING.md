@@ -44,6 +44,13 @@ with your GitHub `noreply` address.
 There is no contributor licence agreement: you keep the copyright of your
 work, and nobody gets the right to relicense it.
 
+## Changes to the user interface
+
+The UI and the CarPlay stack are in [`livi/`](livi/OPENP2000.md). Change the
+files there and commit as anywhere else; there are no patch files any more. A
+patch written for the old series applies with
+`git am -s --keep-cr --directory=livi FILE`.
+
 ## What not to send
 
 - **No vendor software.** No vendor binaries, firmware images, update

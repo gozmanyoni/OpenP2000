@@ -1,22 +1,17 @@
-# The OpenP2000 fork of LIVI as patches
+# The old LIVI patch numbers
 
-`openp2000-0001` to `openp2000-0133` are the whole OpenP2000 fork of LIVI
-(https://github.com/f-io/LIVI, by Lasse Heitgres and the LIVI authors, GPL-3.0-or-later)
-as one hundred and thirty-three topic commits, since 2026-12-25 on upstream LIVI 11.0.0, `85a9bd23` (2026-12-24;
-before that on `6f08c8c8`, see `../livi-11-rebase-20261225.md`). They are written with
-`git format-patch --zero-commit --no-signature 85a9bd23` from the fork branch `openp2000/fix2` (`openp2000/rc` plus patches 0105 to 0116; 0117 from `openp2000/revcam1`, 0118 to 0125 from `p2000/calltest2`, 0126 to 0133 from `openp2000/media-sources-073`, see below); do not edit
-them by hand.
-
-`openp2000-0501` to `0536` are Thomas Hack's commits for the Porsche PCM 3.0, from his fork
-<https://github.com/ThomasHack/OpenP2000> (2026-12-24), with his authorship; since 2026-12-25 fitted to LIVI 11
-where it conflicted. 0520 is left out: LIVI 11 does the same itself. `0537` to `0539` are this repository's own;
-`0538` puts the PCM 3.0's values behind a car profile. `0540` to `0543` fit the
-series to LIVI 11. New patches continue from 0575 (there is no 0565).
+Until 2026-12-31 the OpenP2000 fork of LIVI was kept here as patch files,
+`openp2000-0001` to `0574`. It is now the folder [`livi/`](../../../../livi/OPENP2000.md),
+and each patch is a commit there. This table stays because the notes and the
+changelog name patches by number. To see one, for example 0533:
 
 ```bash
-git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 85a9bd23
-git am /path/to/patches-proposed/openp2000-*.patch
+git log -p --grep='^LIVI-patch: 0533$' -- livi
 ```
+
+`0501` to `0536` are Thomas Hack's first commits for the Porsche PCM 3.0, from
+<https://github.com/ThomasHack/OpenP2000>. 0520 and 0565 do not exist. New
+changes get no number. The text below was written while the patches were files.
 
 | Patch | Area |
 | --- | --- |

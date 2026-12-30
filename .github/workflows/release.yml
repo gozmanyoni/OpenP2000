@@ -111,7 +111,7 @@ jobs:
       - name: Cache keys
         id: keys
         run: sh release/ci-cache-keys.sh | tee -a "$GITHUB_OUTPUT"
-      - name: Download cache (archives, Rust toolchain and crates, LIVI upstream commit)
+      - name: Download cache (archives, Rust toolchain and crates)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -120,7 +120,6 @@ jobs:
             release/cache/aec
             release/cache/ffslim
             release/cache/linux-*.tar.xz
-            release/cache/livi-upstream.git
             release/cache/livi-build/cargo
             release/cache/livi-build/rustup
           key: release-downloads-${{ steps.keys.outputs.downloads }}
@@ -137,8 +136,8 @@ jobs:
             release/cache/tools-out
           key: release-built-${{ steps.keys.outputs.built }}
           restore-keys: release-built-
-      # `docker save` archives of the build images, keyed by their Dockerfiles (the fork's comes
-      # from the patch series); release/build-release.sh loads them instead of building
+      # `docker save` archives of the build images, keyed by their Dockerfiles (LIVI's is
+      # livi/platform/p2000/Dockerfile); release/build-release.sh loads them instead of building
       - name: Build image cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

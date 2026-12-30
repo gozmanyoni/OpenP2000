@@ -31,7 +31,7 @@ rule the lines follow and covers files that cannot carry one.
 | Configuration files, installed into an image or read by a build; most carry no licence line | `kernel-boot/k612/rootfs/files/`, `rootfs-nand/ap/`, `rootfs-nand/trim-nand.list`, `*.conf`, `*.example`, `kernel-boot/k419/hostapd/hostapd.config`, `audio/aec3-spa/arm.ini`, `exports.map` | `GPL-3.0-or-later` |
 | Documentation and research notes | `README.md`, `docs/`, `kernel-boot/**/*.md`, `kernel-boot/k612/research/`, `audio/**/*.md`, `ssh/**/*.md` | `GPL-3.0-or-later` |
 | Artwork: the boot pictures and their masters | `kernel-boot/k612/branding/src/`, `previews/`, `bootlogo.png`, `bootlogo.jpg`, `splash.oms`, `splash-400x240.oms` | `GPL-2.0-only OR GPL-3.0-or-later`, at your choice (see below); the glyph outlines are Roboto, OFL-1.1 ([notices](THIRD-PARTY-NOTICES.md#roboto)) |
-| Patches for the user interface | `kernel-boot/k612/research/patches-proposed/` | The licence of the LIVI fork they apply to: `GPL-3.0-or-later` with LIVI's attribution term ([notices](THIRD-PARTY-NOTICES.md#livi)). The built UI programs link Slint, which is used under GPL-3.0 only, so the binaries as a whole are distributed under GPL-3.0 |
+| The user interface and CarPlay stack: the OpenP2000 fork of LIVI | `livi/`, smoke tests in `kernel-boot/k612/research/patches-proposed/` | `GPL-3.0-or-later` with LIVI's attribution term, except where a file or directory in it states its own licence ([notices](THIRD-PARTY-NOTICES.md#livi)). The built UI programs link Slint, which is used under GPL-3.0 only, so the binaries as a whole are distributed under GPL-3.0 |
 
 `GPL-2.0` in an existing SPDX line is the kernel's spelling of `GPL-2.0-only`.
 

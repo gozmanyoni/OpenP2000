@@ -1,0 +1,802 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the Media page's sources, folders, stations, now
+// playing and video controls. The program fills MediaMenu and answers its
+// callbacks (examples/openp2000/media_ui.rs); with `view` off, as on the
+// desktop, none of this exists and the Media page is LIVI's.
+
+import { Amber } from "amber.slint";
+import { Icons, Theme, Ui } from "theme.slint";
+import { Focus } from "focus.slint";
+import { Metrics } from "settings/metrics.slint";
+import { RowFrame, Chevron } from "settings/row.slint";
+import { SettingsHeader } from "settings/header.slint";
+import { RowButton } from "settings/actions.slint";
+import { SignalBars } from "settings/device.slint";
+import { RoundButton, Transport } from "media_parts.slint";
+import { StationBadge } from "dab.slint";
+import { Progress } from "media.slint";
+import { CompactHeader } from "top_bar.slint";
+import { TileFace } from "tile.slint";
+
+export enum MediaMenuView { off, list, player, video }
+export enum MediaMenuIcon { none, phone, usb, radio, airplay, folder, note, film, scan }
+// What stands beside the transport buttons.
+export enum MediaMenuExtras { none, file, station, airplay, waiting }
+
+export struct MediaMenuRow {
+    label: string,
+    detail: string,
+    icon: MediaMenuIcon,
+    // This is what plays.
+    on: bool,
+    // The small panel's sources: a red dot before the icon of the one that plays
+    // (only that icon makes room), and "Now playing", a lit tile with a gap under it.
+    dot: bool,
+    now: bool,
+    star: bool,
+    opens: bool,
+    has-badge: bool,
+    initials: string,
+    badge: color,
+    has-logo: bool,
+    logo: image,
+}
+
+export global MediaMenu {
+    in property <MediaMenuView> view: MediaMenuView.off;
+    in property <string> title;
+    in property <string> notice;
+
+    // The list: only the rows in the window. `first` is the first one's place
+    // in the whole list of `total`; row n of the list is knob stop n + 1.
+    in property <[MediaMenuRow]> rows;
+    in property <int> first;
+    in property <int> total;
+    in property <string> picture;
+    in property <string> message;
+    in property <string> message-more;
+    in property <bool> busy;
+    in property <float> share;
+    // The small panel: five rows under its top row, one less while a line of text is there.
+    out property <int> fit: Ui.compact ? (notice == "" ? 5 : 4) : max(1, floor((Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.header-h - Metrics.header-mb) / Metrics.row-h));
+
+    // Now playing and the video's controls.
+    in property <string> heading;
+    in property <string> second;
+    in property <string> third;
+    in property <MediaMenuExtras> extras;
+    in property <bool> playing;
+    in property <bool> shuffle;
+    in property <int> repeat;
+    in property <bool> favourite;
+    in property <bool> has-art;
+    in property <image> art;
+    in property <string> initials;
+    in property <color> badge;
+    in property <int> signal;
+    in property <bool> has-picture;
+    in property <float> elapsed;
+    in property <float> length;
+    in property <[string]> steps;
+
+    // Video: the controls over it, and a page of its own while there is no picture.
+    in property <bool> controls;
+    in property <string> curtain;
+
+    callback pick(int);
+    callback scroll(int);
+    callback seek(float);
+    callback woken();
+}
+
+// The small panel (Ui.compact): the text the wide one has beside the title, under the top row.
+component CompactNotice inherits Rectangle {
+    x: Ui.margin;
+    y: Ui.top-row;
+    width: Ui.width - 2 * Ui.margin;
+    height: Metrics.row-h;
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: MediaMenu.notice;
+        color: Theme.text;
+        font-size: 14px;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+component MenuList inherits Rectangle {
+    property <bool> pictured: MediaMenu.picture != "" && Theme.dark && root.width > 900px;
+    property <length> list-w: root.pictured ? root.width * Amber.split : root.width;
+    background: Theme.backdrop;
+
+    if root.pictured: Image {
+        x: root.width * Amber.split;
+        width: root.width - self.x;
+        height: root.height;
+        source: MediaMenu.picture == "phone" ? @image-url("assets/amber/connect.png") :
+            MediaMenu.picture == "radio" ? @image-url("assets/amber/speaker.png") :
+            MediaMenu.picture == "airplay" ? @image-url("assets/amber/devices.png") :
+            @image-url("assets/amber/wave.png");
+        image-fit: contain;
+    }
+
+    if Ui.compact: CompactHeader {
+        x: 0px;
+        y: 0px;
+        title: MediaMenu.title;
+        back-focused: Focus.main(0);
+        back => { MediaMenu.pick(0); }
+    }
+    if Ui.compact && MediaMenu.notice != "": CompactNotice {}
+    head := SettingsHeader {
+        visible: !Ui.compact;
+        x: Metrics.pad-x;
+        y: Metrics.pad-top;
+        width: root.list-w - (root.pictured ? Metrics.pad-x : 2 * Metrics.pad-x);
+        title: MediaMenu.title;
+        can-back: true;
+        back-focused: Focus.main(0);
+        back => { MediaMenu.pick(0); }
+    }
+    if !Ui.compact && MediaMenu.notice != "": Text {
+        x: root.list-w * 0.36;
+        y: Metrics.pad-top;
+        width: root.list-w - self.x - 2 * Metrics.pad-x;
+        height: Metrics.header-h;
+        text: MediaMenu.notice;
+        color: Theme.primary;
+        font-size: Metrics.row-font * 0.85;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if MediaMenu.busy: Rectangle {
+        x: Ui.compact ? Ui.margin : head.x;
+        y: Ui.compact ? Ui.top-row : head.y + head.height + 2px;
+        width: Ui.compact ? root.width - 2 * Ui.margin : head.width;
+        height: 4px;
+        background: Theme.track;
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(MediaMenu.share, 0, 1);
+            background: Theme.primary;
+        }
+    }
+
+    list := Rectangle {
+        // Compact: the rows have the rest of the margin in themselves.
+        x: Metrics.pad-x + (Ui.compact ? 0px : 0.5rem);
+        y: Ui.compact ? Ui.top-row + 4px + (MediaMenu.notice == "" ? 0px : Metrics.row-h) : head.y + head.height + Metrics.header-mb;
+        width: root.list-w - 2 * Metrics.pad-x - (Ui.compact ? 0px : 1rem);
+        property <length> gap: MediaMenu.rows.length > 0 && MediaMenu.rows[0].now ? 10px : 0px;
+        // With the gap a full list has slightly lower rows.
+        property <length> row-h: self.gap == 0px ? Metrics.row-h :
+            min(Metrics.row-h, floor((MediaMenu.fit * Metrics.row-h - self.gap) / MediaMenu.rows.length / 1px) * 1px);
+        pure function row-at(y: length) -> int {
+            return self.gap == 0px ? floor(y / self.row-h) :
+                y < self.row-h + self.gap / 2 ? 0 : max(1, floor((y - self.gap) / self.row-h));
+        }
+        height: self.row-h * MediaMenu.rows.length + self.gap;
+        if self.gap > 0px: TileFace {
+            y: 0px;
+            width: parent.width;
+            height: list.row-h;
+            lit: true;
+        }
+        for r[i] in MediaMenu.rows: row := RowFrame {
+            y: i * list.row-h + (i > 0 ? list.gap : 0px);
+            width: parent.width;
+            height: list.row-h;
+            lead: r.dot ? 13px : 0px;
+            dot: r.dot;
+            label: r.label;
+            has-icon: !r.has-badge && r.icon != MediaMenuIcon.none;
+            icon: r.icon == MediaMenuIcon.phone ? Icons.phone :
+                r.icon == MediaMenuIcon.usb ? Icons.usb :
+                r.icon == MediaMenuIcon.radio ? Icons.radio :
+                r.icon == MediaMenuIcon.airplay ? Icons.airplay :
+                r.icon == MediaMenuIcon.folder ? Icons.folder :
+                r.icon == MediaMenuIcon.film ? Icons.film :
+                r.icon == MediaMenuIcon.scan ? @image-url("icons/AutorenewOutlined.svg") :
+                Icons.music;
+            icon-tint: Ui.compact ? Theme.text : r.on ? Theme.primary : Theme.icon-dim;
+            // Two small lines take about 80 letters; a longer name gets one that ends in dots.
+            two-lines: Ui.compact && r.label.character-count > (r.detail == "" ? 34 : 24) && r.label.character-count < 80;
+            has-badge: r.has-badge;
+            badge-initials: r.initials;
+            badge-color: r.badge;
+            badge-has-logo: r.has-logo;
+            badge-logo: r.logo;
+            last: r.now || MediaMenu.first + i + 1 >= MediaMenu.total;
+            focused: Focus.main(MediaMenu.first + i + 1);
+            if r.star: Image {
+                y: (parent.height - self.height) / 2;
+                width: Metrics.row-icon;
+                height: Metrics.row-icon;
+                source: @image-url("icons/StarRounded.svg");
+                colorize: Ui.compact ? Theme.text : Theme.primary;
+            }
+            if r.detail != "": Text {
+                text: r.detail;
+                color: !r.on ? Theme.text-secondary : Ui.compact ? Theme.text : Theme.primary;
+                font-size: Metrics.row-font * 0.85;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+            if r.opens: Chevron { active: row.lit; }
+        }
+        // The small panel marks what plays with the red line of a lit tile.
+        if Ui.compact: Rectangle {
+            for r[i] in MediaMenu.rows: Rectangle {
+                x: Metrics.row-pad;
+                y: (i + 1) * list.row-h + (i > 0 ? list.gap : 0px) - 2px;
+                width: r.on ? parent.width - 2 * Metrics.row-pad : 0px;
+                height: 2px;
+                background: Theme.primary;
+            }
+        }
+        // Touch: a tap opens the row, a drag moves the list row by row. (The
+        // window has no more rows than the screen, so nothing can flick.)
+        touch := TouchArea {
+            property <length> from;
+            property <bool> dragged;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.from = self.mouse-y;
+                    self.dragged = false;
+                }
+            }
+            moved => {
+                let rows = round((self.from - self.mouse-y) / Metrics.row-h);
+                if (rows != 0) {
+                    self.dragged = true;
+                    self.from = self.mouse-y;
+                    MediaMenu.scroll(rows);
+                }
+            }
+            clicked => {
+                if (!self.dragged) {
+                    MediaMenu.pick(MediaMenu.first + 1 + list.row-at(self.mouse-y));
+                }
+            }
+        }
+    }
+
+    // Where the window is in a long list.
+    if MediaMenu.total > MediaMenu.rows.length && MediaMenu.rows.length > 0: Rectangle {
+        x: list.x + list.width + (Ui.compact ? 1px : 6px);
+        y: list.y;
+        width: Ui.compact ? 3px : 4px;
+        height: list.height;
+        background: Theme.hairline;
+        Rectangle {
+            y: parent.height * MediaMenu.first / MediaMenu.total;
+            height: max(18px, parent.height * MediaMenu.rows.length / MediaMenu.total);
+            background: Theme.track;
+        }
+    }
+
+    if MediaMenu.message != "": Rectangle {
+        y: list.y + list.height;
+        height: root.height - self.y;
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Text {
+                text: MediaMenu.message;
+                color: Theme.text;
+                font-size: Metrics.title-px;
+                font-weight: Theme.weight-text;
+                horizontal-alignment: center;
+            }
+            if MediaMenu.message-more != "": Text {
+                text: MediaMenu.message-more;
+                color: Theme.text-secondary;
+                font-size: Metrics.row-font;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+// Now playing on the small panel: the phone's page (media.slint, `compact-phone`) with the
+// buttons and lines of each source.
+component CompactPlayer inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    property <bool> station: MediaMenu.extras == MediaMenuExtras.station;
+    property <bool> file: MediaMenu.extras == MediaMenuExtras.file;
+    property <bool> airplay: MediaMenu.extras == MediaMenuExtras.airplay;
+    property <bool> waits: MediaMenu.extras == MediaMenuExtras.waiting;
+    property <bool> badge: root.station && MediaMenu.initials != "";
+    property <length> text-x: 120px;
+    property <length> text-w: root.width - root.text-x - Ui.margin;
+    background: Theme.background;
+
+    CompactHeader {
+        x: 0px;
+        y: 0px;
+        title: MediaMenu.title;
+        back-focused: Focus.main(0);
+        back => { MediaMenu.pick(0); }
+    }
+
+    if !root.waits: Rectangle {
+        x: Ui.margin;
+        y: 46px;
+        width: 94px;
+        height: 94px;
+        clip: true;
+        border-radius: 7px;
+        background: Theme.text.with-alpha(0.10);
+        if root.has-artwork: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.artwork;
+            image-fit: contain;
+        }
+        if !root.has-artwork && root.badge: StationBadge {
+            size: parent.width;
+            initials: MediaMenu.initials;
+            badge: MediaMenu.badge;
+        }
+        if !root.has-artwork && !root.badge: Image {
+            width: parent.width * 0.5;
+            height: self.width;
+            source: root.airplay ? Icons.airplay : root.station ? Icons.radio : Icons.music;
+            colorize: Theme.text;
+            image-fit: contain;
+        }
+    }
+    if !root.waits: Text {
+        x: root.text-x;
+        y: root.station ? 42px : 50px;
+        width: root.text-w;
+        height: 30px;
+        text: MediaMenu.heading;
+        color: Theme.text;
+        font-size: 21px;
+        font-weight: Theme.weight-bold;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    // A station's text takes two lines.
+    if !root.waits: Text {
+        x: root.text-x;
+        y: root.station ? 73px : 82px;
+        width: root.text-w;
+        height: root.station ? 42px : 24px;
+        text: MediaMenu.second;
+        color: Theme.text;
+        font-size: root.station ? 15px : 17px;
+        wrap: root.station ? word-wrap : no-wrap;
+        overflow: elide;
+        vertical-alignment: root.station ? top : center;
+    }
+    // What went wrong stands where the album or the station's third line does.
+    if !root.waits: HorizontalLayout {
+        x: root.text-x;
+        y: root.station ? 117px : 106px;
+        width: root.text-w;
+        height: root.station ? 24px : 36px;
+        spacing: 8px;
+        if root.station && MediaMenu.signal > 0 && MediaMenu.notice == "": VerticalLayout {
+            alignment: center;
+            SignalBars { level: MediaMenu.signal; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: MediaMenu.notice != "" ? MediaMenu.notice : MediaMenu.third;
+            color: MediaMenu.notice != "" ? Theme.text : Theme.text-secondary;
+            font-size: MediaMenu.notice != "" ? 14px : 15px;
+            wrap: MediaMenu.notice != "" ? word-wrap : no-wrap;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+    if root.file: Transport {
+        y: 148px;
+        width: parent.width;
+        height: self.size;
+        focus-base: 1;
+        playing: MediaMenu.playing;
+        size: 56px;
+        gap: 26px;
+        extras: true;
+        shuffle: MediaMenu.shuffle;
+        repeat: MediaMenu.repeat;
+        shuffle-toggle => { MediaMenu.pick(1); }
+        prev => { MediaMenu.pick(2); }
+        play-pause => { MediaMenu.pick(3); }
+        next => { MediaMenu.pick(4); }
+        repeat-cycle => { MediaMenu.pick(5); }
+    }
+    if root.station || root.airplay: Transport {
+        y: root.airplay && MediaMenu.has-picture ? 144px : root.station ? 162px : 148px;
+        width: parent.width;
+        height: self.size;
+        focus-base: 1;
+        playing: MediaMenu.playing;
+        size: 56px;
+        gap: 32px;
+        prev => { MediaMenu.pick(1); }
+        play-pause => { MediaMenu.pick(2); }
+        next => { MediaMenu.pick(3); }
+    }
+    if root.station: RoundButton {
+        x: root.width - self.width - Ui.margin;
+        y: 169px;
+        size: 42px;
+        icon-size: 24px;
+        edge: MediaMenu.favourite;
+        switches: true;
+        focused: Focus.main(4);
+        icon: MediaMenu.favourite ? @image-url("icons/StarRounded.svg") : @image-url("icons/StarBorderRounded.svg");
+        clicked => { MediaMenu.pick(4); }
+    }
+    if root.airplay && MediaMenu.has-picture: RowButton {
+        x: (root.width - self.width) / 2;
+        y: 204px;
+        text: "Show picture";
+        outlined: true;
+        focused: Focus.main(4);
+        clicked => { MediaMenu.pick(4); }
+    }
+    if (root.file || (root.airplay && !MediaMenu.has-picture)) && MediaMenu.length > 0: Progress {
+        x: Ui.margin;
+        y: 210px;
+        width: parent.width - 2 * Ui.margin;
+        height: 26px;
+        focused: root.file && Focus.main(6);
+        progress: MediaMenu.elapsed / MediaMenu.length;
+        can-seek: root.file;
+        total-ms: MediaMenu.length;
+        elapsed-ms: MediaMenu.elapsed;
+        bar-height: 6px;
+        seek(f) => { MediaMenu.seek(f); }
+    }
+    // AirPlay with nobody connected: how to.
+    if root.waits: VerticalLayout {
+        x: Ui.margin;
+        y: 44px;
+        width: root.width - 2 * Ui.margin;
+        spacing: 7px;
+        alignment: start;
+        Text {
+            text: MediaMenu.heading;
+            color: Theme.text;
+            font-size: 19px;
+            font-weight: Theme.weight-bold;
+        }
+        for line[i] in MediaMenu.steps: HorizontalLayout {
+            Text {
+                width: 22px;
+                text: i + 1;
+                color: Theme.text-secondary;
+                font-size: 15px;
+                font-weight: Theme.weight-bold;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: line;
+                color: Theme.text;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component MenuPlayer inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    property <bool> station: MediaMenu.extras == MediaMenuExtras.station;
+    property <bool> file: MediaMenu.extras == MediaMenuExtras.file;
+    property <bool> airplay: MediaMenu.extras == MediaMenuExtras.airplay;
+    property <bool> waits: MediaMenu.extras == MediaMenuExtras.waiting;
+    property <length> size: root.height * 0.215;
+    background: Theme.backdrop;
+
+    SettingsHeader {
+        x: Metrics.pad-x;
+        y: Metrics.pad-top;
+        width: root.width - 2 * Metrics.pad-x;
+        title: MediaMenu.title;
+        can-back: true;
+        back-focused: Focus.main(0);
+        back => { MediaMenu.pick(0); }
+    }
+    if MediaMenu.notice != "": Text {
+        x: root.width * 0.36;
+        y: Metrics.pad-top;
+        width: root.width - self.x - 2 * Metrics.pad-x;
+        height: Metrics.header-h;
+        text: MediaMenu.notice;
+        color: Theme.primary;
+        font-size: Metrics.row-font * 0.85;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    cover := Rectangle {
+        x: root.width * 0.065;
+        y: Metrics.pad-top + Metrics.header-h + root.height * 0.035;
+        height: min(root.height - self.y - root.height * 0.045, root.width * 0.30);
+        width: self.height;
+        clip: true;
+        border-radius: 10px;
+        border-width: root.has-artwork || (root.station && MediaMenu.initials != "") ? 0px : 1px;
+        border-color: Theme.divider;
+        if root.has-artwork: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.artwork;
+            image-fit: contain;
+        }
+        if !root.has-artwork && root.station && MediaMenu.initials != "": StationBadge {
+            size: parent.width;
+            initials: MediaMenu.initials;
+            badge: MediaMenu.badge;
+        }
+        if !root.has-artwork && !(root.station && MediaMenu.initials != ""): Image {
+            width: parent.width * 0.46;
+            height: self.width;
+            source: root.airplay || root.waits ? @image-url("icons/TvOutlined.svg") :
+                root.station ? @image-url("icons/RadioOutlined.svg") : @image-url("icons/MusicNoteOutlined.svg");
+            colorize: Theme.text;
+            image-fit: contain;
+        }
+    }
+
+    side := Rectangle {
+        x: cover.x + cover.width + root.width * 0.052;
+        width: root.width * 0.946 - self.x;
+        height: root.height;
+        Text {
+            y: cover.y - 6px;
+            height: root.height * 0.15;
+            width: parent.width;
+            text: MediaMenu.heading;
+            color: Theme.text;
+            font-size: (root.waits ? 44px : 52px) * Ui.nbt-scale;
+            font-weight: Theme.weight-bold;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if !root.waits: Text {
+            y: root.height * 0.345;
+            // A station's text takes two lines.
+            height: root.height * (root.station ? 0.16 : 0.09);
+            width: parent.width;
+            text: MediaMenu.second;
+            font-size: (root.station ? 30px : 36px) * Ui.nbt-scale;
+            color: Theme.text-secondary;
+            wrap: root.station ? word-wrap : no-wrap;
+            overflow: elide;
+        }
+        if !root.waits: HorizontalLayout {
+            y: root.height * (root.station ? 0.515 : 0.45);
+            height: root.height * 0.075;
+            spacing: 14px;
+            alignment: start;
+            if root.station && MediaMenu.signal > 0: VerticalLayout {
+                alignment: center;
+                SignalBars { level: MediaMenu.signal; }
+            }
+            Text {
+                max-width: side.width - 40px;
+                text: MediaMenu.third;
+                font-size: 26px * Ui.nbt-scale;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.file: Transport {
+            y: root.height * 0.565;
+            width: parent.width;
+            height: self.size;
+            focus-base: 1;
+            playing: MediaMenu.playing;
+            size: root.size;
+            gap: parent.width * 0.05;
+            extras: true;
+            shuffle: MediaMenu.shuffle;
+            repeat: MediaMenu.repeat;
+            shuffle-toggle => { MediaMenu.pick(1); }
+            prev => { MediaMenu.pick(2); }
+            play-pause => { MediaMenu.pick(3); }
+            next => { MediaMenu.pick(4); }
+            repeat-cycle => { MediaMenu.pick(5); }
+        }
+        if root.station || root.airplay: Transport {
+            y: root.height * (root.station ? 0.645 : 0.565);
+            width: parent.width;
+            height: self.size;
+            focus-base: 1;
+            playing: MediaMenu.playing;
+            size: root.size;
+            gap: parent.width * 0.075;
+            prev => { MediaMenu.pick(1); }
+            play-pause => { MediaMenu.pick(2); }
+            next => { MediaMenu.pick(3); }
+        }
+        if root.station: RoundButton {
+            x: parent.width - self.width;
+            y: root.height * 0.645 + (root.size - self.height) / 2;
+            size: round(root.size * 0.75 / 1px) * 1px;
+            icon-size: round(root.size * 0.42 / 1px) * 1px;
+            focused: Focus.main(4);
+            icon: MediaMenu.favourite ? @image-url("icons/StarRounded.svg") : @image-url("icons/StarBorderRounded.svg");
+            icon-color: MediaMenu.favourite ? Theme.primary : #f3f3f3;
+            clicked => { MediaMenu.pick(4); }
+        }
+        if root.airplay && MediaMenu.has-picture: HorizontalLayout {
+            y: root.height * 0.83;
+            height: 46px;
+            width: parent.width;
+            alignment: center;
+            RowButton {
+                text: "Show picture";
+                outlined: true;
+                focused: Focus.main(4);
+                clicked => { MediaMenu.pick(4); }
+            }
+        }
+        if (root.file || (root.airplay && !MediaMenu.has-picture)) && MediaMenu.length > 0: Progress {
+            y: root.height * 0.85;
+            width: parent.width;
+            focused: root.file && Focus.main(6);
+            progress: MediaMenu.elapsed / MediaMenu.length;
+            can-seek: root.file;
+            total-ms: MediaMenu.length;
+            elapsed-ms: MediaMenu.elapsed;
+            bar-height: 6px;
+            seek(f) => { MediaMenu.seek(f); }
+        }
+        // AirPlay with nobody connected: how to.
+        if root.waits: VerticalLayout {
+            y: cover.y + root.height * 0.17;
+            width: parent.width;
+            spacing: 10px;
+            alignment: start;
+            for line[i] in MediaMenu.steps: HorizontalLayout {
+                spacing: 14px;
+                Text {
+                    width: 26px;
+                    text: i + 1;
+                    color: Theme.primary;
+                    font-size: Metrics.row-font;
+                    font-weight: Theme.weight-bold;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: line;
+                    color: Theme.text;
+                    font-size: Metrics.row-font;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// Over the video layer: where nothing is drawn the picture shows. The layer
+// knows no half-transparent pixels, so the controls are a solid bar on whole
+// pixels.
+component MenuVideo inherits Rectangle {
+    property <bool> file: MediaMenu.extras == MediaMenuExtras.file;
+    property <length> bar-h: Ui.compact ? 60px : round(root.height * 0.27 / 1px) * 1px;
+    property <length> size: Ui.compact ? 44px : round(self.bar-h * 0.5 / 1px) * 1px;
+    property <length> gap: Ui.compact ? 8px : 12px;
+    if MediaMenu.curtain != "": Rectangle {
+        background: Theme.background;
+        Text {
+            width: parent.width * 0.86;
+            text: MediaMenu.curtain;
+            color: Theme.text;
+            font-size: Metrics.title-px;
+            font-weight: Theme.weight-text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    TouchArea {
+        clicked => { MediaMenu.woken(); }
+    }
+    if MediaMenu.controls: Rectangle {
+        y: root.height - root.bar-h;
+        height: root.bar-h;
+        background: Theme.background;
+        TouchArea { clicked => { MediaMenu.woken(); } }
+        Rectangle {
+            y: 0px;
+            height: 2px;
+            background: Theme.primary;
+        }
+        HorizontalLayout {
+            x: Ui.compact ? Ui.margin : 24px;
+            y: 2px;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2px;
+            spacing: root.gap;
+            VerticalLayout {
+                alignment: center;
+                RoundButton {
+                    size: root.size;
+                    icon-size: round(root.size * 0.42 / 1px) * 1px;
+                    icon: Icons.back;
+                    focused: Focus.main(0);
+                    clicked => { MediaMenu.pick(0); }
+                }
+            }
+            if root.file: VerticalLayout {
+                alignment: center;
+                Transport {
+                    width: 3 * root.size + 2 * root.gap;
+                    focus-base: 1;
+                    size: root.size;
+                    gap: root.gap;
+                    playing: MediaMenu.playing;
+                    prev => { MediaMenu.pick(1); }
+                    play-pause => { MediaMenu.pick(2); }
+                    next => { MediaMenu.pick(3); }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                padding-left: Ui.compact ? 0px : 12px;
+                spacing: Ui.compact ? 0px : 6px;
+                Text {
+                    text: MediaMenu.heading;
+                    color: Theme.text;
+                    font-size: Ui.compact ? 14px : Metrics.row-font;
+                    font-weight: Theme.weight-text;
+                    overflow: elide;
+                }
+                if root.file && MediaMenu.length > 0: Progress {
+                    focused: Focus.main(4);
+                    progress: MediaMenu.elapsed / MediaMenu.length;
+                    can-seek: true;
+                    total-ms: MediaMenu.length;
+                    elapsed-ms: MediaMenu.elapsed;
+                    bar-height: 6px;
+                    seek(f) => { MediaMenu.seek(f); }
+                }
+            }
+        }
+    }
+}
+
+export component MediaMenuPage inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    if MediaMenu.view == MediaMenuView.list: MenuList {
+        width: parent.width;
+        height: parent.height;
+    }
+    if MediaMenu.view == MediaMenuView.player && Ui.compact: CompactPlayer {
+        width: parent.width;
+        height: parent.height;
+        artwork: root.artwork;
+        has-artwork: root.has-artwork;
+    }
+    if MediaMenu.view == MediaMenuView.player && !Ui.compact: MenuPlayer {
+        width: parent.width;
+        height: parent.height;
+        artwork: root.artwork;
+        has-artwork: root.has-artwork;
+    }
+    if MediaMenu.view == MediaMenuView.video: MenuVideo {
+        width: parent.width;
+        height: parent.height;
+    }
+}

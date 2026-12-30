@@ -1,0 +1,85 @@
+# OpenP2000 visual assets
+
+## Amber launcher
+
+`ridge.png` is a decorative illustration generated for OpenP2000 on 2026-12-16,
+scaled to 768 × 320 for the 1280 × 480 screen. It depicts a winding road
+through copper contour lines. It has no connection to navigation or GPS.
+The globe, gear and ID6 backdrop below are legacy sources.
+
+The 22 PNGs under `amber/` are original decorative sprites extracted from
+the OpenP2000 concept sheets generated on 2026-12-16. The dark theme draws
+them behind or beside real controls. The phone illustration and silver
+vehicle are generic. No camera picture, sensor readings, controls, text,
+phone artwork or credentials are supplied by a screenshot. Live album art
+still comes from core. Camera and sensor geometry stays in the reverse model.
+
+## Emblem
+
+`emblem.svg` is OpenP2000's own ring mark (an open ring with a dot in its gap,
+the shape of the boot logo) on a dark disc: original OpenP2000 vector artwork
+under GPL-3.0-or-later. It sits in the status strip and returns Home when
+touched. No car maker's logo or badge is included in this interface.
+
+## Phone logos, Home's picture and the font
+
+The small panel's items for CarPlay and Android Auto have plain icons here. The
+logos themselves are trademarks of Apple Inc. and Google LLC and are not part of
+this repository. A build takes them from `local/carplay.png` and
+`local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
+the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
+(400 x 186, chosen in Settings > Car > Tyres; else those beside this file), and a
+font in place of Roboto, every `.ttf` in `local/` (one family, a file for each weight;
+the weights the pages use are in `theme.conf`, `local/theme.conf` overrides them),
+and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
+and the picture of CarPlay's button back to the car, `local/carplay-icon-120.png`,
+`-180` and `-256` (all three, livi-core-proto's `build.rs`; else the ring in its `res/`);
+that directory is ignored by git. Images built with them are not for publishing.
+
+`home-summer.png` and `home-winter.png` beside this file show a generic car on two
+sets of wheels, without any badge: generated pictures provided by Thomas Hack
+(2026-12-24), made smaller so that the car lies between the top row and the bar.
+
+## Rendered illustrations
+
+The following transparent PNGs were created with the built-in imagegen tool on
+2026-10-31 for this interface. They are decorative artwork, not vehicle telemetry
+or a live map. Original outputs remain in the local generated-images directory;
+project copies are self-contained here.
+
+- `id6-globe.png`: metallic navigation standby globe with an orange pointer.
+- `id6-gear.png`: beveled brushed-aluminum settings cogwheel.
+
+Generation prompts:
+
+### Navigation globe
+
+A single navigation globe icon, a detailed three-dimensional Earth globe in
+muted blue-grey oceans and realistic metallic silver continent outlines. Europe
+and Africa centered, accurate recognizable continents. Slightly elevated front
+view, silver latitude and longitude grid gently wrapping the globe, realistic
+soft reflections on brushed metal. A curved brushed aluminum orbit ring supports
+the lower hemisphere; a small orange-red triangular navigation pointer is in
+front at the bottom. BMW NBT Evo ID6 era OEM infotainment graphical style,
+sophisticated subtle 3D shading, not cartoon and not a flat vector. Isolated on
+actual transparent background, square canvas. Whole globe fully visible with
+comfortable margin. No labels, words, location pins or UI frame. Intended as a
+260-pixel decorative navigation standby icon on a black display.
+
+### Settings gear
+
+A single solid eight-tooth cogwheel icon rendered in BMW NBT Evo ID6 era OEM
+infotainment 3D graphics style. Brushed satin silver aluminum with beveled edges,
+visible dark extruded sidewall to lower-right, large round center hole. Nearly
+front-facing with subtle perspective so the metal bevel catches light; soft
+upper-left illumination and restrained cool grey reflections. Sophisticated
+realistic rendered material, not cartoon, not flat vector, no chrome mirror
+glare. Actual transparent background, square canvas, fully visible gear centered
+with margin. No words, numbers, badges, UI frame or other objects. Intended as a
+200-pixel settings icon on a black display.
+
+## Native vector artwork
+
+`id6-backdrop.svg`, `id6-note.svg`, `id6-flag.svg` and `emblem.svg` are original OpenP2000 vector artwork under
+GPL-3.0-or-later. UI fonts and small category icons continue to use the existing
+bundled LIVI assets. No proprietary BMW font or map dataset is included.

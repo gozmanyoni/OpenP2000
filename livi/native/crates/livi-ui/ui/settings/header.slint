@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Icons, Theme, Ui } from "../theme.slint";
+import { Metrics } from "metrics.slint";
+
+export component SettingsHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> can-back;
+    in property <bool> show-apply;
+    in property <string> apply-text: "Apply";
+    in property <bool> back-focused;
+    in property <bool> apply-focused;
+    callback back();
+    callback apply();
+
+    height: Metrics.header-h;
+
+    // The small panel's pages have no line under their titles.
+    if !Ui.compact: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff80 0%, #77777760 70%, transparent 100%);
+    }
+
+    property <length> side: max(Metrics.slot-left, Metrics.slot-right);
+    property <length> lead: root.can-back ? 0.5rem + Metrics.slot-left : 0.5rem + 4px;
+    property <length> trail: root.show-apply ? 0.5rem + Metrics.slot-right : 0;
+
+    if root.can-back: Rectangle {
+        x: 0.5rem;
+        width: Metrics.slot-left;
+        Image {
+            width: Metrics.icon-px;
+            height: Metrics.icon-px;
+            source: Icons.back;
+            colorize: back-touch.has-hover || back-touch.pressed || root.back-focused ? Theme.primary : Theme.text;
+        }
+        back-touch := TouchArea {
+            clicked => { root.back(); }
+        }
+    }
+
+    Text {
+        x: root.can-back ? Metrics.slot-left + 8px : 8px;
+        // Compact: the whole header, and two smaller lines for a title that also
+        // says how the last change went.
+        property <bool> long: Ui.compact && root.title.character-count > 24;
+        width: root.width - self.x - (Ui.compact && !root.show-apply ? 0px : Metrics.slot-right);
+        text: root.title;
+        color: Theme.text;
+        font-size: self.long ? 15px : Metrics.title-px;
+        wrap: self.long ? word-wrap : no-wrap;
+        font-weight: Theme.weight-text;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.show-apply: Rectangle {
+        x: root.width - 0.5rem - Metrics.slot-right;
+        width: Metrics.slot-right;
+        Rectangle {
+            border-radius: 0px;
+            background: root.apply-focused ? Theme.selection : transparent;
+            border-width: root.apply-focused ? 1px : 0;
+            border-color: root.apply-focused ? #ffffff : Theme.primary;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 0.5rem;
+            Text {
+                text: root.apply-text;
+                color: root.apply-focused ? #ffffff : Theme.primary;
+                font-size: Metrics.apply-px;
+                vertical-alignment: center;
+            }
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: Metrics.icon-px;
+                height: Metrics.icon-px;
+                source: @image-url("../icons/RestartAltOutlined.svg");
+                colorize: root.apply-focused ? #ffffff : Theme.primary;
+            }
+        }
+        TouchArea {
+            clicked => { root.apply(); }
+        }
+    }
+}

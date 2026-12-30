@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Icons, Theme, Ui } from "theme.slint";
+
+export global OverlayState {
+    in property <bool> level-shown;
+    in property <image> level-icon;
+    in property <int> level-percent;
+    in property <bool> level-muted;
+    in property <bool> phone-shown;
+    in property <image> phone-icon;
+    in property <string> phone-name;
+    // Connecting to the phone: 0 hides it, 1 is fully shown. The framebuffer
+    // UI steps `connect-frame` itself (its animation clock does not run).
+    in property <float> connect-alpha;
+    in property <string> connect-text;
+    in property <int> connect-frame;
+    // The spinner is a picture for each step (`connect-rings`, `connect-ring-side` px square),
+    // made by the framebuffer UI for the size the card says here: one image changes its
+    // source, where 32 dots with their own opacity were repainted every step.
+    in-out property <float> ring-diameter;
+    in-out property <float> ring-dot;
+    in property <int> connect-ring-side;
+    in property <[image]> connect-rings;
+}
+
+component Card inherits Rectangle {
+    background: #121214b8;
+    border-radius: 14px;
+    drop-shadow-blur: 22px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000066;
+}
+
+export component LevelOverlay inherits Card {
+    in property <length> window-width;
+
+    property <length> bar: clamp(120px, root.window-width * 0.24, 280px);
+
+    width: row.preferred-width;
+    height: row.preferred-height;
+    opacity: OverlayState.level-shown ? 1 : 0;
+    animate opacity { duration: 180ms; easing: ease-in-out; }
+
+    row := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+        alignment: center;
+
+        Image {
+            width: 28px;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            source: OverlayState.level-icon;
+            colorize: #ffffffeb;
+        }
+        if !OverlayState.level-muted: Rectangle {
+            width: root.bar;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 6px;
+                border-radius: 3px;
+                background: #ffffff40;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(OverlayState.level-percent, 0, 100) / 100;
+                    background: Theme.highlight;
+                }
+            }
+        }
+        if !OverlayState.level-muted: Rectangle {
+            width: widest.preferred-width;
+            widest := Text {
+                text: "100%";
+                font-size: 20px;
+                font-weight: 500;
+                opacity: 0;
+            }
+            Text {
+                width: parent.width;
+                horizontal-alignment: right;
+                text: OverlayState.level-percent + "%";
+                font-size: 20px;
+                font-weight: 500;
+                color: #ffffffeb;
+            }
+        }
+    }
+}
+
+export component PhoneOverlay inherits Card {
+    in property <length> window-width;
+
+    width: min(row.preferred-width, root.window-width * 0.6);
+    height: row.preferred-height;
+    opacity: OverlayState.phone-shown ? 1 : 0;
+    animate opacity { duration: OverlayState.phone-shown ? 180ms : 330ms; easing: ease-in-out; }
+
+    row := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+
+        Image {
+            width: 28px;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            source: OverlayState.phone-icon;
+            colorize: #ffffffeb;
+        }
+        Text {
+            text: OverlayState.phone-name;
+            font-size: 20px;
+            font-weight: 500;
+            color: #ffffffeb;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Shown from a phone session's start until its picture, over every page. It
+// holds no touch area, so input goes through to what lies under it.
+export component ConnectOverlay inherits Rectangle {
+    in property <length> window-width;
+    property <length> diameter: self.height * 0.52;
+    width: min(root.window-width * 0.76, 730px * Ui.nbt-scale);
+    height: min(Ui.height * 0.72, 388px * Ui.nbt-scale);
+    opacity: OverlayState.connect-alpha;
+    background: @linear-gradient(160deg, #232224, #0c0b0b);
+    // The small panel: a lit tile's red line at the bottom, no frame (tile.slint).
+    border-width: Ui.compact ? 0px : 2px;
+    border-color: Theme.primary;
+    border-radius: Ui.compact ? 0px : 22px * Ui.nbt-scale;
+    if Ui.compact: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.primary;
+    }
+    Image {
+        y: parent.height * 0.22;
+        width: root.diameter * 0.48;
+        height: self.width;
+        source: Icons.phone;
+        colorize: #ffffff;
+    }
+    // Which picture: the step, or the last one (the ring at rest) without motion.
+    property <int> picture: Theme.motion ? OverlayState.connect-frame : OverlayState.connect-rings.length - 1;
+    function publish() {
+        OverlayState.ring-diameter = root.diameter / 1px;
+        // (the width of the spinner's line)
+        OverlayState.ring-dot = Ui.compact ? 3 : max(3px, root.diameter * 0.056) / 1px;
+    }
+    init => { root.publish(); }
+    changed diameter => { root.publish(); }
+    if OverlayState.connect-rings.length > 0: Image {
+        width: OverlayState.connect-ring-side * 1px;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.345 - self.height / 2;
+        source: OverlayState.connect-rings[clamp(root.picture, 0, OverlayState.connect-rings.length - 1)];
+        colorize: Theme.primary;
+    }
+    Text {
+        x: parent.width * 0.04;
+        width: parent.width * 0.92;
+        y: parent.height * 0.68;
+        height: parent.height * 0.26;
+        text: OverlayState.connect-text;
+        font-size: 40px * Ui.nbt-scale;
+        color: #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}

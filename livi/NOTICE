@@ -1,0 +1,29 @@
+LIVI
+Copyright (C) 2025-2026 Lasse Heitgres
+https://github.com/f-io/LIVI
+
+LIVI is free software, licensed under the GNU General Public License v3.0 or
+later (GPL-3.0-or-later). See LICENSE for the full text.
+
+Additional terms under section 7(b) of the GNU General Public License v3.0
+
+Any work that contains LIVI or a part of it, in source or object form, whether
+modified, unmodified or translated into another programming language, must
+retain the following attribution:
+
+    Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)
+
+The attribution must appear in the work's Appropriate Legal Notices, such as an
+About screen, and in its documentation, for example its README. Where LIVI's own
+About screen is kept, its copyright notice satisfies this term.
+
+OpenP2000
+
+OpenP2000 is a derivative of LIVI (https://github.com/f-io/LIVI): LIVI, including
+its CarPlay and Android Auto stacks, is the work of Lasse Heitgres and the LIVI
+authors. OpenP2000 adds its own design and platform support for the P2000 MMI.
+OpenP2000 additions Copyright (C) 2026 Yoni Gozman.
+OpenP2000 source: https://github.com/gozmanyoni/OpenP2000 (planned; placeholder
+address, the repository does not exist yet).
+OpenP2000's additions are licensed under the same GNU General Public License v3.0
+or later as LIVI.

@@ -1,0 +1,210 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the first-start setup on a small panel (Ui.compact).
+// The same state, texts and stops as SetupPage (setup.slint), one under the
+// other instead of side by side, so that the text stays readable: the title in
+// the header, the text over the full width, the buttons in a row below it.
+
+import { Theme } from "theme.slint";
+import { TileFace } from "tile.slint";
+import { CompactBack } from "top_bar.slint";
+import { SetupState, SetupStep } from "setup.slint";
+
+component SetupButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    callback clicked();
+    TileFace {
+        lit: root.focused;
+        pressed: touch.pressed;
+    }
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 16px;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Countries inherits Rectangle {
+    property <length> row-h: 38px;
+    property <length> strip-w: SetupState.letters.length > 0 ? 40px : 0px;
+    property <int> at: SetupState.focus;
+
+    function reveal() {
+        if (root.at * root.row-h + flick.content-y < 0) {
+            flick.content-y = -root.at * root.row-h;
+        } else if ((root.at + 1) * root.row-h + flick.content-y > flick.height) {
+            flick.content-y = flick.height - (root.at + 1) * root.row-h;
+        }
+    }
+    property <SetupStep> of: SetupState.step;
+    changed at => { root.reveal(); }
+    changed of => { flick.content-y = 0px; root.reveal(); }
+    init => { root.reveal(); }
+
+    flick := Flickable {
+        x: 0px;
+        y: 0px;
+        width: root.width - root.strip-w;
+        height: root.height;
+        content-width: self.width;
+        content-height: SetupState.rows.length * root.row-h;
+        for r[i] in SetupState.rows: Rectangle {
+            property <bool> lit: i == root.at || touch.pressed;
+            y: i * root.row-h;
+            height: root.row-h;
+            background: self.lit ? Theme.selection : transparent;
+            Rectangle {
+                x: 0px;
+                width: 4px;
+                background: parent.lit ? Theme.selection-edge : transparent;
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.hairline;
+            }
+            Text {
+                x: 14px;
+                width: r.detail == "" ? parent.width - 24px : parent.width * 0.62;
+                text: r.name;
+                color: Theme.text;
+                font-size: 16px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: parent.width * 0.62;
+                width: parent.width * 0.38 - 10px;
+                text: r.detail;
+                color: Theme.text-secondary;
+                font-size: 14px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            touch := TouchArea {
+                clicked => { SetupState.choose(i); }
+            }
+        }
+    }
+    if SetupState.letters.length > 0: VerticalLayout {
+        x: root.width - root.strip-w;
+        width: root.strip-w;
+        for l[i] in SetupState.letters: Rectangle {
+            Text {
+                text: l;
+                color: letter-touch.pressed ? Theme.primary : Theme.text-secondary;
+                font-size: 15px;
+            }
+            letter-touch := TouchArea {
+                clicked => { SetupState.letter(i); }
+            }
+        }
+    }
+}
+
+export component CompactSetupPage inherits Rectangle {
+    property <bool> country: SetupState.list;
+    property <length> head-h: 38px;
+    property <length> pad: 12px;
+    background: Theme.background;
+    // Nothing under the page takes a touch.
+    TouchArea {}
+
+    way-back := CompactBack {
+        visible: SetupState.can-back;
+        x: 0px;
+        y: 0px;
+        height: root.head-h;
+        reach: label.x + min(label.width, label.preferred-width) + 12px;
+        clicked => { SetupState.back(); }
+    }
+    label := Text {
+        x: SetupState.can-back ? root.pad + 20px : root.pad;
+        y: 0px;
+        width: root.width - self.x - 92px;
+        height: root.head-h;
+        text: SetupState.title;
+        color: SetupState.can-back && way-back.pressed ? Theme.primary : Theme.text;
+        font-size: 16px;
+        font-weight: Theme.weight-strong;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.width - self.width - root.pad;
+        y: 0px;
+        width: 84px;
+        height: root.head-h;
+        text: SetupState.step-text;
+        color: Theme.text-secondary;
+        font-size: 12px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: root.head-h - 1px;
+        height: 1px;
+        background: Theme.divider;
+    }
+
+    if root.country: Countries {
+        x: 6px;
+        y: root.head-h + 2px;
+        width: root.width - 8px;
+        height: 156px;
+    }
+    // The country's own line (what choosing it means), the last of the texts.
+    if root.country && SetupState.lines.length > 0: Text {
+        x: root.pad;
+        y: root.height - self.height - 2px;
+        width: root.width - 2 * root.pad;
+        height: 38px;
+        text: SetupState.lines[SetupState.lines.length - 1];
+        color: Theme.text-secondary;
+        font-size: 13px;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if !root.country: VerticalLayout {
+        x: root.pad;
+        y: root.head-h + 7px;
+        width: root.width - 2 * root.pad;
+        height: root.height - self.y - 54px;
+        spacing: 6px;
+        for line in SetupState.lines: Text {
+            text: line;
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; }
+        if SetupState.note != "": Text {
+            text: SetupState.note;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    if !root.country: HorizontalLayout {
+        x: root.pad;
+        y: root.height - self.height - 8px;
+        width: root.width - 2 * root.pad;
+        height: 42px;
+        spacing: 12px;
+        for b[i] in SetupState.buttons: SetupButton {
+            horizontal-stretch: 1;
+            text: b;
+            focused: i == SetupState.focus;
+            clicked => { SetupState.button(i); }
+        }
+    }
+}

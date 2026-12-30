@@ -58,7 +58,7 @@ and the build image definitions `kernel-boot/k419/Dockerfile`,
 | Part | Exact source | Pinned by |
 | --- | --- | --- |
 | Debian packages | The Debian source package of every installed package, in the version listed in the image's `/usr/share/doc/openp2000/debian-packages.txt` (columns: binary package, version, source package, source version). Debian keeps every version it ever published at <https://snapshot.debian.org/> | The base image by digest and the snapshot.debian.org time `DEBIAN_SNAPSHOT` in `rootfs/build.sh` (20261124T220000Z), recorded in the image as `/usr/share/doc/openp2000/debian-snapshot.txt` and in a release's `BUILDINFO`. Every source package version is at `https://snapshot.debian.org/archive/debian/<time>/` |
-| User interface and CarPlay stack (`/opt/openp2000/`) | The OpenP2000 fork of LIVI at the commit the binaries were built from, with its `native/Cargo.lock`, which pins every Rust crate. LIVI itself: <https://github.com/f-io/LIVI> | The fork is LIVI at the upstream commit named in `kernel-boot/k612/research/patches-proposed/README.md` plus the `openp2000-*.patch` series in this repository, applied with `git am`. Every release carries the patched tree as `openp2000-livi-<version>-src.tar.gz`, and its `BUILDINFO` names the upstream commit, the patches' hashes and the Rust toolchain |
+| User interface and CarPlay stack (`/opt/openp2000/`) | The OpenP2000 fork of LIVI at the commit the binaries were built from, with its `native/Cargo.lock`, which pins every Rust crate. LIVI itself: <https://github.com/f-io/LIVI> | The fork is `livi/` in this repository; `release/LIVI-UPSTREAM` names the upstream commit it is based on. Every release carries it as `openp2000-livi-<version>-src.tar.gz`, and its `BUILDINFO` names the upstream commit, the hash of the `livi/` tree and the Rust toolchain |
 | FFmpeg (optional) | `https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz`, configured as in `kernel-boot/k612/rootfs/ffmpeg-slim/build.sh` | SHA-256 in that script |
 | gst-libav (optional) | `https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-1.26.2.tar.xz` | SHA-256 in that script |
 | Echo canceller plugin | `webrtc-audio-processing-2.1.tar.xz` and `abseil-cpp-20240722.0.tar.gz` with the Meson wrap patch, prepared by `audio/aec3-spa/prepare.py`, plus `audio/aec3-spa/` | SHA-256 in `audio/aec3-spa/source.json` |
@@ -81,7 +81,7 @@ binary is built with the same toolchain image.
 and CI publishes with every release, beside the images:
 
 1. `openp2000-<version>-src.tar.gz`: this repository at the built commit.
-2. `openp2000-livi-<version>-src.tar.gz`: the patched LIVI tree the binaries in
+2. `openp2000-livi-<version>-src.tar.gz`: `livi/` at that commit on its own, which the binaries in
    `/opt/openp2000` were built from.
 3. `packages.txt` and `packages-source.txt`: every Debian package of the root
    with its source package and version. With the snapshot time in `BUILDINFO`,

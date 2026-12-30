@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): Home on a small panel (Ui.compact, the Porsche PCM
+// 3.0's 400x240). A picture, and under it a bar with every destination:
+// nothing to swipe on a resistive touch screen. The look follows Porsche's
+// newer PCM: a thin line along the bar, and the item the knob is on is a lit tile
+// like the buttons (tile.slint).
+
+import { Art, Icons, Theme } from "theme.slint";
+import { Focus, FocusZone } from "focus.slint";
+import { HomeTile } from "home.slint";
+import { TileFace } from "tile.slint";
+
+component BarItem inherits Rectangle {
+    in property <HomeTile> tile;
+    in property <bool> selected;
+    callback open();
+    property <bool> lit: root.selected || touch.pressed;
+
+    if root.lit: TileFace {
+        lit: true;
+        pressed: touch.pressed;
+        // One more than the buttons': the bar is at the panel's edge.
+        line: 3px;
+    }
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.text.with-alpha(0.45);
+    }
+    Image {
+        // In the middle between the two lines: 7 pixels from the upper one to the icons,
+        // 5 from the text's baseline to the red one.
+        y: 5px;
+        width: Art.bar-icon;
+        height: Art.bar-icon;
+        source: root.tile == HomeTile.carplay ? Art.carplay-bar
+            : root.tile == HomeTile.android-auto ? Art.android-auto-bar
+            : root.tile == HomeTile.media ? Icons.music
+            : Icons.settings;
+        colorize: Art.bar-lines ? Theme.text
+            : root.tile == HomeTile.carplay ? Art.carplay-tint
+            : root.tile == HomeTile.android-auto ? Art.android-auto-tint
+            : Theme.text;
+    }
+    Text {
+        y: 31px;
+        width: parent.width;
+        height: 17px;
+        text: root.tile == HomeTile.carplay ? "CarPlay"
+            : root.tile == HomeTile.android-auto ? "Android Auto"
+            : root.tile == HomeTile.media ? "Media"
+            : "Settings";
+        font-size: 14px;
+        font-weight: Theme.weight-strong;
+        color: root.lit ? Theme.text : Theme.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // The whole cell: neighbours touch, so no tap between two items is lost.
+    touch := TouchArea {
+        clicked => { root.open(); }
+    }
+}
+
+export component CompactHome inherits Rectangle {
+    in property <[HomeTile]> tiles;
+    callback open(HomeTile);
+    property <length> bar-h: 54px;
+    property <length> cell-w: root.width / max(1, root.tiles.length);
+    background: Theme.background;
+    if Art.home.width > 0: Image {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height - root.bar-h;
+        source: Art.home;
+        image-fit: contain;
+    }
+    if Art.home.width == 0: Image {
+        y: (root.height - root.bar-h - self.height) / 2;
+        width: 96px;
+        height: 96px;
+        source: @image-url("assets/emblem.svg");
+    }
+    for tile[i] in root.tiles: BarItem {
+        x: i * root.cell-w;
+        y: root.height - root.bar-h;
+        width: root.cell-w;
+        height: root.bar-h;
+        tile: tile;
+        selected: Focus.zone == FocusZone.main && Focus.main-index == i;
+        open => { root.open(tile); }
+    }
+}

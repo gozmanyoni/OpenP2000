@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+export enum Page { home, projection, media, dashboard, camera, settings, interaction,
+    // The small panel: CarPlay's or Android Auto's page while the other one runs.
+    other-phone }
+
+export enum PhoneState { none, connected, streaming }
+
+export struct TabData {
+    page: Page,
+    icon: image,
+}

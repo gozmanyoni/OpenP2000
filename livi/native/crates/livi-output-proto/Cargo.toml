@@ -1,0 +1,18 @@
+[package]
+name = "livi-output-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Framing of the output control protocol the main process and the host
+# exchange.
+[dependencies]
+livi-base.workspace = true
+
+[features]
+# OpenP2000: the P2000 build's defaults (music through pipewiresink when LIVI_AUDIO_SINK is
+# unset). livi-output's arkfb-sink feature turns it on.
+p2000 = []
+
+[lints]
+workspace = true

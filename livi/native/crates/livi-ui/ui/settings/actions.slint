@@ -1,0 +1,86 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Theme, Ui } from "../theme.slint";
+import { TileFace } from "../tile.slint";
+import { Metrics } from "metrics.slint";
+import { Focus, FocusZone } from "../focus.slint";
+
+export component RowButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> outlined;
+    in property <bool> enabled: true;
+    in property <bool> focused;
+    // Ui.compact: an icon in place of the text.
+    in property <image> icon;
+    in property <bool> has-icon;
+    callback clicked();
+
+    property <bool> lit: touch.has-hover || touch.pressed || root.focused;
+    property <bool> filled: root.focused || (!root.outlined && Focus.zone != FocusZone.main);
+
+    width: Ui.compact ? (root.has-icon ? 52px : max(88px, label.preferred-width + 24px)) : max(140px, label.preferred-width + 48px);
+    height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
+    border-radius: 0px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: Ui.compact ? transparent : root.lit ? Theme.selection : Theme.panel;
+    border-width: Ui.compact ? 0px : 1px;
+    border-color: root.lit ? Theme.selection-edge : #555555;
+    drop-shadow-blur: 0;
+    drop-shadow-color: Ui.compact ? transparent : Theme.highlight.with-alpha(0.55);
+    Rectangle {
+        border-radius: 0px;
+        border-width: 0;
+        border-color: Theme.highlight.with-alpha(root.focused ? 0.85 : 0.65);
+    }
+    if Ui.compact: TileFace {
+        lit: root.lit;
+        pressed: touch.pressed;
+    }
+    label := Text {
+        text: root.text;
+        visible: !root.has-icon;
+        font-size: max(16px, Metrics.row-font * 0.85);
+        font-weight: Theme.weight-text;
+        letter-spacing: 0.4px;
+        color: root.lit ? #ffffff : Theme.text;
+    }
+    if root.has-icon: Image {
+        width: 22px;
+        height: 22px;
+        source: root.icon;
+        colorize: Theme.text;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint: Theme.text;
+    in property <bool> enabled: true;
+    in property <bool> focused;
+    callback clicked();
+
+    property <length> glyph: max(Metrics.icon-px, Metrics.touch-size * 0.42);
+    width: Metrics.touch-size;
+    height: Metrics.touch-size;
+    border-radius: 0px;
+    opacity: root.enabled ? 1 : 0.38;
+    background: root.focused || (touch.has-hover && root.enabled) ? Theme.selection : transparent;
+    border-width: root.focused ? 2px : 0;
+    border-color: Theme.primary;
+    Image {
+        width: root.glyph;
+        height: root.glyph;
+        source: root.icon;
+        colorize: root.focused || (touch.has-hover && root.enabled) ? #ffffff : root.tint;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}

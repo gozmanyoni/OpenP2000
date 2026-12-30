@@ -1,0 +1,578 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Amber } from "../amber.slint";
+import { Art, Icons, Theme, Ui } from "../theme.slint";
+import { Metrics } from "metrics.slint";
+import { SettingsHeader } from "header.slint";
+import { SettingsRow, RowData, RowKind } from "row.slint";
+import { RowButton } from "actions.slint";
+import { SelectBody, NumberBody, TextBody, ColorBody, SliderBody, PendingBody, PickData, CalibrationBody, KnobData } from "fields.slint";
+import { Focus, FocusZone } from "../focus.slint";
+import { SliderGrab } from "controls.slint";
+import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
+import { WheelBody, WheelData } from "wheels.slint";
+import { EqualizerBody } from "equalizer.slint";
+import { CompactHeader, TopButton } from "../top_bar.slint";
+import { NoticeCard } from "../notice.slint";
+
+export { RowData, RowKind, PickData, KnobData, WheelData }
+
+export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, wheels, equalizer,
+    // The drive recorder's pages, drawn by drives.slint.
+    drives }
+
+export global SettingsState {
+    // The large picture is still that of the row before (`SettingsView`).
+    in-out property <bool> picture-due;
+    in property <ScreenKind> kind;
+    in property <string> title;
+    in property <bool> can-back;
+    in property <bool> show-apply;
+    in property <string> apply-text: "Apply";
+    in property <[RowData]> rows;
+    // OpenP2000 (fork only): a row of the list has an icon (Ui.compact: else no room for them).
+    in property <bool> icons: true;
+    // OpenP2000 (fork only): a card in place of the rows (Phones without a phone).
+    in property <string> empty-title;
+    in property <string> empty-text;
+    in property <[PickData]> picks;
+    in property <float> number-value;
+    in property <float> number-min;
+    in property <float> number-max;
+    in property <bool> number-has-min;
+    in property <bool> number-has-max;
+    in property <float> number-step: 1;
+    in property <string> number-text;
+    in property <string> number-raw;
+    in property <string> text-value;
+    in property <int> text-max;
+    in property <bool> text-invalid;
+    in property <color> color-preview;
+    in property <string> color-hex;
+    in property <bool> color-hex-invalid;
+    in property <bool> color-custom;
+    in property <float> color-hue;
+    in property <float> color-saturation;
+    in property <float> color-lightness;
+    in property <color> color-sat-from;
+    in property <color> color-sat-to;
+    in property <color> color-light-mid;
+    in property <string> hue-label: "Hue";
+    in property <string> saturation-label: "Saturation";
+    in property <string> lightness-label: "Lightness";
+    in property <float> level;
+    in property <string> level-text;
+    in property <string> pending-name;
+    in property <bool> cal-wedge;
+    in property <[KnobData]> cal-knobs;
+    in property <[WheelData]> wheels;
+    in property <image> reset-icon;
+    in property <[int]> focus-rows;
+    in property <bool> capture-open;
+    in property <string> capture-title;
+    in property <string> capture-hint;
+    // OpenP2000 (fork only): the Equalizer graph (settings/equalizer.slint).
+    in property <[int]> eq-gains;
+    in property <[string]> eq-texts;
+    in property <[string]> eq-names;
+    in property <[string]> eq-labels;
+    in property <string> eq-curve;
+    in property <string> eq-preset;
+    in property <[string]> preset-curves;
+    out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
+
+    callback back();
+    callback apply();
+    callback open(int);
+    callback toggle(int);
+    callback slide(int, float);
+    callback slide-done(int, float);
+    callback pick(int);
+    callback number-set(float);
+    callback number-commit(string);
+    callback text-commit(string);
+    callback color-hex-commit(string);
+    callback color-slide(int, float);
+    callback color-slide-done(int, float);
+    callback color-reset();
+    callback level-moved(float);
+    callback level-done(float);
+    callback cal-moved(int, float);
+    callback cal-done(int, float);
+    callback cal-reset(int);
+    callback press(int);
+    callback tool(int, int);
+    callback capture(int);
+    callback capture-cancel();
+    callback wheel-moved(int, int);
+    callback eq-band(int);
+    callback eq-drag(int, float);
+    callback eq-open(int);
+}
+
+export component SettingsView inherits Rectangle {
+    background: Theme.backdrop;
+    property <bool> top-menu: SettingsState.kind == ScreenKind.list && SettingsState.title == "Settings";
+    property <int> stop-index: root.focus-index - SettingsState.focus-base;
+    property <int> row-index: stop-index >= 0 && stop-index < SettingsState.focus-rows.length ? SettingsState.focus-rows[stop-index] : -1;
+    property <string> category: root.top-menu && root.row-index >= 0 && root.row-index < SettingsState.rows.length ? SettingsState.rows[root.row-index].label : SettingsState.title;
+    property <bool> presets: SettingsState.kind == ScreenKind.select && SettingsState.title == "Preset" && SettingsState.preset-curves.length > 0;
+    property <bool> saved-eq: root.top-menu && root.pictured == "Audio" && SettingsState.eq-curve != "";
+    // The page the large picture is for. In the top menu it follows `category`
+    // once the knob rests: the picture is more than half of what a step there
+    // would draw, and the mark should move at once. Elsewhere it is `category`.
+    property <string> pictured;
+    init => { root.picture-now(); }
+    function picture-now() {
+        SettingsState.picture-due = false;
+        root.pictured = root.category;
+    }
+    changed top-menu => { root.picture-now(); }
+    changed category => {
+        if (root.top-menu && Theme.motion && root.pictured != root.category) {
+            // (a timer that runs begins again, one that does not is started)
+            rest.restart();
+            SettingsState.picture-due = true;
+        } else {
+            root.picture-now();
+        }
+    }
+    rest := Timer {
+        interval: 120ms;
+        running: SettingsState.picture-due;
+        triggered => { root.picture-now(); }
+    }
+    // Full width for long values (About's links and credits), active credentials and any page without artwork.
+    property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
+        (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
+        (SettingsState.kind == ScreenKind.list && (root.category == "Audio" || root.category == "System" ||
+         root.category == "Developer" || root.category == "Devices" ||
+         (root.category == "SSH access" && SettingsState.rows.length <= 3) ||
+         (root.category == "Web interface" && SettingsState.rows.length <= 3))));
+    if root.preview-shown: Rectangle {
+        x: parent.width * Amber.split;
+        width: parent.width - self.x;
+        height: parent.height;
+        if !root.saved-eq && !root.presets: Image {
+            width: parent.width;
+            height: root.pictured == "System" ? parent.height * 0.70 : parent.height;
+            y: root.pictured == "System" ? parent.height * 0.06 : 0px;
+            // Pages without an illustration show the emblem, a bitmap the
+            // framebuffer build substitutes (Art.preview-emblem). It is chosen
+            // here, not in Amber.illustration, so that constant calls of that
+            // function still compile to plain images.
+            source: Amber.illustrated(root.pictured) ? Amber.illustration(root.pictured) : Art.preview-emblem;
+            image-fit: contain;
+        }
+        if root.pictured == "System": Text {
+            y: parent.height * 0.80;
+            height: parent.height * 0.17;
+            width: parent.width;
+            text: "OpenP2000";
+            horizontal-alignment: center;
+            color: Theme.text;
+            font-size: 46px * Ui.nbt-scale;
+        }
+        if root.saved-eq || root.presets: Rectangle {
+            width: parent.width * 0.94;
+            height: parent.height * 0.82;
+            if root.saved-eq: Text {
+                y: 0px;
+                height: parent.height * 0.18;
+                text: "Equalizer";
+                font-size: 48px * Ui.nbt-scale;
+                font-weight: Theme.weight-bold;
+                color: Theme.text;
+            }
+            if root.saved-eq: Text {
+                y: parent.height * 0.21;
+                height: parent.height * 0.12;
+                text: SettingsState.eq-preset;
+                font-size: 32px * Ui.nbt-scale;
+                color: Theme.text-secondary;
+            }
+            Rectangle {
+                y: parent.height * (root.saved-eq ? 0.39 : 0.12);
+                height: parent.height - self.y;
+                for i in 5: Rectangle {
+                    y: i * (parent.height - 1px) / 4;
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1600;
+                    viewbox-height: 400;
+                    fit: fill;
+                    commands: root.presets && root.stop-index >= 0 && root.stop-index < SettingsState.preset-curves.length ?
+                        SettingsState.preset-curves[root.stop-index] : SettingsState.eq-curve;
+                    stroke: Theme.primary;
+                    stroke-width: 3px;
+                }
+            }
+        }
+    }
+
+    property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
+    // The small panel's header stays where it is; elsewhere it scrolls with the page.
+    property <length> head: Metrics.header-h + Metrics.header-mb;
+    property <length> lead: Ui.compact ? 0px : root.head;
+    property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
+    property <bool> keyboard-shown: Keyboard.available && root.typing;
+    property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
+
+    changed keyboard-shown => {
+        if (root.keyboard-shown) {
+            Keyboard.open(root.keyboard-mode);
+        } else {
+            Keyboard.close();
+        }
+    }
+
+    changed focus-index => {
+        if (focus-index < 0) {
+            return;
+        }
+        if (focus-index < SettingsState.focus-base) {
+            flick.content-y = 0;
+            return;
+        }
+        if (SettingsState.kind == ScreenKind.select) {
+            root.reveal(lead + (focus-index - SettingsState.focus-base) * Metrics.row-h, Metrics.row-h);
+        }
+    }
+
+    function reveal(top: length, h: length) {
+        if (top + flick.content-y < 0) {
+            flick.content-y = -top;
+        } else if (top + h + flick.content-y > flick.height) {
+            flick.content-y = flick.height - top - h;
+        }
+    }
+
+    VerticalLayout {
+        padding-left: Metrics.pad-x;
+        padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Metrics.pad-x;
+        padding-top: Metrics.pad-top + (Ui.compact ? root.head : 0px);
+        padding-bottom: Metrics.pad-bottom;
+
+        flick := Flickable {
+            interactive: !SliderGrab.held;
+            vertical-stretch: 1;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                width: parent.width;
+                if !Ui.compact: SettingsHeader {
+                    title: SettingsState.title;
+                    can-back: SettingsState.can-back;
+                    show-apply: SettingsState.show-apply;
+                    apply-text: SettingsState.apply-text;
+                    back-focused: SettingsState.can-back && Focus.main(0);
+                    apply-focused: SettingsState.show-apply && Focus.main(SettingsState.can-back ? 1 : 0);
+                    back => { SettingsState.back(); }
+                    apply => { SettingsState.apply(); }
+                }
+                if !Ui.compact: Rectangle { height: Metrics.header-mb; }
+                VerticalLayout {
+                    // Compact: rows have the rest of the margin in themselves.
+                    property <length> side: !Ui.compact ? 0.5rem : SettingsState.kind == ScreenKind.list || SettingsState.kind == ScreenKind.select ? 0px : Ui.margin - Metrics.pad-x;
+                    padding-left: self.side;
+                    padding-right: self.side;
+                    padding-bottom: Ui.compact ? 0px : 2px;
+                    if SettingsState.kind == ScreenKind.list && SettingsState.empty-title != "": Rectangle {
+                        // Where the CarPlay and Android Auto pages have theirs.
+                        height: root.height - Ui.top-row - Metrics.pad-top;
+                        NoticeCard {
+                            x: Ui.margin - Metrics.pad-x;
+                            // (as if it began right below the top row)
+                            y: -Metrics.pad-top;
+                            width: parent.width - 2 * self.x;
+                            height: parent.height + Metrics.pad-top;
+                            icon: Icons.phone;
+                            tint: Theme.text;
+                            title: SettingsState.empty-title;
+                            text: SettingsState.empty-text;
+                        }
+                    }
+                    if SettingsState.kind == ScreenKind.list && SettingsState.empty-title == "": Rectangle {
+                        background: transparent;
+                        border-radius: 0px;
+                        VerticalLayout {
+                        for r[i] in SettingsState.rows: Rectangle {
+                            property <int> rel: root.focus-index - SettingsState.focus-base - r.focus-at;
+                            property <int> stop: root.focus-index - SettingsState.focus-base;
+                            property <bool> holds: self.stop >= 0 && self.stop < SettingsState.focus-rows.length && SettingsState.focus-rows[self.stop] == i;
+                            changed holds => {
+                                if (self.holds) {
+                                    root.reveal(root.lead + self.y, self.height);
+                                }
+                            }
+                            property <length> side: clamp(Ui.height * 0.28, 140px, 220px);
+                            height: r.kind == RowKind.progress ? 4px : r.kind == RowKind.picture ? self.side + 2 * Metrics.row-pad : r.kind == RowKind.curve ? self.side : Metrics.row-h;
+                            if r.kind == RowKind.curve: Rectangle {
+                                x: Metrics.row-pad;
+                                y: Metrics.row-pad;
+                                width: parent.width - 2 * Metrics.row-pad;
+                                height: parent.height - 2 * Metrics.row-pad;
+                                Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-width: 1000;
+                                    viewbox-height: 360;
+                                    fit: fill;
+                                    stroke: Theme.divider;
+                                    stroke-width: 1px;
+                                    commands: "M 0 0 L 1000 0 M 0 60 L 1000 60 M 0 180 L 1000 180 M 0 240 L 1000 240 M 0 300 L 1000 300 M 0 360 L 1000 360 M 233 0 L 233 360 M 566.3 0 L 566.3 360 M 899.7 0 L 899.7 360";
+                                }
+                                Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-width: 1000;
+                                    viewbox-height: 360;
+                                    fit: fill;
+                                    stroke: Theme.text-disabled;
+                                    stroke-width: 1px;
+                                    commands: "M 0 120 L 1000 120";
+                                }
+                                Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-width: 1000;
+                                    viewbox-height: 360;
+                                    fit: fill;
+                                    stroke: Theme.primary;
+                                    stroke-width: 2px;
+                                    commands: r.value;
+                                }
+                                for p in r.points: Rectangle {
+                                    property <length> d: p.picked ? 24px : 20px;
+                                    x: p.x * parent.width - self.d / 2;
+                                    y: p.y * parent.height - self.d / 2;
+                                    width: self.d;
+                                    height: self.d;
+                                    border-radius: self.d / 2;
+                                    background: !p.on ? Theme.paper : p.picked ? Theme.primary : Theme.primary.with-alpha(0.75);
+                                    border-width: p.picked ? 2px : 1px;
+                                    border-color: p.on ? (p.picked ? Theme.text : Theme.primary) : Theme.text-disabled;
+                                    Text {
+                                        text: p.label;
+                                        color: p.on ? #ffffff : Theme.text-disabled;
+                                        font-size: 11px;
+                                        font-weight: Theme.weight-bold;
+                                    }
+                                }
+                            }
+                            if r.kind == RowKind.picture: Rectangle {
+                                width: parent.side;
+                                height: parent.side;
+                                border-radius: 0px;
+                                border-width: r.focus-at >= 0 && parent.rel == 0 ? 2px : 1px;
+                                border-color: r.focus-at >= 0 && parent.rel == 0 ? Theme.primary : Theme.divider;
+                                clip: true;
+                                Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: r.icon;
+                                    image-fit: contain;
+                                }
+                                TouchArea {
+                                    clicked => { SettingsState.press(i); }
+                                }
+                            }
+                            if r.kind == RowKind.progress: Rectangle {
+                                background: Ui.compact ? Theme.track : Theme.primary.with-alpha(0.3);
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * r.level;
+                                    background: Theme.primary;
+                                }
+                            }
+                            if r.wide-button: RowButton {
+                                x: Metrics.row-pad;
+                                y: 2px;
+                                width: parent.width - 2 * Metrics.row-pad;
+                                height: parent.height - 2px;
+                                text: r.button;
+                                enabled: r.enabled;
+                                outlined: r.outlined;
+                                focused: r.focus-at >= 0 && parent.rel == 0;
+                                clicked => { SettingsState.press(i); }
+                            }
+                            if r.kind != RowKind.progress && r.kind != RowKind.picture && r.kind != RowKind.curve && !r.wide-button: SettingsRow {
+                                width: parent.width;
+                                height: parent.height;
+                                data: r;
+                                on-paper: true;
+                                icon-slot: !Ui.compact || SettingsState.icons;
+                                focused: r.tool-offset != 0 && r.focus-at >= 0 && parent.rel == 0;
+                                capture => { SettingsState.capture(i); }
+                                focus-tool: r.tool-offset >= 0 && r.focus-at >= 0 && parent.rel >= r.tool-offset && parent.rel - r.tool-offset < r.tools.length ? parent.rel - r.tool-offset : -1;
+                                first: i == 0;
+                                last: i == SettingsState.rows.length - 1;
+                                open => { SettingsState.open(r.node); }
+                                toggle => { SettingsState.toggle(i); }
+                                slide(v) => { SettingsState.slide(r.node, v); }
+                                slide-done(v) => { SettingsState.slide-done(r.node, v); }
+                                press => { SettingsState.press(i); }
+                                tool(j) => { SettingsState.tool(i, j); }
+                            }
+                        }
+                        }
+                    }
+                    if SettingsState.kind == ScreenKind.select: SelectBody {
+                        base: SettingsState.focus-base;
+                        picks: SettingsState.picks;
+                        pick(i) => { SettingsState.pick(i); }
+                    }
+                    if SettingsState.kind == ScreenKind.number: NumberBody {
+                        base: SettingsState.focus-base;
+                        value: SettingsState.number-value;
+                        min-value: SettingsState.number-min;
+                        max-value: SettingsState.number-max;
+                        has-min: SettingsState.number-has-min;
+                        has-max: SettingsState.number-has-max;
+                        step: SettingsState.number-step;
+                        text: SettingsState.number-text;
+                        raw: SettingsState.number-raw;
+                        set(v) => { SettingsState.number-set(v); }
+                        commit(s) => { SettingsState.number-commit(s); }
+                    }
+                    if SettingsState.kind == ScreenKind.text: TextBody {
+                        base: SettingsState.focus-base;
+                        focused: Focus.main(SettingsState.focus-base);
+                        editing: Focus.editing && Focus.main(SettingsState.focus-base);
+                        value: SettingsState.text-value;
+                        max-length: SettingsState.text-max;
+                        invalid: SettingsState.text-invalid;
+                        commit(s) => { SettingsState.text-commit(s); }
+                    }
+                    if SettingsState.kind == ScreenKind.color: ColorBody {
+                        base: SettingsState.focus-base;
+                        preview: SettingsState.color-preview;
+                        hex: SettingsState.color-hex;
+                        hex-invalid: SettingsState.color-hex-invalid;
+                        custom: SettingsState.color-custom;
+                        hue: SettingsState.color-hue;
+                        saturation: SettingsState.color-saturation;
+                        lightness: SettingsState.color-lightness;
+                        sat-from: SettingsState.color-sat-from;
+                        sat-to: SettingsState.color-sat-to;
+                        light-mid: SettingsState.color-light-mid;
+                        hue-label: SettingsState.hue-label;
+                        saturation-label: SettingsState.saturation-label;
+                        lightness-label: SettingsState.lightness-label;
+                        hex-commit(s) => { SettingsState.color-hex-commit(s); }
+                        slide(i, v) => { SettingsState.color-slide(i, v); }
+                        slide-done(i, v) => { SettingsState.color-slide-done(i, v); }
+                        reset => { SettingsState.color-reset(); }
+                    }
+                    if SettingsState.kind == ScreenKind.slider: SliderBody {
+                        focused: Focus.main(SettingsState.focus-base);
+                        min-height: Ui.compact ? 170px : min(300px, Ui.height * 0.61);
+                        title: SettingsState.title;
+                        level: SettingsState.level;
+                        text: SettingsState.level-text;
+                        moved(v) => { SettingsState.level-moved(v); }
+                        released(v) => { SettingsState.level-done(v); }
+                    }
+                    if SettingsState.kind == ScreenKind.calibration: CalibrationBody {
+                        base: SettingsState.focus-base;
+                        wedge: SettingsState.cal-wedge;
+                        knobs: SettingsState.cal-knobs;
+                        reset-icon: SettingsState.reset-icon;
+                        moved(i, v) => { SettingsState.cal-moved(i, v); }
+                        released(i, v) => { SettingsState.cal-done(i, v); }
+                        reset(i) => { SettingsState.cal-reset(i); }
+                    }
+                    if SettingsState.kind == ScreenKind.wheels: WheelBody {
+                        base: SettingsState.focus-base;
+                        wheels: SettingsState.wheels;
+                        moved(i, n) => { SettingsState.wheel-moved(i, n); }
+                    }
+                    if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
+                        // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
+                        height: Ui.compact ? Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.head - 2px : max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
+                        base: SettingsState.focus-base;
+                        gains: SettingsState.eq-gains;
+                        texts: SettingsState.eq-texts;
+                        names: SettingsState.eq-names;
+                        labels: SettingsState.eq-labels;
+                        curve: SettingsState.eq-curve;
+                        preset: SettingsState.eq-preset;
+                        band(i) => { SettingsState.eq-band(i); }
+                        drag(i, y) => { SettingsState.eq-drag(i, y); }
+                        open-preset => { SettingsState.eq-open(0); }
+                        open-reset => { SettingsState.eq-open(1); }
+                    }
+                    if SettingsState.kind == ScreenKind.pending: PendingBody {
+                        min-height: 120px;
+                        name: SettingsState.pending-name;
+                    }
+                }
+            }
+        }
+        if root.keyboard-shown: KeyboardPanel {}
+    }
+
+    // The small panel's header. A long list also has a page up or down at a tap
+    // in it (dragging a list is hard on a resistive panel).
+    property <bool> scrolls: Ui.compact && root.scroll-end < -2px && !root.keyboard-shown;
+    if Ui.compact: CompactHeader {
+        x: 0px;
+        y: 0px;
+        title: SettingsState.title;
+        can-back: SettingsState.can-back;
+        back-focused: SettingsState.can-back && Focus.main(0);
+        back => { SettingsState.back(); }
+    }
+    property <length> scroll-end: min(0px, flick.height - flick.content-height);
+    property <length> scroll-step: 4 * Metrics.row-h;
+    if root.scrolls: TopButton {
+        x: root.width - Ui.top-right - 72px;
+        y: 0px;
+        icon: Icons.up;
+        enabled: flick.content-y < -1px;
+        clicked => { flick.content-y = min(0px, flick.content-y + root.scroll-step); }
+    }
+    if root.scrolls: TopButton {
+        x: root.width - Ui.top-right - 36px;
+        y: 0px;
+        icon: Icons.down;
+        enabled: flick.content-y > root.scroll-end + 1px;
+        clicked => { flick.content-y = max(root.scroll-end, flick.content-y - root.scroll-step); }
+    }
+
+    if SettingsState.capture-open: Rectangle {
+        background: #00000080;
+        TouchArea {
+            clicked => { SettingsState.capture-cancel(); }
+        }
+        Rectangle {
+            width: min(parent.width - 48px, 460px);
+            height: box.preferred-height;
+            border-radius: 0px;
+            background: Theme.panel;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000080;
+            box := VerticalLayout {
+                padding: 20px;
+                spacing: 8px;
+                Text {
+                    text: SettingsState.capture-title;
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: Theme.weight-text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: SettingsState.capture-hint;
+                    color: Theme.text-secondary;
+                    font-size: 14px;
+                }
+            }
+        }
+    }
+}

@@ -191,7 +191,7 @@ file in [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
   Android Auto on the P2000, the USB fix it needs by cable, touch and its
   calibration, the 400x240 layouts, the overall volume, the camera formats
   and the camera input fix, Restart System, the MCU simulator and fixes to
-  the offline tests. The UI patches `openp2000-0501` to `0536` are his.
+  the offline tests. `git log --author=Hack -- livi` lists his changes to the UI.
 - **dest**, a member of the [M3Post](https://www.m3post.com) forum, for the
   idea of a split screen with live telemetry beside CarPlay, proposed there
   as SplitDrive. The telemetry panel grew out of it.

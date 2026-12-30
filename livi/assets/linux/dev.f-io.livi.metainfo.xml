@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.f-io.livi</id>
+  <name>OpenP2000</name>
+  <summary>BMW CIC infotainment with native phone projection</summary>
+  <description>
+    <p>
+      OpenP2000 is an independent BMW CIC-focused infotainment interface based on LIVI.
+      It provides native Apple CarPlay and Android Auto connectivity on Linux.
+      It supports hardware-accelerated video decoding, low-latency audio, multitouch
+      and D-Pad navigation.
+    </p>
+  </description>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="dev.f-io">
+    <name>Lasse Heitgres</name>
+  </developer>
+  <url type="homepage">https://github.com/gozmanyoni/LIVI</url>
+  <url type="bugtracker">https://github.com/gozmanyoni/LIVI/issues</url>
+  <launchable type="desktop-id">dev.f-io.livi.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+    <category>AudioVideo</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

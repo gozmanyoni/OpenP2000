@@ -410,25 +410,13 @@ tele '' 3,4, "empty"
 rm -f "$T/telemetry.conf"
 
 echo "== the UI writes the same list"
-# (the fork's settings/kept.rs, as proposed in research/patches-proposed: the file is made by
-# one patch and changed by later ones, so it is rebuilt from their kept.rs parts, in order)
-KR=native/crates/livi-ui-model/src/settings/kept.rs
-mkdir -p "$T/fork"; n=0
-for P in "$K"/research/patches-proposed/openp2000-*.patch; do
-	grep -q "^+++ b/$KR\$" "$P" 2> /dev/null || continue
-	# Only kept.rs's part of the patch (it may carry other files).
-	awk -v f="b/$KR" '/^diff --git /{on=($4==f)} on' "$P" > "$T/kept.part"
-	patch -s -p1 -d "$T/fork" < "$T/kept.part" > /dev/null 2>&1 || { n=-1; break; }
-	n=$((n + 1)); last=${P##*/}
-done
-if [ "$n" -gt 0 ] && [ -f "$T/fork/$KR" ]; then
-	sed -n 's/^    ("\([A-Za-z]*\)", Form::\([A-Za-z]*\)),$/\1 \2/p' "$T/fork/$KR" | tr '\n' ' ' > "$T/ui-keys"
+KR=$K/../../livi/native/crates/livi-ui-model/src/settings/kept.rs
+if [ -f "$KR" ]; then
+	sed -n 's/^    ("\([A-Za-z]*\)", Form::\([A-Za-z]*\)),$/\1 \2/p' "$KR" | tr '\n' ' ' > "$T/ui-keys"
 	[ "$(cat "$T/ui-keys")" = "autoConn Switch appearanceMode Appearance audioVolume Level navVolume Level voiceAssistantVolume Level callVolume Level hand Hand wirelessAaEnabled Switch wirelessCpEnabled Switch autoSwitchOnReverse Switch airplayEnabled Switch " ] &&
-		ok "the keys and forms of settings/kept.rs ($n patches, the last $last) are the script's eleven, in the same order" || bad "kept.rs has: $(cat "$T/ui-keys")"
-elif [ "$n" = -1 ]; then
-	bad "the kept.rs parts of the patches do not apply in order"
+		ok "the keys and forms of livi/'s settings/kept.rs are the script's eleven, in the same order" || bad "kept.rs has: $(cat "$T/ui-keys")"
 else
-	ok "(no patch with settings/kept.rs here: the comparison with the UI's list is skipped)"
+	bad "no $KR: the UI's list cannot be compared"
 fi
 
 echo
