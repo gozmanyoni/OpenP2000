@@ -226,6 +226,9 @@ file in [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
   calibration, the 400x240 layouts, the overall volume, the camera formats
   and the camera input fix, Restart System, the MCU simulator and fixes to
   the offline tests. The UI patches `openp2000-0501` to `0536` are his.
+- **dest**, a member of the [M3Post](https://www.m3post.com) forum, for the
+  idea of a split screen with live telemetry beside CarPlay, proposed there
+  as SplitDrive. The telemetry panel grew out of it.
 - **ArkMicro's Linux 4.19 SDK for the ARK1668**, as published by Wh1terat in
   [`Wh1terat/linux-arkmicro`](https://github.com/Wh1terat/linux-arkmicro).
   It is the source of the chip maker's GPL drivers (display, NAND, USB,
