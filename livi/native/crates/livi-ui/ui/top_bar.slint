@@ -32,6 +32,8 @@ export component CompactBack inherits Rectangle {
     in property <bool> focused;
     // Up to the end of the title beside it: that is touched too.
     in property <length> reach;
+    // The title beside it is lit with it (the page draws it).
+    out property <bool> pressed: touch.pressed;
     callback clicked();
     width: max(Ui.margin + 34px, root.reach);
     height: Ui.top-row;
@@ -56,7 +58,9 @@ export component CompactHeader inherits Rectangle {
     in property <bool> back-focused;
     callback back();
     height: Ui.top-row;
-    if root.can-back: CompactBack {
+    // Not `if`: the title follows its touch.
+    way-back := CompactBack {
+        visible: root.can-back;
         x: 0px;
         focused: root.back-focused;
         reach: label.x + min(label.width, label.preferred-width) + 12px;
@@ -70,7 +74,7 @@ export component CompactHeader inherits Rectangle {
         // A title too long for one line gets two smaller ones.
         property <bool> long: self.text.character-count * 7.6px > self.width;
         text: root.title;
-        color: Theme.text;
+        color: root.can-back && way-back.pressed ? Theme.primary : Theme.text;
         font-size: self.long ? 13px : 16px;
         wrap: self.long ? word-wrap : no-wrap;
         font-weight: Theme.weight-strong;

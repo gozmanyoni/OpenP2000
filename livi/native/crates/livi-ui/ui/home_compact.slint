@@ -22,6 +22,8 @@ component BarItem inherits Rectangle {
     if root.lit: TileFace {
         lit: true;
         pressed: touch.pressed;
+        // One more than the buttons': the bar is at the panel's edge.
+        line: 3px;
     }
     Rectangle {
         y: 0px;
@@ -29,8 +31,9 @@ component BarItem inherits Rectangle {
         background: Theme.text.with-alpha(0.45);
     }
     Image {
-        // 8 pixels from the line to the icons, and from the text's baseline to the edge.
-        y: 6px;
+        // In the middle between the two lines: 7 pixels from the upper one to the icons,
+        // 5 from the text's baseline to the red one.
+        y: 5px;
         width: Art.bar-icon;
         height: Art.bar-icon;
         source: root.tile == HomeTile.carplay ? Art.carplay-bar
@@ -43,7 +46,7 @@ component BarItem inherits Rectangle {
             : Theme.text;
     }
     Text {
-        y: 32px;
+        y: 31px;
         width: parent.width;
         height: 17px;
         text: root.tile == HomeTile.carplay ? "CarPlay"

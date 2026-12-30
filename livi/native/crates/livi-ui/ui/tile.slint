@@ -16,14 +16,15 @@ export component TileFace inherits Rectangle {
     in property <bool> outlined;
     // The red line is always there (the play buttons).
     in property <bool> edge;
+    in property <length> line: 2px;
     background: root.pressed ? Theme.text.with-alpha(0.5)
         : root.lit ? @linear-gradient(180deg, Theme.text.with-alpha(0.42), Theme.text.with-alpha(0.28))
         : Theme.text.with-alpha(0.12);
     border-width: root.outlined ? 1px : 0px;
     border-color: Theme.text.with-alpha(0.8);
     if root.lit || root.pressed || root.edge: Rectangle {
-        y: parent.height - 2px;
-        height: 2px;
+        y: parent.height - self.height;
+        height: root.line;
         background: Theme.primary;
     }
 }
