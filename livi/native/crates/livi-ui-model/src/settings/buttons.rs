@@ -82,20 +82,6 @@ impl Act {
     fn from_key(key: &str) -> Option<Self> {
         ACTS.iter().find(|a| a.1 == key).map(|a| a.0)
     }
-
-    /// It is for the gauges: only while they are up.
-    pub fn of_gauges(self) -> bool {
-        matches!(self, Self::NextPage | Self::PreviousPage)
-    }
-
-    /// It does something now. `gauges`: they are up.
-    pub fn does(self, gauges: bool) -> bool {
-        match self {
-            Self::Nothing => false,
-            Self::Lap => super::drives::recording(),
-            _ => gauges || !self.of_gauges(),
-        }
-    }
 }
 
 /// A button: a bit that is set in a message of the car's own bus while it is down.

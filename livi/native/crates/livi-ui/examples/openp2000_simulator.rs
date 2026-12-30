@@ -8339,7 +8339,7 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, 
         let now = std::time::Instant::now();
         asker.follow(cardata::Wish {
             list: car.list(cardata::For { gauges: up, buttons: wheel::wanted(&chosen, holds), drives }, now),
-            buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, up, car.button_bits(holds), now) },
+            buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, car.button_bits(holds), now) },
             quiet: false,
         });
     }

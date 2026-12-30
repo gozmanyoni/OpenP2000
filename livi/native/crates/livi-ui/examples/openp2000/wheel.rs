@@ -93,18 +93,20 @@ impl Wheel {
         chosen.learning() || self.learned.is_some_and(|(b, at)| now.saturating_duration_since(at) < end(b))
     }
 
-    /// Those the original radio does not get now: all that do something here. `gauges`:
-    /// they are up. A button that would do nothing here is left to the radio. While a row
-    /// waits it gets none (`all`, the decoder's), or the press that is to be learned would
-    /// switch to the radio; also not the rest of that press.
+    /// Those the original radio does not get while our picture is up (the MCU sees to that):
+    /// all that have a purpose here, also while it has nothing to do, as a page without
+    /// gauges. The radio would switch to its own picture, and a list that changes lets go
+    /// of every button for a moment. While a row waits it gets none (`all`, the decoder's),
+    /// or the press that is to be learned would switch to the radio; also not the rest of
+    /// that press.
     /// Those that are not among `all` the MCU cannot hold.
-    pub fn held(&self, chosen: &Buttons, gauges: bool, all: &[Button], now: Instant) -> Vec<Button> {
+    pub fn held(&self, chosen: &Buttons, all: &[Button], now: Instant) -> Vec<Button> {
         if self.listens(chosen, now) {
             return all.to_vec();
         }
-        let does = |s: &&Slot| s.act.does(gauges);
+        let used = |s: &&Slot| s.act != Act::Nothing;
         let can = |b: &Button| all.iter().any(|a| a.id == b.id);
-        chosen.slots.iter().filter(does).filter_map(|s| s.button).filter(can).collect()
+        chosen.slots.iter().filter(used).filter_map(|s| s.button).filter(can).collect()
     }
 }
 
@@ -181,25 +183,25 @@ mod tests {
     }
 
     #[test]
-    fn only_what_does_something_is_held() {
-        let all = chosen(&["button1=1d6:1:10:next-page", "button2=1d6:1:40:next-track", "button3=1d6:0:08:nothing", "button4=1d6:0:04:home"]);
+    fn all_with_a_purpose_are_held() {
+        let all = chosen(&["button1=1d6:1:10:next-page", "button2=1d6:1:40:next-track", "button3=1d6:0:08:nothing", "button4=1d6:0:04:lap"]);
         let t = Instant::now() + Duration::from_secs(1000);
         let mut wheel = Wheel::default();
-        let held = |chosen: &Buttons, gauges| wheel.held(chosen, gauges, ALL, t);
+        let held = |chosen: &Buttons| wheel.held(chosen, ALL, t);
         let bits = |b: Vec<Button>| b.iter().map(|b| b.bit).collect::<Vec<_>>();
-        assert_eq!((bits(held(&all, true)), bits(held(&all, false))), (vec![0x10, 0x40, 0x04], vec![0x40, 0x04]));
+        assert_eq!(bits(held(&all)), [0x10, 0x40, 0x04], "a page and a lap too, whatever is up");
         let needs = |lines: &[&str]| wanted(&chosen(lines), Holds::Controller);
         assert_eq!((wanted(&all, Holds::Controller), needs(&[]), needs(&["button3=1d6:0:08:nothing"])), (Holds::Wheel, Holds::None, Holds::None));
         let mut learning = all;
         learning.change(&serde_json::json!({"button4": "learn"}));
-        assert!(held(&learning, true) == ALL && wanted(&learning, Holds::None) == Holds::Wheel);
+        assert!(held(&learning) == ALL && wanted(&learning, Holds::None) == Holds::Wheel);
         // the press that is learned is held back to its end, though the row waits no more
         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &learning, t);
         assert!(matches!(wheel.hear(&message(0, 0x1d6, 0, "c01c", t), &learning, t), Heard::Learned(_)));
-        assert_eq!(wheel.held(&all, true, ALL, t), ALL);
-        assert_eq!(wheel.held(&all, true, ALL, t + SILENCE).len(), 3, "its end was never heard");
+        assert_eq!(wheel.held(&all, ALL, t), ALL);
+        assert_eq!(wheel.held(&all, ALL, t + SILENCE).len(), 3, "its end was never heard");
         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &all, t);
-        assert_eq!(wheel.held(&all, true, ALL, t).len(), 3);
+        assert_eq!(wheel.held(&all, ALL, t).len(), 3);
     }
 
     #[test]
@@ -219,7 +221,7 @@ mod tests {
         assert_eq!(said(knock(0, 8), 6100, 6110), Heard::Nothing);
         assert_eq!(said(knock(8, 9), 7000, 12_000), Heard::Nothing, "long ago");
         let with = [ALL, &[button(0xfc)]].concat();
-        let held = |wheel: &Wheel, chosen: &Buttons, all: &[Button], at| wheel.held(chosen, true, all, t + ms(at));
+        let held = |wheel: &Wheel, chosen: &Buttons, all: &[Button], at| wheel.held(chosen, all, t + ms(at));
         assert_eq!(held(&wheel, &all, &with, 0).len(), 2);
         assert_eq!(held(&wheel, &all, ALL, 0).len(), 1, "an MCU that would drop the whole list for it is not asked");
         assert_eq!([Holds::Controller, Holds::Wheel].map(|h| wanted(&all, h)), [Holds::Controller, Holds::Wheel]);
