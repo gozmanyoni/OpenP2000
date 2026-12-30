@@ -116,6 +116,8 @@ wrong-key.*
 # And the documentation screenshots (simulator and mock web interface, no unit identifiers).
 !/docs/images/*.png
 !/design/telemetry/instruments/metal/*.png
+!/design/drive-recorder/**/*.png
+!/kernel-boot/k612/research/drive-recorder/mockups/*.png
 !/kernel-boot/k612/research/screens-openp2000/*/*.png
 
 # Rebuildable compiled applications, objects and test helpers.

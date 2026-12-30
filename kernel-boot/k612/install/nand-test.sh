@@ -282,6 +282,9 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/reverse-volume.conf (allowed by state_path_ok)" || bad "reverse-volume.conf not in NAND_STATE_COPY"
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/telemetry.conf "*) state_path_ok var/lib/openp2000/telemetry.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/telemetry.conf (allowed by state_path_ok)" || bad "telemetry.conf not in NAND_STATE_COPY"
+(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/drives.dat "*) state_path_ok var/lib/openp2000/drives.dat ;; *) false ;; esac) &&
+	grep -q '"/var/lib/openp2000/drives.dat"' "$K/webui/src/drives.c" &&
+	ok "NAND_STATE_COPY keeps var/lib/openp2000/drives.dat, which the web interface reads and deletes" || bad "drives.dat: NAND_STATE_COPY and the web interface disagree"
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/webui.conf "*) state_path_ok var/lib/openp2000/webui.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/webui.conf (the web interface on/off setting)" || bad "webui.conf not in NAND_STATE_COPY"
 # the owner's Wi-Fi country (research/wifi-country-20261212.md): the file the web interface

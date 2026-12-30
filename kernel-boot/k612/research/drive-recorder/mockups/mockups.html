@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>Drive recorder mockups</title>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later. Made-up values. Fonts: put Roboto-400/500/700.ttf beside this file.
+     Copyright (C) 2026 Yoni Gozman
+     mockups.html#panels, #drives, #drive, #timers, #phone show one picture each; without a name, all. -->
+<style>
+@font-face{font-family:R;font-weight:400;src:url(Roboto-400.ttf)}@font-face{font-family:R;font-weight:500;src:url(Roboto-500.ttf)}@font-face{font-family:R;font-weight:700;src:url(Roboto-700.ttf)}
+*{box-sizing:border-box}body{margin:0;background:#000;font-family:R,Roboto,sans-serif}svg{display:block}
+</style><body><script>
+const A='#ff922f',P='#ff9a3c',W='#f3f1ed',G='#c5c4c3',D='#a8a8aa',L='#a7abb24a',R='#ec3a2e',U='#535457';
+const t=(x,y,s,z,c=W,w=500,a='start')=>`<text x="${x}" y="${y}" font-size="${z}" fill="${c}" font-weight="${w}" text-anchor="${a}">${s}</text>`;
+const l=(x,y,w,c=L)=>`<rect x="${x}" y="${y}" width="${w}" height="1" fill="${c}"/>`;
+const put=(id,w,h,b)=>(!location.hash||location.hash=='#'+id)&&document.body.insertAdjacentHTML('beforeend',`<div class=s id=${id}><svg width=${w} height=${h} viewBox="0 0 ${w} ${h}" font-family="R,Roboto">${b}</svg></div>`);
+const curve=(x,y,w,h,f,c,n=90)=>`<polyline fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round" points="${[...Array(n+1)].map((_,i)=>`${(x+w*i/n).toFixed(1)},${(y+h-h*Math.max(0,Math.min(1,f(i/n)))).toFixed(1)}`).join(' ')}"/>`;
+const speed=u=>u<.04?0:.16+.24*Math.abs(Math.sin(u*17))+(u>.35&&u<.7?.36*Math.sin((u-.35)/.35*3.14):0)-(u>.95?(u-.95)*8:0);
+// ---- the gauge panel, 384 x 480, four states
+function panel(x,note,noteC,label,big,unit,bar,rows){
+ let b=`<g transform="translate(${x} 0)"><rect width="384" height="480" fill="#080a0e"/>`+t(24,42,'Timers',26);
+ [0,1,2,3].forEach(i=>b+=`<rect x="${i<3?274+23*i:343}" y="30" width="${i==3?18:10}" height="5" fill="${i==3?P:'#777a82'}"/>`);
+ b+=l(24,62,336,'#f4f0ec33')+t(24,102,label,25,P)+t(360,102,note,20,noteC,500,'end');
+ b+=t(24,193,big,big.length>5?60:96,W,700)+(unit?t(170,192,unit,27,G):'');
+ for(let i=0;i<36;i++)b+=`<rect x="${Math.round(24+9.4*i)}" y="217" width="7" height="10" fill="${i<bar?P:U}"/>`;
+ rows.forEach((r,i)=>{const y=247+78*i;b+=l(24,y-1,336,'#f4f0ec33')+t(24,y+46,r[0],23,G)+t(313,y+50,r[1],r[1]=='--'?34:41,W,700,'end')+t(322,y+50,r[1]=='--'?'':r[2],22,G)});
+ return b+'</g>'}
+put('panels',1584,480,'<rect width="1584" height="480" fill="#3a3d42"/>'
+ +panel(0,'Ready',G,'0-100 km/h','--','',0,[['100-200','11.8','s'],['1/4 mile','12.9','s'],['Best 0-100','4.6','s']])
+ +panel(400,'',G,'0-100 km/h','Timing','',0,[['100-200','--','s'],['1/4 mile','--','s'],['Best 0-100','4.6','s']])
+ +panel(800,'Best',P,'0-100 km/h','4.5','s',36,[['100-200','11.8','s'],['1/4 mile','12.7','s'],['Before','4.6','s']])
+ +panel(1200,'Not counted',G,'0-100 km/h','--','',0,[['100-200','--','s'],['1/4 mile','--','s'],['Best 0-100','4.6','s']]));
+// ---- 1280 x 480 pages
+const head=(title)=>`<rect width="1280" height="480"/><circle cx="38" cy="24" r="11" fill="none" stroke="${A}" stroke-width="4"/>`+t(68,33,'OpenP2000',25,D,400)+t(1252,33,'18:42',24,W,500,'end')
+ +`<path d="M59 79l-9 9 9 9" fill="none" stroke="${A}" stroke-width="2.5"/>`+t(85,99,title,31)+l(19,114,581);
+function row(i,a,b,sel){const y=125+58*i;return (sel?`<defs><linearGradient id="g"><stop offset="0" stop-color="#5e3511"/><stop offset="1" stop-color="#5e351100"/></linearGradient></defs><rect x="19" y="${y}" width="581" height="58" fill="url(#g)"/><rect x="19" y="${y+2}" width="5" height="54" fill="${A}"/>`:'')
+ +t(46,y+38,a,26,W,sel?700:500)+t(560,y+38,b,23,sel?W:D,400,'end')+`<path d="M584 ${y+22}l7 7-7 7" fill="none" stroke="${W}" stroke-width="2"/>`+l(46,y+57,554)}
+const stat=(x,y,k,v,u)=>t(x,y,k,20,D,400)+t(x,y+44,v+`<tspan font-size="20" font-weight="500" fill="${G}" dx="7">${u}</tspan>`,40,W,700);
+put('drives',1280,480,head('Drives')+row(0,'Today, 17:58','31.4 km',1)+row(1,'Today, 08:12','18.9 km')+row(2,'Yesterday, 21:30','64.0 km')+row(3,'Sun 27 Dec, 10:05','142 km')+row(4,'Sat 26 Dec, 15:40','9.2 km')+row(5,'Sat 26 Dec, 13:02','9.4 km')
+ +t(664,99,'Today, 17:58',26,A)+curve(664,125,560,120,speed,A)+l(664,250,560)+stat(664,300,'Time','44','min')+stat(858,300,'Distance','31.4','km')+stat(1052,300,'Fuel','4.1','L')+stat(664,395,'Highest oil','104','°C')+stat(858,395,'Peak power','388','hp')+stat(1052,395,'Average','43','km/h'));
+put('drive',1280,480,`<rect width="1280" height="480"/><path d="M59 79l-9 9 9 9" fill="none" stroke="${A}" stroke-width="2.5"/><circle cx="38" cy="24" r="11" fill="none" stroke="${A}" stroke-width="4"/>`+t(68,33,'OpenP2000',25,D,400)+t(1252,33,'18:42',24,W,500,'end')+t(85,99,'Today, 17:58',31)+l(19,114,1242)
+ +t(46,150,'Speed',20,D,400)+t(1234,150,'km/h',20,D,400,'end')+[0,1,2].map(i=>l(46,165+70*i,1188)).join('')+curve(46,165,1188,140,speed,A,200)
+ +`<rect x="700" y="160" width="2" height="150" fill="${W}"/><circle cx="701" cy="${(305-140*speed(655/1188)).toFixed(1)}" r="6" fill="${W}"/>`+t(714,184,'84 km/h',24,W,700)+t(46,334,'17:58',18,D,400)+t(1234,334,'18:42',18,D,400,'end')
+ +stat(46,378,'Time','44','min')+stat(258,378,'Distance','31.4','km')+stat(470,378,'Fuel','4.1','L')+stat(682,378,'Highest oil','104','°C')+stat(894,378,'Peak power','388','hp')+stat(1106,378,'Peak G','0.71','g'));
+put('timers',1280,480,head('Timers')+row(0,'0-100 km/h','4.5 s',1)+row(1,'100-200 km/h','11.8 s')+row(2,'80-120 km/h','2.6 s')+row(3,'0-60 mph','4.3 s')+row(4,'Quarter mile','12.7 s')
+ +t(664,99,'0-100 km/h',26,A)+t(664,205,'4.5',110,W,700)+t(835,204,'s',30,G)+t(1224,204,'Best, 27 Dec',22,D,400,'end')
+ +[['Today, 18:20','4.7'],['27 Dec, 10:31','4.5'],['27 Dec, 10:12','4.6'],['20 Dec, 16:44','4.8'],['20 Dec, 16:02','5.1']].map((r,i)=>{const y=262+42*i,b=(5.6-r[1])*230;return t(664,y,r[0],22,G,400)+`<rect x="850" y="${y-14}" width="${b.toFixed(0)}" height="12" fill="${r[1]=='4.5'?A:U}"/>`+t(1224,y,r[1]+' s',24,W,700,'end')}).join(''));
+// ---- the phone's page, 390 x 844
+const pg=(y,k,v,f,c)=>t(16,y,k,14,D,400)+t(374,y,v,16,W,700,'end')+`<rect x="16" y="${y+10}" width="358" height="92" rx="8" fill="#151517"/>`+curve(20,y+16,350,80,f,c)+`<rect x="211" y="${y+10}" width="1.5" height="92" fill="${W}"/>`;
+put('phone',390,844,`<rect width="390" height="844"/>`+t(16,44,'‹ Drives',16,A)+t(16,82,'Today, 17:58',26,W,700)+t(16,106,'44 min, 31.4 km, 4.1 L',15,D,400)
+ +pg(140,'Speed','84 km/h',speed,A)+pg(268,'Engine','4,120 rpm',u=>.15+.7*Math.abs(Math.sin(u*31))*speed(u)*1.8,W)+pg(396,'Power (est.)','212 hp',u=>speed(u)*Math.abs(Math.sin(u*23)),'#ffa726')+pg(524,'Oil and coolant','101 / 92 °C',u=>.25+.6*(1-Math.exp(-5*u)),'#4da3ff')
+ +`<circle cx="86" cy="726" r="56" fill="#151517"/><circle cx="86" cy="726" r="28" fill="none" stroke="#a7abb24a"/><path d="M30 726h112M86 670v112" stroke="#a7abb24a"/><circle cx="104" cy="709" r="7" fill="${A}"/>`+t(164,700,'0.38 g',24,W,700)+t(164,722,'speeding up, turning right',14,D,400)
+ +`<rect x="164" y="742" width="210" height="40" rx="8" fill="${A}"/>`+t(269,768,'Save to phone',16,'#111',700,'middle')+t(16,822,'18:09:32',15,W,700)+t(374,822,'Fetched. Works without the unit.',14,D,400,'end'));
+</script>

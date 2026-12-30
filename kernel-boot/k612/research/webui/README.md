@@ -142,6 +142,9 @@ DNS rebinding).
 | `GET /api/dsp/recording` | `<run>/openp2000-testsignal.wav`, ≤ 1 MiB | the unit microphone's recording of the last `lrsweep` with `record`; 404 until complete (6.5) |
 | `GET`/`POST /api/driving-side` `{"side":"lhd"\|"rhd"\|"default"}` | `/newroot/var/lib/openp2000/ui-settings.conf`: rewrites only its `hand=` line (read, other lines kept, `.new` + rename, ≤ 1024 bytes) | for the next start; no write switch needed (as the Wi-Fi country); `../carplay-hand-and-button-20261216.md` |
 | `GET`/`POST /api/carplay-brand` `{"label"}`, `{"icons":{"120","180","256"}}` (base64 PNG) or `{"reset":true}` | `/newroot/var/lib/openp2000/carplay-label.conf`, `carplay-icon-{120,180,256}.png` | body up to 100 KiB on this route only (8 KiB elsewhere); each picture's PNG header and size checked, ≤ 24 KB, not decoded; same note |
+| `GET /api/drives` | `/run/openp2000-drives/*.log`, `/newroot/var/lib/openp2000/drives.dat` | the drive recorder's drives, each summary as 40 bytes in hex; `../drive-recorder-20261229.md` |
+| `GET /api/drives/<id>?from=<second>` | that log | raw bytes: the summary, then at most 512 records of 144 bytes, with the car's position (72 KB); 404 without a log |
+| `POST /api/drives/delete` | unlinks the logs and `drives.dat` | session and CSRF token; no write switch needed |
 
 Tool exit codes map to HTTP: 0→200, 2 (refused input)→400, 3 (no transmit gate)→501, 6 (busy,
 rate limited)→429, others→500, always with the tool's own JSON; tool missing→503, hung→504,

@@ -1,0 +1,1055 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 10:57:27 +1100
+Subject: [PATCH] OpenP2000: answer or end a call, and the controller's buttons
+
+A new action for a button of the driver's choice: a call that rings is
+answered, one that goes on is ended, without a call nothing happens. Core
+decides (AnswerOrEndCall), by what the phone says of the call, else by its
+audio, for CarPlay and Android Auto.
+
+The buttons beside the iDrive knob can be chosen as well, except Menu and
+Back, with an MCU application of minor number 3 (openp2000-mcu build 07). An
+older one is never asked for them, as it would drop all of the rules.
+
+Tested: unit tests, the simulator's checks for both cars, and with the MCU
+application, listener and sender in a simulator. Not on a unit, and not
+with a phone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+---
+ native/crates/livi-aa-stack/src/lib.rs        |  1 +
+ native/crates/livi-core-proto/src/message.rs  |  2 +
+ native/crates/livi-core/src/projection.rs     |  6 ++
+ native/crates/livi-core/src/projection/aa.rs  |  4 +
+ .../crates/livi-core/src/projection/call.rs   | 88 ++++++++++++++++++
+ native/crates/livi-core/src/projection/cp.rs  |  4 +
+ .../crates/livi-core/src/projection/tests.rs  | 89 +++++++++++++++++++
+ native/crates/livi-core/src/server.rs         |  4 +
+ .../livi-ui-model/src/settings/buttons.rs     | 69 ++++++++++----
+ .../livi-ui-model/src/settings/telemetry.rs   | 10 +--
+ .../crates/livi-ui/examples/openp2000/bmw.rs  | 57 +++++++++---
+ .../livi-ui/examples/openp2000/cardata.rs     | 38 +++++---
+ .../livi-ui/examples/openp2000/wheel.rs       | 86 +++++++++++++++---
+ .../livi-ui/examples/openp2000_simulator.rs   | 57 +++++++++---
+ 14 files changed, 446 insertions(+), 69 deletions(-)
+ create mode 100644 native/crates/livi-core/src/projection/call.rs
+
+diff --git a/native/crates/livi-aa-stack/src/lib.rs b/native/crates/livi-aa-stack/src/lib.rs
+index 7a0123d5..2dbadf37 100644
+--- a/native/crates/livi-aa-stack/src/lib.rs
++++ b/native/crates/livi-aa-stack/src/lib.rs
+@@ -16,6 +16,7 @@ pub mod log;
+ pub mod manager;
+ pub mod media;
+ pub(crate) mod protocol;
++pub use protocol::{CallState, PhoneCall};
+ pub mod sensors;
+ pub(crate) mod wire;
+ 
+diff --git a/native/crates/livi-core-proto/src/message.rs b/native/crates/livi-core-proto/src/message.rs
+index 20059559..10fc0fa7 100644
+--- a/native/crates/livi-core-proto/src/message.rs
++++ b/native/crates/livi-core-proto/src/message.rs
+@@ -102,6 +102,8 @@ pub enum Action {
+     ReverseVolume {
+         level: f64,
+     },
++    // OpenP2000: a call that rings is answered, one that goes on is ended; without a call nothing
++    AnswerOrEndCall,
+     // OpenP2000: every phone the unit knows (its list and its Bluetooth bonds)
+     ForgetAllDevices,
+     ConnectDevice {
+diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
+index c322877b..d93d7913 100644
+--- a/native/crates/livi-core/src/projection.rs
++++ b/native/crates/livi-core/src/projection.rs
+@@ -65,6 +65,7 @@ pub mod airplay;
+ pub mod android_auto;
+ mod ap;
+ mod audio;
++mod call;
+ pub mod carplay;
+ mod cluster;
+ mod cp;
+@@ -180,6 +181,8 @@ struct Entry {
+     now_playing: NowPlaying,
+     video_playback: Option<VideoPlayback>,
+     navigation: Navigation,
++    /// OpenP2000: its call, for a button that answers and ends it.
++    call: call::Signs,
+ }
+ 
+ impl Entry {
+@@ -196,6 +199,7 @@ impl Entry {
+             now_playing: NowPlaying::default(),
+             video_playback: None,
+             navigation: Navigation::default(),
++            call: call::Signs::default(),
+         };
+         entry.device.merge(device);
+         entry
+@@ -514,6 +518,7 @@ pub enum UiCommand {
+     ForgetDevice(String),
+     ForgetAllDevices,
+     ReverseVolume(f64),
++    AnswerOrEndCall,
+     CameraFound(bool),
+     OpenApp(String),
+     PressKey(String),
+@@ -844,6 +849,7 @@ impl Projection {
+                     }
+                     UiCommand::ApplySettings => self.apply_settings(),
+                     UiCommand::ReverseVolume(level) => self.reverse_volume(level),
++                    UiCommand::AnswerOrEndCall => self.answer_or_end_call(),
+                     UiCommand::HoldClock(pick) => self.hold_clock(pick),
+                     UiCommand::SelectDevice(id) => self.select_device(&id),
+                     UiCommand::ForgetDevice(id) => self.forget_device(&id),
+diff --git a/native/crates/livi-core/src/projection/aa.rs b/native/crates/livi-core/src/projection/aa.rs
+index 754e8fcb..6ac4676b 100644
+--- a/native/crates/livi-core/src/projection/aa.rs
++++ b/native/crates/livi-core/src/projection/aa.rs
+@@ -94,6 +94,10 @@ impl Projection {
+                 }
+             }
+             AaEvent::VideoCodec { .. } => {}
++            AaEvent::Calls { id, calls } => {
++                let now = call::of_android(calls.iter().map(|c| c.state));
++                self.call_signs(Link::Aa(id), |c| c.said = now);
++            }
+             AaEvent::NowPlaying { id, now_playing } => self.aa_now_playing(id, now_playing),
+             AaEvent::Navigation { id, navigation } => self.aa_navigation(id, navigation),
+             AaEvent::NavigationImage { id, image } => {
+diff --git a/native/crates/livi-core/src/projection/call.rs b/native/crates/livi-core/src/projection/call.rs
+new file mode 100644
+index 00000000..7e52de42
+--- /dev/null
++++ b/native/crates/livi-core/src/projection/call.rs
+@@ -0,0 +1,88 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! OpenP2000: one button for calls, as on a car's wheel: it answers a call that
++//! rings and ends one that goes on. Without a call it does nothing: the same key
++//! could make some phones call the last number again.
++
++use livi_aa_stack::CallState;
++use livi_cp::manager::CallPhase;
++
++use super::{Key, Link, Projection};
++
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub(super) enum Now {
++    #[default]
++    None,
++    Rings,
++    GoesOn,
++}
++
++impl From<CallPhase> for Now {
++    fn from(phase: CallPhase) -> Self {
++        match phase {
++            CallPhase::Ringing => Self::Rings,
++            CallPhase::Active => Self::GoesOn,
++            CallPhase::Ended => Self::None,
++        }
++    }
++}
++
++/// A second call that rings while one goes on is what the button is for.
++pub(super) fn of_android(calls: impl Iterator<Item = CallState>) -> Now {
++    calls.fold(Now::None, |now, state| match state {
++        CallState::Incoming => Now::Rings,
++        CallState::InCall | CallState::OnHold | CallState::Conferenced | CallState::Muted
++            if now == Now::None =>
++        {
++            Now::GoesOn
++        }
++        _ => now,
++    })
++}
++
++/// What tells of a session's call. The phone's own word comes first; a call that
++/// is heard goes on, whatever the phone said last (one of two calls has ended).
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub(super) struct Signs {
++    pub said: Now,
++    /// CarPlay's call audio is up.
++    pub audio: bool,
++}
++
++impl Signs {
++    fn now(self, heard: bool) -> Now {
++        match self.said {
++            Now::None if self.audio || heard => Now::GoesOn,
++            said => said,
++        }
++    }
++}
++
++impl Projection {
++    pub(super) fn call_signs(&mut self, link: Link, change: impl FnOnce(&mut Signs)) {
++        if let Some(entry) = self.by_link(link) {
++            change(&mut entry.call);
++        }
++    }
++
++    pub(super) fn answer_or_end_call(&mut self) {
++        let Some((link, signs)) = self.active().map(|s| (s.link, s.call)) else {
++            return println!("[core] call button: no phone");
++        };
++        // (Android Auto's calls are heard over Bluetooth)
++        let now = signs.now(matches!(link, Link::Aa(_)) && self.hands_free.call);
++        println!("[core] call button: {now:?} ({signs:?})");
++        let key = match now {
++            Now::None => return,
++            Now::Rings => Key::AcceptPhone,
++            Now::GoesOn => Key::RejectPhone,
++        };
++        match link {
++            Link::Cp(id) => self.cp_key(id, key),
++            Link::Aa(id) => self.aa_key(id, key, true),
++            Link::Ap(_) => {}
++        }
++    }
++}
+diff --git a/native/crates/livi-core/src/projection/cp.rs b/native/crates/livi-core/src/projection/cp.rs
+index 6d9bdd13..aa112fcf 100644
+--- a/native/crates/livi-core/src/projection/cp.rs
++++ b/native/crates/livi-core/src/projection/cp.rs
+@@ -55,6 +55,9 @@ impl Projection {
+                     profile.label,
+                     if active { "started" } else { "stopped" }
+                 );
++                if profile.kind == AudioKind::Call {
++                    self.call_signs(Link::Cp(id), |c| c.audio = active);
++                }
+                 if active && self.is_active(Link::Cp(id)) {
+                     self.push_level(profile.kind, 0);
+                 }
+@@ -137,6 +140,7 @@ impl Projection {
+             }
+             CpEvent::Call { id, phase } => {
+                 println!("[core] CarPlay call {phase:?}");
++                self.call_signs(Link::Cp(id), |c| c.said = call::Now::from(phase));
+                 if self.is_active(Link::Cp(id)) {
+                     self.attend(Attention::Call, phase != CallPhase::Ended);
+                     self.activity(|a| a.phone = phase != CallPhase::Ended);
+diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
+index e5976d96..1195118d 100644
+--- a/native/crates/livi-core/src/projection/tests.rs
++++ b/native/crates/livi-core/src/projection/tests.rs
+@@ -2915,3 +2915,92 @@ async fn a_turn_publishes_once_however_often_its_handlers_ask() {
+         "a turn that asked for nothing publishes nothing"
+     );
+ }
++
++// OpenP2000
++#[tokio::test]
++async fn one_button_answers_and_ends_a_call() {
++    let press = |rig: &mut Rig| {
++        rig.drain();
++        rig.p.answer_or_end_call();
++        rig.drain()
++    };
++    let answer = [stack(1, StackCmd::Telephony(telephony_button::HOOK_SWITCH))];
++    let end = [stack(1, StackCmd::Telephony(telephony_button::DROP))];
++    let mut rig = Rig::new();
++    assert!(press(&mut rig).is_empty(), "no phone");
++    rig.connect(1, true);
++    assert!(press(&mut rig).is_empty(), "no call: nothing is dialled");
++    let call = |rig: &mut Rig, phase| rig.p.on_event(CpEvent::Call { id: 1, phase });
++    let audio = |rig: &mut Rig, active| {
++        let profile = AudioProfile {
++            kind: AudioKind::Call,
++            label: "telephony".into(),
++        };
++        rig.p.on_event(CpEvent::AudioActive {
++            id: 1,
++            profile,
++            active,
++        });
++    };
++    call(&mut rig, CallPhase::Ringing);
++    assert_eq!(press(&mut rig), answer);
++    audio(&mut rig, true);
++    assert_eq!(
++        press(&mut rig),
++        answer,
++        "a ring tone may come as the call's audio"
++    );
++    call(&mut rig, CallPhase::Active);
++    assert_eq!(press(&mut rig), end);
++    call(&mut rig, CallPhase::Ended);
++    assert_eq!(press(&mut rig), end, "another one is still heard");
++    audio(&mut rig, false);
++    assert!(press(&mut rig).is_empty());
++    audio(&mut rig, true);
++    assert_eq!(
++        press(&mut rig),
++        end,
++        "a phone that says nothing of its calls"
++    );
++}
++
++#[tokio::test]
++async fn one_button_answers_and_ends_a_call_of_android_auto() {
++    use livi_aa_stack::{CallState as S, PhoneCall};
++    let mut rig = Rig::new();
++    rig.aa_connect(5, true);
++    let mut press = |states: &[S], heard: bool| {
++        let calls = states
++            .iter()
++            .map(|state| PhoneCall {
++                state: *state,
++                duration_s: 0,
++                number: None,
++                caller_id: None,
++                number_type: None,
++                thumbnail: None,
++            })
++            .collect();
++        rig.p.on_aa(AaEvent::Calls { id: 5, calls });
++        rig.p.call_audio(heard);
++        rig.aa_drain();
++        rig.p.answer_or_end_call();
++        rig.aa_drain()
++    };
++    let (answer, end) = (
++        [command(5, Command::AcceptPhone)],
++        [command(5, Command::RejectPhone)],
++    );
++    assert_eq!(press(&[S::Incoming], false), answer);
++    assert_eq!(press(&[S::Incoming], true), answer);
++    assert_eq!(press(&[S::InCall], true), end);
++    assert_eq!(press(&[S::OnHold, S::Incoming], true), answer);
++    assert_eq!(press(&[S::Incoming, S::InCall], true), answer);
++    assert_eq!(
++        press(&[], true),
++        end,
++        "a phone that does not list its calls"
++    );
++    assert!(press(&[S::Inactive, S::Unknown], false).is_empty());
++    assert!(press(&[], false).is_empty());
++}
+diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
+index 07ae5ec1..d37c1477 100644
+--- a/native/crates/livi-core/src/server.rs
++++ b/native/crates/livi-core/src/server.rs
+@@ -527,6 +527,10 @@ impl Core {
+                 Ok(())
+             }
+             Action::ReverseVolume { .. } => Err("a level is 0 to 1".into()),
++            Action::AnswerOrEndCall => {
++                let _ = self.asks.commands.send(UiCommand::AnswerOrEndCall);
++                Ok(())
++            }
+             Action::ForgetAllDevices => {
+                 let _ = self.asks.commands.send(UiCommand::ForgetAllDevices);
+                 Ok(())
+diff --git a/native/crates/livi-ui-model/src/settings/buttons.rs b/native/crates/livi-ui-model/src/settings/buttons.rs
+index 82bf455d..7abcbb53 100644
+--- a/native/crates/livi-ui-model/src/settings/buttons.rs
++++ b/native/crates/livi-ui-model/src/settings/buttons.rs
+@@ -2,13 +2,14 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ //
+-// OpenP2000 (fork only): Settings > Car > Wheel buttons. Which buttons a car
++// OpenP2000 (fork only): Settings > Car > Wheel buttons, with an MCU application
++// that knows the controller's too "Wheel and controller buttons". Which buttons a car
+ // has, and which its original radio has no use for, differs from car to car. So
+ // none is built in: the driver chooses "Press the button now" and presses it,
+ // then what it does here. A button that does something here is taken from the
+ // original radio, or that would do its own thing with the press in the background.
+ // Only an MCU application that can hold a button back does so (openp2000-mcu,
+-// minor number 1), and only while our picture is on the screen; with another the
++// [`Holds`]), and only while our picture is on the screen; with another the
+ // page says that the radio gets it too. No other part of the car is kept from it.
+ //
+ // A line for each in the telemetry settings' file (telemetry.rs):
+@@ -28,6 +29,21 @@ pub const ROUTE: &str = "wheelButtons";
+ /// As many as there are rows; the MCU takes 8.
+ pub const SLOTS: usize = 4;
+ 
++/// The buttons the MCU application can keep from the original radio.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
++pub enum Holds {
++    #[default]
++    None,
++    /// Its minor number is 1 or 2.
++    Wheel,
++    /// 3: the controller's around the knob as well. Without it those cannot be used at
++    /// all, as a press of one switches to the original radio's picture.
++    Controller,
++}
++
++/// The message with the controller's buttons.
++pub const CONTROLLER: u32 = 0x267;
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Act {
+     Nothing,
+@@ -37,9 +53,10 @@ pub enum Act {
+     NextTrack,
+     PreviousTrack,
+     Home,
++    Call,
+ }
+ 
+-const ACTS: [(Act, &str, &str); 7] = [
++const ACTS: [(Act, &str, &str); 8] = [
+     (Act::Nothing, "nothing", "Nothing"),
+     (Act::NextPage, "next-page", "Next telemetry page"),
+     (Act::PreviousPage, "previous-page", "Previous telemetry page"),
+@@ -47,6 +64,7 @@ const ACTS: [(Act, &str, &str); 7] = [
+     (Act::NextTrack, "next-track", "Next track"),
+     (Act::PreviousTrack, "previous-track", "Previous track"),
+     (Act::Home, "home", "Home screen"),
++    (Act::Call, "call", "Answer or end call"),
+ ];
+ 
+ impl Act {
+@@ -84,6 +102,8 @@ impl Button {
+             (0x1d6, 0, 0x04) => "Volume down".into(),
+             (0x1d6, 0, 0x01) => "Phone".into(),
+             (0x1d6, 1, 0x01) => "Voice".into(),
++            // (which of them is Radio, CD, Tel or Option differs, and is not known for sure)
++            (CONTROLLER, _, bit) => format!("Controller button {bit:02X}"),
+             (id, byte, bit) => format!("Button {id:X}-{byte}-{bit:02X}"),
+         }
+     }
+@@ -195,13 +215,16 @@ impl Buttons {
+         self.slots[slot].button = Some(button);
+     }
+ 
+-    /// What the rows read. `holds`: the MCU can keep a button from the radio.
+-    pub fn value(&self, holds: bool) -> Value {
++    /// What the rows read. `holds`: what the MCU can keep from the radio.
++    pub fn value(&self, holds: Holds) -> Value {
+         let mut out = Map::new();
+         for (i, (keys, slot)) in KEYS.iter().zip(&self.slots).enumerate() {
+             let waits = self.learning == Some(i);
+             let name = match slot.button {
+                 _ if waits => "Press the button now...".to_string(),
++                Some(button) if button.id == CONTROLLER && holds < Holds::Controller => {
++                    format!("{} (needs a newer MCU)", button.name())
++                }
+                 Some(button) => button.name(),
+                 None => "Not set".into(),
+             };
+@@ -213,7 +236,7 @@ impl Buttons {
+             out.insert(keys.button[0].into(), json!(name));
+             out.insert(keys.clear[0].into(), json!(if slot.button.is_some() { YES } else { "no" }));
+             out.insert(keys.act[0].into(), json!(slot.act.key()));
+-            out.insert(keys.radio[0].into(), json!(if holds { "" } else { "Gets it too (needs a newer MCU)" }));
++            out.insert(keys.radio[0].into(), json!(if holds >= Holds::Wheel { "" } else { "Gets it too (needs a newer MCU)" }));
+         }
+         out.insert(CLEAR_ALL.into(), json!(if self.slots == [EMPTY; SLOTS] { "no" } else { YES }));
+         Value::Object(out)
+@@ -239,7 +262,7 @@ impl Buttons {
+ }
+ 
+ /// The page. `holds`: as for [`Buttons::value`].
+-pub fn node(holds: bool) -> Node {
++pub fn node(holds: Holds) -> Node {
+     let page = |keys: &Keys| {
+         let row = |title, path, choices| {
+             Node::select(Label::plain(title), path, choices).icon("steering").display_value().page(Label::plain(title))
+@@ -248,7 +271,7 @@ pub fn node(holds: bool) -> Node {
+         let acts = ACTS.iter().map(|a| text_choice(a.2, a.1)).collect();
+         let clear = Node::select(Label::plain("Clear this button"), keys.clear[1], Vec::new()).icon("steering").hidden(keys.nothing);
+         let mut rows = vec![row("Button", keys.button[1], button), row("Action", keys.act[1], acts)];
+-        if !holds {
++        if holds == Holds::None {
+             // (without choices: it only says so)
+             rows.push(row("Original radio", keys.radio[1], Vec::new()));
+         }
+@@ -262,7 +285,8 @@ pub fn node(holds: bool) -> Node {
+         .icon("steering")
+         .page(Label::plain("Clear all buttons"))
+         .hidden(NOTHING_SET);
+-    Node::route(ROUTE, Label::plain("Wheel buttons"), KEYS.iter().map(page).chain([all]).collect()).icon("steering")
++    let title = if holds == Holds::Controller { "Wheel and controller buttons" } else { "Wheel buttons" };
++    Node::route(ROUTE, Label::plain(title), KEYS.iter().map(page).chain([all]).collect()).icon("steering")
+ }
+ 
+ /// What a push on the row does at once, if it is one that clears its button.
+@@ -321,14 +345,14 @@ mod tests {
+         b.learned(RECIRCULATE);
+         assert_eq!(b, Buttons::default(), "nobody asked");
+         assert!(!b.change(&json!({"button2": "learn"})) && b.learning(), "not for the file yet");
+-        assert_eq!(b.value(true)["button2"], "Press the button now...");
++        assert_eq!(b.value(Holds::Wheel)["button2"], "Press the button now...");
+         b.learned(RECIRCULATE);
+         assert!(!b.learning());
+         assert!(b.change(&json!({"act2": "next-page"})));
+         assert_eq!(b.lines(), "button2=1d6:1:10:next-page\n");
+-        let v = b.value(true);
++        let v = b.value(Holds::Wheel);
+         assert_eq!((v["sum2"].as_str(), v["button2"].as_str()), (Some("Next telemetry page"), Some("Button 1D6-1-10")));
+-        assert_eq!(b.value(false)["radio2"], "Gets it too (needs a newer MCU)");
++        assert_eq!(b.value(Holds::None)["radio2"], "Gets it too (needs a newer MCU)");
+         // Another button for the same row keeps the row's choices; the same one elsewhere moves.
+         b.change(&json!({"button1": "learn"}));
+         b.learned(RECIRCULATE);
+@@ -337,15 +361,26 @@ mod tests {
+         assert!(b.stop_learning() && !b.stop_learning() && b.slots[0].button.is_some(), "given up: as it was");
+     }
+ 
++    #[test]
++    fn the_controllers_buttons_need_an_mcu_that_knows_them() {
++        let b = read("button1=267:5:08:call");
++        assert_eq!(b.lines(), "button1=267:5:08:call\n");
++        assert_eq!(b.slots[0].act, Act::Call);
++        let said = |holds| b.value(holds)["button1"].as_str().unwrap().to_string();
++        assert_eq!(said(Holds::Controller), "Controller button 08");
++        assert_eq!(said(Holds::Wheel), "Controller button 08 (needs a newer MCU)");
++        assert_eq!(b.value(Holds::Controller)["sum1"], "Answer or end call");
++    }
++
+     #[test]
+     fn buttons_are_cleared() {
+         let set = read("button1=1d6:1:10:next-page\nbutton3=1d6:1:40:home");
+-        let shown = |b: &Buttons| ["clear1", "clear2", "clear3", "clearAll"].map(|k| b.value(true)[k] == "yes");
++        let shown = |b: &Buttons| ["clear1", "clear2", "clear3", "clearAll"].map(|k| b.value(Holds::Wheel)[k] == "yes");
+         assert_eq!((shown(&set), shown(&Buttons::default())), ([true, false, true, true], [false; 4]));
+         // What the rows read is not what they send.
+         let mut b = set;
+-        assert!(!b.change(&set.value(true)) && b == set);
+-        let page = node(true);
++        assert!(!b.change(&set.value(Holds::Wheel)) && b == set);
++        let page = node(Holds::Wheel);
+         let Some(Change::Config(one)) = press(&page.children()[0].children()[2]) else { panic!("no row that clears") };
+         assert!(b.change(&one[CONFIG_KEY]));
+         assert_eq!(b.lines(), "button3=1d6:1:40:home\n");
+@@ -357,9 +392,9 @@ mod tests {
+ 
+     #[test]
+     fn the_page_has_a_row_for_each() {
+-        let page = node(true);
++        let page = node(Holds::Controller);
+         assert_eq!(page.children().len(), SLOTS + 1, "and the one that clears them all");
+-        assert_eq!([true, false].map(|holds| node(holds).children()[0].children().len()), [3, 4], "what an MCU without it cannot do is said");
++        assert_eq!([Holds::Controller, Holds::Wheel, Holds::None].map(|holds| node(holds).children()[0].children().len()), [3, 3, 4], "what an MCU without it cannot do is said");
+         assert!(is_page(&page) && !of_one(&page) && page.children().iter().all(|c| is_page(c) && c.children().iter().all(is_page)));
+     }
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/telemetry.rs b/native/crates/livi-ui-model/src/settings/telemetry.rs
+index 94c1b873..a7f6ce48 100644
+--- a/native/crates/livi-ui-model/src/settings/telemetry.rs
++++ b/native/crates/livi-ui-model/src/settings/telemetry.rs
+@@ -175,7 +175,7 @@ struct State {
+     buttons: Buttons,
+     mcu: Mcu,
+     /// The MCU can keep a button from the car's own radio.
+-    holds: bool,
++    holds: buttons::Holds,
+     /// Asked of core and not yet in its configuration.
+     asked: Option<Option<Side>>,
+ }
+@@ -192,7 +192,7 @@ impl Default for State {
+             old: false,
+             buttons: Buttons::default(),
+             mcu: Mcu::Silent,
+-            holds: false,
++            holds: buttons::Holds::None,
+             asked: None,
+         }
+     }
+@@ -289,8 +289,8 @@ pub fn mcu_ready() -> bool {
+     with(|s| s.mcu == Mcu::Ready)
+ }
+ 
+-/// Whether it can keep buttons from the radio; whether that is news.
+-pub fn set_holds(holds: bool) -> bool {
++/// Which buttons it can keep from the radio; whether that is news.
++pub fn set_holds(holds: buttons::Holds) -> bool {
+     with(|s| std::mem::replace(&mut s.holds, holds) != holds)
+ }
+ 
+@@ -704,7 +704,7 @@ mod tests {
+         pick("act1", "next-page");
+         assert!(text().contains("button1=1d6:1:10:next-page\n"), "{}", text());
+         assert_eq!(parse(&text()).buttons, wheel_buttons());
+-        assert!(set_holds(true) && !set_holds(true) && set_holds(false));
++        assert!(set_holds(buttons::Holds::Wheel) && !set_holds(buttons::Holds::Wheel) && set_holds(buttons::Holds::None));
+         assert_eq!(areas(arrange(&config(0, 392, 0))), None);
+         switch(false);
+         assert_eq!(areas(arrange(&config(0, 392, 0))), Some((0, 0)));
+diff --git a/native/crates/livi-ui/examples/openp2000/bmw.rs b/native/crates/livi-ui/examples/openp2000/bmw.rs
+index 9ecf22aa..913c6fd2 100644
+--- a/native/crates/livi-ui/examples/openp2000/bmw.rs
++++ b/native/crates/livi-ui/examples/openp2000/bmw.rs
+@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
+ use livi_core_proto::vss::paths as p;
+ use serde_json::{Map, Value, json};
+ 
+-use super::cardata::{Decoder, Entry, Message, News, Readings, at, of_car};
++use super::cardata::{Decoder, Entry, Knock, Message, News, Readings, at, of_car};
+ use super::engine::Engine;
+-use livi_ui_model::settings::buttons::Button;
++use livi_ui_model::settings::buttons::{Button, CONTROLLER, Holds};
+ 
+ /// The parts of the list of warnings that are listened for.
+ const PARTS: usize = 3;
+@@ -118,7 +118,7 @@ impl Bmw {
+ }
+ 
+ impl Decoder for Bmw {
+-    fn list(&self, gauges: bool, wheel: bool, now: Instant) -> Vec<Entry> {
++    fn list(&self, gauges: bool, buttons: Holds, now: Instant) -> Vec<Entry> {
+         let quick = if gauges { 2 } else { 10 };
+         let fuel = if self.engine.wants(now) { 1 } else { 10 };
+         let mut list = vec![
+@@ -137,9 +137,12 @@ impl Decoder for Bmw {
+         ];
+         list.extend((0..PARTS as u8).map(|part| Entry { mask: 0x0f, value: part, ..of_car(0x336, 1) }));
+         // (at the end: the others keep their places)
+-        if wheel {
++        if buttons >= Holds::Wheel {
+             list.extend(self.wheel().iter().map(|id| of_car(*id, 1)));
+         }
++        if buttons == Holds::Controller {
++            list.push(of_car(CONTROLLER, 1));
++        }
+         list
+     }
+ 
+@@ -178,9 +181,26 @@ impl Decoder for Bmw {
+         &[0x1d6]
+     }
+ 
+-    fn wheel_bits(&self) -> &'static [Button] {
+-        // (at rest C0 0C)
+-        &[Button { id: 0x1d6, byte: 0, bit: 0x3f }, Button { id: 0x1d6, byte: 1, bit: 0xf3 }]
++    fn button_bits(&self, holds: Holds) -> &'static [Button] {
++        // (at rest C0 0C; the controller's: not Menu, which always leads to the original
++        // radio's picture, nor Back)
++        const ALL: &[Button] =
++            &[Button { id: 0x1d6, byte: 0, bit: 0x3f }, Button { id: 0x1d6, byte: 1, bit: 0xf3 }, Button { id: CONTROLLER, byte: 5, bit: 0xfc }];
++        match holds {
++            Holds::None => &[],
++            Holds::Wheel => &ALL[..2],
++            Holds::Controller => ALL,
++        }
++    }
++
++    fn controller(&self, m: &Message) -> Option<Knock> {
++        if (m.bus, m.id) != (0, CONTROLLER) {
++            return None;
++        }
++        // E1 FD, a counter, 1 as it is pressed, C0 for a button, and which
++        let bit = m.d[5] & 0xfc;
++        let button = m.len >= 6 && m.d[3] & 15 == 1 && m.d[4] == 0xc0 && bit.is_power_of_two();
++        Some(Knock { button: button.then_some(Button { id: CONTROLLER, byte: 5, bit }), count: m.d[2] })
+     }
+ 
+     fn readings(&self) -> Readings {
+@@ -383,10 +403,25 @@ mod tests {
+     #[test]
+     fn the_wheel_is_asked_for_only_when_wanted() {
+         let (t, r) = start();
+-        let (with, without) = (r.list(true, true, t), r.list(true, false, t));
++        let (with, without) = (r.list(true, Holds::Wheel, t), r.list(true, Holds::None, t));
+         assert!(!without.iter().any(|e| e.id == 0x1d6));
+         assert_eq!(with.last().map(|e| (e.bus, e.id, e.every)), Some((0, 0x1d6, 1)));
+         assert_eq!(with[..without.len()], without[..], "the others keep their places");
++        let all = r.list(true, Holds::Controller, t);
++        assert_eq!((all[..with.len()] == with[..], all.last().map(|e| e.id)), (true, Some(0x267)));
++        assert!(all.len() <= 32, "the MCU's slots");
++    }
++
++    #[test]
++    fn the_controllers_buttons() {
++        let (t, r) = start();
++        let said = |bus, id, hex| r.controller(&message(bus, id, 0, hex, t)).map(|k| k.button.map(|b| (b.byte, b.bit)));
++        assert_eq!(said(0, 0x267, "e1fd0701c008"), Some(Some((5, 0x08))));
++        for other in ["e1fd0700c008", "e1fd0702c008", "e1fd0701c001", "e1fd0701c002", "e1fd0701de00", "e1fd0711dd00", "e1fd0701c0"] {
++            assert_eq!(said(0, 0x267, other), Some(None), "{other}: let go, held, Menu, Back, the knob, too short");
++        }
++        assert_eq!((said(1, 0x267, "e1fd0701c008"), said(0, 0x1d6, "c00c")), (None, None));
++        assert_eq!([Holds::None, Holds::Wheel, Holds::Controller].map(|h| r.button_bits(h).len()), [0, 2, 3]);
+     }
+ 
+     #[test]
+@@ -428,13 +463,13 @@ mod tests {
+     #[test]
+     fn what_is_asked_for() {
+         let (t, mut r) = start();
+-        let every = |r: &Bmw, gauges: bool, id: u32| r.list(gauges, true, t).iter().find(|e| e.id == id).unwrap().every;
+-        assert!(r.list(true, true, t).len() <= 32, "as many as the MCU has room for");
++        let every = |r: &Bmw, gauges: bool, id: u32| r.list(gauges, Holds::Controller, t).iter().find(|e| e.id == id).unwrap().every;
++        assert!(r.list(true, Holds::Controller, t).len() <= 32, "as many as the MCU has room for");
+         assert_eq!((every(&r, true, 0x0aa), every(&r, false, 0x0aa), every(&r, true, 0x1d0)), (2, 10, 10));
+         r.hear(&message(0, 0x0a8, 0, "01800c0000000000", t), t);
+         r.hear(&message(0, 0x0aa, 0, "010203fe70170000", t), t);
+         assert_eq!(every(&r, true, 0x1d0), 1, "full throttle: the fuel is logged");
+-        assert!(!r.list(true, true, t).iter().any(|e| e.id == 0x380), "never the chassis number");
++        assert!(!r.list(true, Holds::Controller, t).iter().any(|e| e.id == 0x380), "never the chassis number");
+     }
+ 
+     #[test]
+diff --git a/native/crates/livi-ui/examples/openp2000/cardata.rs b/native/crates/livi-ui/examples/openp2000/cardata.rs
+index 6145017d..a37bb9b7 100644
+--- a/native/crates/livi-ui/examples/openp2000/cardata.rs
++++ b/native/crates/livi-ui/examples/openp2000/cardata.rs
+@@ -24,7 +24,7 @@ use std::process::{Command, Stdio};
+ use std::sync::{Arc, Condvar, Mutex};
+ use std::time::{Duration, Instant};
+ 
+-use livi_ui_model::settings::buttons::Button;
++use livi_ui_model::settings::buttons::{Button, Holds};
+ use livi_ui_model::settings::telemetry::Mcu;
+ use serde_json::{Map, Value};
+ 
+@@ -143,17 +143,30 @@ pub enum News {
+     All,
+ }
+ 
++/// One message of the controller. Such an MCU passes on presses only, and only those
++/// made while our picture is up.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Knock {
++    /// Pressed just now, if it is one that can be used here.
++    pub button: Option<Button>,
++    /// Another number than before: not the same press said once more.
++    pub count: u8,
++}
++
+ /// What the messages of one family of cars mean.
+ pub trait Decoder {
+     /// Which messages it needs now, [`Mcu`]'s slots at most. `gauges`: they are to be seen;
+-    /// `wheel`: the steering wheel's as well.
+-    fn list(&self, gauges: bool, wheel: bool, now: Instant) -> Vec<Entry>;
++    /// `buttons`: those of the wheel's as well, or also of the controller's.
++    fn list(&self, gauges: bool, buttons: Holds, now: Instant) -> Vec<Entry>;
+     fn hear(&mut self, message: &Message, now: Instant) -> News;
+     /// The messages with the steering wheel's buttons, a bit each that is set while
+     /// it is down, on the car's own bus and without a checksum (`wheel.rs`).
+     fn wheel(&self) -> &'static [u32];
+-    /// Every bit of those that can be a button: all that are not set at rest.
+-    fn wheel_bits(&self) -> &'static [Button];
++    /// Every bit of those that can be a button: all that are not set at rest. With an
++    /// MCU that can hold the controller's back ([`Holds::Controller`]) those as well.
++    fn button_bits(&self, holds: Holds) -> &'static [Button];
++    /// What a message of the controller says; `None`: it is another message.
++    fn controller(&self, message: &Message) -> Option<Knock>;
+     fn readings(&self) -> Readings;
+     /// How much fuel the tank holds, in l.
+     fn tank(&self) -> f32;
+@@ -197,9 +210,13 @@ pub fn build(line: &Value) -> String {
+     format!("{platform} {}.{}.{}", number("format"), number("minor"), number("build"))
+ }
+ 
+-/// The line above, of an MCU that can hold buttons back (minor number 1).
+-pub fn holds(line: &Value) -> bool {
+-    line["minor"].as_u64().is_some_and(|minor| minor >= 1)
++/// The buttons the MCU of the line above can hold back, by its minor number.
++pub fn holds(line: &Value) -> Holds {
++    match line["minor"].as_u64() {
++        None | Some(0) => Holds::None,
++        Some(1 | 2) => Holds::Wheel,
++        Some(_) => Holds::Controller,
++    }
+ }
+ 
+ // ----------------------------------------------------------- asking for it all
+@@ -419,7 +436,8 @@ pub mod tests {
+         assert_eq!(said(&quiet, s(13)), ["--hold 0"], "withdrawn: let go");
+         assert_eq!(said(&quiet, s(60)), [""; 0], "and nothing more is asked");
+         assert_eq!(said(&off, s(61)), ["--car-data 30"], "until it is accepted again");
+-        assert!(holds(&json!({"signal": "mcu", "format": 2, "minor": 1})));
+-        assert!(!holds(&json!({"signal": "mcu", "format": 2, "minor": 0})) && !holds(&json!({"signal": "mcu", "format": 2})));
++        let of = |minor| holds(&json!({"signal": "mcu", "format": 2, "minor": minor}));
++        assert_eq!([0, 1, 2, 3, 9].map(of), [Holds::None, Holds::Wheel, Holds::Wheel, Holds::Controller, Holds::Controller]);
++        assert_eq!(holds(&json!({"signal": "mcu", "format": 2})), Holds::None);
+     }
+ }
+diff --git a/native/crates/livi-ui/examples/openp2000/wheel.rs b/native/crates/livi-ui/examples/openp2000/wheel.rs
+index 226e6865..e18bd975 100644
+--- a/native/crates/livi-ui/examples/openp2000/wheel.rs
++++ b/native/crates/livi-ui/examples/openp2000/wheel.rs
+@@ -2,20 +2,22 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-//! Settings > Car > Wheel buttons: hears the presses. The decoder of the car says
++//! Settings > Car > Wheel (and controller) buttons: hears the presses. The decoder of the car says
+ //! which messages have buttons; what each does is the driver's choice.
+ 
+ use std::time::{Duration, Instant};
+ 
+-use livi_ui_model::settings::buttons::{Act, Button, Buttons, Slot};
++use livi_ui_model::settings::buttons::{Act, Button, Buttons, CONTROLLER, Holds, Slot};
+ 
+-use super::cardata::Message;
++use super::cardata::{Knock, Message};
+ 
+ /// A press that is older when it gets here is not one any more.
+ const PRESS_LIFE: Duration = Duration::from_secs(2);
+ /// The car repeats the message at rest. After a longer silence it is not known what
+ /// was down before, so what is down then is not a press.
+ const SILENCE: Duration = Duration::from_secs(12);
++/// The end of a press of the controller's is not heard: as long as one may take.
++const LET_GO: Duration = Duration::from_secs(3);
+ 
+ /// What a message of the wheel is to this program.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -33,6 +35,8 @@ pub struct Wheel {
+     last: Vec<(Message, Instant)>,
+     /// The button a row was just given, until it is let go.
+     learned: Option<(Button, Instant)>,
++    /// The controller's last message, and when it was sent.
++    knock: Option<(Knock, Instant)>,
+ }
+ 
+ impl Wheel {
+@@ -65,33 +69,60 @@ impl Wheel {
+                 _ => Heard::Nothing,
+             };
+         }
+-        let pressed = |s: &&Slot| {
+-            s.act != Act::Nothing && s.button.is_some_and(|b| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0)
++        does(chosen, |b| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0)
++    }
++
++    /// The controller's messages are presses, so there is nothing to compare one with;
++    /// the car sends each more than once.
++    pub fn knocked(&mut self, k: Knock, sent: Instant, chosen: &Buttons, now: Instant) -> Heard {
++        let again = self.knock.is_some_and(|(b, at)| b == k && sent.saturating_duration_since(at) < PRESS_LIFE);
++        self.knock = Some((k, sent));
++        let Some(button) = k.button.filter(|_| !again && now.saturating_duration_since(sent) < PRESS_LIFE) else {
++            return Heard::Nothing;
+         };
+-        chosen.slots.iter().find(pressed).map_or(Heard::Nothing, |s| Heard::Press(s.act))
++        if chosen.learning() {
++            self.learned = Some((button, now));
++            return Heard::Learned(button);
++        }
++        does(chosen, |b| b == button)
+     }
+ 
+     /// A row waits for a button, or the one it was given is still down.
+     fn listens(&self, chosen: &Buttons, now: Instant) -> bool {
+-        chosen.learning() || self.learned.is_some_and(|(_, at)| now.saturating_duration_since(at) < SILENCE)
++        let end = |b: Button| if b.id == CONTROLLER { LET_GO } else { SILENCE };
++        chosen.learning() || self.learned.is_some_and(|(b, at)| now.saturating_duration_since(at) < end(b))
+     }
+ 
+     /// Those the original radio does not get now: all that do something here. `gauges`:
+     /// they are up. A button that would do nothing here is left to the radio. While a row
+     /// waits it gets none (`all`, the decoder's), or the press that is to be learned would
+     /// switch to the radio; also not the rest of that press.
++    /// Those that are not among `all` the MCU cannot hold.
+     pub fn held(&self, chosen: &Buttons, gauges: bool, all: &[Button], now: Instant) -> Vec<Button> {
+         if self.listens(chosen, now) {
+             return all.to_vec();
+         }
+         let does = |s: &&Slot| s.act != Act::Nothing && (gauges || !s.act.of_gauges());
+-        chosen.slots.iter().filter(does).filter_map(|s| s.button).collect()
++        let can = |b: &Button| all.iter().any(|a| a.id == b.id);
++        chosen.slots.iter().filter(does).filter_map(|s| s.button).filter(can).collect()
+     }
+ }
+ 
+-/// The messages with the buttons are needed.
+-pub fn wanted(chosen: &Buttons) -> bool {
+-    chosen.learning() || chosen.slots.iter().any(|s| s.button.is_some() && s.act != Act::Nothing)
++/// What the button that is meant does here.
++fn does(chosen: &Buttons, meant: impl Fn(Button) -> bool) -> Heard {
++    let pressed = |s: &&Slot| s.act != Act::Nothing && s.button.is_some_and(&meant);
++    chosen.slots.iter().find(pressed).map_or(Heard::Nothing, |s| Heard::Press(s.act))
++}
++
++/// The messages with the buttons that are needed: of the controller's only with an MCU
++/// that can hold them back.
++pub fn wanted(chosen: &Buttons, holds: Holds) -> Holds {
++    let used = |s: &Slot| s.act != Act::Nothing && s.button.is_some();
++    if !chosen.learning() && !chosen.slots.iter().any(used) {
++        return Holds::None;
++    }
++    let knob = chosen.learning() || chosen.slots.iter().any(|s| used(s) && s.button.is_some_and(|b| b.id == CONTROLLER));
++    if knob && holds == Holds::Controller { Holds::Controller } else { Holds::Wheel }
+ }
+ 
+ #[cfg(test)]
+@@ -157,10 +188,11 @@ mod tests {
+         let held = |chosen: &Buttons, gauges| wheel.held(chosen, gauges, ALL, t);
+         let bits = |b: Vec<Button>| b.iter().map(|b| b.bit).collect::<Vec<_>>();
+         assert_eq!((bits(held(&all, true)), bits(held(&all, false))), (vec![0x10, 0x40, 0x04], vec![0x40, 0x04]));
+-        assert!(wanted(&all) && !wanted(&Buttons::default()) && !wanted(&chosen(&["button3=1d6:0:08:nothing"])));
++        let needs = |lines: &[&str]| wanted(&chosen(lines), Holds::Controller);
++        assert_eq!((wanted(&all, Holds::Controller), needs(&[]), needs(&["button3=1d6:0:08:nothing"])), (Holds::Wheel, Holds::None, Holds::None));
+         let mut learning = all;
+         learning.change(&serde_json::json!({"button4": "learn"}));
+-        assert!(held(&learning, true) == ALL && wanted(&learning));
++        assert!(held(&learning, true) == ALL && wanted(&learning, Holds::None) == Holds::Wheel);
+         // the press that is learned is held back to its end, though the row waits no more
+         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &learning, t);
+         assert!(matches!(wheel.hear(&message(0, 0x1d6, 0, "c01c", t), &learning, t), Heard::Learned(_)));
+@@ -169,4 +201,32 @@ mod tests {
+         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &all, t);
+         assert_eq!(wheel.held(&all, true, ALL, t).len(), 3);
+     }
++
++    #[test]
++    fn a_press_of_the_controller() {
++        let t = Instant::now() + Duration::from_secs(1000);
++        let button = |bit| Button { id: CONTROLLER, byte: 5, bit };
++        let mut all = chosen(&["button1=267:5:08:call", "button2=1d6:1:10:home"]);
++        let mut wheel = Wheel::default();
++        let ms = Duration::from_millis;
++        let knock = |bit: u8, count| Knock { button: (bit != 0).then(|| button(bit)), count };
++        let mut said = |k, sent, at| wheel.knocked(k, t + ms(sent), &all, t + ms(at));
++        assert_eq!(said(knock(8, 1), 0, 10), Heard::Press(Act::Call), "the first message is a press already");
++        assert_eq!(said(knock(8, 1), 60, 70), Heard::Nothing, "the car says it twice");
++        assert_eq!(said(knock(8, 1), 0, 5000), Heard::Nothing, "the MCU says it again");
++        assert_eq!(said(knock(8, 4), 5500, 5510), Heard::Press(Act::Call));
++        assert_eq!(said(knock(0x20, 7), 6000, 6010), Heard::Nothing, "no purpose here");
++        assert_eq!(said(knock(0, 8), 6100, 6110), Heard::Nothing);
++        assert_eq!(said(knock(8, 9), 7000, 12_000), Heard::Nothing, "long ago");
++        let with = [ALL, &[button(0xfc)]].concat();
++        let held = |wheel: &Wheel, chosen: &Buttons, all: &[Button], at| wheel.held(chosen, true, all, t + ms(at));
++        assert_eq!(held(&wheel, &all, &with, 0).len(), 2);
++        assert_eq!(held(&wheel, &all, ALL, 0).len(), 1, "an MCU that would drop the whole list for it is not asked");
++        assert_eq!([Holds::Controller, Holds::Wheel].map(|h| wanted(&all, h)), [Holds::Controller, Holds::Wheel]);
++        all.change(&serde_json::json!({"button3": "learn"}));
++        assert_eq!(wheel.knocked(knock(0x10, 20), t + ms(20_000), &all, t + ms(20_010)), Heard::Learned(button(0x10)));
++        all.stop_learning();
++        assert_eq!(held(&wheel, &all, &with, 21_000), with, "to the end of the press");
++        assert_eq!(held(&wheel, &all, &with, 24_000).len(), 2);
++    }
+ }
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 07200214..9283e92d 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -22,7 +22,7 @@ use livi_core_proto::state::Screen as CoreScreen;
+ use livi_ui_model::settings::{
+     camera_format, camera_view, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
+ };
+-use livi_ui_model::settings::buttons::Act;
++use livi_ui_model::settings::buttons::{Act, Holds};
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+ };
+@@ -4889,8 +4889,9 @@ fn car_rows_checks(
+         Ok(())
+     };
+     let press = livi_ui_model::settings::buttons::Button { id: 0x1d6, byte: 1, bit: 0x10 };
+-    for (holds, radio) in [(false, Some("Gets it too (needs a newer MCU)")), (true, None)] {
+-        telemetry_setting::set_holds(holds);
++    for (fits, radio) in [(Holds::None, Some("Gets it too (needs a newer MCU)")), (Holds::Wheel, None)] {
++        let holds = fits != Holds::None;
++        telemetry_setting::set_holds(fits);
+         c.borrow_mut().telemetry_fitted(ui);
+         open("Wheel buttons")?;
+         assert_eq!(value_of("Button 1").as_deref(), Some(if holds { "Next telemetry page" } else { "Not set" }));
+@@ -4937,7 +4938,23 @@ fn car_rows_checks(
+     assert_eq!((title().as_str(), value_of("Button 1").as_deref()), ("Wheel buttons", Some("Not set")));
+     assert!(value_of("Clear all buttons").is_none() && !saved()?.contains("button1="));
+     tap(ui, "Escape")?;
+-    telemetry_setting::set_holds(false);
++    // One of the controller's, with an MCU that knows them: it ends a call.
++    telemetry_setting::set_holds(Holds::Controller);
++    c.borrow_mut().telemetry_fitted(ui);
++    open("Wheel and controller buttons")?;
++    open("Button 2")?;
++    choose("Button", 0)?;
++    telemetry_setting::learned(livi_ui_model::settings::buttons::Button { id: 0x267, byte: 5, bit: 8 });
++    c.borrow_mut().redraw_settings(ui);
++    choose("Action", 7)?;
++    assert_eq!((value_of("Button").as_deref(), value_of("Action").as_deref()), (Some("Controller button 08"), Some("Answer or end call")));
++    capture("controller-button-call")?;
++    assert!(saved()?.contains("button2=267:5:08:call\n"));
++    tap(ui, "Escape")?;
++    capture("controller-buttons")?;
++    choose("Clear all buttons", 0)?;
++    tap(ui, "Escape")?;
++    telemetry_setting::set_holds(Holds::None);
+     c.borrow_mut().telemetry_fitted(ui);
+     // The fault codes: only with an MCU that can ask the car, and only when pushed.
+     // (the small panel has neither the gauges nor this)
+@@ -7264,7 +7281,7 @@ fn run_with_core(
+     let mut asker = cardata::Asker::default();
+     let mut fault_asker = faults::Asker::default();
+     // the MCU can keep a button from the car's own head unit
+-    let mut holds = false;
++    let mut holds = Holds::None;
+     let mut wheel = wheel::Wheel::default();
+     let mut warnings = notice::Notice::default();
+     // The MCU says what it can do when the unit starts, and the listener again to
+@@ -7546,16 +7563,24 @@ fn run_with_core(
+                     let (Some(decoder), Some(message)) = (&mut car, message) else {
+                         continue;
+                     };
+-                    if message.bus == 0 && decoder.wheel().contains(&message.id) {
+-                        match wheel.hear(&message, &telemetry_setting::wheel_buttons(), now) {
++                    let chosen = telemetry_setting::wheel_buttons();
++                    let of_controller = decoder.controller(&message).filter(|_| holds == Holds::Controller);
++                    let heard = if let Some(knock) = of_controller {
++                        Some(wheel.knocked(knock, message.sent, &chosen, now))
++                    } else {
++                        (message.bus == 0 && decoder.wheel().contains(&message.id)).then(|| wheel.hear(&message, &chosen, now))
++                    };
++                    if let Some(heard) = heard {
++                        match heard {
+                             wheel::Heard::Nothing => {}
+                             wheel::Heard::Learned(button) => {
+                                 println!("[ui] wheel buttons: {button:x?} is chosen");
+                                 telemetry_setting::learned(button);
+                                 controller.borrow_mut().redraw_settings(ui);
+                             }
+-                            // (the camera's picture is up: what the driver cannot see stays)
+-                            wheel::Heard::Press(_) if reversing.on() => {}
++                            // (the camera's picture is up: what the driver cannot see stays,
++                            // but a call is heard)
++                            wheel::Heard::Press(act) if reversing.on() && act != Act::Call => {}
+                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
+                         }
+                         ask_car(&mut asker, &car, &wheel, &gauges, holds);
+@@ -7932,7 +7957,7 @@ fn nothing_over_page(ui: &AppWindow, c: &Controller, reversing: bool) -> bool {
+         && c.pairing.is_none()
+ }
+ 
+-/// A button of the steering wheel, as the driver chose it.
++/// A button of the steering wheel or the controller, as the driver chose it.
+ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &telemetry::Panel, act: Act) {
+     println!("[ui] wheel buttons: {act:?}");
+     match act {
+@@ -7941,6 +7966,12 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
+         Act::PlayPause => controller.borrow_mut().media(MediaControl::PlayPause),
+         Act::NextTrack => controller.borrow_mut().media(MediaControl::Next),
+         Act::PreviousTrack => controller.borrow_mut().media(MediaControl::Prev),
++        // (core knows whether one rings or goes on)
++        Act::Call => {
++            if let Some(core) = &controller.borrow().core {
++                core.act(Action::AnswerOrEndCall);
++            }
++        }
+         // (as the knob's own Home: what is open there decides)
+         Act::Home => {
+             if let Err(e) = tap(ui, "Home") {
+@@ -7951,7 +7982,7 @@ fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &teleme
+ }
+ 
+ /// Asks for the messages the car's decoder needs now, if there is one.
+-fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: bool) {
++fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds) {
+     // (a made-up panel may stand on an MCU that knows nothing of this)
+     if telemetry_setting::demo() {
+         return;
+@@ -7963,8 +7994,8 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>,
+         let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
+         let now = std::time::Instant::now();
+         asker.follow(cardata::Wish {
+-            list: car.list(up, wheel::wanted(&chosen), now),
+-            buttons: if holds { wheel.held(&chosen, up, car.wheel_bits(), now) } else { Vec::new() },
++            list: car.list(up, wheel::wanted(&chosen, holds), now),
++            buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, up, car.button_bits(holds), now) },
+             quiet: false,
+         });
+     }

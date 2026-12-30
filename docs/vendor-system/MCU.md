@@ -132,6 +132,7 @@ changer in CIC switches back to the unit; neither produced a UART frame under
 | --- | --- | --- |
 | Output | MCU pin PC7 selects the screen: 1 = unit, 0 = OEM CIC (0 at start). It follows a request about 500 ms later while no camera is active. | code; polarity inferred |
 | To OEM | On the unit screen, a short press of any controller button except BACK (CAN 0x267); MOST AudioDiskPlayer Stop/Pause. | code; button layout and DeckStatus mapping inferred |
+| Menu held | Held on (byte 3 = 2), Menu swaps the picture again, so a long press starts and ends on the same one. | simulator |
 | To unit | On the OEM screen, CD while MOST and the emulated-CD source are active; MOST DeckStatus Play. | code; mapping inferred |
 | Input gating | While the unit is shown, the MCU hides controller presses and rotation from the CIC (CAN 0x264, 0x267, 0x1B8). | code |
 | SoC visibility | No SoC command changes it (16/97 no-op, 16/71 unhandled) and no frame reports it; only emulated-source changes send 13/21 keys `0a` (unit) / `0b` (OEM), when ready. | code |
@@ -257,7 +258,7 @@ established, and an identifier alone does not prove one.
 | --- | --- |
 | `0x130` | ignition/terminal status, one of the signs that the car is awake (inferred) |
 | `0x1B8`, `0x264` | controller rotation (inferred) |
-| `0x267` | controller buttons (inferred) |
+| `0x267` | controller buttons (inferred): byte 2 counts, byte 3 low half 1 pressed, 2 held, 0 let go, byte 4 `C0` for a button, byte 5 which (`01` Menu, `02` Back, `10` CD, others the sources) |
 | `0x1D2`, `0x3F9` | gear, including R (inferred) |
 | `0x24A`, `0x3AF` | parking sensor key (inferred) |
 | `0x21A` | lamp status; the headlight bit in 13/13 follows the switch (observed on the serial side) |

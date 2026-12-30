@@ -41,10 +41,10 @@ def free_port():
 class Unit:
     """a server plus mock core in a fresh temporary tree"""
 
-    def __init__(self, write=True, core="ok", dsp=DSP, fixed_code=True, mdns=False, write_file=None, tone=TONE, env_extra=None):
+    def __init__(self, write=True, core="ok", dsp=DSP, fixed_code=True, mdns=False, write_file=None, tone=TONE, env_extra=None, drives=False):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
-        subprocess.run([sys.executable, "-I", os.path.join(TOP, "mock/mktree.py"), self.dir + "/tree"], check=True,
+        subprocess.run([sys.executable, "-I", os.path.join(TOP, "mock/mktree.py"), self.dir + "/tree"] + ["--drives"] * drives, check=True,
                        stdout=subprocess.DEVNULL)
         self.port = free_port()
         self.core = None
@@ -255,7 +255,7 @@ class Basic(unittest.TestCase):
         self.assertEqual(h["x-frame-options"], "DENY")
         self.assertNotIn(b"https://", text)
         self.assertNotIn(CODE.encode(), text)
-        self.assertLess(len(text), 80 * 1024)	# (64 KiB until the CarPlay cards, 2026-12-16: 69 KB)
+        self.assertLess(len(text), 110 * 1024)	# (64 KiB until the CarPlay cards, 2026-12-16; 80 until the drives, 2026-12-29; 100 until those met the car's name, 2026-12-30: 102,872 bytes)
 
     def test_info_unpaired(self):
         st, _, j, _ = self.u.req("GET", "/api/info")
@@ -981,6 +981,96 @@ class CarPlaySettings(unittest.TestCase):
             c = json.load(f)
         self.assertEqual(c["hand"], 1)
         self.assertFalse(any(k == "oemName" or k.startswith("carplayIcon") for k in c))
+
+
+class Drives(unittest.TestCase):
+    """the drive recorder's files (src/drives.c; the mock tree has drives 3 to 7, from 5 on with logs)"""
+
+    def setUp(self):
+        self.u = Unit(write=False, drives=True)
+        self.logs = os.path.join(self.u.dir, "tree/run/openp2000-drives")
+        self.kept = os.path.join(self.u.dir, "tree/newroot/var/lib/openp2000/drives.dat")
+
+    def tearDown(self):
+        self.u.close()
+
+    def raw(self, path):
+        c = http.client.HTTPConnection("127.0.0.1", self.u.port, timeout=10)
+        c.request("GET", path, headers={"Cookie": self.u.cookie})
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        return r.status, body
+
+    def listed(self):
+        j = json.loads(self.raw("/api/drives")[1])
+        return [(d["id"], d["log"], struct.unpack("<6I", bytes.fromhex(d["summary"])[:24])[2]) for d in j["drives"]]
+
+    def track(self):
+        return 7, True, os.path.getsize(os.path.join(self.logs, "7.log")) // 144 - 1
+
+    def test_needs_pairing_and_csrf(self):
+        for path in ("/api/drives", "/api/drives/6"):
+            self.assertEqual(self.u.req("GET", path)[0], 401)
+        self.assertEqual(self.u.req("POST", "/api/drives/delete", {})[0], 401)
+        self.u.pair()
+        csrf, self.u.csrf = self.u.csrf, None
+        self.assertEqual(self.u.req("POST", "/api/drives/delete", {})[0], 403)
+        self.assertEqual(self.u.req("POST", "/api/drives/delete", {}, headers={"Origin": "http://evil.example", "X-CSRF-Token": csrf})[0], 403)
+        self.assertEqual(self.raw("/api/drives/delete")[0], 404)
+        self.assertTrue(os.path.exists(self.kept))
+
+    def test_list(self):
+        self.u.pair()
+        self.assertEqual(self.listed(), [(3, False, 300), (4, False, 5460), (5, True, 1100), (6, True, 2640), self.track()])
+        # the log's own summary counts, and what is not a log does not
+        with open(os.path.join(self.logs, "5.log"), "r+b") as f:
+            f.seek(8)
+            f.write(struct.pack("<I", 1200))
+        for name in ("07.log", "x.log", "8.log.new", "99999999999.log"):
+            open(os.path.join(self.logs, name), "wb").write(b"x" * 256)
+        os.symlink("5.log", os.path.join(self.logs, "9.log"))
+        self.assertEqual(self.listed()[2:], [(5, True, 1200), (6, True, 2640), self.track()])
+        # a kept file that is not whole
+        open(self.kept, "wb").write(b"OPDRIVE2" + bytes(368))
+        self.assertEqual(self.listed(), [(5, True, 1200), (6, True, 2640), self.track()])
+
+    def test_log_in_parts(self):
+        self.u.pair()
+        whole = open(os.path.join(self.logs, "6.log"), "rb").read()
+        got, at = b"", 0
+        for _ in range(9):
+            st, part = self.raw("/api/drives/6?from=%d" % at)
+            self.assertEqual((st, part[:144]), (200, whole[:144]))
+            self.assertLessEqual(len(part), 513 * 144)
+            if len(part) == 144:
+                break
+            got += part[144:]
+            at += len(part) // 144 - 1
+        self.assertEqual((at, got == whole[144:]), (2640, True))
+        self.assertEqual(len(self.raw("/api/drives/6?from=-5")[1]), 513 * 144)
+        self.assertEqual(len(self.raw("/api/drives/6?from=2147483647")[1]), 144)
+        # its first hour is gone, and a second is half written
+        with open(os.path.join(self.logs, "6.log"), "wb") as f:
+            f.write(whole[:20] + struct.pack("<I", 1000) + whole[24:144] + whole[144 * 1001:-50])
+        st, part = self.raw("/api/drives/6?from=0")
+        self.assertEqual(part[144:288], whole[144 * 1001:144 * 1002])
+        self.assertEqual(self.raw("/api/drives/6?from=2600")[1][144:], whole[144 * 2601:-144])
+
+    def test_no_such_log(self):
+        self.u.pair()
+        os.symlink("6.log", os.path.join(self.logs, "9.log"))
+        for name in ("4", "8", "9", "0", "06", "6.log", "+6", "-6", "", "4294967302", "6/"):
+            self.assertEqual(self.raw("/api/drives/" + name)[0], 404, name)
+
+    def test_delete(self):
+        self.u.pair()
+        other = os.path.join(self.logs, "note.txt")
+        open(other, "w").close()
+        self.assertEqual(self.u.req("POST", "/api/drives/delete", {})[0], 200)
+        self.assertEqual((os.listdir(self.logs), os.path.exists(self.kept)), (["note.txt"], False))
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(self.u.req("POST", "/api/drives/delete", {})[0], 200, "nothing to delete is no error")
 
 
 if __name__ == "__main__":

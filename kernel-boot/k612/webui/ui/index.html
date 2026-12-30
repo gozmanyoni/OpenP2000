@@ -62,6 +62,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 .icons img{width:60px;height:60px;border-radius:14px;border:1px solid var(--line);background:var(--bg)}
 .icons figure{margin:0;text-align:center}.icons figcaption{font-size:12px;color:var(--dim)}
 </style>
+<link rel="stylesheet" href="replay.css">
 </head>
 <body>
 <header><span class="dot" id="dot"></span><h1>OpenP2000</h1><span class="sp"></span><span class="muted" id="hdr"></span></header>
@@ -81,6 +82,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
   <button data-t="overview" class="on">Overview</button>
   <button data-t="carplay">CarPlay</button>
   <button data-t="car">Car</button>
+  <button data-t="drives">Drives</button>
   <button data-t="storage">Storage</button>
   <button data-t="sound">Sound</button>
   <button data-t="wifi">Wi-Fi</button>
@@ -132,6 +134,15 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
   <section data-p="car" class="hide">
     <div class="grid">
       <div class="card"><h2>Car signals (MCU)</h2><dl class="kv" id="mcu"></dl><p class="muted">From the MCU listener's log; the key line to the UI is never read here.</p></div>
+    </div>
+  </section>
+  <section data-p="drives" class="hide">
+    <div class="card">
+      <h2>Drives</h2>
+      <p class="muted" id="drnow">Loading...</p>
+      <ul class="dl" id="drlist"></ul>
+      <p class="muted">The graphs of a drive are gone when the unit switches off: open the drive before, and save it. The unit keeps only the summary. A drive, and each file you save of it, shows where and how fast you drove: think before you send one on.</p>
+      <div class="row"><button class="b sec" id="drdel" disabled>Delete all drives</button><span class="muted" id="drstat"></span></div>
     </div>
   </section>
   <section data-p="storage" class="hide">
@@ -202,6 +213,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 </div>
 
 <script src="tune.js"></script>
+<script src="replay.js"></script>
 <script>
 (function(){
 'use strict';
@@ -257,6 +269,7 @@ $('tabs').addEventListener('click',function(e){
   if(t==='logs')loadLogList();
   if(t==='sound')loadDsp();
   if(t==='wifi')loadWifi();
+  if(t==='drives')loadDrives();
   if(t==='carplay'){loadSide();loadCarName();loadButton();}
 });
 
@@ -556,6 +569,61 @@ $('wcsave').addEventListener('click',function(){
     if(j._status!==200){$('wcstat').textContent='Not saved: '+errText(j);wcShow();return;}
     wcRender(j);$('wcstat').textContent='Saved. It takes effect at the next start of the unit.';
   });
+});
+
+/* ---- drives (research/drive-recorder-20261229.md; replay.js draws one) ---- */
+var drives=[],fetched={};
+/* the saved file gets the page's own copy of replay.js and replay.css */
+function part(tag,mark){return[].filter.call(document.getElementsByTagName(tag),function(e){return e.textContent.indexOf(mark)>=0;})[0].textContent;}
+function loadDrives(){
+  api('GET','/api/drives').then(function(j){
+    if(j._status!==200){$('drnow').textContent='Not available: '+errText(j);return;}
+    drives=j.drives.map(function(d){return{log:d.log,info:Replay.summary(Replay.unhex(d.summary))};}).reverse();
+    $('drnow').textContent=(drives.length?'':'No drives yet. ')+'A drive is recorded at the unit: Home, Vehicle, Record.';
+    $('drlist').innerHTML=drives.map(function(d,i){var there=d.log||fetched[key(d.info)];
+      return'<li><button data-i="'+i+'"'+(there?'':' disabled')+'><b>'+esc(Replay.name(d.info))+'</b><span>'+esc(Replay.short(d.info))+'</span><span>'+esc(Replay.more(d.info))+(there?'':'. Only the summary was kept')+'</span></button></li>';}).join('');
+    $('drdel').disabled=!drives.length;
+  }).catch(function(){if(!drives.length)$('drnow').textContent='The unit did not answer.';});
+}
+function key(d){return d.id+'/'+d.start;}
+$('drlist').addEventListener('click',function(e){
+  var b=e.target.closest('button');if(!b||b.disabled)return;
+  openDrive(drives[+b.getAttribute('data-i')].info);
+});
+function openDrive(info){
+  var opt={info:info,script:part('script','OPENP2000-REPLAY:'),style:part('style','the style of the saved file'),closed:function(){open=false;}},open=true;
+  var had=fetched[key(info)];
+  /* one that went on since is fetched again, unless the unit is gone */
+  if(had&&!had.partial&&had.info.seconds>=info.seconds){Replay.show(had,opt);return;}
+  var page=Replay.show(null,opt),d=null;
+  function end(partial){if(!open)return;
+    if(d&&d.next&&(d.partial=partial,true)){fetched[key(info)]=d;page.drive(d);}
+    else if(had)page.drive(had);
+    else page.say('The unit did not answer.');}
+  (function ask(tries){
+    var stop=new AbortController(),late=setTimeout(function(){stop.abort();},8000);
+    fetch('/api/drives/'+info.id+'?from='+(d?d.next:0),{credentials:'same-origin',cache:'no-store',signal:stop.signal}).then(function(r){
+      if(r.status===404&&!d){if(open)page.say('Only the summary was kept');return;}
+      if(r.status!==200)throw new Error();
+      return r.arrayBuffer().then(function(a){
+        clearTimeout(late);if(!open)return;
+        var b=new Uint8Array(a);d=d||new Replay.Drive(b);
+        if(d.add(b))end(false);else ask(0);
+      });
+    }).catch(function(){clearTimeout(late);if(!open)return;if(tries<2)setTimeout(function(){ask(tries+1);},700);else end(true);});
+  })(0);
+}
+$('drdel').addEventListener('click',function(){
+  var box=document.createElement('div');box.className='dd';box.setAttribute('role','alertdialog');
+  box.innerHTML='<div><h1>Delete all drives?</h1><p>This cannot be undone.</p><p>Timer results are deleted too.</p><div class="rb"><button>Cancel</button><button class="go">Delete all</button></div></div>';
+  document.body.appendChild(box);
+  var b=box.querySelectorAll('button');b[0].focus();
+  box.addEventListener('keydown',function(e){if(e.key==='Escape')box.remove();});
+  b[0].addEventListener('click',function(){box.remove();});
+  b[1].addEventListener('click',function(){box.remove();
+    api('POST','/api/drives/delete',{}).then(function(j){
+      $('drstat').textContent=j._status===200?'Deleted.':'Not deleted: '+errText(j);if(j._status===200){fetched={};drives=[];}loadDrives();
+    }).catch(function(){$('drstat').textContent='The unit did not answer.';});});
 });
 
 /* ---- CarPlay: driving side and the button back to the car (research/carplay-hand-and-button-20261216.md) ---- */
