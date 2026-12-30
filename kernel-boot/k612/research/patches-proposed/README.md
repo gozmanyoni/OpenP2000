@@ -1,7 +1,7 @@
 # The old LIVI patch numbers
 
 Until 2026-12-31 the OpenP2000 fork of LIVI was kept here as patch files,
-`openp2000-0001` to `0572`. It is now the folder [`livi/`](../../../../livi/OPENP2000.md),
+`openp2000-0001` to `0574`. It is now the folder [`livi/`](../../../../livi/OPENP2000.md),
 and each patch is a commit there. This table stays because the notes and the
 changelog name patches by number. To see one, for example 0533:
 
@@ -219,6 +219,8 @@ changes get no number. The text below was written while the patches were files.
 | 0570 | 400x240 only: Back lights up with its title while it is touched, in the first-start setup too; the red line of Home's bar has 3 pixels instead of 2. Unit tests and `--check` (2026-12-30); not on a unit |
 | 0571 | 400x240 only: Media opens the player while something plays, else the sources; Back leads to the sources, then Home. The sources begin with "Now playing"; a drive opens on its folders and the radio on its stations, which no longer starts it; a red dot marks the source that plays. The wide screen's 237 check pictures are the same as before. Unit tests and `--check` (2026-12-30); not on a unit |
 | 0572 | An owner's own icons (`ASSETS`) also for folders, videos, the radio, AirPlay, the top row's USB (`usb-status`) and Media in Settings (`music-note`). Without them nothing changes. `--check` at both sizes, with and without own icons (2026-12-30); not on a unit |
+| 0573 | The phone replaces a source that is only paused: a USB song loaded again at the start stayed on air while Android Auto played (seen on a PCM 3.0, 2026-12-30). A source held by a call is left alone. Unit tests; the fix is not on a unit |
+| 0574 | About shows the whole MCU version of a PCM 3.0; it was cut at its dot. Unit tests; not on a unit |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 
