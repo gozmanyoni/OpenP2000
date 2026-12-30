@@ -13,8 +13,8 @@ K612 = REPO / "kernel-boot/k612"
 
 SOURCE_SUFFIXES = {".c", ".h", ".cc", ".S", ".py", ".sh", ".dts", ".dtsi", ".js", ".mjs", ".html", ".css", ".rs", ".java"}
 SOURCE_NAMES = {"Makefile", "Kbuild", "Kconfig"}
-# Not the project's files, or generated data: no project header.
-NO_HEADER = ("kernel-boot/k612/ota/monocypher/",)
+# Not the project's files, or generated data: no project header. livi/ keeps LIVI's own headers and NOTICE.
+NO_HEADER = ("kernel-boot/k612/ota/monocypher/", "livi/")
 NO_COPYRIGHT = {"kernel-boot/k612/src/revcam/rn6752-tables.h"}
 
 

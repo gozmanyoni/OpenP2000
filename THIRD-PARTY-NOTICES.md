@@ -151,12 +151,11 @@ retain the attribution
 
 in its Appropriate Legal Notices, such as an About screen, and in its
 documentation. OpenP2000's additions to LIVI are Copyright (C) 2026 Yoni
-Gozman under the same licence. The patches in
-`kernel-boot/k612/research/patches-proposed/` are changes to that fork and are
-under these terms.
+Gozman and the authors named in the Git history, under the same licence. The
+fork is `livi/` in this repository.
 
 The fork builds LIVI's Android Auto crate `native/crates/livi-aa` into
-`livi-helperd`. Its file `src/cert.rs` holds a head-unit certificate and the
+`livi-helperd`. Its file `src/cert.rs` (in `livi/` here) holds a head-unit certificate and the
 matching private key as constants. The file is included unchanged from
 upstream LIVI and carries upstream's header (Copyright 2025-2026 Lasse
 Heitgres, GPL-3.0-or-later); OpenP2000 did not create or change the

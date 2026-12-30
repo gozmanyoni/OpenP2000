@@ -4,8 +4,8 @@
 > software and its CarPlay/Android Auto stacks, GPL-3.0, credited) plus
 > OpenP2000's design and a Linux system for the P2000 head unit (sold as the
 > Mr12volt Box-P2000). "OpenMMI", "MrLIVI" and "OpenNBT" were earlier working
-> names for the same thing. They survive in a few file names, in the patch
-> series and in the fork checkout at `.local/mrlivi`.
+> names for the same thing. They survive in a few file names, in the history
+> of `livi/`.
 
 **How to read this file.** It is a dated log, written from 2026-11-22 on.
 Sections are not in date order, and later sections supersede earlier ones.
@@ -35,8 +35,8 @@ choosing 6.12 is in [KERNEL_419.md](KERNEL_419.md#kernel-choice).
 | LIVI's Slint UI (OpenP2000 UI, software renderer on `fb0`) driven by the iDrive controller | works; the user confirmed turns, tilts, push and Back. A focus move draws in 10–14 ms and a page scroll in 82 ms on the unit (first port: about 1.2 s for anything) |
 
 The OpenP2000 UI is the P2000 port of the Rust/Slint LIVI
-(upstream <https://github.com/f-io/LIVI>), kept in `.local/mrlivi` on branch
-`codex/mrlivi-p2000`. Its UI is a static ARM binary that draws straight to a
+(upstream <https://github.com/f-io/LIVI>), kept in
+[`livi/`](../livi/OPENP2000.md). Its UI is a static ARM binary that draws straight to a
 Linux framebuffer; it needs no GPU driver and no vendor userspace.
 
 ## Direction

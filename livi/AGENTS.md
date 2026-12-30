@@ -1,14 +1,9 @@
-# OpenP2000 exploratory isolation
+# livi/ in the OpenP2000 repository
 
-This checkout's OpenP2000 work belongs only on `codex/mrlivi-p2000` or another
-explicit exploratory branch. Do not merge it into this fork's `main`, the
-P2000 Research `main`, or a production firmware build unless the user explicitly
-requests that integration. This restriction supersedes the inherited generic
-instruction below to integrate completed lanes into main.
-
-Keep OpenP2000 tooling/tests under `platform/p2000/` and its reports under `docs/`.
-Use the separate P2000 checkout only as a read-only firmware/simulator reference.
-Preserve unrelated firmware and working Pi changes.
+This folder is the OpenP2000 fork of LIVI. Read [OPENP2000.md](OPENP2000.md) and
+the repository's own [AGENTS.md](../AGENTS.md) first; where they differ from the
+text below, they win. Work here goes to `main` through pull requests like the
+rest of the repository. The text below is from the earlier Raspberry Pi work.
 
 # BMW LIVI project instructions
 

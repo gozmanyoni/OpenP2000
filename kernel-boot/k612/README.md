@@ -5,7 +5,7 @@ the ARK1668 drivers (`src/`, `patches/`, `nand/`), the initramfs (`initramfs/`),
 images (`rootfs/` for a stick, `rootfs-nand/` for the unit's NAND), the installer stick
 (`install/`, see [`install/README-stick.md`](install/README-stick.md)), the OTA tool (`ota/`),
 the web interface (`webui/`) and the boot branding (`branding/`). `research/` holds the dated
-notes and the patch series for the OpenP2000 fork of LIVI (`research/patches-proposed/`).
+notes. The OpenP2000 fork of LIVI is in [`livi/`](../../livi/OPENP2000.md).
 The overview is [docs/KERNEL_612.md](../../docs/KERNEL_612.md).
 
 No vendor file is a build input. Results that name "stock" or "vendor" software below were

@@ -294,13 +294,12 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 	grep -q '"/var/lib/openp2000/wifi-country.conf"' "$K/webui/src/wifi.c" &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/wifi-country.conf: the file the web interface writes and the flash carry reads" ||
 	bad "wifi-country.conf: NAND_STATE_COPY, flash-carry.sh and the web interface disagree"
+# (that the UI's own default paths are these files: tests/test_ui_state_files.py)
 # the first-start setup's record (research/first-start-setup-20261215.md): the file the UI
 # writes beside the Wi-Fi country (its default paths; the autostart's ROOT), kept so that the
 # setup shows once
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/setup.conf "*) state_path_ok var/lib/openp2000/setup.conf ;; *) false ;; esac) &&
 	grep -q '^ROOT=/newroot$' "$K/initramfs/p2000-autostart" &&
-	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/setup.conf";$' "$K"/research/patches-proposed/openp2000-0011-*.patch &&
-	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/wifi-country.conf";$' "$K"/research/patches-proposed/openp2000-0011-*.patch &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/setup.conf: the file the UI writes (its default, in the root the autostart uses)" || bad "setup.conf: NAND_STATE_COPY and the UI's default paths disagree"
 # the touch panel's calibration (PCM 3.0): the file the UI is told to write, kept
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/touch.conf "*) state_path_ok var/lib/openp2000/touch.conf ;; *) false ;; esac) &&
@@ -310,12 +309,10 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 # the tyres in Home's picture: the file the UI writes (its default, in the root the autostart uses), kept
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/tyres.conf "*) state_path_ok var/lib/openp2000/tyres.conf ;; *) false ;; esac) &&
 	grep -q '^ROOT=/newroot$' "$K/initramfs/p2000-autostart" &&
-	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/tyres.conf";$' "$K"/research/patches-proposed/openp2000-0527-*.patch &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/tyres.conf: the file the UI writes" || bad "tyres.conf: NAND_STATE_COPY and the UI's default path disagree"
 # the sound chip's level and the camera's format: likewise
 for f in volume revcam; do
 	(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/$f.conf "*) state_path_ok var/lib/openp2000/$f.conf ;; *) false ;; esac) &&
-		grep -q "^+pub const FILE: &str = \"/newroot/var/lib/openp2000/$f.conf\";\$" "$K"/research/patches-proposed/openp2000-0530-*.patch &&
 		ok "NAND_STATE_COPY keeps var/lib/openp2000/$f.conf: the file the UI writes" || bad "$f.conf: NAND_STATE_COPY and the UI's default path disagree"
 done
 # the settings of LIVI's configuration that the settings pages keep (research/settings-simplify-and-persist.md)

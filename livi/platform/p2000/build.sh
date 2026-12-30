@@ -3,7 +3,7 @@
 set -eu
 port=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 source=${OPENP2000_SOURCE:-$(CDPATH= cd -- "$port/../.." && pwd)}
-repo=${OPENP2000_P2000_REPO:-$(CDPATH= cd -- "$source/../.." && pwd)}
+repo=${OPENP2000_P2000_REPO:-$(CDPATH= cd -- "$source/.." && pwd)}
 cache=${OPENP2000_BUILD:-$repo/.local/mrlivi-build}
 mode=${1:-ui}
 test -f "$source/native/crates/livi-ui/examples/openp2000_simulator.rs"

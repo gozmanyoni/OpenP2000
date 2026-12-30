@@ -13,6 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
+- For builders: the OpenP2000 fork of LIVI is now a folder, `livi/`, instead of 203 patch files. Its source is byte for byte the same. See [livi/OPENP2000.md](livi/OPENP2000.md).
+
 By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)):
 
 - PCM 3.0 screen: Media on Home opens what is playing; Back leads to the sources, then Home. The sources begin with "Now playing", a red dot marks the one that plays, and a USB drive or the radio always opens on its list. Opening the radio's list no longer starts it. *Offline, not confirmed on the car.*

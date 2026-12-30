@@ -34,8 +34,6 @@ No dates and no promises. Roughly in order:
   [plan](../kernel-boot/k612/research/image-slimming-plan-20261220.md).
 - A reproducible root build: Debian packages pinned to a snapshot, base
   images pinned by digest ([SOURCE.md](../SOURCE.md) lists the gaps).
-- Publish the UI fork as a source repository, next to the patch series kept
-  here.
 
 ## Later
 

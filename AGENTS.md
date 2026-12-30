@@ -11,8 +11,8 @@ Read [README.md](README.md) and [docs/README.md](docs/README.md) first.
 OpenP2000 is an open source alternative OS for P2000 MMI head units. The
 system lives in `kernel-boot/` (Linux 6.12 kernel, BusyBox initramfs, root
 images for NAND, installer stick, OTA tool, web interface, branding). The UI
-and CarPlay stack are a fork of LIVI by Lasse Heitgres, kept as a patch series
-in `kernel-boot/k612/research/patches-proposed/`. `docs/vendor-system/` is
+and CarPlay stack are a fork of LIVI by Lasse Heitgres, in `livi/`
+([how it is kept](livi/OPENP2000.md)). `docs/vendor-system/` is
 research on the unit's original firmware, kept for reference.
 
 The repository contains no vendor software. The earlier work that modified
@@ -28,11 +28,11 @@ vendor binaries, vendor-derived files or decompiler output.
 - Current findings belong in `docs/` and in the dated notes under
   `kernel-boot/k612/research/`. Attempts belong in Git history. Build output
   is local and ignored.
-- Do not edit `*.patch` files in `patches-proposed/` by hand; they must still
-  apply to the fork.
+- Change LIVI in `livi/` with normal commits, never as patch files. Update it
+  from upstream only with `scripts/update-livi.sh`.
 - Some old names are kept on purpose because installed systems or signed
   files use them: `p2000-openmmi.conf`, the OTA product id `p2000-openmmi`,
-  `/usr/share/p2000-stock`, and the fork checkout at `.local/mrlivi`. See
+  `/usr/share/p2000-stock`, and the build output at `.local/mrlivi-build`. See
   `kernel-boot/k612/research/openp2000-rename.md` before renaming anything.
 
 ## Safety rules

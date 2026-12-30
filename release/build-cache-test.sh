@@ -50,20 +50,19 @@ changed "a script packed into the initramfs from install/" kernel - $X/install/w
 changed "a script packed into the initramfs from rootfs/outer/" kernel root1 $X/rootfs/outer/carplay-config.sh
 changed "the OTA tool in the initramfs" kernel - $X/ota/p2000-ota.c
 changed "a check the kernel build runs" kernel - $X/install/nand-test.sh
-changed "the UI patch install/nand-test.sh reads" kernel - "$(one "$X/research/patches-proposed/openp2000-0011-*.patch")"
 changed "a file of the root" kernel root1 $X/rootfs/files/usr/local/sbin/openp2000-services
 changed "the call helper" - root1 audio/aec3-spa/call-aec/openp2000-call-aec
 changed "a licence notice in the root" - root1 SOURCE.md
-changed "a UI patch" - - "$(one "$X/research/patches-proposed/openp2000-0005-*.patch")"
-changed "the last UI patch" - - "$(cd "$G" && ls $X/research/patches-proposed/openp2000-0*.patch | tail -n 1)"
+changed "a UI source file" - - livi/native/crates/livi-ui-model/src/settings/kept.rs
+changed "the UI's crates" - - livi/native/Cargo.lock
 changed "a research note" - - "$(one "$X/research/*.md")"
 changed "a kernel README" - - $X/README.md
 changed "a document" - - docs/BUILDING.md
 changed "the changelog" - - CHANGELOG.md
 changed "the version" - - VERSION
-cp "$G/$(one "$X/research/patches-proposed/openp2000-0005-*.patch")" "$G/$X/research/patches-proposed/openp2000-0999-new.patch"
-g add -f -A; g commit -q -m "new UI patch"
-is "a new UI patch changes neither key" [ "$(kk) $(rk)" = "$K0 $R0" ]; g reset -q --hard "$FIRST"
+echo x > "$G/livi/native/new.rs"
+g add -f -A; g commit -q -m "new UI file"
+is "a new UI file changes neither key" [ "$(kk) $(rk)" = "$K0 $R0" ]; g reset -q --hard "$FIRST"
 echo x > "$G/$X/new-file"; g add -f -A; g commit -q -m new
 no "a new file beside the kernel scripts changes the kernel key" [ "$(kk)" = "$K0" ]; g reset -q --hard "$FIRST"
 no "other MCU_TX/NAND settings change the kernel key" [ "$(kk "MCU_TX=0 NAND=1")" = "$K0" ]
@@ -79,12 +78,8 @@ kernel_tree "$G" HEAD "$G" "$T/tree"
 is "the kernel's source copy holds exactly the files in the key" \
 	[ "$(cd "$T/tree" && find . -type f | sed 's/^\.\///' | LC_ALL=C sort)" = "$(kernel_inputs "$G" HEAD | cut -f2 | LC_ALL=C sort)" ]
 is "with the same contents" sh -c "cd '$T/tree' && find . -type f | while read -r f; do cmp -s \"\$f\" '$G'/\"\$f\" || exit 1; done"
-# UI patches named by a script the kernel build runs (a new one belongs in kernel_inputs)
-miss=
-for p in $(cd "$T/tree/$X" && grep -hoE 'patches-proposed/openp2000-[0-9*]+[^" ]*\.patch' install/*.sh initramfs/* verify.sh inner.sh | sort -u); do
-	(cd "$T/tree/$X/research" && ls $p >/dev/null 2>&1) || miss="$miss $p"
-done
-is "every UI patch the kernel's scripts name is in the key${miss:+ (missing:$miss)}" [ -z "$miss" ]
+no "no script the kernel build runs reads research/ or livi/, which are not in the key" \
+	sh -c "cd '$T/tree/$X' && grep -nE '(K|K612|HERE)\"?/(\.\./)*(research|livi)/' install/*.sh initramfs/* verify.sh inner.sh"
 miss=
 for d in $(sed -e 's/#.*//' "$G/$X/install/extra-modules.txt"); do [ -d "$T/tree/$d" ] || miss="$miss $d"; done
 is "every directory in install/extra-modules.txt is in the key${miss:+ (missing:$miss)}" [ -z "$miss" ]
@@ -175,6 +170,10 @@ st=$(d status --porcelain; cksum < "$D/.git/index")
 s2=$(snapshot_checkout "$D" "$T/store")
 is "changed, deleted and new files are in it, ignored ones are not" \
 	[ "$(git -C "$T/store" ls-tree --name-only "$s2" | tr '\n' ' ')$(git -C "$T/store" show "$s2:one")" = ".gitignore one three changed" ]
+mkdir "$D/sub"; echo s > "$D/sub/s"; echo x > "$D/sub/ign"
+is "a snapshot of a directory in a checkout holds that directory only" \
+	[ "$(git -C "$T/store" ls-tree --name-only "$(snapshot_checkout "$D/sub" "$T/store")" | tr '\n' ' ')" = "s " ]
+rm -r "$D/sub"
 is "the checkout itself is not touched" [ "$(d status --porcelain; cksum < "$D/.git/index")" = "$st" ]
 
 # On Linux a file a container writes is root's, and this script (on CI not root) cannot touch it:
@@ -188,9 +187,12 @@ g add -A -f release; g commit -q --allow-empty -m scripts; FIRST=$(g rev-parse H
 ck() { sh "$G/release/ci-cache-keys.sh"; }
 c0=$(ck)
 is "ci-cache-keys.sh gives three keys" [ "$(printf '%s\n' "$c0" | grep -cE '^(downloads|built|images)=[0-9a-f]{64}$')" = 3 ]
-f=$(cd "$G" && grep -LE '^diff --git a/(native/([^ ]*/)?Cargo\.|platform/p2000/Dockerfile)' $X/research/patches-proposed/openp2000-00[1-9]*.patch | grep -v 'openp2000-0011-' | head -n 1)
-echo "# changed" >> "$G/$f"; g commit -q -a -m ui
-is "a UI patch without crate or Dockerfile changes keeps all of CI's keys" [ "$(ck)" = "$c0" ]; g reset -q --hard "$FIRST"
+echo "// changed" >> "$G/livi/native/crates/livi-ui-model/src/settings/kept.rs"; g commit -q -a -m ui
+is "a UI change without crate or Dockerfile changes keeps all of CI's keys" [ "$(ck)" = "$c0" ]; g reset -q --hard "$FIRST"
+for p in "downloads livi/native/Cargo.lock" "images livi/platform/p2000/Dockerfile"; do
+	echo "# changed" >> "$G/${p#* }"; g commit -q -a -m "$p"
+	is "a change to ${p#* } makes a new ${p%% *} key only" [ "$(ck | grep -vxF "$c0" | cut -d= -f1)" = "${p%% *}" ]; g reset -q --hard "$FIRST"
+done
 echo "# changed" >> "$G/$X/inner.sh"; g commit -q -a -m kernel
 is "a kernel change makes a new key for the build outputs only" [ "$(ck | grep -c -xF "$c0")" = 2 ]
 no "(the outputs' key)" sh -c "sh '$G/release/ci-cache-keys.sh' | grep -qxF '$(printf '%s\n' "$c0" | grep '^built=')'"

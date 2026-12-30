@@ -60,17 +60,14 @@ tree_list() { tl=$1; tc=$2; shift 2; git -C "$tl" -c core.quotePath=off ls-tree 
 
 # kernel_inputs REPO COMMIT: every repository file the kernel build gets to see. The containers mount
 # kernel-boot/k612 and k419 whole, and the build's own checks (verify.sh) read far more than kernel
-# sources: root scripts, the web interface's sources, three UI patches. So all of both directories, except
-#  - kernel-boot/k612/research/: notes, tools and the UI patch series. Three files of it are read:
-#    install/nand-test.sh (run by install/verify.sh) compares paths with openp2000-0011-*, 0527-* and
-#    0530-*.patch.
+# sources: root scripts and the web interface's sources. So all of both directories, except
+#  - kernel-boot/k612/research/: notes and tools; nothing of it is read.
 #  - Markdown files: no script reads one.
 # The Linux version and hash (k612/build.sh), the firmware hashes (k612/inner.sh), the SDK repository
 # and commit (k419/build.sh) and the toolchain (k419/Dockerfile) are in these files.
 # A directory outside both that install/extra-modules.txt ever names has to be added here.
 kernel_inputs() {
 	tree_list "$1" "$2" kernel-boot/k612 kernel-boot/k419 | awk -F '\t' '
-		$2 ~ /^kernel-boot\/k612\/research\/patches-proposed\/openp2000-(0011|0527|0530)-[^\/]*\.patch$/ { print; next }
 		$2 ~ /^kernel-boot\/k612\/research\// { next }
 		$2 ~ /\.md$/ { next }
 		{ print }'
@@ -159,11 +156,11 @@ cache_load() {
 	for f in "$@"; do mkdir -p "$ct/$(dirname "$f")" && cp "$cl/$f" "$ct/$f" || return 1; done
 }
 
-# snapshot_checkout DIR REPO: the files of the Git checkout DIR as they are now, uncommitted changes
-# and new files included (ignored ones not), as a commit in REPO; prints it. DIR is only read. Equal
-# files give the same commit.
+# snapshot_checkout DIR REPO: the files of DIR (a Git checkout, or a directory in one such as livi/)
+# as they are now, uncommitted changes and new files included (ignored ones not), as a commit in
+# REPO; prints it. DIR is only read. Equal files give the same commit.
 snapshot_checkout() {
-	sd=$(cd "$1" && git rev-parse --show-toplevel) && sg=$(cd "$2" && git rev-parse --absolute-git-dir) || return 1
+	sd=$(cd "$1" && pwd) && sg=$(cd "$2" && git rev-parse --absolute-git-dir) || return 1
 	rm -f "$sg/snapshot-index"
 	(cd "$sd" && git ls-files -z -c -o --exclude-standard) > "$sg/snapshot-files" || return 1
 	(cd "$sd" && GIT_DIR=$sg GIT_WORK_TREE=$sd GIT_INDEX_FILE=$sg/snapshot-index git update-index --add --remove -z --stdin < "$sg/snapshot-files") || return 1

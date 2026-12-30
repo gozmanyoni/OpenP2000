@@ -14,8 +14,7 @@
 #   rootfs.img              the NAND root (UBI image for mtd6)
 #   update                  exactly "kernel\r\nfilesystem\r\n" (the U-Boot updater's tokens)
 #   openp2000-<v>-src.tar.gz       git archive of this repository at the built commit
-#   openp2000-livi-<v>-src.tar.gz  the patched LIVI tree the UI and CarPlay binaries were built from
-#                                  (upstream f-io/LIVI + patches-proposed/openp2000-*.patch, git am)
+#   openp2000-livi-<v>-src.tar.gz  the LIVI tree the UI and CarPlay binaries were built from (livi/)
 #   packages.txt, packages-source.txt  the Debian packages in the root (binary and source versions)
 #   BUILDINFO               version, commits, every pinned input, image ids, output hashes
 #   SHA256SUMS              of all of the above
@@ -36,8 +35,8 @@
 #
 # A quick image for trying UI work, never a release:
 #
-#   sh release/build-release.sh --dev-ui                 HEAD's patch series
-#   sh release/build-release.sh --dev-ui --livi DIR      the LIVI checkout DIR as it is now,
+#   sh release/build-release.sh --dev-ui                 HEAD's livi/
+#   sh release/build-release.sh --dev-ui --livi livi     the LIVI directory (here livi/) as it is now,
 #                                                        uncommitted changes included
 #
 # writes release/out-dev/ (work in release/work-dev/). Two things differ from a release build: the
@@ -54,12 +53,12 @@
 #   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out, and
 #        .local/release-cache in the main checkout, which all worktrees of a clone share; CI sets
 #        release/cache). RELEASE_CACHE_KEEP=<n>: entries kept per output (default 4, oldest use
-#        goes first). The cache keeps downloads (archives, the Rust toolchain and crates,
-#        the LIVI upstream commit) and finished build outputs, each under a key of everything that
+#        goes first). The cache keeps downloads (archives, the Rust toolchain and crates)
+#        and finished build outputs, each under a key of everything that
 #        goes into it and reused while that key is the same and the files still have the hashes
 #        recorded when they were stored:
 #          kernel-out  the kernels and their modules, a directory per car. Key: every file under kernel-boot/k612 and
-#                      kernel-boot/k419 but the research notes, the UI patches and Markdown
+#                      kernel-boot/k419 but the research notes and Markdown
 #                      (release/cache-keys.sh; the kernel is built from a copy that holds only the
 #                      files in the key). The BASE and VERIFIED checks run on a reused kernel too.
 #          root1-out   the first Debian root, which only gives LIVI libraries to link against and
@@ -102,13 +101,13 @@ DEV= LIVI_DIR=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--dev-ui) DEV=1 ;;
-	--livi) [ $# -ge 2 ] && [ -d "$2" ] || { echo "build-release: --livi needs the directory of a LIVI checkout" >&2; exit 2; }
+	--livi) [ $# -ge 2 ] && [ -d "$2" ] || { echo "build-release: --livi needs a LIVI directory (livi)" >&2; exit 2; }
 		LIVI_DIR=$(cd "$2" && pwd); shift ;;
 	*) echo "usage: sh release/build-release.sh [--dev-ui [--livi DIR]]" >&2; exit 2 ;;
 	esac
 	shift
 done
-[ -z "$LIVI_DIR" ] || [ -n "$DEV" ] || { echo "build-release: --livi is only for --dev-ui: a release is built from the committed patch series" >&2; exit 2; }
+[ -z "$LIVI_DIR" ] || [ -n "$DEV" ] || { echo "build-release: --livi is only for --dev-ui: a release is built from the committed livi/" >&2; exit 2; }
 [ -z "$DEV" ] || [ -z "${GITHUB_ACTIONS:-}" ] || { echo "build-release: --dev-ui does not run on CI: its image is never published" >&2; exit 2; }
 [ -z "${ASSETS:-}" ] || [ -z "${GITHUB_ACTIONS:-}" ] || { echo "build-release: ASSETS does not run on CI: its image is never published" >&2; exit 2; }
 WORK=${RELEASE_WORK:-$REPO/release/work${DEV:+-dev}}
@@ -119,10 +118,8 @@ CAR=${CAR:-cic}
 ASSETS=${ASSETS:-}
 IMGCACHE=${RELEASE_IMAGE_CACHE:-}
 SOURCE_URL=https://github.com/ygoz88/OpenP2000
-# The LIVI upstream commit the patch series applies to (patches-proposed/README.md) and the
-# Rust toolchain the fork's platform/p2000/build.sh names (rustc commit of that dated beta).
-LIVI_URL=https://github.com/f-io/LIVI
-LIVI_COMMIT=85a9bd239d69932633ae9004ebf92ff8921cb479
+LIVI_URL=https://github.com/f-io/LIVI	# livi/ is based on its commit in release/LIVI-UPSTREAM
+# The Rust toolchain the fork's platform/p2000/build.sh names (rustc commit of that dated beta).
 RUST_TOOLCHAIN=beta-2026-10-18
 RUSTC_COMMIT=fd8e211ae301c84a86d13cf52a6d3ce08c589e2e
 VOLP=openp2000-build	# docker volumes of this build (removed at the start and the end); not the name older versions of this script delete
@@ -206,42 +203,40 @@ trap 'cleanup_volumes' EXIT
 export K419_SRC_VOLUME=$VOLP-k419-src K612_SRC_VOLUME=$VOLP-k612-src K612_INSTALL_SCRATCH=$VOLP-k612-install-scratch
 
 # ---------------------------------------------------------------------------- sources
-step sources "clone $SHORT, LIVI $LIVI_COMMIT + patches"
+step sources "clone $SHORT"
 S=$WORK/src
 git clone -q --no-checkout "$REPO" "$S"
 git -C "$S" -c advice.detachedHead=false checkout -q "$COMMIT"
 K=$S/kernel-boot/k612
 B=$S/kernel-boot/build/k612
-# LIVI upstream at the pinned commit (one commit, kept in the cache), then the fork's patches,
-# applied with a fixed committer so that the fork commit is the same on every build.
+# The files the UI writes and the NAND root's state copy agree (the kernel's own checks do not see livi/)
+(cd "$S" && run ui-state-files python3 -m unittest -q tests.test_ui_state_files)
+# LIVI on its own: livi/ of the commit as a repository with one commit, the same on every build.
+LIVI_COMMIT=$(tr -d ' \r\n' < "$S/release/LIVI-UPSTREAM")
 DEVSRC=$CACHE/dev-ui/src
 if [ -z "$LIVI_DIR" ]; then
-LC=$CACHE/livi-upstream.git
-[ -d "$LC" ] || git init -q --bare "$LC"
-git -C "$LC" cat-file -e "$LIVI_COMMIT^{commit}" 2>/dev/null ||
-	run livi-fetch git -C "$LC" fetch -q --depth 1 "$LIVI_URL" "$LIVI_COMMIT"
-L=$WORK/livi
-git init -q "$L"
-git -C "$L" fetch -q --depth 1 "$LC" "$LIVI_COMMIT"
-git -C "$L" -c advice.detachedHead=false checkout -q FETCH_HEAD
-run livi-am env GIT_COMMITTER_NAME="OpenP2000 release build" GIT_COMMITTER_EMAIL="release@openp2000.invalid" \
-	git -C "$L" -c user.name="OpenP2000 release build" -c user.email="release@openp2000.invalid" \
-	am --committer-date-is-author-date --keep-cr "$K"/research/patches-proposed/openp2000-0*.patch
-FORK=$(git -C "$L" rev-parse HEAD)
-npatch=$(ls "$K"/research/patches-proposed/openp2000-0*.patch | wc -l | tr -d ' ')
-[ "$(git -C "$L" rev-list --count "$LIVI_COMMIT..HEAD")" = "$npatch" ] || die "git am did not apply all $npatch patches"
+	FORK=$(GIT_AUTHOR_NAME="OpenP2000 release build" GIT_AUTHOR_EMAIL="release@openp2000.invalid" GIT_AUTHOR_DATE="$EPOCH +0000" \
+		GIT_COMMITTER_NAME="OpenP2000 release build" GIT_COMMITTER_EMAIL="release@openp2000.invalid" GIT_COMMITTER_DATE="$EPOCH +0000" \
+		git -C "$S" commit-tree "$COMMIT:livi" -m "livi/ of $COMMIT") || die "no livi/ in $SHORT"
+	L=$WORK/livi
+	git init -q "$L"
+	git -C "$L" fetch -q "$S" "$FORK"
+	git -C "$L" -c advice.detachedHead=false checkout -q FETCH_HEAD
+	LIVITREE=$(git -C "$L" rev-parse 'HEAD^{tree}')
+	[ "$LIVITREE" = "$(git -C "$S" rev-parse "$COMMIT:livi")" ] || die "the LIVI tree is not livi/ of $SHORT"
 else
-	npatch=0
+	[ -f "$LIVI_DIR/platform/p2000/build.sh" ] || die "--livi $LIVI_DIR: not a LIVI directory (no platform/p2000/build.sh)"
 	git init -q "$DEVSRC"
-	FORK=$(snapshot_checkout "$LIVI_DIR" "$DEVSRC") || die "cannot read the LIVI checkout"
-	LIVI_HEAD=$(git -C "$LIVI_DIR" rev-parse HEAD) LIVI_DIRTY=$(git -C "$LIVI_DIR" status --porcelain | wc -l | tr -d ' ')
-	echo "   LIVI: a local checkout at $LIVI_HEAD with $LIVI_DIRTY uncommitted files, snapshot $FORK"
+	FORK=$(snapshot_checkout "$LIVI_DIR" "$DEVSRC") || die "cannot read the LIVI directory"
+	LIVITREE=$(git -C "$DEVSRC" rev-parse "$FORK^{tree}")
+	LIVI_HEAD=$(git -C "$LIVI_DIR" rev-parse HEAD) LIVI_DIRTY=$(git -C "$LIVI_DIR" status --porcelain -- . | wc -l | tr -d ' ')
+	echo "   LIVI: a local directory at $LIVI_HEAD with $LIVI_DIRTY uncommitted files, snapshot $FORK"
 fi
 if [ -n "$DEV" ]; then
 	# Compiled from a checkout that stays: Git writes only the files that changed, and Cargo goes by
 	# their times.
 	git init -q "$DEVSRC"
-	[ -n "$LIVI_DIR" ] || git -C "$DEVSRC" fetch -q --update-shallow "$L" HEAD
+	[ -n "$LIVI_DIR" ] || git -C "$DEVSRC" fetch -q "$L" HEAD
 	git -C "$DEVSRC" -c advice.detachedHead=false checkout -q -f --detach "$FORK"
 	git -C "$DEVSRC" clean -ffdxq
 	L=$DEVSRC
@@ -540,7 +535,7 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 		echo "DEV BUILD, NOT A RELEASE: made with --dev-ui for trying UI work. Do not publish or pass on."
 		echo "Its root is the first Debian root plus the LIVI binaries (release/add-bins.sh); the LIVI binaries"
 		echo "were compiled on top of an earlier dev build's compiler output."
-		[ -z "$LIVI_DIR" ] || echo "UI SOURCE: a local LIVI checkout, not this repository's patch series: commit $LIVI_HEAD plus $LIVI_DIRTY uncommitted files."
+		[ -z "$LIVI_DIR" ] || echo "UI SOURCE: a local LIVI directory, not the livi/ of the commit above: commit $LIVI_HEAD plus $LIVI_DIRTY uncommitted files."
 	fi
 	[ -z "$ASSETS" ] || echo "OWN PICTURES, NOT A RELEASE: made with ASSETS for one owner's unit. Do not publish or pass on."
 	echo "Built, not confirmed on the car: this exact image has not been run on a unit unless the release notes say so."
@@ -559,12 +554,10 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo "[LIVI]"
 	echo "upstream            $LIVI_URL $LIVI_COMMIT"
 	if [ -n "$LIVI_DIR" ]; then
-	echo "fork commit         $FORK (snapshot of a local checkout at $LIVI_HEAD with $LIVI_DIRTY uncommitted files;"
+	echo "source tree         $LIVITREE (snapshot of a local directory at $LIVI_HEAD with $LIVI_DIRTY uncommitted files;"
 	echo "                    the source is in openp2000-livi-$FULL-src.tar.gz)"
 	else
-	echo "fork commit         $FORK (git am of $npatch patches kernel-boot/k612/research/patches-proposed/openp2000-0*.patch,"
-	echo "                    committer 'OpenP2000 release build', committer date = author date)"
-	for p in "$K"/research/patches-proposed/openp2000-0*.patch; do echo "  $(sha "$p")  $(basename "$p")"; done
+	echo "source tree         $LIVITREE (livi/ of this commit)"
 	fi
 	echo "rust toolchain      $RUST_TOOLCHAIN, rustc commit $RUSTC_COMMIT; rustup 1.29.2 (sha256 in docker_build/Dockerfile.livi-base);"
 	echo "                    crates: the fork's native/Cargo.lock ($(sha "$L/native/Cargo.lock"))"
