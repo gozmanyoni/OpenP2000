@@ -64,7 +64,8 @@ pressed just after going from CarPlay to OpenP2000's own pages, and the CIC's pi
   and while a button is being chosen. A press without a use does nothing here. The MCU still holds
   them only while our picture is up, so on the CIC's own picture the CIC gets all of them; the wheel's
   also still act here then.
-- Unit tests only; not on a unit.
+- On the car the same day, in test image 0.14.1-alpha.fix1: the buttons worked well (owner's report, no log;
+  which presses were tried is not noted).
 
 ## Flash
 
