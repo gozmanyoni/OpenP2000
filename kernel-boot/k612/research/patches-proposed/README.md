@@ -11,7 +11,7 @@ them by hand.
 <https://github.com/ThomasHack/OpenP2000> (2026-12-24), with his authorship; since 2026-12-25 fitted to LIVI 11
 where it conflicted. 0520 is left out: LIVI 11 does the same itself. `0537` to `0539` are this repository's own;
 `0538` puts the PCM 3.0's values behind a car profile. `0540` to `0543` fit the
-series to LIVI 11. New patches continue from 0572 (there is no 0565).
+series to LIVI 11. New patches continue from 0573 (there is no 0565).
 
 ```bash
 git clone https://github.com/f-io/LIVI && cd LIVI && git checkout 85a9bd23
@@ -223,6 +223,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0569 | Wheel and controller buttons: every button with an action is held back from the original radio, whatever is up. Before, a telemetry page's only with the gauges up and a lap's only while recording, so the radio got the press otherwise; also, each change of that list let go of all buttons for a moment. `../controller-buttons-20261230.md`. In a test image on the car 2026-12-30: the buttons worked well (owner's report) |
 | 0570 | 400x240 only: Back lights up with its title while it is touched, in the first-start setup too; the red line of Home's bar has 3 pixels instead of 2. Unit tests and `--check` (2026-12-30); not on a unit |
 | 0571 | 400x240 only: Media opens the player while something plays, else the sources; Back leads to the sources, then Home. The sources begin with "Now playing"; a drive opens on its folders and the radio on its stations, which no longer starts it; a red dot marks the source that plays. The wide screen's 237 check pictures are the same as before. Unit tests and `--check` (2026-12-30); not on a unit |
+| 0572 | An owner's own icons (`ASSETS`) also for folders, videos, the radio, AirPlay, the top row's USB (`usb-status`) and Media in Settings (`music-note`). Without them nothing changes. `--check` at both sizes, with and without own icons (2026-12-30); not on a unit |
 
 On Thomas Hack's PCM 3.0, as he reports: 0501 to 0523 ran on a unit on top of 0125 (2026-12-23). On top of 0133, 0501 to 0535 run on a unit since 2026-12-24; the faults found there are fixed in 0536, which has not run on one; the tests on the Mac pass (2026-12-24).
 

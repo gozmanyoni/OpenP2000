@@ -138,7 +138,7 @@ Every file is optional; what is missing stays OpenP2000's. A wrong name or size 
 | --- | --- | --- |
 | `splash.png` | the panel's: 1280x480 (CIC), 400x240 (PCM 3.0) | the kernel's start picture. Reduced to 256 colours; at most 32 KiB packed, so large plain areas help |
 | `carplay-icon-120.png`, `-180`, `-256` | 120x120, 180x180, 256x256 | the picture of CarPlay's button back to the car. 8-bit RGBA, every pixel opaque, under 24 KB each |
-| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/own-pictures.py` |
+| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/own-pictures.py`. `mobile-status` and `usb-status` are shown at 18x18 |
 | `home-summer.png`, `home-winter.png` | 400x186 | the car on Home, 400x240 screen only. Settings > Car > Tyres chooses; leave the top 36 pixels dark |
 | `carplay.png`, `android-auto.png` | 60x60 | the phone symbols, 400x240 screen only |
 | `*.ttf` | - | Roboto, 400x240 screen only: one family, a file for each weight |

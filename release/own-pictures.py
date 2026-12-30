@@ -23,10 +23,10 @@ PICTURES = {"home-summer.png": (400, 186), "home-winter.png": (400, 186),
             "carplay.png": (60, 60), "android-auto.png": (60, 60),
             "carplay-icon-120.png": (120, 120), "carplay-icon-180.png": (180, 180), "carplay-icon-256.png": (256, 256)}
 # What livi-ui/build.rs puts in place of LIVI's icons (LOCAL_ICONS, BAR_ICONS)
-ICONS = """adjust android arrow-head-down arrow-head-left arrow-head-right arrow-head-up bluetooth camera check
-configurate coupe delete external globe home information lock logo-android-auto logo-apple-carplay microphone mobile
-mobile-status music-note north-arrow pause phone play radar refresh reset return road skip-backward skip-forward
-steering-wheel stopwatch switch theme tire trigger-finger usb view volume-up wifi""".split()
+ICONS = """adjust airplay android arrow-head-down arrow-head-left arrow-head-right arrow-head-up bluetooth camera check
+configurate coupe delete external folder globe home information lock logo-android-auto logo-apple-carplay microphone mobile
+mobile-status music-note north-arrow pause phone play radar radio refresh reset return road skip-backward skip-forward
+steering-wheel stopwatch switch theme tire trigger-finger usb usb-status video view volume-up wifi""".split()
 # Each of these is used only if all of its files are there.
 TOGETHER = (("home-summer.png", "home-winter.png"), ("carplay.png", "android-auto.png"),
             ("carplay-icon-120.png", "carplay-icon-180.png", "carplay-icon-256.png"),
