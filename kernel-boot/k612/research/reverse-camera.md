@@ -429,6 +429,11 @@ of ui-0007 reverse view except for the shared simulator file); renders `car-sett
   after a restart), the NAND copy on a flash state, non-English labels (plain English labels, no
   translation keys).
 
+**2026-12-31 (offline):** Reverse Guidelines (0x93) and Reverse radar (0x94) went only to the MCU; the
+reverse view drew lines and sensors whatever they said (issue 52). It now reads both from the same file
+each time it comes up (`car_setting::reverse_drawn`). Radar off leaves the sensor panel's place black,
+because the camera driver's picture does not reach there.
+
 ## 10. Reverse view on the unit (2026-12-07, kernel 58b5e468…, root 164baf13…)
 
 - Boot: 13/59 then the six settings from `/newroot/etc/openp2000/car-settings.conf` (7 gate sessions,

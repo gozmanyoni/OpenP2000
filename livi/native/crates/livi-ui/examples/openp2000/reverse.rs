@@ -397,11 +397,16 @@ pub struct Reverse {
     /// "Automatic on reverse gear" (core's `autoSwitchOnReverse`) is off:
     /// reverse gear does not bring the view up.
     auto_off: bool,
+    /// "Reverse Guidelines" is off: no lines.
+    no_guides: bool,
+    /// "Reverse radar" is off: no sensor zones and no obstacles.
+    no_radar: bool,
     /// Signed steering step, positive = wheel turned left.
     steer: i32,
     raw: [u8; 8],
     told_shown: bool,
-    told_steer: Option<i32>,
+    /// The step the lines were drawn for; inside, `None`: no lines.
+    told_steer: Option<Option<i32>>,
     told_levels: Option<[u8; 8]>,
     told_rear: Option<[u8; 4]>,
 }
@@ -421,7 +426,7 @@ impl Reverse {
                 let step = i32::from(step.min(STEER_STEPS));
                 self.steer = if side == self.cfg.left_side { step } else { -step };
             }
-            Signal::Radar(raw) if self.cfg.sensors => self.raw = raw,
+            Signal::Radar(raw) if self.cfg.sensors && !self.no_radar => self.raw = raw,
             Signal::Radar(_) => {}
         }
     }
@@ -431,6 +436,16 @@ impl Reverse {
     /// view is up, it goes down; turned on in reverse, it comes up.
     pub fn set_auto(&mut self, on: bool) {
         self.auto_off = !on;
+    }
+
+    /// What Settings > Car has on: "Reverse Guidelines" and "Reverse radar". The MCU gets
+    /// both choices too, but what is drawn is decided here.
+    pub fn set_drawn(&mut self, guides: bool, radar: bool) {
+        (self.no_guides, self.no_radar) = (!guides, !radar);
+        if !radar {
+            // (an old obstacle is not to come back with the switch)
+            self.raw = [0; 8];
+        }
     }
 
     /// The car is in reverse, whether the view is shown or not.
@@ -462,9 +477,10 @@ impl Reverse {
         if !on {
             return out;
         }
-        if self.told_steer != Some(self.steer) {
-            out.guides = Some(guides(self.steer));
-            self.told_steer = Some(self.steer);
+        let steer = (!self.no_guides).then_some(self.steer);
+        if self.told_steer != Some(steer) {
+            out.guides = Some(steer.map(guides).unwrap_or_default());
+            self.told_steer = Some(steer);
         }
         if !self.cfg.sensors {
             return out;
@@ -1061,6 +1077,31 @@ mod tests {
         assert_eq!(again.guides, Some(guides(9)));
         assert_eq!(again.zones, None);
         assert_eq!(again.obstacles, None);
+    }
+
+    #[test]
+    fn what_is_switched_off_is_not_drawn() {
+        let wall = Signal::Radar([0, 0, 0, 0, 0, 1, 0, 0]);
+        let mut r = Reverse::new(Config { sensors: true, ..Config::default() });
+        r.set_drawn(false, true);
+        r.heard(Signal::Reverse(true));
+        r.heard(wall);
+        let on = r.changes();
+        assert_eq!((on.shown, on.guides), (Some(true), Some(Guides::default())), "no lines");
+        assert!(on.zones.unwrap().iter().any(|z| z.level > 0), "the sensors stay");
+        r.heard(Signal::Steering { side: 0, step: 7 });
+        assert!(r.changes().is_empty(), "the wheel draws none either");
+        r.set_drawn(true, false);
+        let c = r.changes();
+        assert_eq!(c.guides, Some(guides(7)));
+        assert!(c.zones.unwrap().iter().all(|z| z.path.is_empty()));
+        assert!(c.obstacles.unwrap().iter().all(|o| o.path.is_empty()));
+        r.heard(wall);
+        assert!(r.changes().is_empty());
+        r.set_drawn(true, true);
+        assert!(r.changes().is_empty(), "nothing old comes back");
+        r.heard(wall);
+        assert!(r.changes().zones.is_some());
     }
 
     #[test]

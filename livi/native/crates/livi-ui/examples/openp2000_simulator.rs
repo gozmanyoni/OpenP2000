@@ -22,7 +22,7 @@ use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
     camera_format, camera_view, drives as drives_setting, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
-use livi_ui_model::settings::buttons::{Act, Holds};
+use livi_ui_model::settings::buttons::{self, Act, Holds};
 use livi_ui_model::settings::view::{
     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
 };
@@ -1056,6 +1056,8 @@ struct Controller {
     touch_ask: Option<touch_panel::Ask>,
     /// Other tyres were chosen; Home's picture is not changed yet.
     tyres_new: bool,
+    /// Since when a wheel button's row waits for its press.
+    learn_since: Option<std::time::Instant>,
     touch_matrix: Option<Option<[f64; 6]>>,
 }
 
@@ -1132,6 +1134,7 @@ impl Controller {
             calibration: None,
             touch_ask: None,
             tyres_new: false,
+            learn_since: None,
             touch_matrix: None,
             held: HashSet::new(),
             pressed: 0,
@@ -1636,6 +1639,43 @@ impl Controller {
             if f.get_main_index() > last {
                 f.set_main_index(last);
             }
+        }
+    }
+
+    /// The wheel button that was pressed for the row that waits: without an action
+    /// yet, the choice of one opens.
+    fn button_learned(&mut self, ui: &AppWindow, button: buttons::Button) {
+        telemetry_setting::learned(button);
+        let next = self.settings().node(&self.route).and_then(|n| buttons::next(n, &telemetry_setting::wheel_buttons()));
+        let Some(next) = next.filter(|_| ui.get_page() == Page::Settings) else {
+            return self.redraw_settings(ui);
+        };
+        self.route.push(next);
+        self.settings_screen(ui);
+        self.enter_main(ui);
+    }
+
+    /// A row waits for its press only so long: then it says that none came, and the
+    /// buttons are the radio's again.
+    fn follow_learning(&mut self, ui: &AppWindow, now: std::time::Instant) {
+        if !telemetry_setting::wheel_buttons().learning() {
+            self.learn_since = None;
+            return;
+        }
+        let Some(since) = self.learn_since else {
+            self.learn_since = Some(now);
+            let wake = redraw_later();
+            let _ = std::thread::Builder::new().name("learn-wait".into()).spawn(move || {
+                std::thread::sleep(LEARN_FOR + Duration::from_millis(100));
+                wake();
+            });
+            return;
+        };
+        if now.saturating_duration_since(since) >= LEARN_FOR {
+            println!("[ui] wheel buttons: no press was heard");
+            self.learn_since = None;
+            telemetry_setting::unheard();
+            self.redraw_settings(ui);
         }
     }
 
@@ -2242,6 +2282,9 @@ impl Controller {
                                 return self.ask(ui, phones::Confirm::restart());
                             } else if self.settings().opens(&self.route, row.node) {
                                 self.route.push(row.node);
+                                // An empty wheel button's page waits for its press at once.
+                                let waits = self.settings().node(&self.route).and_then(|n| buttons::opened(n, &telemetry_setting::wheel_buttons()));
+                                self.change(waits);
                             }
                             self.settings_screen(ui);
                             self.enter_main(ui);
@@ -2905,6 +2948,9 @@ fn wifi_text(answer: &str, band: &str) -> String {
     }
 }
 
+/// How long a wheel button's row waits for its press.
+const LEARN_FOR: Duration = Duration::from_secs(15);
+
 /// For a settings helper thread: wakes the `--core` loop to draw the open
 /// page again (`Msg::Redraw`); without `--core` nothing (the checks redraw).
 fn redraw_later() -> impl Fn() + Send + Clone + 'static {
@@ -3047,8 +3093,14 @@ fn reverse_path(b: &reverse::PathBox) -> ReversePath {
 /// (`setup_reverse`); only rows that differ are set, so only their items
 /// are redrawn.
 fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
-    let changes = reverse.changes();
     let state = ui.global::<ReverseState>();
+    if reverse.on() && !state.get_shown() {
+        // As Settings > Car has them now; its pages are out of reach while the view is up.
+        let (guides, radar) = livi_ui_model::settings::car_setting::reverse_drawn();
+        reverse.set_drawn(guides, radar);
+        state.set_radar(radar);
+    }
+    let changes = reverse.changes();
     if let Some(guides) = &changes.guides {
         state.set_red(reverse_path(&guides.red));
         state.set_yellow(reverse_path(&guides.yellow));
@@ -5206,21 +5258,44 @@ fn car_rows_checks(
         open("Wheel buttons")?;
         assert_eq!(value_of("Button 1").as_deref(), Some(if holds { "Next telemetry page" } else { "Not set" }));
         capture(if holds { "wheel-buttons-set" } else { "wheel-buttons" })?;
+        // An empty one waits at once, and goes on with the action; one that is set waits for a push.
         open("Button 1")?;
-        choose("Button", 0)?;
+        assert_eq!(telemetry_setting::wheel_buttons().learning(), !holds);
+        if holds {
+            open("Button")?;
+        }
         assert_eq!(value_of("Button").as_deref(), Some("Press the button now..."));
         capture("wheel-button-waits")?;
-        telemetry_setting::learned(press);
-        c.borrow_mut().redraw_settings(ui);
+        if !holds {
+            // No press: it says so after its time, not before, and a push tries again.
+            let (start, wait) = (std::time::Instant::now(), |s| Duration::from_secs(s));
+            c.borrow_mut().follow_learning(ui, start);
+            c.borrow_mut().follow_learning(ui, start + wait(14));
+            assert!(telemetry_setting::wheel_buttons().learning());
+            c.borrow_mut().follow_learning(ui, start + wait(15));
+            assert!(!telemetry_setting::wheel_buttons().learning());
+            assert_eq!(value_of("Button").as_deref(), Some("None heard, push to retry"));
+            assert!(value_of("What to check").is_some());
+            capture("wheel-button-unheard")?;
+            open("Button")?;
+            assert!(telemetry_setting::wheel_buttons().learning() && value_of("What to check").is_none());
+        }
+        c.borrow_mut().button_learned(ui, press);
+        assert_eq!(title(), if holds { "Button 1" } else { "Action" });
+        if !holds {
+            capture("wheel-button-action")?;
+            tap(ui, "Down")?;
+            tap(ui, "Down")?;
+            tap(ui, "Enter")?;
+        }
         assert_eq!(value_of("Button").as_deref(), Some("Button 1D6-1-10"));
-        choose("Action", 1)?;
         assert_eq!(value_of("Action").as_deref(), Some("Next telemetry page"));
         assert_eq!(value_of("Original radio").as_deref(), radio);
         capture(if holds { "wheel-button-held" } else { "wheel-button-passed" })?;
         let text = std::fs::read_to_string(telemetry_setting::file_path())?;
         assert!(text.contains("button1=1d6:1:10:next-page\n"), "{text}");
         // Left while it waits: the button it had stays.
-        choose("Button", 0)?;
+        open("Button")?;
         assert!(telemetry_setting::wheel_buttons().learning());
         tap(ui, "Escape")?;
         assert!(!telemetry_setting::wheel_buttons().learning() && title() == "Wheel buttons");
@@ -5236,7 +5311,7 @@ fn car_rows_checks(
     capture("wheel-button-cleared")?;
     let saved = || std::fs::read_to_string(telemetry_setting::file_path());
     assert!(!saved()?.contains("button1="));
-    choose("Button", 0)?;
+    open("Button")?;
     telemetry_setting::learned(press);
     c.borrow_mut().redraw_settings(ui);
     tap(ui, "Escape")?;
@@ -5253,7 +5328,6 @@ fn car_rows_checks(
     c.borrow_mut().telemetry_fitted(ui);
     open("Wheel and controller buttons")?;
     open("Button 2")?;
-    choose("Button", 0)?;
     telemetry_setting::learned(livi_ui_model::settings::buttons::Button { id: 0x267, byte: 5, bit: 8 });
     c.borrow_mut().redraw_settings(ui);
     choose("Action", 7)?;
@@ -5529,6 +5603,21 @@ fn car_rows_checks(
     assert!(calls().starts_with(&format!("--settings-only --send --settings-file {}\n", file.display())), "{}", calls());
     assert_eq!(title(), "Car - sent", "status in the title");
     capture("car-setting-changed")?;
+    // The reverse view follows it the next time it comes up.
+    let mut rev = reverse::Reverse::new(reverse::Config::default());
+    let mut lines = |on: bool| {
+        rev.heard(reverse::signal(&json!({"signal":"reverse","on":on})).expect("a signal"));
+        apply_reverse(ui, &mut rev);
+        !ui.global::<ReverseState>().get_red().commands.is_empty()
+    };
+    assert!(!lines(true), "off: no guide lines");
+    capture("reverse-no-guidelines")?;
+    lines(false);
+    let text = std::fs::read_to_string(&file)?;
+    std::fs::write(&file, text.replace("0x93=0", "0x93=1"))?;
+    assert!(lines(true), "on again: lines");
+    lines(false);
+    std::fs::write(&file, text)?;
     // a failing tool is shown, the choice stays saved
     std::fs::write(dir.join("p2000-mcu-ready"), "#!/bin/sh\nexit 3\n")?;
     choose("Reverse radar", 0)?;
@@ -5536,6 +5625,25 @@ fn car_rows_checks(
     assert!(std::fs::read_to_string(&file)?.ends_with("0x93=0\n0x94=0\n"));
     assert_eq!(title(), "Car - not sent: the port cannot transmit");
     capture("car-setting-error")?;
+    // Both off: with the car's sensors the view has neither lines nor zones, and the
+    // sensor panel's place is empty.
+    let cfg = reverse::Config { sensors: true, ..reverse::Config::default() };
+    setup_reverse(ui, &cfg);
+    let mut rev = reverse::Reverse::new(cfg);
+    let mut say = |line: Value| {
+        rev.heard(reverse::signal(&line).expect("a signal"));
+        apply_reverse(ui, &mut rev);
+    };
+    say(json!({"signal":"reverse","on":true}));
+    say(json!({"signal":"radar","d":[0,0,0,0,0,2,0,2]}));
+    let state = ui.global::<ReverseState>();
+    assert!(!state.get_radar() && state.get_red().commands.is_empty());
+    assert!(state.get_zones().iter().chain(state.get_obstacles().iter()).all(|s| s.path.commands.is_empty()));
+    capture("reverse-radar-off")?;
+    say(json!({"signal":"reverse","on":false}));
+    setup_reverse(ui, &reverse::Config { sensors: car::current().parking_sensors(), ..reverse::Config::default() });
+    // (the checks of the reverse view want both: the image's own choices again)
+    std::fs::remove_file(&file)?;
     tap(ui, "Escape")?;
     assert!(c.borrow().route.is_empty());
     for _ in 0..12 {
@@ -7913,15 +8021,14 @@ fn run_with_core(
                     let heard = if let Some(knock) = of_controller {
                         Some(wheel.knocked(knock, message.sent, &chosen, now))
                     } else {
-                        (message.bus == 0 && decoder.wheel().contains(&message.id)).then(|| wheel.hear(&message, &chosen, now))
+                        (message.bus == 0 && decoder.wheel().contains(&message.id)).then(|| wheel.hear(&message, &chosen, decoder.button_bits(Holds::Wheel), now))
                     };
                     if let Some(heard) = heard {
                         match heard {
                             wheel::Heard::Nothing => {}
                             wheel::Heard::Learned(button) => {
                                 println!("[ui] wheel buttons: {button:x?} is chosen");
-                                telemetry_setting::learned(button);
-                                controller.borrow_mut().redraw_settings(ui);
+                                controller.borrow_mut().button_learned(ui, button);
                             }
                             // (the camera's picture is up: what the driver cannot see stays,
                             // but a call is heard)
@@ -8144,6 +8251,7 @@ fn run_with_core(
         controller.borrow_mut().drives_follow(ui);
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
+        controller.borrow_mut().follow_learning(ui, std::time::Instant::now());
         ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
         let ask = controller.borrow_mut().faults_ask.take();
         if let Some(ask) = ask {

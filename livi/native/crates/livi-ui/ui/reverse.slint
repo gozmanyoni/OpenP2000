@@ -45,6 +45,9 @@ export global ReverseState {
     // drawn on top of it, or (`panel` off) not at all.
     in property <bool> wide;
     in property <bool> panel: true;
+    // "Reverse radar" is on. Off, the sensor panel's place stays, empty: the
+    // camera picture does not reach there.
+    in property <bool> radar: true;
     // Where the whole camera picture lies (width 0: it fills the camera area);
     // the guide lines and obstacles are drawn on it.
     in property <length> picture-x;
@@ -187,7 +190,7 @@ export component ReverseView inherits Rectangle {
             height: parent.height;
             background: #2a2e36;
         }
-        Rectangle {
+        if ReverseState.radar: Rectangle {
             x: -root.panel-shift;
             width: root.panel-full;
             // Keep sensor coordinates independent of the body artwork.

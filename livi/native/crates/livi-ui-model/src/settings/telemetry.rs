@@ -307,6 +307,11 @@ pub fn learned(button: buttons::Button) {
     });
 }
 
+/// No press came in time for the row that waits.
+pub fn unheard() {
+    with(|s| s.buttons.unheard());
+}
+
 /// The row's page was left without a press. Whether one waited.
 pub fn stop_learning() -> bool {
     with(|s| s.buttons.stop_learning())

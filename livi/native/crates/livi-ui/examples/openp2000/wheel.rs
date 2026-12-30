@@ -40,13 +40,27 @@ pub struct Wheel {
 }
 
 impl Wheel {
-    pub fn hear(&mut self, m: &Message, chosen: &Buttons, now: Instant) -> Heard {
-        let (before, heard) = match self.last.iter_mut().find(|b| b.0.id == m.id) {
-            Some(b) => std::mem::replace(b, (*m, now)),
+    /// `all`: the decoder's, every bit that is a button. The messages are asked for only
+    /// once a row waits, so the first one may be the press itself: while one waits it is
+    /// taken as one, with those bits as if none was down before.
+    pub fn hear(&mut self, m: &Message, chosen: &Buttons, all: &[Button], now: Instant) -> Heard {
+        let known = match self.last.iter_mut().find(|b| b.0.id == m.id) {
+            Some(b) => Some(std::mem::replace(b, (*m, now))),
             None => {
                 self.last.push((*m, now));
-                return Heard::Nothing;
+                None
             }
+        };
+        let at_rest = || {
+            let mut rest = *m;
+            for b in all.iter().filter(|b| b.id == m.id && b.byte < m.len as u8) {
+                rest.d[usize::from(b.byte)] &= !b.bit;
+            }
+            (rest, now)
+        };
+        let known = known.filter(|(_, heard)| !chosen.learning() || now.saturating_duration_since(*heard) < SILENCE);
+        let Some((before, heard)) = known.or_else(|| chosen.learning().then(at_rest)) else {
+            return Heard::Nothing;
         };
         if self.learned.is_some_and(|(b, _)| b.id == m.id && m.d[usize::from(b.byte)] & b.bit == 0) {
             self.learned = None;
@@ -147,7 +161,7 @@ mod tests {
         let mut wheel = Wheel::default();
         let mut said = |hex, at: u64, age| {
             let now = t + Duration::from_millis(at);
-            wheel.hear(&message(0, 0x1d6, age, hex, now), &all, now)
+            wheel.hear(&message(0, 0x1d6, age, hex, now), &all, ALL, now)
         };
         assert_eq!(said("c01c", 0, 0), Heard::Nothing, "down before anything was heard");
         assert_eq!(said("c00c", 100, 0), Heard::Nothing);
@@ -174,12 +188,32 @@ mod tests {
         let mut all = chosen(&["button1=1d6:1:10:home"]);
         all.change(&serde_json::json!({"button2": "learn"}));
         let mut wheel = Wheel::default();
-        let mut said = |hex| wheel.hear(&message(0, 0x1d6, 0, hex, t), &all, t);
-        assert_eq!(said("c04c"), Heard::Nothing, "held as the row was opened");
+        let mut said = |hex| wheel.hear(&message(0, 0x1d6, 0, hex, t), &all, ALL, t);
+        assert_eq!(said("c94c"), Heard::Nothing, "two held as the row was opened");
         assert_eq!(said("c00c"), Heard::Nothing, "let go");
         assert_eq!(said("c90c"), Heard::Nothing, "two at once");
         assert_eq!(said("c00c"), Heard::Nothing);
         assert_eq!(said("c01c"), Heard::Learned(Button { id: 0x1d6, byte: 1, bit: 0x10 }), "not what it did before");
+    }
+
+    #[test]
+    fn the_first_press_is_enough() {
+        let t = Instant::now() + Duration::from_secs(1000);
+        let mut all = Buttons::default();
+        all.change(&serde_json::json!({"button1": "learn"}));
+        let button = Heard::Learned(Button { id: 0x1d6, byte: 1, bit: 0x10 });
+        let mut wheel = Wheel::default();
+        let mut said = |hex, at, age| {
+            let now = t + Duration::from_secs(at);
+            wheel.hear(&message(0, 0x1d6, age, hex, now), &all, ALL, now)
+        };
+        assert_eq!(said("c01c", 0, 0), button, "nothing was heard before");
+        assert_eq!(said("c00c", 1, 0), Heard::Nothing);
+        assert_eq!(said("c01c", 60, 0), button, "nor for long");
+        assert_eq!(said("c01c", 120, 5), Heard::Nothing, "an old one, said again");
+        for (hex, what) in [("c00c", "at rest"), ("c0", "short"), ("", "empty"), ("c81c", "two")] {
+            assert_eq!(Wheel::default().hear(&message(0, 0x1d6, 0, hex, t), &all, ALL, t), Heard::Nothing, "{what}");
+        }
     }
 
     #[test]
@@ -196,11 +230,11 @@ mod tests {
         learning.change(&serde_json::json!({"button4": "learn"}));
         assert!(held(&learning) == ALL && wanted(&learning, Holds::None) == Holds::Wheel);
         // the press that is learned is held back to its end, though the row waits no more
-        wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &learning, t);
-        assert!(matches!(wheel.hear(&message(0, 0x1d6, 0, "c01c", t), &learning, t), Heard::Learned(_)));
+        wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &learning, ALL, t);
+        assert!(matches!(wheel.hear(&message(0, 0x1d6, 0, "c01c", t), &learning, ALL, t), Heard::Learned(_)));
         assert_eq!(wheel.held(&all, ALL, t), ALL);
         assert_eq!(wheel.held(&all, ALL, t + SILENCE).len(), 3, "its end was never heard");
-        wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &all, t);
+        wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &all, ALL, t);
         assert_eq!(wheel.held(&all, ALL, t).len(), 3);
     }
 
