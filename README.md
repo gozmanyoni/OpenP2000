@@ -1,5 +1,11 @@
 # OpenP2000
 
+[![Build and tests](https://img.shields.io/github/actions/workflow/status/ygoz88/OpenP2000/release.yml?branch=main&label=build%20and%20tests)](https://github.com/ygoz88/OpenP2000/actions/workflows/release.yml?query=branch%3Amain)
+[![Latest release](https://img.shields.io/github/v/release/ygoz88/OpenP2000?include_prereleases&filter=v*&label=release)](https://github.com/ygoz88/OpenP2000/releases)
+[![Kernel: Linux 6.12](https://img.shields.io/badge/kernel-Linux%206.12-blue)](docs/BUILDING.md)
+[![License: GPL-3.0](https://img.shields.io/github/license/ygoz88/OpenP2000)](LICENSING.md)
+[![Chat on Discord](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/2DZj4ah2f)
+
 **An open source alternative operating system for P2000 MMI head units.**
 
 P2000 units are aftermarket CarPlay and Android Auto boxes that plug into a
@@ -188,6 +194,13 @@ anyone with a spare unit for the bench. Read [docs/TESTERS.md](docs/TESTERS.md)
 first: testing means flashing experimental software onto your own unit.
 Issues, patches and reports are welcome; [CONTRIBUTING.md](CONTRIBUTING.md)
 has the few rules that matter.
+
+For questions, setup help and general chat, join the
+[OpenP2000 Discord](https://discord.gg/2DZj4ah2f). Please put bugs and test
+reports in [GitHub issues](https://github.com/ygoz88/OpenP2000/issues), so
+they do not get lost in the chat. In both places, leave out vendor firmware,
+passphrases, serial numbers and MAC addresses, and check logs and
+screenshots for them before you post.
 
 ## Licence
 
