@@ -33,6 +33,8 @@ class Cars(unittest.TestCase):
                 self.assertRegex((d / "p2000-openmmi.conf").read_text(), r"(?m)^CP_INPUT=(knob|touch)$")
                 self.assertEqual(re.findall(r"(?m)^(0x\w\w)=\d$", (d / "car-settings.conf").read_text()),
                                  ["0x83", "0x8A", "0x84", "0x87", "0x93", "0x94"])
+                for line in (d / "car-settings.conf").read_text().splitlines():
+                    self.assertLessEqual(len(line.encode()), 94, "p2000-mcu-ready would refuse the file: " + line)
                 r = header(car)
                 self.assertEqual((r.returncode, r.stderr), (0, ""))
 
