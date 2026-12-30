@@ -226,7 +226,12 @@ impl Router {
             if started {
                 i.waiting = None;
                 i.car_last = false;
-                for k in LOCAL.into_iter().filter(|&k| i.plays(k)) {
+                // A paused one too, or it stays on air in front of the phone; not one
+                // that only waits for a call to end.
+                for k in LOCAL
+                    .into_iter()
+                    .filter(|&k| i.plays(k) || (i.reports.contains_key(&k) && i.held != Some(k)))
+                {
                     println!("[media] the phone plays, {k:?} stops");
                     i.send(k, Command::Stop);
                 }
@@ -468,6 +473,32 @@ mod tests {
             r.on_air_unless(&NowPlaying::default()),
             heard("station", true)
         );
+    }
+
+    #[test]
+    fn the_phone_replaces_a_paused_source() {
+        let r = Router::default();
+        let mut files = r.register(Kind::Files);
+        r.report(Kind::Files, heard("track", false));
+        r.report(Kind::Phone, heard("song", false));
+        assert!(drain(&mut files).is_empty(), "a paused phone leaves it");
+        r.report(Kind::Phone, heard("song", true));
+        assert_eq!(drain(&mut files), [Command::Stop]);
+        r.report(Kind::Files, None);
+        assert_eq!(r.on_air_unless(&NowPlaying::default()), heard("song", true));
+    }
+
+    #[test]
+    fn a_source_held_by_a_call_is_not_stopped() {
+        let r = Router::default();
+        let mut cd = r.register(Kind::Cd);
+        r.report(Kind::Cd, heard("track", true));
+        r.follow_activity(call(true));
+        r.faded();
+        r.report(Kind::Cd, heard("track", false));
+        drain(&mut cd);
+        r.report(Kind::Phone, heard("song", true));
+        assert!(drain(&mut cd).is_empty());
     }
 
     #[test]
