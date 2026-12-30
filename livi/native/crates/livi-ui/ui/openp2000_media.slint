@@ -199,10 +199,10 @@ component MenuList inherits Rectangle {
             has-icon: !r.has-badge && r.icon != MediaMenuIcon.none;
             icon: r.icon == MediaMenuIcon.phone ? Icons.phone :
                 r.icon == MediaMenuIcon.usb ? Icons.usb :
-                r.icon == MediaMenuIcon.radio ? @image-url("icons/RadioOutlined.svg") :
-                r.icon == MediaMenuIcon.airplay ? @image-url("icons/TvOutlined.svg") :
-                r.icon == MediaMenuIcon.folder ? @image-url("icons/FolderOutlined.svg") :
-                r.icon == MediaMenuIcon.film ? @image-url("icons/MonitorOutlined.svg") :
+                r.icon == MediaMenuIcon.radio ? Icons.radio :
+                r.icon == MediaMenuIcon.airplay ? Icons.airplay :
+                r.icon == MediaMenuIcon.folder ? Icons.folder :
+                r.icon == MediaMenuIcon.film ? Icons.film :
                 r.icon == MediaMenuIcon.scan ? @image-url("icons/AutorenewOutlined.svg") :
                 Icons.music;
             icon-tint: Ui.compact ? Theme.text : r.on ? Theme.primary : Theme.icon-dim;
@@ -349,8 +349,7 @@ component CompactPlayer inherits Rectangle {
         if !root.has-artwork && !root.badge: Image {
             width: parent.width * 0.5;
             height: self.width;
-            source: root.airplay ? @image-url("icons/TvOutlined.svg") :
-                root.station ? @image-url("icons/RadioOutlined.svg") : Icons.music;
+            source: root.airplay ? Icons.airplay : root.station ? Icons.radio : Icons.music;
             colorize: Theme.text;
             image-fit: contain;
         }

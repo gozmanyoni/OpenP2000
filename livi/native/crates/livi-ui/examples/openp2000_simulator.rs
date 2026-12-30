@@ -895,6 +895,12 @@ fn set_late_icons(ui: &AppWindow) {
         icons.set_down(icon("ExpandMore"));
         icons.set_home(icon("HomeOutlined"));
         icons.set_check(icon("Check"));
+        icons.set_folder(icon("FolderOutlined"));
+        icons.set_radio(icon("RadioOutlined"));
+        icons.set_airplay(icon("TvOutlined"));
+        if icon_bytes("film").is_some() {
+            icons.set_film(icon("film"));
+        }
         icons.set_phone(icon("SmartphoneOutlined"));
         icons.set_previous(icon("SkipPrevious"));
         icons.set_play(icon("PlayArrow"));
@@ -7063,6 +7069,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         icons.set_link_phone(icon(if icon_bytes("link-phone").is_some() { "link-phone" } else { "SmartphoneOutlined" }));
         icons.set_bluetooth(icon("BluetoothOutlined"));
         icons.set_usb(icon("Usb"));
+        icons.set_link_usb(icon(if icon_bytes("link-usb").is_some() { "link-usb" } else { "Usb" }));
         if icon_bytes("bar-music").is_some() {
             icons.set_music(icon("bar-music"));
         }

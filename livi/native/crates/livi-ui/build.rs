@@ -14,6 +14,10 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
     ("HomeOutlined", "home"),
     ("SettingsOutlined", "configurate"),
     ("SmartphoneOutlined", "mobile"),
+    // Media and its settings: a stick's folders, the radio, AirPlay
+    ("FolderOutlined", "folder"),
+    ("RadioOutlined", "radio"),
+    ("TvOutlined", "airplay"),
     // Settings > Connections
     ("LinkOutlined", "mobile"),
     ("DeleteOutlined", "delete"),
@@ -25,6 +29,8 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
     ("SkipNext", "skip-forward"),
     // Settings
     ("PhoneIphoneOutlined", "logo-apple-carplay"),
+    // Media, as on Home's bar
+    ("PlayCircleOutlined", "music-note"),
     ("DirectionsCarOutlined", "coupe"),
     ("VolumeUpOutlined", "volume-up"),
     ("MemoryOutlined", "configurate"),
@@ -61,13 +67,16 @@ const LOCAL_ICONS: &[(&str, &str)] = &[
 
 /// The bar on the small panel's Home, and the phone in its top row, under names
 /// of their own: LIVI has no icon for the first two, its music note stands for a
-/// volume above, and the top row's phone is drawn for 18 pixels: each line
-/// lies in one row or column of them.
+/// volume above, and the top row's phone and USB are drawn for 18 pixels: each
+/// line lies in one row or column of them.
 const BAR_ICONS: &[(&str, &str)] = &[
     ("bar-android-auto", "logo-android-auto"),
     ("bar-carplay", "logo-apple-carplay"),
     ("bar-music", "music-note"),
+    // Media: a film on a stick; LIVI has a monitor there, which stands for other things too.
+    ("film", "video"),
     ("link-phone", "mobile-status"),
+    ("link-usb", "usb-status"),
 ];
 
 /// The small panel's font weights (text, strong, bold) from `theme.conf`: ours,
