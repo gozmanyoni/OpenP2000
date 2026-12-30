@@ -1,7 +1,7 @@
 # Testers wanted
 
-OpenP2000 is one unit's worth of evidence. It needs more, and you are
-welcome here. I am looking in particular for:
+Almost all the evidence for OpenP2000 comes from one car and my two units.
+It needs more, and you are welcome here. I am looking in particular for:
 
 - owners of a P2000 unit for another platform: BMW CCC or NBT, Audi MMI,
   Mercedes-Benz NTG, Porsche PCM, Jaguar or Land Rover

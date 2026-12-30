@@ -7,7 +7,7 @@ and the way the system is installed through the unit's own boot loader. I'd
 like that to happen. If you have another ARK1668 unit, this page is where to
 start.
 
-**Status: only tested on my P2000.** Nothing here has run on any other unit.
+**Status: only tested on the P2000.** I have not run any of it on another model.
 The table below sorts the work by what I expect to carry over. It is my
 reading of the code, not a test result.
 

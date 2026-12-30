@@ -4,7 +4,7 @@ This guide installs an OpenP2000 release on a P2000 MMI head unit from a USB
 stick. Read it to the end before you start, together with
 [SAFETY.md](SAFETY.md) and [RECOVERY.md](RECOVERY.md).
 
-**All releases are alpha.** OpenP2000 has been tested on one unit, in one
+**All releases are alpha.** I have tested OpenP2000 on two units, in one
 right-hand-drive BMW with CIC. Release images are built automatically from
 this repository; unless a release's notes say otherwise, that exact image
 has not been run on a car. What is confirmed on the car, and what is not, is
@@ -54,7 +54,8 @@ the unit, do not install.
 - The seller and the vendor of the unit do not support OpenP2000. Expect no
   help from them with a unit that runs it.
 - CarPlay works wirelessly and, since 2026-12-16, over the cable (the
-  iPhone in the unit's USB port). Android Auto does not.
+  iPhone in the unit's USB port). Android Auto, wireless and by cable, is in
+  the releases since 0.9.0 but not confirmed on my car yet.
 
 ## What the install changes
 
