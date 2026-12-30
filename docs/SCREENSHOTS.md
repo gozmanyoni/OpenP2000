@@ -8,6 +8,31 @@ works on the car is in [STATUS.md](STATUS.md).
 
 ## The unit's screen
 
+### Drive recorder (not released yet)
+
+Home > Vehicle > Record, only with [the MCU extension](https://github.com/ygoz88/openp2000-mcu). Nothing is recorded until it is started there.
+From the simulator and from the web interface's code in a browser; the drives, the track and the times are made up.
+
+| Recording | A push offers |
+| --- | --- |
+| <img src="images/ui-live.png" width="420" alt="Speed large in the middle, a bar for the engine speed, power, acceleration in a circle, temperatures and lap times"> | <img src="images/ui-live-stop.png" width="420" alt="The same with three buttons: Lap line here, Stop, Keep recording"> |
+
+| After it | Vehicle |
+| --- | --- |
+| <img src="images/ui-live-saved.png" width="420" alt="Speed over time, two laps with the best, and six figures"> | <img src="images/ui-vehicle-record.png" width="420" alt="Record, Timers, Drives and Delete all drives"> |
+
+| Drives | Timers |
+| --- | --- |
+| <img src="images/ui-drives.png" width="420" alt="List of drives, with the speed curve and the figures of the chosen one"> | <img src="images/ui-timers.png" width="420" alt="List of five timers, with the best and the last five times of 0-100 km/h"> |
+
+The gauges over the phone's picture have a red dot while it records. The fourth page is the timers: waiting, timing, with a new best and with a slower run:
+
+<img src="images/ui-panel-recording.png" width="210" alt="Engine gauges with a red dot at the top"> <img src="images/ui-timers-panel.png" width="840" alt="Four states of the Timers page beside each other: Ready, Timing, 4.5 s Best, 4.7 s">
+
+On the phone, the third lap:
+
+<img src="images/web-drive-replay.png" width="300" alt="The way coloured by speed, a button for each lap, graphs of speed, engine, power and temperatures with one cursor, and the acceleration as a dot in a circle">
+
 ### Telemetry in three pages (0.11.0)
 
 A button of the steering wheel, chosen in Settings, goes to the next page. The pictures

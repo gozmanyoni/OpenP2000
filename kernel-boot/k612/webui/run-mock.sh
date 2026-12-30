@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 make -s
 T=${TMPDIR:-/tmp}/openp2000-webui-mock
 mkdir -p "$T"
-python3 -I mock/mktree.py "$T/tree" > /dev/null
+python3 -I mock/mktree.py "$T/tree" --drives > /dev/null
 SOCK=build/core.sock	# relative: macOS AF_UNIX paths are limited to 104 bytes
 python3 -I mock/core.py "$SOCK" > "$T/core.out" 2>&1 &
 CORE=$!

@@ -5,11 +5,11 @@
 CC ?= cc
 CFLAGS ?= -Os -Wall -Wextra -Wno-unused-parameter -std=gnu11
 B ?= build/host
-SRC = src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c src/wifi.c src/carplay.c
+SRC = src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c src/wifi.c src/carplay.c src/drives.c
 
 all: $(B)/openp2000-webui $(B)/openp2000-testsignal
 
-build/assets.h: ui/index.html ui/tune.js tools/mkassets.py
+build/assets.h: ui/index.html ui/tune.js ui/replay.js ui/replay.css tools/mkassets.py
 	@mkdir -p build
 	python3 tools/mkassets.py ui $@
 
@@ -23,6 +23,7 @@ $(B)/openp2000-testsignal: src/testsignal.c
 
 test: all
 	node tests/test_tune.mjs
+	node tests/test_replay.mjs
 	python3 -I tests/test_webui.py -v
 	python3 -I tests/test_testsignal.py -v
 

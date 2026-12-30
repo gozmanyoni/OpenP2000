@@ -24,6 +24,7 @@
 #define _GNU_SOURCE
 #include "assets.h"
 #include "carplay.h"
+#include "drives.h"
 #include "mdns.h"
 #include "status.h"
 #include "util.h"
@@ -481,6 +482,23 @@ static void route(struct client *c, struct req *r, double now)
 		int rc = car_name_set(r->body, r->body_len, err, sizeof err);
 		if (rc != 200) { json_error(c, rc, err); return; }
 		struct sb b; sb_init(&b); car_name_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	/* the drive recorder (research/drive-recorder-20261229.md) */
+	if (get && !strcmp(r->path, "/api/drives")) {
+		struct sb b; sb_init(&b); drives_list(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (post && !strcmp(r->path, "/api/drives/delete")) {
+		if (drives_delete()) json_error(c, 500, "not all of it could be deleted");
+		else respond(c, 200, "application/json", "{}", 2, NULL);
+		return;
+	}
+	if (get && !strncmp(r->path, "/api/drives/", 12)) {
+		struct sb b; sb_init(&b);
+		if (drives_log(&b, r->path + 12, query_int(r->query, "from", 0))) json_error(c, 404, "no log of this drive");
+		else if (b.oom) json_error(c, 500, "out of memory");
+		else respond(c, 200, "application/octet-stream", b.s, b.len, NULL);
+		sb_free(&b);
+		return;
 	}
 	if (get && !strcmp(r->path, "/api/dsp")) { const char *a[] = { "get", NULL }; api_dsp(c, g_dsp_cmd, a, NULL, 0); return; }
 	if (get && !strcmp(r->path, "/api/dsp/recording")) { api_dsp_recording(c); return; }

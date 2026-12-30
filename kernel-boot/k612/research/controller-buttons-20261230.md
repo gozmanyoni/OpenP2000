@@ -1,7 +1,8 @@
 # Answer or end a call, and the controller's buttons (2026-12-30)
 
-State: patch 0567 and build 07 of openp2000-mcu. **Offline only**: unit tests and simulators. No
-phone, no unit, no car. From issue 42 (end a call with the wheel's phone button).
+State: patch 0567 and build 07 of openp2000-mcu. Both **ran on the car** on 2026-12-30: the boot loader took
+the longer file, the MCU reported build 7, minor number 3, and a button of the *steering wheel* was chosen and
+changed the page at each of 9 presses (log). **Not tried there:** a button of the controller, and a call. From issue 42 (end a call with the wheel's phone button).
 
 ## What cars do
 
@@ -53,5 +54,4 @@ on there is assumed to be bus 0.
 
 Build 07 is 1799 bytes and needs one 2 KB page more than the vendor's application. It ends at
 `0x08019078`; the chip's flash (GD32F105RBT6, 128 KB) ends at `0x08020000`. `patch.py` checks
-both the end and the number of pages. Not known: whether the boot loader takes the longer file.
-A first flash should be on a spare unit.
+both the end and the number of pages. The boot loader of one unit took it (2026-12-30).

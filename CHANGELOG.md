@@ -13,8 +13,13 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
+A test image with all of this ran *on the car* (BMW M3 with CIC, 30 December 2026): a drive was recorded, and a button of the steering wheel chosen and used. Not tried there, or not noted: answering and ending a call, the buttons beside the knob, laps, timers, the position and the map.
+
+- New under Home > Vehicle, only with the modified MCU: Record. A live view of speed, engine, estimated power, acceleration and temperatures, with laps. Nothing is recorded until you start it; turn the knob to go to CarPlay and back while it goes on.
+- Timers for 0-100, 100-200 and 80-120 km/h, 0-60 mph and the quarter mile, under Vehicle and on a fourth telemetry page while recording.
+- The web interface has a new page, Drives: the way you took, laps, graphs, Save to phone, and a file for lap timer apps. A recording has the car's position in it, and is gone when the unit switches off; only a summary is kept.
 - New action for a button of your choice (Settings > Car > Wheel buttons): **Answer or end call**. It answers a call that rings and ends one that goes on; without a call it does nothing. The steering wheel's phone button needs the separate [openp2000-mcu](https://github.com/ygoz88/openp2000-mcu) extension, as the other buttons do. Asked for in [issue 42](https://github.com/ygoz88/OpenP2000/issues/42) (*offline*: not tried with a phone).
-- The buttons beside the iDrive knob (Radio, CD, Tel, Option and the like; not Menu or Back) can be chosen as well. This needs build 07 of openp2000-mcu, which has not run on a unit yet (*offline*).
+- The buttons beside the iDrive knob (Radio, CD, Tel, Option and the like; not Menu or Back) can be chosen as well. This needs build 07 of openp2000-mcu. That build runs *on the car* (30 December 2026); a button beside the knob has not been tried there.
 
 ## 0.13.1 (2026-12-30)
 
