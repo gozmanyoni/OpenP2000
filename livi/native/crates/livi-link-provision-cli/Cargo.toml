@@ -1,0 +1,19 @@
+[package]
+name = "livi-link-provision-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "livi-link-provision"
+path = "src/main.rs"
+
+[dependencies]
+livi-link-provision.workspace = true
+livi-link-host.workspace = true
+livi-session-io.workspace = true
+nusb.workspace = true
+tokio = { workspace = true, features = ["rt", "io-util", "time"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,209 @@
+// SPDX-FileCopyrightText: 2025-2026 Lasse Heitgres
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+import { Theme } from "../theme.slint";
+import { Blink, DashState, LampData, Signal } from "state.slint";
+
+export component Lamp inherits Image {
+    in property <bool> active;
+    in property <bool> blink;
+    in property <color> tint;
+    colorize: root.tint;
+    opacity: root.active && (!root.blink || Blink.on) ? 1 : 0;
+}
+
+export component SegmentBar inherits HorizontalLayout {
+    in property <float> ratio;
+    in property <color> on-color;
+    in property <length> u;
+    property <int> filled: round(clamp(ratio, 0, 1) * 8);
+    spacing: 4 * u;
+    alignment: center;
+    for i in 8: Rectangle {
+        width: 12 * root.u;
+        height: 8 * root.u;
+        y: (parent.height - self.height) / 2;
+        border-radius: 2 * root.u;
+        background: i < root.filled ? root.on-color : Theme.text-disabled;
+        opacity: i < root.filled ? 1 : 0.5;
+    }
+}
+
+export component Level inherits Rectangle {
+    in property <image> icon;
+    in property <float> ratio;
+    in property <string> value;
+    in property <bool> warn;
+    in property <length> u;
+    width: row.preferred-width;
+    row := HorizontalLayout {
+    spacing: 9 * root.u;
+    alignment: center;
+    Image {
+        width: 22 * root.u;
+        height: 22 * root.u;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        colorize: root.warn ? Signal.warn : Theme.text-secondary;
+    }
+    SegmentBar {
+        u: root.u;
+        ratio: root.ratio;
+        on-color: root.warn ? Signal.warn : Theme.text;
+    }
+    Text {
+        min-width: 3 * 0.6 * 22 * root.u;
+        text: root.value;
+        font-size: 22 * root.u;
+        color: root.warn ? Signal.warn : Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    }
+}
+
+export component Time inherits Rectangle {
+    in property <length> size;
+    in property <int> weight: 400;
+    in property <length> gap;
+    in property <color> ink: Theme.text;
+    HorizontalLayout {
+        alignment: center;
+        spacing: root.gap;
+        Text {
+            text: DashState.clock-h;
+            font-size: root.size;
+            font-weight: root.weight;
+            color: root.ink;
+            letter-spacing: root.gap;
+            vertical-alignment: center;
+        }
+        Text {
+            text: ":";
+            font-size: root.size;
+            font-weight: root.weight;
+            color: root.ink;
+            vertical-alignment: center;
+        }
+        Text {
+            text: DashState.clock-m;
+            font-size: root.size;
+            font-weight: root.weight;
+            color: root.ink;
+            letter-spacing: root.gap;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Clock inherits Time {
+    in property <length> u;
+    size: 44 * u;
+    gap: 1.9 * u;
+    opacity: 0.55;
+}
+
+export component Dots inherits Rectangle {
+    property <length> dot: clamp(Ui-height * 0.012, 6px, 10px);
+    in property <length> Ui-height;
+    height: dots.preferred-height;
+    width: dots.preferred-width;
+    border-radius: self.height / 2;
+    background: Theme.dark ? #0000008c : #0000004d;
+    dots := HorizontalLayout {
+        padding: root.dot;
+        spacing: root.dot;
+        for i in DashState.page-count: Rectangle {
+            width: root.dot * 2;
+            height: root.dot * 2;
+            Rectangle {
+                width: root.dot;
+                height: root.dot;
+                border-radius: root.dot / 2;
+                background: i == DashState.page-index ? Theme.primary : Theme.text-secondary;
+                opacity: i == DashState.page-index ? 1 : 0.45;
+            }
+            TouchArea {
+                clicked => { DashState.select-page(i); }
+            }
+        }
+    }
+}
+
+export component LampRows inherits Rectangle {
+    in property <length> u;
+    in property <length> room;
+    in property <[LampData]> lamps;
+    property <length> cell: 30 * root.u;
+    property <length> step: root.cell * 1.35;
+    property <int> per: max(1, floor((root.room + root.cell * 0.35) / root.step));
+    property <int> rows: ceil(root.lamps.length / root.per);
+    width: max(0px, min(root.lamps.length, root.per) * root.step - root.cell * 0.35);
+    height: max(0px, root.rows * root.step - root.cell * 0.35);
+    for lamp[i] in root.lamps: Rectangle {
+        property <int> line: floor(i / root.per);
+        property <int> in-line: self.line == root.rows - 1 ? root.lamps.length - self.line * root.per : root.per;
+        x: (root.width - (self.in-line * root.step - root.cell * 0.35)) / 2 + mod(i, root.per) * root.step;
+        y: self.line * root.step;
+        width: root.cell;
+        height: root.cell;
+        property <color> tint: lamp.tint == 0 ? Signal.red : lamp.tint == 1 ? Signal.amber : lamp.tint == 2 ? Signal.green : Signal.blue;
+        opacity: !lamp.blink || Blink.on ? 1 : 0;
+        Image {
+            width: root.cell * 0.85;
+            height: root.cell * 0.85;
+            source: lamp.icon;
+            colorize: parent.tint;
+        }
+        if lamp.glyph != "": Text {
+            x: (parent.width - self.width) / 2 + (lamp.glyph == "P" ? root.cell * 0.04 : 0);
+            width: self.preferred-width;
+            text: lamp.glyph;
+            font-size: (lamp.glyph.character-count > 1 ? 6.6 : 9.5) / 24 * 0.85 * root.cell;
+            font-weight: 700;
+            color: parent.tint;
+        }
+    }
+}
+
+export component CruiseTag inherits Rectangle {
+    in property <length> u;
+    property <bool> active: DashState.cruise == 2;
+    property <color> ink: self.active ? Theme.text : Theme.text.with-alpha(0.55);
+    width: max(pill.width, 36 * root.u);
+    height: 36 * root.u + 6 * root.u + pill.height;
+    Image {
+        x: (root.width - self.width) / 2;
+        y: 0;
+        width: 36 * root.u;
+        height: 36 * root.u;
+        source: DashState.cruise-limiter ? @image-url("../icons/TelltaleSpeedLimiter.svg") : @image-url("../icons/TelltaleCruise.svg");
+        colorize: root.active ? Signal.green : Theme.text.with-alpha(0.35);
+    }
+    pill := Rectangle {
+        visible: DashState.cruise-text != "";
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height;
+        width: widest.preferred-width + 28 * root.u;
+        height: 40 * root.u;
+        border-radius: self.height / 2;
+        background: Theme.text.with-alpha(0.14);
+        widest := Text {
+            visible: false;
+            text: DashState.speed-label == "MPH" ? "888 mph" : "888 km/h";
+            font-size: label.font-size;
+            font-weight: label.font-weight;
+        }
+        label := Text {
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: DashState.cruise-text;
+            font-size: 24 * root.u;
+            font-weight: 600;
+            color: root.ink;
+        }
+    }
+}

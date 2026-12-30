@@ -1,0 +1,15 @@
+[package]
+name = "livi-screen-stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+livi-video.workspace = true
+livi-crypto.workspace = true
+glib.workspace = true
+glib-unix.workspace = true
+livi-netstack.workspace = true
+
+[lints]
+workspace = true
