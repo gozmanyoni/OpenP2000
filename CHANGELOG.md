@@ -19,6 +19,8 @@ By Thomas Hack ([@ThomasHack](https://github.com/ThomasHack)):
 - PCM 3.0 screen: Media on Home opens what is playing; Back leads to the sources, then Home. The sources begin with "Now playing", a red dot marks the one that plays, and a USB drive or the radio always opens on its list. Opening the radio's list no longer starts it. *Offline, not confirmed on the car.*
 - PCM 3.0 screen: a touched Back button lights up with its title, and the red line on Home is thicker. *Offline, not confirmed on the car.*
 - For builders: `ASSETS` takes five more icons: `folder`, `video`, `radio`, `airplay` and `usb-status`. *Offline, not confirmed on the car.*
+- When the phone starts to play, it also replaces a USB song or a station that is only paused. Before, Media kept showing the paused song. *Offline, not confirmed on the car.*
+- PCM 3.0: Settings > About shows the MCU's whole version. *Offline, not confirmed on the car.*
 
 ## 0.14.1 (2026-12-30)
 

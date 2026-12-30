@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 30 Dec 2026 13:05:24 +0100
+Subject: [PATCH] OpenP2000: About shows the whole version of a PCM 3.0's MCU
+
+"PCM3.0PDK241024B" was cut at its dot.
+
+Tested: livi-ui-model's unit tests, with a line of the unit's log.
+Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ .../livi-ui-model/src/settings/sysinfo.rs     | 19 +++++++++++++------
+ 1 file changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/native/crates/livi-ui-model/src/settings/sysinfo.rs b/native/crates/livi-ui-model/src/settings/sysinfo.rs
+index d44bbaf2..3ce439e3 100644
+--- a/native/crates/livi-ui-model/src/settings/sysinfo.rs
++++ b/native/crates/livi-ui-model/src/settings/sysinfo.rs
+@@ -225,12 +225,17 @@ pub fn parse_mcu_log(t: &str) -> Option<String> {
+         .filter_map(|l| {
+             let rest = &l[l.find("version \"")? + 9..];
+             let quoted = &rest[..rest.rfind('"')?];
+-            let word: String = quoted
+-                .trim_start_matches('.')
+-                .chars()
+-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+-                .collect();
+-            (word.len() >= 4).then_some(word)
++            let name = quoted.trim_start_matches('.');
++            let own = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
++            // "PCM3.0PDK241024B" has a dot of its own; behind a name with "_" it is a strap byte.
++            let end = name
++                .char_indices()
++                .find(|&(i, c)| {
++                    let digit = name[i + c.len_utf8()..].starts_with(|n: char| n.is_ascii_digit());
++                    !(own(c) || (c == '.' && digit && !name[..i].contains('_')))
++                })
++                .map_or(name.len(), |(i, _)| i);
++            (end >= 4).then(|| name[..end].to_string())
+         })
+         .next_back()
+ }
+@@ -335,6 +340,8 @@ mod tests {
+    2.100 rx 13/30 seq 01: fa 01 13 30 00 af  end of announcements\n\
+   60.001 rx 13/32 seq 00: fa 00 13 32 10 62 af  version \".bmwCIC_250707B000.A\"\n";
+         assert_eq!(parse_mcu_log(log).as_deref(), Some("bmwCIC_250707B000"));
++        let pcm = "   2.357 rx 13/32 seq 07: fa 07 af  version \"PCM3.0PDK241025B \"\n";
++        assert_eq!(parse_mcu_log(pcm).as_deref(), Some("PCM3.0PDK241025B"));
+         assert_eq!(parse_mcu_log("   1.0 rx 13/21 seq 00: fa\n"), None);
+         assert_eq!(parse_mcu_log(""), None);
+     }
