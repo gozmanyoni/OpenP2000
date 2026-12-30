@@ -6,7 +6,8 @@ No dates and no promises. Roughly in order:
 
 - Wired CarPlay (works since 2026-12-16): confirm calls over the cable, the
   fallback to wireless, and the kernel without debugging traces.
-- Confirm on the car: per-unit Wi-Fi passphrase.
+- Confirm on the car: Android Auto, the per-unit Wi-Fi passphrase and the
+  Wi-Fi country setting (all in the releases).
 - Faster start-up: done in 0.6.0 (first picture about 22-24 s on the
   owner's unit, against about 30 s for the original); further gains are
   small, see the [start-up notes](../kernel-boot/k612/research/boot-wave3-20261218.md).
@@ -16,8 +17,7 @@ No dates and no promises. Roughly in order:
 
 - Boot logo: flash OpenP2000's own logo so the unit shows it from power-on.
 - Over-the-air updates with signed packages, first run on a unit.
-- A wider Wi-Fi channel (802.11ac, 80 MHz) and a Wi-Fi country setting that
-  is not fixed at build time.
+- A wider Wi-Fi channel (802.11ac, 80 MHz).
 - Run the full recovery of the original system on a unit.
 - Confirm each new media source of 0.8.0 on the car: USB songs and videos,
   DAB+ with a Raontech stick, AirPlay. The build runs well there; the sources
@@ -40,8 +40,9 @@ No dates and no promises. Roughly in order:
 ## Later
 
 - Other vehicle platforms, as testers come forward.
-- Touch input.
-- Android Auto.
+- Touch input: built for the PCM 3.0 profile only, which is not in the
+  releases. Confirm an image built here on a unit, then other touchscreen
+  cars.
 - Explore CarPlay Ultra. The phone offers it when it connects to the unit,
   but OpenP2000 runs standard CarPlay today. The useful part on a
   single-screen unit would be car information such as speed and fuel, if

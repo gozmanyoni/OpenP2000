@@ -1,7 +1,7 @@
 # Changelog
 
-What changed in each OpenP2000 release. All releases are alpha, tested on one
-unit (grey P2000, right-hand-drive BMW with CIC). **P2000 only: never install
+What changed in each OpenP2000 release. All releases are alpha, tested in one
+car (P2000, right-hand-drive BMW with CIC). **P2000 only: never install
 on a P3000 (green case).** Read [docs/SAFETY.md](docs/SAFETY.md) first.
 
 Status labels: *on the car* means confirmed on the car; *offline* means built

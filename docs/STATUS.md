@@ -1,11 +1,16 @@
 # Features and status
 
-Everything here was developed and tested on **one unit**, mine:
+Everything here was developed and tested by me on **two units in one car**:
 
-- a Box-P2000 (made by Mr12Volt, sold as Box-P260/P2000),
+- Box-P2000 units (made by Mr12Volt, sold as Box-P260/P2000): my first one,
+  where most results come from, and a spare, since 29 December 2026,
 - in a right-hand-drive BMW with the CIC head unit and an iDrive knob (no
   touchscreen),
-- with the unit's original MCU firmware, which reports a BMW CIC version.
+- with the original MCU firmware, which reports a BMW CIC version, or, where
+  a row says so, with the MCU extension.
+
+I believe two forum members have run OpenP2000 as well. I have no recorded
+results from them, so nothing below counts on it.
 
 I make no claim that it works on another unit, hardware revision, head unit
 or car. Release images are built automatically from this repository; unless
@@ -18,7 +23,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 | Label | Meaning |
 | --- | --- |
 | **Confirmed on the car** | Ran on my unit in my car, and I or the unit's log reported the result. |
-| **Built, not yet confirmed on the car** | Part of a build, passes its offline tests, but not yet seen working on the unit. The latest build ("r5") has booted on the car; these parts are in it. |
+| **Built, not yet confirmed on the car** | Part of a build, passes its offline tests, but not yet seen working on the unit. It may be in a build that ran on the car without having been tried there. |
 | **Offline/simulator only** | Never on the unit. |
 | **Partly working** | Runs on the car, but part of it does not work yet (see the notes). |
 | **Not working** | Does not work, or is switched off and was never tried. |
@@ -45,7 +50,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 | Wheel buttons (Settings > Car, 0.11.0) | Confirmed on the car (2026-12-29) | Up to four, chosen by pressing them, each with an action, cleared one by one or all at once. A button with an action is taken from the original radio if the MCU can hold it back; otherwise the radio gets the press as well. Up to 0.14.0 a button for a telemetry page went to the radio while the gauges were not up (seen once on the car); with the fix of 0.14.1, in a test image, the buttons worked well on the car (2026-12-30, owner's report, no log). While one is being chosen, such an MCU keeps all of them from the radio. By the owner's report, no log read, with the MCU extension's build 04 and, holding back, build 05. Other parts of the car always hear the wheel. |
 | Answer or end call, on a button of your choice (0.14.0) | Confirmed on the car (2026-12-30), owner's report | An action for Settings > Car > Wheel buttons: a call that rings is answered, one that goes on is ended, without a call nothing happens. For CarPlay and Android Auto. A real call was answered and ended with MCU build 07; not tried with an older build, and which phone link it was is not noted. The wheel's phone button needs the MCU extension; the original MCU firmware does not report it. |
 | Buttons of the iDrive controller (0.14.0) | In a test image that ran on the car (2026-12-30); such a button not tried there | Those beside the knob, except Menu and Back, can be chosen like the wheel's. Needs build 07 of the MCU extension, which runs on the car (from the log). |
-| Drive recorder (Home > Vehicle > Record, 0.14.0, experiment) | Confirmed on the car in part (2026-12-30) | By the owner's report and the log a drive was started, recorded and stopped. Not noted: whether the car sends its position, laps, timers, the map and files on the phone, and the load during a call. See [the note](../kernel-boot/k612/research/drive-recorder-20261229.md). |
+| Drive recorder (Home > Vehicle > Record, 0.14.0, experiment) | Confirmed on the car in part (2026-12-30) | By the owner's report and the log a drive was started, recorded and stopped, and its route showed on the phone's map, so the car sends its position. Not noted: how often and how exactly it does, laps, timers, the files on the phone, and the load during a call. See [the note](../kernel-boot/k612/research/drive-recorder-20261229.md). |
 | Fault codes (Home > Vehicle, 0.13.0, experiment) | Confirmed on the car once (2026-12-29) | Reads the fault codes of the car's units and clears them when the driver chooses it. From the log: airbags, car access, junction box, cluster, footwell module and climate answer; the junction box had two codes, said yes to clearing and had none afterwards. Parking sensors and tyre pressure do not answer on this car. Engine, gearbox and stability control did not answer and are not asked any more. A refusal, a busy unit and a lost request ran in the simulator only. Only with build 06 of the separate MCU extension, which sends on the car's bus. 458 codes have a text, from the Klemme15 project and not checked on a car; the others show as a number. See [the note](../kernel-boot/k612/research/fault-codes-20261229.md). |
 | Telemetry panel sooner at start, faster menus (0.13.1) | Test image worked on the car (2026-12-30), not measured there | By the owner's report it worked and felt faster; no log was read. The gains in the notes are from the simulator. See [the note](../kernel-boot/k612/research/panel-and-menu-speed-20261229.md). |
 | Pairing a phone from the screen | Confirmed on the car (0.5.0-alpha); not working in 0.4.0-alpha | The Amber interface of 0.4.0-alpha showed no pairing prompt, so the unit declined every pairing request after 10 s (seen on 17 December 2026 with a phone that had to pair again). Builds from main show the phone's name and code with Decline and Pair (knob and touch) and keep the phone's link up while it pairs: pairing from the prompt worked on the car on 17 December 2026. In that build the prompt appeared only once Settings was opened; 0.5.0-alpha shows it over any page (confirmed on the car, 17 December 2026). See [the note](../kernel-boot/k612/research/stock-round-trip-20261217.md). |
@@ -82,7 +87,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 | USB drive playback (songs and videos) (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. Mounting (FAT, exFAT, read-only) tested in QEMU; audio formats decoded under emulation; video playback, seeking and the hand-over of the video layer tested with stand-ins for the hardware decoder, the display and the sound output. Not measured on the unit: decoder, scaler, processor load. NTFS does not work. See the [design](../kernel-boot/k612/research/media-sources-20261223.md) and the [drive notes](../kernel-boot/k612/research/usb-media-20261223.md). |
 | DAB+ radio with a USB stick (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's driver for Raontech sticks (USB 16c0:05dc). Unit tests only; no stick is known to have been tried. RTL-SDR sticks are not offered: DAB+ in software needs an estimated 280 to 380 % of the processor. |
 | AirPlay sound and mirroring (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's receiver, off by default (Settings > Media). Unit tests only; no phone is known to have been tried. |
-| Android Auto | Offline only | By cable and wireless, both on; Settings has a switch for wireless. By Thomas Hack. A 0.9.0 test image worked well on the car by the owner's report (2026-12-25); the report does not say whether this part was tried. On his PCM 3.0, Thomas reports wireless sessions with sound (one drop, reconnected), and cable sessions before 0.8.0. |
+| Android Auto | Built, not yet confirmed on the car | By cable and wireless, both on; Settings has a switch for wireless. By Thomas Hack. A 0.9.0 test image worked well on the car by the owner's report (2026-12-25); the report does not say whether this part was tried. On his PCM 3.0, Thomas reports wireless sessions with sound (one drop, reconnected), and cable sessions before 0.8.0. |
 | Touch input | Offline only | Only with the car profile `pcm30`; the CIC has no touchscreen and its profile ignores touch. By Thomas Hack, who reports touch and calibration working on his PCM 3.0. |
 
 ## Known gaps and risks
@@ -160,13 +165,14 @@ a release's notes say otherwise, that exact image has not been run on a car
 
 - Every platform other than BMW CIC (see [COMPATIBILITY.md](COMPATIBILITY.md)).
 - Cars with touchscreens and other hardware revisions.
-- The parts of the "r5" build marked "Built, not yet confirmed on the car".
+- The parts marked "Built, not yet confirmed on the car".
 - The full recovery of the original system with OpenP2000's own
   `recovery-root` stick. On the unit, the kernel-only recovery was run once,
   and the vendor's full update brought the original system back once after an
   OpenP2000 install.
 - A power loss during a flash.
-- More than one unit. All tests were on mine.
+- More than one car. All my tests were in mine, on two units. A result was
+  usually seen on one of them, not checked again on the other.
 
 **Risks of installing**
 

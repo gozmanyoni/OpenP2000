@@ -6,7 +6,7 @@ start is [RECOVERY.md](RECOVERY.md); the known risks are listed in
 
 ## The short version
 
-- OpenP2000 is experimental and has run on one unit in one car. Installing
+- OpenP2000 is experimental. I have run it on two units in one car. Installing
   it can leave your unit unable to start, and I cannot repair it for you.
 - It comes with no warranty and no promise of support
   ([LEGAL.md](LEGAL.md)). You decide to install it, and the risk is yours.

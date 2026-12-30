@@ -32,7 +32,7 @@ Nobody needs OpenP2000. If you install it, you do so by your own choice,
 knowing what [SAFETY.md](SAFETY.md) and
 [STATUS.md](STATUS.md#known-gaps-and-risks) say:
 
-- it has run on one unit in one car, and unless a release's notes say
+- I have run it on two units in one car, and unless a release's notes say
   otherwise, the exact release image has not been run on a car;
 - installing can leave the unit unable to start, and I cannot repair it;
 - going back to the original system needs the vendor's update package, which
