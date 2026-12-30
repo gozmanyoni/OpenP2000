@@ -153,6 +153,8 @@ never run on a unit.
 | Car warnings on every page, not only over the phone's picture (0.12.1), only with the extended MCU | Offline |
 | The car's fault codes, read and cleared (Home > Vehicle, 0.13.0), only with build 06 of the extended MCU; not engine, gearbox or stability control | Confirmed on my car |
 | Telemetry panel sooner at start, faster menus (0.13.1) | A test image worked on my car and felt faster; not measured there |
+| Drive recorder with live view (Home > Vehicle > Record, 0.14.0), only with the extended MCU | One drive recorded on my car; GPS position, laps, timers and the phone's map not tried there |
+| A button to answer or end a call, and the buttons beside the iDrive knob (0.14.0), only with the extended MCU (build 07 for the knob's) | In a test image that ran on my car; neither tried there yet |
 | Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
 | Android Auto; touch input (PCM 3.0 profile only) | Built, not confirmed on my car |
