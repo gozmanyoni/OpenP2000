@@ -136,7 +136,32 @@ renices the thread whose id is the pid of `pipewire` and of `pipewire-pulse` to
   of uptime; the first music stream starts right at the session start, together with the video,
   which is the very window nice 5 protects. Catching a stream start would need a watcher (core log
   poll or `pactl subscribe`) running on the single core all the time. A call within the first
-  ~20 s after "done" still runs at nice 5; that is the trade.
+  ~20 s after "done" still runs at nice 5; that is the trade. (No longer for CarPlay calls since
+  2026-12-30, see the next section.)
+
+### 1a. Added 2026-12-30: a call raises them itself (built, not confirmed on the car)
+
+On the owner's first call soon after a start the other person heard him sluggishly; the next call was fine
+**[car, owner's report; one call, no log]**. The trade above is a likely cause, not a proven one: in
+earlier dumps the raise to -11 came 37-42 s after power-on, and a call before that runs with both
+main threads at nice 5 **[I]**.
+
+- `openp2000-call-aec start`, which LIVI runs for each CarPlay call, now first raises the main
+  threads of `pipewire` and `pipewire-pulse` to `OPENP2000_NICE_PW_RUN` (-11). Without a call the
+  start is unchanged, and the late waiter still runs and then finds nothing to change.
+- It uses the pid files of `openp2000-services`, and only a process that still has the daemon's
+  name and is not a call canceller. It touches the main thread only, never lowers a priority, and
+  a missing file or a failing `renice` does not fail the call's helper. When nothing needs raising,
+  no program is started for it.
+- The timing record gets one line per raised thread: `call-aec pipewire-pulse main thread at nice
+  -11 for a call (was 5)`. No such line in a dump with a call means the late waiter was first, or
+  the helper did not run.
+- The value comes from the helper's own environment (core's, so `carplay.env`), not from that of
+  `openp2000-services`: to change it, set it in both.
+- Not covered: Android Auto calls (they do not use this helper), a call with
+  `LIVI_CALL_MIC_HELPER=` empty, and a daemon that starts only after the call has begun. The raise
+  takes processor time from the first picture if a call starts at that moment.
+- Checks: `audio/aec3-spa/call-aec/test-priority.sh` (in CI) and a check in `check-inside.sh`.
 
 ### 2. SCHED_FIFO 5 for the call/Siri/prompt and microphone threads
 
