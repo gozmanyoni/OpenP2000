@@ -23,6 +23,9 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 - All pages have the same top row: Back and the title, the clock, and Home.
 - Media: with the knob on shuffle or repeat, the icon now shows whether it is on.
 - For builders: the simulator also runs its checks at 800x480, 640x240 and 480x240. Your own sedan is `home-sedan.png` in `ASSETS`.
+- PCM 3.0 screen: the knob goes through a page in the order of the screen: Back, Home, then the page's items. A page opens on its first item, and the knob now also reaches Home. Going back in Settings leads to the row and scroll position you left. Back, Home and the car button turn red under the knob. *Offline, not confirmed on the car.*
+- PCM 3.0 screen: the equalizer clearly shows which band the knob is setting, and its value. *Offline, not confirmed on the car.*
+- PCM 3.0 screen, only with an MCU application that passes on the car's messages: a car button on Home opens a page with oil temperature, oil pressure, coolant (a guess), gear and battery, and the clock is the car's own, without a phone. *Offline, not confirmed on the car.*
 
 ## 0.14.3 (2026-12-31)
 
