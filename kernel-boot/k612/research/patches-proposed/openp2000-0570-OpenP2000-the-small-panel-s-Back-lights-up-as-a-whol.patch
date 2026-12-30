@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Hack <mail.thomas.hack+github@gmail.com>
+Date: Wed, 30 Dec 2026 11:34:07 +0100
+Subject: [PATCH] OpenP2000: the small panel's Back lights up as a whole, a
+ thicker red line on Home
+
+While Back is touched its title turns red with the chevron, in the first-start
+setup too. The red line of Home's bar has 3 pixels instead of 2, as the panel's
+edge hides part of it in the car; icon and text move up by one.
+
+400x240 only. Tested: --check at 400x240 with pcm30 and at 1280x480 with cic,
+on a Mac. Not-tested: on a unit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Thomas Hack <mail.thomas.hack+github@gmail.com>
+---
+ native/crates/livi-ui/ui/home_compact.slint  | 9 ++++++---
+ native/crates/livi-ui/ui/setup_compact.slint | 5 +++--
+ native/crates/livi-ui/ui/tile.slint          | 5 +++--
+ native/crates/livi-ui/ui/top_bar.slint       | 8 ++++++--
+ 4 files changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/native/crates/livi-ui/ui/home_compact.slint b/native/crates/livi-ui/ui/home_compact.slint
+index 13442583..c117db64 100644
+--- a/native/crates/livi-ui/ui/home_compact.slint
++++ b/native/crates/livi-ui/ui/home_compact.slint
+@@ -22,6 +22,8 @@ component BarItem inherits Rectangle {
+     if root.lit: TileFace {
+         lit: true;
+         pressed: touch.pressed;
++        // One more than the buttons': the bar is at the panel's edge.
++        line: 3px;
+     }
+     Rectangle {
+         y: 0px;
+@@ -29,8 +31,9 @@ component BarItem inherits Rectangle {
+         background: Theme.text.with-alpha(0.45);
+     }
+     Image {
+-        // 8 pixels from the line to the icons, and from the text's baseline to the edge.
+-        y: 6px;
++        // In the middle between the two lines: 7 pixels from the upper one to the icons,
++        // 5 from the text's baseline to the red one.
++        y: 5px;
+         width: Art.bar-icon;
+         height: Art.bar-icon;
+         source: root.tile == HomeTile.carplay ? Art.carplay-bar
+@@ -43,7 +46,7 @@ component BarItem inherits Rectangle {
+             : Theme.text;
+     }
+     Text {
+-        y: 32px;
++        y: 31px;
+         width: parent.width;
+         height: 17px;
+         text: root.tile == HomeTile.carplay ? "CarPlay"
+diff --git a/native/crates/livi-ui/ui/setup_compact.slint b/native/crates/livi-ui/ui/setup_compact.slint
+index d1de8b5e..969bd5e8 100644
+--- a/native/crates/livi-ui/ui/setup_compact.slint
++++ b/native/crates/livi-ui/ui/setup_compact.slint
+@@ -117,7 +117,8 @@ export component CompactSetupPage inherits Rectangle {
+     // Nothing under the page takes a touch.
+     TouchArea {}
+ 
+-    if SetupState.can-back: CompactBack {
++    way-back := CompactBack {
++        visible: SetupState.can-back;
+         x: 0px;
+         y: 0px;
+         height: root.head-h;
+@@ -130,7 +131,7 @@ export component CompactSetupPage inherits Rectangle {
+         width: root.width - self.x - 92px;
+         height: root.head-h;
+         text: SetupState.title;
+-        color: Theme.text;
++        color: SetupState.can-back && way-back.pressed ? Theme.primary : Theme.text;
+         font-size: 16px;
+         font-weight: Theme.weight-strong;
+         vertical-alignment: center;
+diff --git a/native/crates/livi-ui/ui/tile.slint b/native/crates/livi-ui/ui/tile.slint
+index 87926af3..fd269c46 100644
+--- a/native/crates/livi-ui/ui/tile.slint
++++ b/native/crates/livi-ui/ui/tile.slint
+@@ -16,14 +16,15 @@ export component TileFace inherits Rectangle {
+     in property <bool> outlined;
+     // The red line is always there (the play buttons).
+     in property <bool> edge;
++    in property <length> line: 2px;
+     background: root.pressed ? Theme.text.with-alpha(0.5)
+         : root.lit ? @linear-gradient(180deg, Theme.text.with-alpha(0.42), Theme.text.with-alpha(0.28))
+         : Theme.text.with-alpha(0.12);
+     border-width: root.outlined ? 1px : 0px;
+     border-color: Theme.text.with-alpha(0.8);
+     if root.lit || root.pressed || root.edge: Rectangle {
+-        y: parent.height - 2px;
+-        height: 2px;
++        y: parent.height - self.height;
++        height: root.line;
+         background: Theme.primary;
+     }
+ }
+diff --git a/native/crates/livi-ui/ui/top_bar.slint b/native/crates/livi-ui/ui/top_bar.slint
+index 5bc95336..ebdb58b5 100644
+--- a/native/crates/livi-ui/ui/top_bar.slint
++++ b/native/crates/livi-ui/ui/top_bar.slint
+@@ -32,6 +32,8 @@ export component CompactBack inherits Rectangle {
+     in property <bool> focused;
+     // Up to the end of the title beside it: that is touched too.
+     in property <length> reach;
++    // The title beside it is lit with it (the page draws it).
++    out property <bool> pressed: touch.pressed;
+     callback clicked();
+     width: max(Ui.margin + 34px, root.reach);
+     height: Ui.top-row;
+@@ -56,7 +58,9 @@ export component CompactHeader inherits Rectangle {
+     in property <bool> back-focused;
+     callback back();
+     height: Ui.top-row;
+-    if root.can-back: CompactBack {
++    // Not `if`: the title follows its touch.
++    way-back := CompactBack {
++        visible: root.can-back;
+         x: 0px;
+         focused: root.back-focused;
+         reach: label.x + min(label.width, label.preferred-width) + 12px;
+@@ -70,7 +74,7 @@ export component CompactHeader inherits Rectangle {
+         // A title too long for one line gets two smaller ones.
+         property <bool> long: self.text.character-count * 7.6px > self.width;
+         text: root.title;
+-        color: Theme.text;
++        color: root.can-back && way-back.pressed ? Theme.primary : Theme.text;
+         font-size: self.long ? 13px : 16px;
+         wrap: self.long ? word-wrap : no-wrap;
+         font-weight: Theme.weight-strong;
