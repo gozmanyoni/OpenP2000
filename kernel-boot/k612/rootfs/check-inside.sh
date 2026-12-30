@@ -427,7 +427,16 @@ if [ -f /usr/local/sbin/openp2000-call-aec ]; then
 	H=/usr/local/sbin/openp2000-call-aec
 	pactl list short sources | awk '$2 == "p2000_mic"' | grep -q . && bad "p2000_mic exists before a call" || ok "no canceller source while idle"
 	pgrep -f 'pipewire -c' > /dev/null && bad "a canceller runs while idle" || ok "no canceller process while idle"
+	# a call before the late renice: `start` raises the main threads itself (here the waiter is ended
+	# and the threads are put back to nice 5 first)
+	kill "$(cat /run/openp2000-services/pw-renice.pid 2>/dev/null)" 2>/dev/null; rm -f /run/openp2000-services/pw-renice.pid
+	renice 5 -p "$(cat /run/openp2000-services/pipewire.pid)" "$(cat /run/openp2000-services/pipewire-pulse.pid)" > /dev/null 2>&1
+	ni5="$(ni pipewire) $(ni pipewire-pulse)"
 	OPENP2000_CALL_AEC_WAIT_DS=300 $H start > /tmp/aec-start.out 2>&1 && ok "openp2000-call-aec start (default settings)" || { cat /tmp/aec-start.out; tail -n 5 /run/user/0/openp2000-call-aec.log; bad "openp2000-call-aec start"; }
+	[ "$ni5" = "5 5" ] && [ "$(ni pipewire)" = -11 ] && [ "$(ni pipewire-pulse)" = -11 ] && [ "$(ni wireplumber)" = 10 ] && [ "$(dl pipewire 88)" -ge 1 ] && [ "$(dl pipewire-pulse 83)" -ge 1 ] &&
+		grep -q ' call-aec pipewire-pulse main thread at nice -11 for a call (was 5)$' /run/p2000-boot-times &&
+		ok "a call's start raises PipeWire's and pipewire-pulse's main threads from nice 5 to -11, data loops still FIFO 88 and 83" ||
+		bad "nice at a call's start: before '$ni5', after $(ni pipewire) $(ni pipewire-pulse), wireplumber $(ni wireplumber), FIFO threads $(dl pipewire 88)/$(dl pipewire-pulse 83)"
 	pactl list short sources | awk '$2 == "p2000_mic"' | grep -q . && ok "p2000_mic listed during the call" || bad "p2000_mic not listed"
 	grep -q 'p2000.profile = aecm' /run/user/0/openp2000-call-aec.conf && ok "profile aecm by default (call-audio.conf)" || bad "default profile"
 	if [ -x $TS ]; then

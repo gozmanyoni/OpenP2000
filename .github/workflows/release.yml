@@ -74,6 +74,7 @@ jobs:
           done
           echo "::group::call-aec settings"
           sh audio/aec3-spa/call-aec/test-settings.sh || fail=1
+          sudo sh audio/aec3-spa/call-aec/test-priority.sh || fail=1
           echo "::endgroup::"
           echo "::group::GStreamer registry input (the committed unit-made file, its time, the release defaults)"
           sh release/gst-registry-input-test.sh || fail=1

@@ -13,7 +13,9 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- A CarPlay call that starts soon after power-on now gives the audio server its full priority at once. Before, that came only about 40 seconds after power-on. This is the likely cause of a first call that sounded sluggish to the other person; it is not proven. *Offline, not confirmed on the car.*
+- A button you gave a purpose in OpenP2000 no longer reaches the original radio while OpenP2000's picture is on the screen, also when the button has nothing to do at that moment. Before, a button for the next telemetry page went to the radio while the gauges were not up, and the radio could switch to its own picture. This was seen once on the car; with the fix the buttons *worked well on the car* (2026-12-30, owner's report).
+- Answer or end call, new in 0.14.0, has now answered and ended a real call *on the car* (2026-12-30, owner's report).
 
 ## 0.14.0 (2026-12-30)
 

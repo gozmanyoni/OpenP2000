@@ -35,6 +35,15 @@
 #   OPENP2000_CALL_AEC_PROFILE and OPENP2000_CALL_AUDIO_FILE are no longer read (r6).
 #   OPENP2000_CALL_AEC_CONF, _SOURCE, _WAIT_DS: config template, source name, wait
 #
+#   OPENP2000_NICE_PW_RUN       the nice value of the next paragraph (default -11, as in
+#                               openp2000-services, which has its own environment)
+#   OPENP2000_SERVICES_RUN, OPENP2000_BOOT_TIMES: its pid files and the timing record (tests)
+#
+# `start` first raises the main threads of pipewire and pipewire-pulse to nice -11 if they are
+# still lower. openp2000-services starts them at nice 5 and raises them only some 20 s after the
+# start is over; every block of a call passes through them, so a call must not wait for that
+# (kernel-boot/k612/research/call-audio-choppy-20261222.md). It never makes `start` fail.
+#
 # `start` never leaves a canceller behind unless it returns 0:
 #   - the wait for the source is wall-clock time (OPENP2000_CALL_AEC_WAIT_DS, tenths of a
 #     second), so a busy CPU cannot stretch it; keep it below the caller's own limit
@@ -55,6 +64,40 @@ pidfile=$run/openp2000-call-aec.pid
 readyfile=$run/openp2000-call-aec.ready            # holds the pid of the canceller `start` returned 0 for
 log=$run/openp2000-call-aec.log
 conf=$run/openp2000-call-aec.conf                  # the template with this call's profile (what pipewire -c reads)
+
+services_run=${OPENP2000_SERVICES_RUN:-/run/openp2000-services}   # openp2000-services' pid files
+TIMES=${OPENP2000_BOOT_TIMES:-/run/p2000-boot-times}
+nice_pw=${OPENP2000_NICE_PW_RUN:--11}
+
+# nice_of PID: the nice value of that thread (field 19 of /proc/PID/stat), ? if it cannot be read
+# (the same function as openp2000-services')
+nice_of() {
+	s_=; { read -r s_ < "/proc/$1/stat"; } 2>/dev/null
+	case $s_ in *') '*) ;; *) echo '?'; return 0 ;; esac
+	set -- ${s_##*) }
+	echo "${17:-?}"
+}
+# raise_pipewire: see the top. Only the thread whose id is the pid (the data loops stay
+# real-time), only a process that still has the daemon's name and is not a `pipewire -c`
+# canceller, and never downwards. The checks are shell builtins; renice (the value first:
+# absolute in util-linux and BusyBox) runs only for a thread that needs it. One timing line each.
+raise_pipewire() {
+    case ${nice_pw#-} in ""|*[!0-9]*) return 0 ;; esac
+    for n_ in pipewire pipewire-pulse; do
+        p_=; { read -r p_ _ < "$services_run/$n_.pid"; } 2>/dev/null
+        case $p_ in ""|*[!0-9]*) continue ;; esac
+        c_=; { read -r c_ < "/proc/$p_/comm"; } 2>/dev/null
+        [ "$c_" = "$n_" ] || continue
+        c_=; { read -r c_ < "/proc/$p_/cmdline"; } 2>/dev/null   # (the shell's read drops the NULs)
+        case $c_ in *call-aec*) continue ;; esac
+        was_=$(nice_of "$p_")
+        [ "$was_" != '?' ] && [ "$was_" -gt "$nice_pw" ] || continue
+        renice "$nice_pw" -p "$p_" > /dev/null 2>&1
+        u_=; { read -r u_ _ < /proc/uptime; } 2>/dev/null
+        { echo "$u_ call-aec $n_ main thread at nice $(nice_of "$p_") for a call (was $was_)" >> "$TIMES"; } 2>/dev/null
+    done
+    return 0
+}
 
 ours() {  # is $1 our canceller process?
     [ -n "$1" ] && { tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null | grep -q -- "-c $conf"
@@ -160,6 +203,7 @@ make_conf() {  # template + settings -> $conf; returns 1 with a message if it ca
 }
 case "${1:-}" in
     start)
+        raise_pipewire
         stop
         rm -f "$readyfile"
         pid=""

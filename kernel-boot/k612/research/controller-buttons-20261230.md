@@ -2,7 +2,8 @@
 
 State: patch 0567 and build 07 of openp2000-mcu. Both **ran on the car** on 2026-12-30: the boot loader took
 the longer file, the MCU reported build 7, minor number 3, and a button of the *steering wheel* was chosen and
-changed the page at each of 9 presses (log). **Not tried there:** a button of the controller, and a call. From issue 42 (end a call with the wheel's phone button).
+changed the page at each of 9 presses (log). Later that day a real call was answered and ended with a chosen
+button (owner's report, no log). **Not tried there:** a button of the controller. From issue 42 (end a call with the wheel's phone button).
 
 ## What cars do
 
@@ -49,6 +50,22 @@ The vendor's MCU application gives Linux no key for the phone button, so this ne
 plug. Wheel buttons then reach the radio whatever the MCU does, while the controller's pass through the
 unit, as the knob does. The controller's buttons should work there. Not tried; the bus a controller is
 on there is assumed to be bus 0.
+
+## A press that reached the radio (patch 0569)
+
+On the car on 2026-12-30, once (owner's report, no log): recirculate, chosen for "Next telemetry page", was
+pressed just after going from CarPlay to OpenP2000's own pages, and the CIC's picture came up.
+
+- Likely cause, from the code: a button was held back only while it had something to do, so a page's
+  not without the gauges, which are away while the pages change. The radio then got the press.
+- A second gap: the MCU takes new rules only after the old ones are let go (`16/C3` with 0). The list
+  changed each time the gauges came or went, and all buttons were free for a moment.
+- Now all buttons with an action are held back all the time. The list changes only with the settings
+  and while a button is being chosen. A press without a use does nothing here. The MCU still holds
+  them only while our picture is up, so on the CIC's own picture the CIC gets all of them; the wheel's
+  also still act here then.
+- On the car the same day, in test image 0.14.1-alpha.fix1: the buttons worked well (owner's report, no log;
+  which presses were tried is not noted).
 
 ## Flash
 
