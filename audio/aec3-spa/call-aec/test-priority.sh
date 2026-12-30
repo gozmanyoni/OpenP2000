@@ -29,6 +29,7 @@ unset OPENP2000_NICE_PW_RUN OPENP2000_CALL_AEC_GAIN_DB OPENP2000_CALL_AEC_SOURCE
 cat > "$t/daemon.py" <<'PY'
 import ctypes, os, sys, threading, time
 def loop():
+    ctypes.CDLL(None).prctl(15, b"Thread-1 (loop)", 0, 0, 0)   # as newer Pythons name it: a space
     if sys.argv[2] != "0":
         os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(int(sys.argv[2])))
     time.sleep(120)
@@ -50,8 +51,8 @@ daemon() {  # name, FIFO priority of the data thread, nice; sets $new
     nice -n "$3" python3 "$t/daemon.py" "$1" "$2" & new=$!; pids="$pids $new"
 }
 ni() { awk '{ print $19 }' "/proc/$1/stat"; }
-threads() {  # tid-less list of the other threads: policy/rtprio/nice
-    for d in /proc/"$1"/task/*; do [ "${d##*/}" = "$1" ] || awk '{ print $41 "/" $40 "/" $19 }' "$d/stat"; done
+threads() {  # tid-less list of the other threads: policy/rtprio/nice (the name may hold spaces: cut it off)
+    for d in /proc/"$1"/task/*; do [ "${d##*/}" = "$1" ] || awk '{ sub(/^.*\) /, ""); print $39 "/" $38 "/" $17 }' "$d/stat"; done
 }
 start() { sh "$H" start 2> "$t/err"; rc=$?; aec=$(cat "$t/rt/openp2000-call-aec.pid" 2>/dev/null); }
 low() { renice 5 -p "$pw" "$pp" > /dev/null; rm -f "$t/times"; }
