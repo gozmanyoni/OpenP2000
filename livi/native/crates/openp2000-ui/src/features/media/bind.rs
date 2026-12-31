@@ -26,6 +26,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use crate::artwork::{ArtKey, decode_scaled};
 use crate::media::{self, Answer, Item, Kind, Menu, View};
 use crate::media_demo;
+use super::phone_time::{PhoneTime, Told};
 use crate::{
     AppWindow, Controller, Focus, FocusZone, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView,
     Page, ReverseState, core_link, setup, show_interaction,
@@ -38,6 +39,8 @@ pub const SETTINGS_ROUTE: &str = "media";
 #[derive(Default)]
 pub struct Shown {
     pub menu: Menu,
+    /// How far the phone's song is.
+    phone_time: PhoneTime,
     /// The Media page is open (`core_link::MEDIA_OPEN` tells core's thread).
     open: bool,
     /// The "parked" question is on the screen.
@@ -126,6 +129,7 @@ impl Controller {
     /// Core is there, or there again.
     pub fn media_new_core(&mut self) {
         self.media.menu.new_core();
+        self.media.phone_time = PhoneTime::default();
         self.media.airplay_at_start = None;
     }
 
@@ -358,9 +362,23 @@ impl Controller {
         self.media_show(ui);
     }
 
-    /// When the loop has to come back for the video's controls.
+    /// When the loop has to come back for the video's controls, or the phone's song.
     pub fn media_wait(&self) -> Option<Duration> {
-        self.media.menu.wait(Instant::now())
+        let now = Instant::now();
+        let song = self.media_shows_phone().then(|| self.media.phone_time.wait(now)).flatten();
+        self.media.menu.wait(now).into_iter().chain(song).min()
+    }
+
+    fn media_shows_phone(&self) -> bool {
+        self.media.open && self.media.menu.view == View::Phone
+    }
+
+    /// The phone's song goes on: its line and times.
+    fn media_phone_line(&self, ui: &AppWindow) {
+        let line = self.media.phone_time.line(Instant::now());
+        ui.set_total_ms(line.length_ms);
+        ui.set_elapsed_ms(line.elapsed_ms);
+        ui.set_progress(line.progress);
     }
 
     pub fn media_tick(&mut self, ui: &AppWindow) {
@@ -372,6 +390,9 @@ impl Controller {
         if self.media.menu.tick(Instant::now()) {
             ui.global::<Focus>().set_editing(false);
             self.media_show(ui);
+        }
+        if self.media_shows_phone() {
+            self.media_phone_line(ui);
         }
     }
 
@@ -454,7 +475,11 @@ impl Controller {
         }
         let menu = &self.media.menu;
         match menu.view {
-            View::Phone => {}
+            View::Phone => {
+                let told = self.with_media(|_, state| Told::of(&state["nowPlaying"]));
+                self.media.phone_time.hear(told, Instant::now());
+                self.media_phone_line(ui);
+            }
             View::Sources | View::Files | View::Stations => self.media_list(ui),
             View::Player => self.media_player(ui),
             View::Video => self.media_video(ui),
