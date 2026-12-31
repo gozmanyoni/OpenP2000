@@ -315,14 +315,12 @@ for f in volume revcam car-picture; do
 	(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/$f.conf "*) state_path_ok var/lib/openp2000/$f.conf ;; *) false ;; esac) &&
 		ok "NAND_STATE_COPY keeps var/lib/openp2000/$f.conf: the file the UI writes" || bad "$f.conf: NAND_STATE_COPY and the UI's default path disagree"
 done
-# the owner's pictures of the car on Home: the web interface writes them, the UI reads them, with one size limit
+# the owner's pictures of the car on Home: the web interface writes them (tests/test_ui_state_files.py: the UI reads them)
 (. "$K/install/nand-root.sh"; for f in home-summer home-winter; do
 	case " $NAND_STATE_COPY " in *" var/lib/openp2000/$f.img "*) state_path_ok "var/lib/openp2000/$f.img" || exit 1 ;; *) exit 1 ;; esac; done) &&
-	grep -q '"/home-%s.img"' "$K/webui/src/carplay.c" && grep -q '^#define HOME_MAX 49152' "$K/webui/src/carplay.c" &&
-	grep -q '^const MAX_BYTES: u64 = 49_152;' "$K/../../livi/native/crates/openp2000-ui/src/display/home_picture.rs" &&
-	grep -q '^const DIR: &str = "/newroot/var/lib/openp2000";' "$K/../../livi/native/crates/openp2000-ui/src/display/home_picture.rs" &&
-	ok "NAND_STATE_COPY keeps home-summer.img and home-winter.img: the files the web interface writes and the UI reads" ||
-	bad "home-summer.img, home-winter.img: NAND_STATE_COPY, the web interface and the UI disagree"
+	grep -q '"/home-%s.img"' "$K/webui/src/carplay.c" &&
+	ok "NAND_STATE_COPY keeps home-summer.img and home-winter.img: the files the web interface writes" ||
+	bad "home-summer.img, home-winter.img: NAND_STATE_COPY and the web interface disagree"
 # the settings of LIVI's configuration that the settings pages keep (research/settings-simplify-and-persist.md)
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/ui-settings.conf "*) state_path_ok var/lib/openp2000/ui-settings.conf ;; *) false ;; esac) &&
 	grep -q '^		OPENP2000_UI_SETTINGS_FILE=\$ROOT/var/lib/openp2000/ui-settings.conf \\$' "$K/initramfs/p2000-autostart" &&

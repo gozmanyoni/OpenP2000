@@ -28,6 +28,17 @@ class UiStateFilesTests(unittest.TestCase):
         for path, source in written.items():
             self.assertIn(path, kept, f"{source} writes a file NAND_STATE_COPY does not keep")
 
+    def test_the_owners_pictures_of_the_car(self):
+        """The web interface writes them, the UI reads them: the same files and the same limit."""
+        ui = (REPO / "livi/native/crates/openp2000-ui/src/display/home_picture.rs").read_text(encoding="utf-8")
+        web = (REPO / "kernel-boot/k612/webui/src/carplay.c").read_text(encoding="utf-8")
+        limit = re.search(r"^const MAX_BYTES: u64 = ([\d_]+);", ui, re.M).group(1).replace("_", "")
+        self.assertRegex(web, rf"(?m)^#define HOME_MAX {limit}\b")
+        self.assertIn('const DIR: &str = "/newroot/var/lib/openp2000";', ui)
+        self.assertIn('#define DIR_PATH "/var/lib/openp2000"', web)
+        self.assertIn('format!("home-{}.img"', ui)
+        self.assertIn('"/home-%s.img"', web)
+
     def test_the_autostart_uses_that_root(self):
         autostart = (REPO / "kernel-boot/k612/initramfs/p2000-autostart").read_text(encoding="utf-8")
         self.assertRegex(autostart, r"(?m)^ROOT=/newroot$")
