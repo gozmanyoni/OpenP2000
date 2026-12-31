@@ -336,10 +336,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let u = unit.clone();
     let car = slint::Timer::default();
     if demo && width < 600 && openp2000.is_none() {
-        let (u, mut n) = (unit.clone(), 0);
-        car.start(slint::TimerMode::Repeated, Duration::from_millis(1000), move || {
-            car_says(n).iter().for_each(|line| u.borrow_mut().send(line));
-            n += 1;
+        let (u, begun) = (unit.clone(), std::time::Instant::now());
+        car.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
+            car_says(begun.elapsed().as_secs_f32()).iter().for_each(|line| u.borrow_mut().send(line));
         });
     }
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(25), move || {
@@ -358,22 +357,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// A made-up Porsche, second by second: the oil gets warm, and then hot.
-fn car_says(n: u32) -> Vec<Value> {
-    let (oil, coolant) = (13 + (n * 2).min(110), 18 + (n * 3).min(72));
-    let pressure = [55, 70, 95, 88, 62][n as usize % 5];
-    let gear = [0x80, 0x77, 0x60, 0x51, 0x52, 0x53, 0x54, 0xd5][(n / 4).min(7) as usize];
-    let rpm = (900 + n % 9 * 350) * 4;
-    let way = n * 80 / 60;
+/// Two parts of a recorded drive with a 997.2 in half a minute: how it gets warm, and a faster
+/// stretch. The second; lever and gear; engine speed, coolant, oil temperature and pressure,
+/// battery, fuel, outside, consumption (0: none yet) and way.
+const DRIVE: [(f32, u32, [f32; 9]); 18] = [
+    (0.0, 0x80, [1252.0, 12.75, 13.0, 4.08, 14.8, 51.0, 13.0, 0.0, 0.0]),
+    (3.0, 0x51, [698.0, 32.25, 16.0, 1.56, 14.8, 50.5, 13.0, 0.0, 0.0]),
+    (5.0, 0x77, [657.0, 45.0, 26.0, 1.48, 14.5, 50.5, 13.0, 0.0, 0.0]),
+    (7.0, 0x52, [1318.0, 59.25, 43.0, 2.32, 14.9, 50.5, 7.0, 25.2, 0.5]),
+    (9.0, 0x58, [2066.0, 69.75, 55.0, 3.48, 14.9, 50.0, 6.5, 16.62, 2.3]),
+    (11.0, 0x59, [1998.0, 81.0, 67.0, 2.24, 15.0, 50.0, 7.0, 13.1, 5.1]),
+    (13.0, 0x59, [1698.0, 84.0, 78.0, 2.56, 15.0, 50.0, 6.0, 11.92, 9.1]),
+    (15.0, 0x53, [4507.0, 84.0, 81.0, 3.04, 14.7, 48.5, 6.0, 10.9, 18.1]),
+    (17.0, 0x54, [3735.0, 84.0, 84.0, 3.08, 15.0, 48.5, 6.0, 10.9, 18.1]),
+    (18.5, 0x58, [2651.0, 84.0, 84.0, 2.76, 14.9, 48.0, 6.0, 11.26, 18.9]),
+    (20.0, 0x58, [2953.0, 84.75, 86.0, 2.48, 14.8, 48.0, 6.0, 11.43, 19.9]),
+    (21.5, 0xd5, [4432.0, 85.5, 86.0, 2.96, 14.9, 48.0, 6.0, 11.43, 21.0]),
+    (23.0, 0x58, [3111.0, 83.25, 89.0, 2.56, 14.8, 48.0, 6.0, 11.85, 22.3]),
+    (24.5, 0x59, [2116.0, 84.0, 86.0, 2.12, 14.6, 48.0, 6.5, 11.44, 24.8]),
+    (26.0, 0x59, [2020.0, 82.5, 84.0, 2.12, 14.6, 48.5, 7.5, 10.75, 29.5]),
+    (27.5, 0xd5, [4208.0, 84.0, 84.0, 2.92, 14.8, 48.0, 7.5, 10.87, 30.7]),
+    (29.0, 0x55, [2655.0, 83.25, 84.0, 1.96, 14.8, 48.0, 7.0, 10.67, 31.6]),
+    (31.0, 0x51, [680.0, 81.75, 84.0, 1.6, 14.9, 48.5, 7.0, 10.7, 31.6]),
+];
+
+/// What the MCU passes on at this moment of it, over and over; between two rows the way from one
+/// to the other.
+fn car_says(at: f32) -> Vec<Value> {
+    let at = at % DRIVE[DRIVE.len() - 1].0;
+    let next = DRIVE.iter().position(|row| at < row.0).unwrap_or(DRIVE.len() - 1);
+    let (from, to) = (&DRIVE[next - 1], &DRIVE[next]);
+    let part = (at - from.0) / (to.0 - from.0);
+    let [rpm, coolant, oil, pressure, volts, fuel, outside, used, way] =
+        std::array::from_fn(|i| from.2[i] + (to.2[i] - from.2[i]) * part);
+    let raw = |value: f32| value.round() as u32;
+    let (rpm, coolant, way) = (raw(rpm * 4.0), raw((coolant + 48.0) / 0.75 * 16.0), raw(way * 80.0));
+    let used = if from.2[7] == 0.0 { 0x3fff } else { raw(used * 100.0) };
+    let clock = 14 * 3600 + at as u32;
     let can = |id: u32, d: [u32; 8]| json!({"signal":"can","bus":0,"id":id,"age":0,"d":d});
     vec![
         json!({"signal":"mcu","format":2,"minor":1,"build":4,"slots":9,"platform":"porsche-pcm30"}),
-        can(0x311, [0, 128, 0, 0, 0, oil + 60, pressure, 40]),
-        can(0x211, [rpm & 0xff, rpm >> 8, gear, 0, (coolant + 48) * 4 / 3, 0, 0, 0]),
-        can(0x240, [0, 0, 102 - (n / 60).min(80), 113 + n / 30 % 6, 0, 0, 0, 0]),
-        can(0x300, [0, 0, 0, 0, 0, 0, 141 + n % 7, 0]),
-        can(0x66d, [0x41, 4, 0, 0, way & 0xff, way >> 8 & 0xff, 0, 0]),
-        can(0x301, [150, 3, 0, 0, 14 + n / 3600 % 10, n / 60 % 60, n % 60, 0]),
+        can(0x311, [0, 128, 0, 0, 0, raw(oil + 60.0), raw(pressure / 0.04), 40]),
+        can(0x211, [rpm & 0xff, rpm >> 8, from.1, 0, coolant >> 4, coolant << 4 & 0xff, 0, 0]),
+        can(0x240, [0, 0, raw(fuel * 2.0), raw((outside + 50.0) * 2.0), 0, 0, 0, 0]),
+        can(0x300, [0, 0, 0, 0, 0, 0, raw(volts * 10.0), 0]),
+        can(0x66d, [used & 0xff, used >> 8, 0, 0, way & 0xff, way >> 8, 0, 0]),
+        can(0x301, [150, 3, 0, 0, clock / 3600, clock / 60 % 60, clock % 60, 0]),
     ]
 }
 
