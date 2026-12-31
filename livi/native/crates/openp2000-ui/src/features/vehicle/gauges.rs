@@ -93,6 +93,9 @@ pub struct Values {
     pub throttle: Option<f32>,
     pub fuel: Option<f32>,
     pub range: Option<f32>,
+    /// l/100 km and km since the engine was started.
+    pub consumption: Option<f32>,
+    pub distance: Option<f32>,
     /// Estimated; only with a compressor.
     pub boost: Option<f32>,
     /// The car says that its engine stands still.
@@ -122,6 +125,8 @@ impl Values {
             throttle: engine(car.throttle),
             fuel: at(car.fuel, now),
             range: at(car.range, now),
+            consumption: at(car.consumption, now),
+            distance: at(car.distance, now),
             boost: None,
             off,
             flat: at(car.flat, now) == Some(true),
@@ -301,6 +306,8 @@ fn demo(t: f32) -> Values {
         throttle: Some(throttle),
         fuel: Some(38.0),
         range: Some(352.0),
+        consumption: None,
+        distance: None,
         boost: None,
         off: false,
         flat: false,

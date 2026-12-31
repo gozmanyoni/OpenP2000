@@ -362,14 +362,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn car_says(n: u32) -> Vec<Value> {
     let (oil, coolant) = (13 + (n * 2).min(110), 18 + (n * 3).min(72));
     let pressure = [55, 70, 95, 88, 62][n as usize % 5];
-    let lever = [0x70, 0x80, 0x90, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4][(n / 4).min(7) as usize];
-    let volts = 1410 + n % 7 * 5;
+    let gear = [0x80, 0x77, 0x60, 0x51, 0x52, 0x53, 0x54, 0xd5][(n / 4).min(7) as usize];
+    let rpm = (900 + n % 9 * 350) * 4;
+    let way = n * 80 / 60;
     let can = |id: u32, d: [u32; 8]| json!({"signal":"can","bus":0,"id":id,"age":0,"d":d});
     vec![
         json!({"signal":"mcu","format":2,"minor":1,"build":4,"slots":9,"platform":"porsche-pcm30"}),
         can(0x311, [0, 128, 0, 0, 0, oil + 60, pressure, 40]),
-        can(0x211, [0, 16, 128, 0, volts >> 4, volts << 4 & 0xff, lever, 0]),
-        can(0x372, [0, 0, (coolant + 48) * 4 / 3, 0, 0, 0, 0, 0]),
+        can(0x211, [rpm & 0xff, rpm >> 8, gear, 0, (coolant + 48) * 4 / 3, 0, 0, 0]),
+        can(0x240, [0, 0, 102 - (n / 60).min(80), 113 + n / 30 % 6, 0, 0, 0, 0]),
+        can(0x300, [0, 0, 0, 0, 0, 0, 141 + n % 7, 0]),
+        can(0x66d, [0x41, 4, 0, 0, way & 0xff, way >> 8 & 0xff, 0, 0]),
         can(0x301, [150, 3, 0, 0, 14 + n / 3600 % 10, n / 60 % 60, n % 60, 0]),
     ]
 }

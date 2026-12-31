@@ -31,7 +31,7 @@ pub(crate) fn gauges_only_checks(
     turn_to(ui, HomeTile::Vehicle)?;
     capture("gauges-only-home")?;
     tap(ui, "Enter")?;
-    assert_eq!((ui.global::<DrivesState>().get_page(), stop(), g.get_pages()), (DrivesPage::Gauges, 1, 2));
+    assert_eq!((ui.global::<DrivesState>().get_page(), stop(), g.get_pages()), (DrivesPage::Gauges, 1, 3));
     assert_eq!((g.get_main().number.as_str(), g.get_note().as_str()), ("--", "No car data"));
     let now = std::time::Instant::now();
     let mut later = now;
@@ -44,7 +44,10 @@ pub(crate) fn gauges_only_checks(
     };
     let engine = |oil: u8| [0, 0x80, 113, 128, 0, oil + 60, 85, 40];
     assert!(hear(0x311, engine(95)) && !hear(0x311, engine(95)), "a frame for news only");
-    assert!(hear(0x211, [0xbc, 0x10, 0x80, 0, 0x58, 0xd0, 0xa3, 0]) && hear(0x372, [0, 0, 180, 0, 0, 0, 0, 0]));
+    assert!(hear(0x211, [0xbc, 0x10, 0x53, 0, 180, 0, 0xa0, 0]));
+    for (id, d) in [(0x300, [0, 0, 0, 0, 0, 0, 142, 0]), (0x240, [0, 0, 96, 113, 0, 0, 0, 0]), (0x66d, [0x41, 0x44, 6, 0, 0x18, 0x0a, 0xd0, 4])] {
+        assert!(!hear(id, d), "no frame for what is on another page");
+    }
     assert!(hear(0x301, [0x96, 3, 0, 0, 13, 58, 4, 0]) && ui.get_clock() == "13:58", "the car's time");
     let numbers = || g.get_values().iter().map(|v| v.number.to_string()).collect::<Vec<_>>();
     assert_eq!((g.get_main().number.as_str(), numbers()), ("95", vec!["3.4".into(), "87".into(), "D3".into()]));
@@ -52,8 +55,13 @@ pub(crate) fn gauges_only_checks(
     assert!(hear(0x311, engine(125)) && g.get_note() == "Oil is hot");
     capture("gauges-only-hot")?;
     tap(ui, "Down")?;
-    assert_eq!((stop(), g.get_main().number.as_str(), numbers()), (2, "3.4", vec!["125".into(), "14.2".into(), "D3".into()]));
+    assert_eq!((stop(), g.get_main().number.as_str(), numbers()), (2, "3.4", vec!["125".into(), "1071".into(), "14.2".into()]));
     capture("gauges-only-pressure")?;
+    tap(ui, "Down")?;
+    assert_eq!((stop(), g.get_main().number.as_str(), numbers()), (3, "48", vec!["10.9".into(), "6.5".into(), "32".into()]));
+    assert!(g.get_share() == 0.75);
+    capture("gauges-only-fuel")?;
+    tap(ui, "Up")?;
     tap(ui, "Escape")?;
     assert_eq!(ui.get_page(), Page::Home, "no list with one row on the way");
     assert!(!hear(0x311, engine(95)), "nothing to draw on Home");

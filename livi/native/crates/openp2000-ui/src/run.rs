@@ -508,7 +508,7 @@ pub(crate) fn run_with_core(
                     }
                     if car.offers().phone && welcomed && let Some(core) = &client {
                         let clock = Some(clock::now_ms()).filter(|ms| *ms >= clock::PLAUSIBLE * 1000);
-                        let news = [car_feed.changed(&car.readings(), car.tank(), now), car_feed.offer(car.phone(now, clock))];
+                        let news = [car_feed.changed(&car.readings(), car.offers().tank, now), car_feed.offer(car.phone(now, clock))];
                         for values in news.into_iter().flatten() {
                             core.act(livi_core_proto::message::Action::CarSignals { values });
                         }

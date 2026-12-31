@@ -5,18 +5,21 @@
 //! What the messages of a Porsche with PCM 3.0 mean (997.2, PDK). See `decoder.rs` for how
 //! they get here; nothing is ever sent to the car. None of it goes to the phone.
 //!
-//! The bus is the one the PCM is on. Found on a 997.2 with PDK:
+//! The bus is the one the PCM is on. Found on a 997.2 with PDK, and on a drive checked against
+//! its instruments (`docs/cars/porsche-997-can.md` has more). Numbers of two bytes have the low
+//! one first:
 //!
-//! * `311` the engine: byte 5 oil temperature + 60, byte 6 oil pressure in 0.04 bar.
-//!   The layout of the drive bus's `441`, checked against the car's gauge;
+//! * `211` the engine: bytes 0 and 1 its speed in 1/4, 0 when it stands still; byte 2 the
+//!   selector lever and the gear (see `gear`); byte 4 and the upper half of 5 the coolant,
+//!   byte 4 alone in 0.75 °C from -48 on;
+//! * `240` byte 2 the fuel in 0.5 l, byte 3 outside in 0.5 °C from -50 on;
+//! * `300` byte 6 the battery in 0.1 V;
 //! * `301` the clock: bytes 4 to 6 hours, minutes, seconds. No date;
-//! * `211` byte 6 the selector lever, bytes 4 and 5 a voltage: its upper twelve bits
-//!   in 0.01 V. 7x is P and 8x R; N, D and the gear in the lower half are assumed;
+//! * `311` byte 5 oil temperature + 60, byte 6 oil pressure in 0.04 bar;
 //! * `512` the steering wheel: byte 0 its buttons, a bit each. Bytes 1 and 2 are its knobs,
 //!   as numbers; the MCU makes the right one the PCM's own knob, and Back the PCM's Back;
-//! * `372` byte 2, the coolant with the older 997's scale: a guess, and said to be one.
-//!
-//! The fuel in the tank is not found yet.
+//! * `66d` since the engine was started: the lower 14 bits of bytes 0 and 1 the consumption in
+//!   0.01 l/100 km (all set: none yet), bytes 4 and 5 the way in 1/80 km.
 
 use std::time::Instant;
 
@@ -27,14 +30,18 @@ pub const PLATFORM: &str = "porsche-pcm30";
 
 /// How long a value is good, in s: the MCU says each again within 5 s.
 const LIFE: u64 = 10;
+/// The same for what changes slowly.
+const SLOW: u64 = 30;
 
 const OFFERS: Offers = Offers {
     pages: &[
         GaugePage { main: Gauge::Oil, others: &[Gauge::OilPressure, Gauge::Coolant, Gauge::Gear] },
-        GaugePage { main: Gauge::OilPressure, others: &[Gauge::Oil, Gauge::Battery, Gauge::Gear] },
+        GaugePage { main: Gauge::OilPressure, others: &[Gauge::Oil, Gauge::EngineSpeed, Gauge::Battery] },
+        GaugePage { main: Gauge::Fuel, others: &[Gauge::Consumption, Gauge::Outside, Gauge::Distance] },
     ],
-    guesses: &[Gauge::Coolant],
     oil: Some((80.0, 120.0)),
+    // (67 with four-wheel drive; only for the bar)
+    tank: 64.0,
     buttons: true,
     radio_hears: true,
     ..GAUGES
@@ -66,7 +73,7 @@ impl Decoder for Porsche {
     }
 
     fn list(&self, for_: For, _now: Instant) -> Vec<Entry> {
-        let mut list = vec![of_car(0x311, 10), of_car(0x211, 5), of_car(0x301, 50), of_car(0x372, 20)];
+        let mut list = vec![of_car(0x211, 3), of_car(0x311, 10), of_car(0x300, 20), of_car(0x240, 50), of_car(0x66d, 50), of_car(0x301, 50)];
         if for_.buttons != Holds::None {
             list.push(of_car(WHEEL, 1));
         }
@@ -92,11 +99,21 @@ impl Decoder for Porsche {
                 r.pressure = m.good(f32::from(d[6]) * 0.04, LIFE).filter(|_| d[6] != 0xff);
             }
             (0, 0x211, 8) => {
-                let raw = u16::from_be_bytes([d[4], d[5]]) >> 4;
-                r.battery = m.good(f32::from(raw) / 100.0, LIFE).filter(|_| raw != 0xfff);
-                r.gear = m.good(gear(d[6]), LIFE);
+                let (rpm, coolant) = (word(d[0], d[1]), u16::from_be_bytes([d[4], d[5]]) >> 4);
+                r.rpm = m.good(f32::from(rpm) / 4.0, LIFE).filter(|_| rpm != 0xffff);
+                r.coolant = m.good(f32::from(coolant) * 0.75 / 16.0 - 48.0, LIFE).filter(|_| coolant != 0xfff);
+                r.gear = m.good(gear(d[2]), LIFE);
             }
-            (0, 0x372, 8) => r.coolant = m.good(f32::from(d[2]) * 0.75 - 48.0, LIFE).filter(|_| d[2] != 0xff),
+            (0, 0x240, 8) => {
+                r.fuel = m.good(f32::from(d[2]) / 2.0, SLOW).filter(|_| d[2] != 0xff);
+                r.outside = m.good(f32::from(d[3]) / 2.0 - 50.0, SLOW).filter(|_| d[3] != 0xff);
+            }
+            (0, 0x300, 8) => r.battery = m.good(f32::from(d[6]) / 10.0, LIFE).filter(|_| d[6] != 0xff),
+            (0, 0x66d, 8) => {
+                let (consumption, way) = (word(d[0], d[1]) & 0x3fff, word(d[4], d[5]));
+                r.consumption = m.good(f32::from(consumption) / 100.0, SLOW).filter(|_| consumption != 0x3fff);
+                r.distance = m.good(f32::from(way) / 80.0, SLOW).filter(|_| way != 0xffff);
+            }
             (0, 0x301, 8) if d[4] < 24 && d[5] < 60 && d[6] < 60 => {
                 self.clock = Some(CarClock::new(u64::from(d[4]) * 3600 + u64::from(d[5]) * 60 + u64::from(d[6]), m.sent));
             }
@@ -114,14 +131,26 @@ impl Decoder for Porsche {
     }
 }
 
-fn gear(lever: u8) -> Gear {
-    match (lever >> 4, lever & 15) {
-        (7, _) => Gear::Park,
-        (8, _) => Gear::Reverse,
-        (9, _) => Gear::Neutral,
-        (0xa, 0) => Gear::Drive(None),
-        (0xa, n @ 1..=7) => Gear::Drive(Some(n)),
-        _ => Gear::Other(lever),
+fn word(low: u8, high: u8) -> u16 {
+    u16::from_le_bytes([low, high])
+}
+
+/// The lever in the upper half, the gear in the lower. All were seen but N, which is 6 on the
+/// drive bus with the same numbers else.
+fn gear(byte: u8) -> Gear {
+    let gear = match byte & 15 {
+        n @ 1..=5 => Some(n),
+        8 => Some(6),
+        9 => Some(7),
+        _ => None,
+    };
+    match byte >> 4 {
+        5 => Gear::Drive(gear),
+        6 => Gear::Neutral,
+        7 => Gear::Reverse,
+        8 => Gear::Park,
+        0xd => Gear::Manual(gear),
+        _ => Gear::Other(byte),
     }
 }
 
@@ -132,7 +161,22 @@ mod tests {
     use crate::testing::message;
     use std::time::Duration;
 
-    const START: [(u32, &str); 3] = [(0x311, "00 80 71 80 00 49 37 28"), (0x211, "bc 10 80 00 5c 50 70 00"), (0x372, "00 00 59 77 00 00 00 00")];
+    /// Just after a cold start.
+    const START: [(u32, &str); 5] = [
+        (0x311, "00 80 71 80 00 49 37 28"),
+        (0x211, "bc 10 80 00 5c 50 70 00"),
+        (0x240, "fe 4f 66 7f 00 00 0f 00"),
+        (0x300, "75 00 79 65 35 18 94 00"),
+        (0x66d, "ff bf 10 00 00 00 f0 1f"),
+    ];
+    /// After half an hour's drive.
+    const WARM: [(u32, &str); 5] = [
+        (0x311, "00 80 71 80 00 8b 26 28"),
+        (0x211, "a0 0a 51 00 b0 00 a0 00"),
+        (0x240, "1c 46 60 71 b4 00 03 00"),
+        (0x300, "75 00 79 65 35 18 93 00"),
+        (0x66d, "41 44 06 00 18 0a d0 04"),
+    ];
 
     fn car(lines: &[(u32, &str)], now: Instant) -> Porsche {
         let mut car = Porsche::default();
@@ -140,25 +184,40 @@ mod tests {
         car
     }
 
-    /// Oil temperature and pressure, coolant, battery, lever.
-    fn said(car: &Porsche, now: Instant) -> (Option<f32>, Option<f32>, Option<f32>, Option<f32>, Option<String>) {
+    /// Engine speed, oil temperature and pressure, coolant, battery, fuel, outside, consumption,
+    /// way; and the gear.
+    fn said(car: &Porsche, now: Instant) -> ([Option<f32>; 9], Option<String>) {
         let r = car.readings();
-        let short = |v| at(v, now).map(|v: f32| (v * 100.0).round() / 100.0);
-        (short(r.oil), short(r.pressure), short(r.coolant), short(r.battery), at(r.gear, now).map(|g| g.to_string()))
+        let all = [r.rpm, r.oil, r.pressure, r.coolant, r.battery, r.fuel, r.outside, r.consumption, r.distance];
+        (all.map(|v| at(v, now).map(|v: f32| (v * 100.0).round() / 100.0)), at(r.gear, now).map(|g| g.to_string()))
     }
 
     #[test]
-    fn the_recorded_start_of_a_car() {
+    fn a_recorded_start_and_the_end_of_a_drive() {
         let t = Instant::now() + Duration::from_secs(1000);
-        assert_eq!(said(&car(&START, t), t), (Some(13.0), Some(2.2), Some(18.75), Some(14.77), Some("P".into())));
+        let (values, gear) = said(&car(&START, t), t);
+        assert_eq!(values, [Some(1071.0), Some(13.0), Some(2.2), Some(21.23), Some(14.8), Some(51.0), Some(13.5), None, Some(0.0)]);
+        assert_eq!(gear.as_deref(), Some("P"));
+        let (values, gear) = said(&car(&WARM, t), t);
+        assert_eq!(values, [Some(680.0), Some(79.0), Some(1.52), Some(84.0), Some(14.7), Some(48.0), Some(6.5), Some(10.89), Some(32.3)]);
+        assert_eq!(gear.as_deref(), Some("D1"));
+    }
+
+    #[test]
+    fn the_engine_stands_still() {
+        let t = Instant::now() + Duration::from_secs(1000);
+        let r = car(&[(0x211, "00 00 80 c0 51 90 70 00")], t).readings();
+        assert_eq!((at(r.rpm, t), at(r.gear, t)), (Some(0.0), Some(Gear::Park)));
     }
 
     #[test]
     fn nothing_heard_or_too_old_is_not_known() {
         let t = Instant::now() + Duration::from_secs(1000);
         let car = car(&START, t);
-        assert!(said(&car, t + Duration::from_secs(LIFE - 1)).0.is_some());
-        assert_eq!(said(&car, t + Duration::from_secs(LIFE)), (None, None, None, None, None));
+        let known = |after| said(&car, t + Duration::from_secs(after)).0.map(|v| v.is_some());
+        assert_eq!(known(LIFE - 1), [true, true, true, true, true, true, true, false, true]);
+        assert_eq!(known(LIFE), [false, false, false, false, false, true, true, false, true]);
+        assert_eq!(said(&car, t + Duration::from_secs(SLOW)), ([None; 9], None));
         assert_eq!(Porsche::default().readings(), Readings::default());
     }
 
@@ -169,14 +228,16 @@ mod tests {
         for (bus, id, hex) in [(1, 0x311, START[0].1), (0, 0x311, "00 80 71 80 00 49"), (0, 0x301, "96 03 00 00 18 00 00 00"), (0, 0x312, START[0].1)] {
             assert_eq!(car.hear(&message(bus, id, 0, hex, t), t), News::Nothing);
         }
-        car.hear(&message(0, 0x311, 0, "00 80 71 80 00 ff ff 28", t), t);
+        for id in [0x311, 0x240, 0x300, 0x66d] {
+            car.hear(&message(0, id, 0, "ff ff ff ff ff ff ff ff", t), t);
+        }
         assert_eq!((car.readings(), car.clock()), (Readings::default(), None));
     }
 
     #[test]
-    fn the_lever() {
-        let said = [0x70, 0x80, 0x90, 0xa0, 0xa3, 0xa9, 0xb1].map(|lever| gear(lever).to_string());
-        assert_eq!(said, ["P", "R", "N", "D", "D3", "xA9", "xB1"]);
+    fn the_lever_and_the_gear() {
+        let said = [0x80, 0x77, 0x60, 0x50, 0x53, 0x58, 0x59, 0xd5, 0xd0, 0xf0].map(|byte| gear(byte).to_string());
+        assert_eq!(said, ["P", "R", "N", "D", "D3", "D6", "D7", "M5", "M", "xF0"]);
     }
 
     #[test]
@@ -191,7 +252,7 @@ mod tests {
     fn the_wheels_buttons() {
         let (t, car) = (Instant::now(), Porsche::default());
         let of = |buttons| car.list(For { buttons, ..For::default() }, t);
-        assert!(of(Holds::Wheel)[..4] == of(Holds::None)[..], "the others keep their places");
+        assert!(of(Holds::Wheel).starts_with(&of(Holds::None)), "the others keep their places");
         assert_eq!(of(Holds::Wheel).last().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)));
         assert!(of(Holds::Controller).len() <= 9, "the MCU's places");
         assert!(car.button_bits(Holds::None).is_empty() && car.button_bits(Holds::Wheel).iter().all(|b| b.bit & 0x04 == 0), "never Back");

@@ -139,9 +139,13 @@ impl Bmw {
     }
 }
 
+/// The tank is an E90's with a six cylinder engine; an M3 has 63 l. Only for "low", which
+/// LIVI says below 10 %.
+const OFFERS: Offers = Offers { tank: 61.0, ..decoder::ALL };
+
 impl Decoder for Bmw {
     fn offers(&self) -> &'static Offers {
-        &decoder::ALL
+        &OFFERS
     }
 
     fn list(&self, for_: For, now: Instant) -> Vec<Entry> {
@@ -267,12 +271,6 @@ impl Decoder for Bmw {
     }
 
     /// The check control messages; not known while not all of the list has come.
-    /// An E90's with a six cylinder engine; an M3 has 63 l. Only for "low", which
-    /// LIVI says below 10 %.
-    fn tank(&self) -> f32 {
-        61.0
-    }
-
     fn warnings(&self, now: Instant) -> Option<Vec<u16>> {
         let mut codes = self.listed(now);
         // (the monitor's own word, should the list not have it)

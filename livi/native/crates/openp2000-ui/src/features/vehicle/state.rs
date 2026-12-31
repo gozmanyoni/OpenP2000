@@ -123,8 +123,8 @@ mod tests {
     fn as_many_pages_as_the_car_has() {
         let env = Env { offers: Porsche::default().offers(), ..env(Instant::now()) };
         let mut s = State::default();
-        assert_eq!(s.pages(&env), 2);
-        assert_eq!(s.reduce(Event::At(7), &env), Some(Effect::Page(1)));
+        assert_eq!(s.pages(&env), 3);
+        assert_eq!(s.reduce(Event::At(7), &env), Some(Effect::Page(2)));
         assert_eq!(s.reduce(Event::Turned { on: true }, &env), Some(Effect::Leave));
     }
 

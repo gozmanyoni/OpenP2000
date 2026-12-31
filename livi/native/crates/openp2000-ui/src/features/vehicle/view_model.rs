@@ -66,11 +66,14 @@ fn value(gauge: Gauge, v: &Values) -> (&'static str, String, &'static str) {
         Gauge::Boost => ("Boost est.", tenths(v.boost), "psi"),
         Gauge::Range => ("Range", whole(v.range), "km"),
         Gauge::Fuel => ("Fuel", whole(v.fuel), "L"),
+        Gauge::EngineSpeed => ("Engine speed", whole(v.rpm), "rpm"),
+        Gauge::Consumption => ("Consumption", tenths(v.consumption), "L/100 km"),
+        Gauge::Distance => ("Since start", whole(v.distance), "km"),
     }
 }
 
 /// How far the bar of a large value reaches.
-fn share(gauge: Gauge, v: &Values, blower: Option<(Blower, u8)>) -> Option<f32> {
+fn share(gauge: Gauge, v: &Values, blower: Option<(Blower, u8)>, tank: f32) -> Option<f32> {
     let part = |v: Option<f32>, all: f32| Some((v.unwrap_or(0.0) / all).clamp(0.0, 1.0));
     match gauge {
         Gauge::Oil => part(v.oil, 150.0),
@@ -78,6 +81,7 @@ fn share(gauge: Gauge, v: &Values, blower: Option<(Blower, u8)>) -> Option<f32> 
         Gauge::Coolant => part(v.coolant.map(|c| c - 40.0), 90.0),
         Gauge::Power => part(v.throttle, 100.0),
         Gauge::Boost => part(v.boost, f32::from(blower.map_or(1, |b| b.1))),
+        Gauge::Fuel => part(v.fuel, tank),
         _ => None,
     }
 }
@@ -94,7 +98,6 @@ impl Sheet {
             let (label, number, unit) = value(gauge, &v);
             let label = match gauge {
                 Gauge::Oil if large => "Oil temperature".into(),
-                _ if env.offers.guesses.contains(&gauge) => format!("{label} (guess)"),
                 _ => label.into(),
             };
             Shown { label, number, unit }
@@ -114,7 +117,7 @@ impl Sheet {
             page: state.page,
             pages: all.len(),
             main: shown(page.main, true),
-            share: share(page.main, &v, env.blower),
+            share: share(page.main, &v, env.blower, env.offers.tank),
             values: page.others.iter().map(|gauge| shown(*gauge, false)).collect(),
             note,
         }
@@ -163,13 +166,15 @@ mod tests {
         let mut car = Porsche::default();
         let env = Env { now, offers: car.offers(), blower: None, red: None, made_up: None };
         let mut heard = |oil: u8, page| {
-            for (id, hex) in [(0x311, format!("00 80 71 80 00 {:02x} 55 28", oil + 60)), (0x211, "bc 10 80 00 58 d0 a3 00".into())] {
+            for (id, hex) in [(0x311, format!("00 80 71 80 00 {:02x} 55 28", oil + 60)), (0x211, "bc 10 53 00 b4 00 a0 00".into()), (0x300, "75 00 79 65 35 18 8e 00".into()), (0x240, "1c 46 60 71 b4 00 03 00".into()), (0x66d, "41 44 06 00 18 0a d0 04".into())] {
                 car.hear(&message(0, id, 0, &hex, now), now);
             }
             Sheet::of(&State { heard: Some((car.readings(), Board::default())), page, ..State::default() }, &env)
         };
-        assert_eq!(says(&heard(95, 0)), "Oil temperature 95\u{b0}C | Oil pressure 3.4bar, Coolant (guess) --\u{b0}C, Gear D3 | ");
-        assert_eq!(says(&heard(95, 1)), "Oil pressure 3.4bar | Oil 95\u{b0}C, Battery 14.2V, Gear D3 | ");
+        assert_eq!(says(&heard(95, 0)), "Oil temperature 95\u{b0}C | Oil pressure 3.4bar, Coolant 87\u{b0}C, Gear D3 | ");
+        assert_eq!(says(&heard(95, 1)), "Oil pressure 3.4bar | Oil 95\u{b0}C, Engine speed 1071rpm, Battery 14.2V | ");
+        assert_eq!(says(&heard(95, 2)), "Fuel 48L | Consumption 10.9L/100 km, Outside 6.5\u{b0}C, Since start 32km | ");
+        assert_eq!(heard(95, 2).share, Some(0.75));
         assert_eq!([79, 80, 119, 120].map(|c| heard(c, 0).note), ["Oil is cold", "", "", "Oil is hot"]);
         assert_eq!([75, 170].map(|c| heard(c, 0).share), [Some(0.5), Some(1.0)]);
         assert!(car.list(For::default(), now).len() > 3);

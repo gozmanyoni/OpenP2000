@@ -11,11 +11,11 @@ about the **drive bus**, which the unit does not see. The two tables must not be
 
 | Label | Meaning |
 | --- | --- |
-| **measured** | Recorded on one car, a 997.2 with PDK, on 2026-12-30, and it fits what the car showed. |
+| **measured** | Recorded on one car, a 997.2 with PDK, on 2026-12-30 and on a drive of half an hour on 2026-12-31, and it fits what the car showed. |
 | **likely** | Recorded on that car, but the meaning or the scale was not checked against the car. |
 | **forum** | From owners' posts (sources below), not checked by us. |
 
-Ids are hexadecimal, bytes count from 0.
+Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one first.
 
 ## Display bus: what the unit receives
 
@@ -27,24 +27,40 @@ Ids are hexadecimal, bytes count from 0.
 | `512` | 2 | right knob: `01` pressed, `04` a step up | measured |
 | `512` | 2 | `06`: probably a step down | likely |
 | `301` | 4, 5, 6 | the car's clock: hours, minutes, seconds. No date is known | measured |
-| `311` | 6 | oil pressure, x 0.04 bar: 0 with the engine off, 1.6 to 2.2 bar just after a cold start | measured, against the car's gauge |
-| `311` | 5 | oil temperature, x - 60 °C on a 997.2. Read once with a cold engine: 13 °C, as in the garage | likely |
+| `211` | 0, 1 | engine speed, / 4; 0 when it stands still | measured |
+| `211` | 2, upper half | selector lever: `5` D, `7` R, `8` P, `D` manual | measured |
+| `211` | 2, upper half | `6`: N, as in `440` on the drive bus | not seen yet |
+| `211` | 2, lower half | gear: 1 to 5, `8` sixth, `9` seventh | measured: the lever; likely: the gears |
+| `211` | 4, and the upper half of 5 | coolant: byte 4 x 0.75 - 48 °C, the half byte its sixteenths | measured, at 45, 63 and 84 °C |
+| `211` | 6 | the lever again: `70` P, `80` R, `A0` D, `20` manual | measured |
+| `212` | 0 to 7 | speed of the four wheels, two bytes each, / 100 km/h | measured; which wheel is which is open |
+| `240` | 2 | fuel in the tank, / 2 l | measured, against the gauge |
+| `240` | 3 | outside temperature, / 2 - 50 °C; also `304` byte 0 | measured |
+| `270` | 0, 1, 2 | the clock again | likely |
+| `300` | 6 | battery, / 10 V: 9.3 while starting, 14.8 with the engine running | likely |
+| `301` | 0, 1 | trip counter, / 10 km | measured |
+| `311` | 6 | oil pressure, x 0.04 bar: 0 with the engine off, 1.6 to 2.2 bar just after a cold start | measured |
+| `311` | 5 | oil temperature, x - 60 °C on a 997.2 | measured, at 13 and 79 °C |
 | `311` | 1, bit 7 | the engine runs | likely |
 | `311` | 2, 3 | two counters of the fuel used | likely |
 | `311` | 7 | engine compartment, see `441` below; read `28` cold | likely |
-| `211` | 6 | selector lever: `80` is R (the camera follows it), `70` was read parked | measured |
-| `211` | 6 | N, D and the gears | not seen yet |
-| `211` | 4, 5 | battery, the upper 12 bits x 0.01 V: 13.1 to 13.2 on a charger, 14.8 with the engine running | likely |
-| `211` | 0, 1 | engine speed, low byte first, / 4: 1071 just after the start | likely |
+| `503` | 2, bits 4 and 7 | Sport is on; not the PASM, which was switched back at once | likely, seen once |
+| `66c` | 0 to 7 | the same as `66d` over the long term | measured: consumption |
+| `66d` | 0, 1 | since the start, consumption: the lower 14 bits / 100 l/100 km; all set: none yet | likely |
+| `66d` | 1, 2 | since the start, minutes: byte 2 x 4 + the upper two bits of byte 1 | likely |
+| `66d` | 4, 5 | since the start, way, / 80 km | likely |
+| `66d` | 6, 7 | since the start, average speed, / 20 km/h | likely |
+| `372` | 0, 1 | speed, / 50 km/h | likely |
 | `371` | 4 to 6 | odometer in km, low byte first | likely |
-| `372` | 2 | coolant, x 0.75 - 48 °C: **a guess**, it moved by one step only | likely |
 | `370` | 2 | steering angle | from the original MCU firmware |
 | `304` | 3 | lights and turn signals | from the original MCU firmware |
 | `503` | 4 | light sensor on the dashboard, 0 to 188; it is on the bus | forum |
 
 `311` has the same layout as `441` on the drive bus, which is how its fields were found.
 
-**Not found yet:** fuel in the tank, coolant for certain, speed.
+**Not found yet:** the range that is left, the PASM, the doors.
+
+**Corrected on 2026-12-31:** `211` bytes 4 and 5 were taken for the battery and `372` byte 2 for the coolant. Both were wrong.
 
 **All 38 ids heard** with the ignition on: `100 101 103 110 111 211 212 240 270 290 300 301 304 305 310 311 361
 370 371 372 461 503 512 541 542 603 60f 622 62b 62f 66a 66c 66d 681 682 700 70b 715`.
@@ -73,7 +89,7 @@ The unit does not receive these. They help to recognise the same fields on the d
 | `44C` | 1, 2 | speed, low byte first, / 100: one owner reports that it does not work | 997.1, 987.2 |
 | `502` | 3 | light sensor in the instruments, 0 to 250 | 997.2 |
 
-- The lever's codes in `440` are not those of `211` on the display bus: there R is `8`.
+- The lever and the gear in `440` byte 1 have the codes of `211` byte 2 on the display bus, except manual: `D` there.
 - `311` byte 7 read `28`, so x is 20: 12 °C by the .1's formula and 30 °C by the .2's, in a garage at about
   13 °C. Which one holds for this car is open.
 - The OBD socket carries no broadcasts, only answers to requests.

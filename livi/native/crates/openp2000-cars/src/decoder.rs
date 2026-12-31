@@ -108,6 +108,9 @@ pub struct Readings {
     pub fuel: Option<Timed<f32>>,
     /// km.
     pub range: Option<Timed<f32>>,
+    /// l/100 km and km since the engine was started.
+    pub consumption: Option<Timed<f32>>,
+    pub distance: Option<Timed<f32>>,
     /// A tyre is flat, by the car's own monitor.
     pub flat: Option<Timed<bool>>,
 }
@@ -119,6 +122,8 @@ pub enum Gear {
     Reverse,
     Neutral,
     Drive(Option<u8>),
+    /// The driver changes the gears.
+    Manual(Option<u8>),
     /// Not known: the car's own byte, so that it can be read off.
     Other(u8),
 }
@@ -131,6 +136,8 @@ impl std::fmt::Display for Gear {
             Self::Neutral => f.write_str("N"),
             Self::Drive(None) => f.write_str("D"),
             Self::Drive(Some(gear)) => write!(f, "D{gear}"),
+            Self::Manual(None) => f.write_str("M"),
+            Self::Manual(Some(gear)) => write!(f, "M{gear}"),
             Self::Other(byte) => write!(f, "x{byte:02X}"),
         }
     }
@@ -322,6 +329,10 @@ pub enum Gauge {
     Boost,
     Range,
     Fuel,
+    EngineSpeed,
+    /// Since the engine was started, as the next.
+    Consumption,
+    Distance,
 }
 
 /// One large value with a bar, the others beside it: three, or six on a wide screen.
@@ -336,10 +347,10 @@ pub struct GaugePage {
 pub struct Offers {
     /// The gauges' pages; empty: the interface's own, which need nearly all [`Readings`].
     pub pages: &'static [GaugePage],
-    /// Those whose place in the messages is a guess; the page says so.
-    pub guesses: &'static [Gauge],
     /// The oil is called cold below the first, hot from the second on, °C.
     pub oil: Option<(f32, f32)>,
+    /// How much fuel the tank holds, in l.
+    pub tank: f32,
     /// Engine speed, torque and pedal: the engine and a supercharger can be chosen.
     pub engine: bool,
     /// Its motion: drive recorder and timers.
@@ -358,7 +369,7 @@ pub struct Offers {
 
 /// All there is.
 pub const ALL: Offers =
-    Offers { pages: &[], guesses: &[], oil: None, engine: true, drives: true, faults: true, warnings: true, buttons: true, radio_hears: false, phone: true };
+    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, radio_hears: false, phone: true };
 
 /// Gauges and no more: a car names what it has besides.
 pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, ..ALL };
@@ -392,10 +403,6 @@ pub trait Decoder {
     /// The time of day, once the car has said it.
     fn clock(&self) -> Option<CarClock> {
         None
-    }
-    /// How much fuel the tank holds, in l.
-    fn tank(&self) -> f32 {
-        f32::INFINITY
     }
     /// The numbers of the warnings the car shows now; `None` while that is not known.
     fn warnings(&self, _now: Instant) -> Option<Vec<u16>> {
