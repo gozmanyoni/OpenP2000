@@ -3,13 +3,12 @@
 // Additional terms: see NOTICE
 
 import { Amber } from "amber.slint";
-import { Art, Theme, Ui } from "theme.slint";
-import { CompactHeader } from "top_bar.slint";
+import { Art, Icons, Theme, Ui } from "theme.slint";
+import { PageHeader } from "top_bar.slint";
 import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
 import { VideoControls, VideoHeld } from "video_controls.slint";
 import { Focus } from "focus.slint";
 import { NoticeCard } from "notice.slint";
-import { Metrics } from "settings/metrics.slint";
 
 export enum TouchPhase { down, move, up, cancel }
 
@@ -38,12 +37,8 @@ export component ProjectionPage inherits Rectangle {
     // OpenP2000 (fork only): the settings pages' back chevron, the first knob stop, while no
     // phone streams (the phone's picture then has the whole page). Off by default.
     in property <bool> can-back;
-    // The wide page's title: "Phone", or what the connected phone runs.
+    // The title: "Phone", or what the connected phone runs.
     in property <string> phone-name: "Phone";
-    // The small panel's page is Android Auto's (its Home has a tile for each).
-    in property <bool> android;
-    // ... and the other one runs.
-    in property <bool> other;
     callback back();
 
     background: root.streaming ? transparent : Theme.background;
@@ -103,24 +98,17 @@ export component ProjectionPage inherits Rectangle {
     }
 
     if !root.streaming && root.can-back && Ui.compact: Rectangle {
-        CompactHeader {
-            x: 0px;
-            y: 0px;
-            title: root.android ? "Android Auto" : "CarPlay";
-            back-focused: Focus.main(0);
-            back => { root.back(); }
-        }
+        property <bool> android: root.phone-name == "Android Auto";
+        property <bool> carplay: root.phone-name == "CarPlay";
         NoticeCard {
             x: Ui.margin;
             y: Ui.top-row;
             width: parent.width - 2 * Ui.margin;
             height: parent.height - self.y;
-            icon: root.android ? Art.android-auto : Art.carplay;
-            tint: root.android ? Art.android-auto-tint : Art.carplay-tint;
-            title: root.other ? (root.android ? "CarPlay is running" : "Android Auto is running")
-                : root.waiting ? "Connecting…" : "No phone connected";
-            text: root.other ? "Choose another phone in Settings > Connections."
-                : root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
+            icon: parent.android ? Art.android-auto : parent.carplay ? Art.carplay : Icons.phone;
+            tint: parent.android ? Art.android-auto-tint : parent.carplay ? Art.carplay-tint : Theme.text;
+            title: root.waiting ? "Connecting…" : "No phone connected";
+            text: root.waiting ? "Phone connected" : "Pair it from the phone's Bluetooth settings.";
         }
     }
     if !root.streaming && root.can-back && !Ui.compact: Rectangle {
@@ -132,21 +120,12 @@ export component ProjectionPage inherits Rectangle {
             source: Amber.illustration("CarPlay");
         }
         Text {
-            x: Metrics.pad-x + Metrics.slot-left + 8px;
-            y: Metrics.pad-top;
-            height: Metrics.header-h;
-            text: root.phone-name;
-            font-size: Metrics.title-px;
-            vertical-alignment: center;
-            color: Theme.text;
-        }
-        Text {
             x: parent.width * 0.055;
             width: parent.width * 0.40;
             y: parent.height * 0.31;
             height: parent.height * 0.22;
             text: root.waiting ? "Connecting…" : "Connect your phone";
-            font-size: min(58px * Ui.nbt-scale, root.width * 0.045);
+            font-size: min(58px * Ui.nbt-scale, root.width * 0.04);
             font-weight: Theme.weight-bold;
             vertical-alignment: center;
             overflow: elide;
@@ -191,19 +170,11 @@ export component ProjectionPage inherits Rectangle {
         }
     }
 
-    if root.can-back && !root.streaming && !Ui.compact: Rectangle {
-        x: Metrics.pad-x + 0.5rem;
-        y: Metrics.pad-top;
-        width: Metrics.slot-left;
-        height: Metrics.header-h;
-        Image {
-            width: Metrics.icon-px;
-            height: Metrics.icon-px;
-            source: @image-url("icons/ArrowBackIosOutlined.svg");
-            colorize: back-touch.has-hover || back-touch.pressed || Focus.main(0) ? Theme.primary : Theme.text;
-        }
-        back-touch := TouchArea {
-            clicked => { root.back(); }
-        }
+    if root.can-back && !root.streaming: PageHeader {
+        x: 0px;
+        y: 0px;
+        title: root.phone-name;
+        back-focused: Focus.main(0);
+        back => { root.back(); }
     }
 }

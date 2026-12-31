@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::settings::node::{Kind, Label, Node, number_choice};
-use crate::settings::{buttons, camera_format, camera_view, drives, faults, reverse_volume, telemetry, tyres, view::Change};
+use crate::settings::{buttons, camera_format, camera_view, car_picture, drives, faults, reverse_volume, telemetry, tyres, view::Change};
 
 pub const VAR_FILE: &str = "/var/lib/openp2000/car-settings.conf";
 pub const ETC_FILE: &str = "/etc/openp2000/car-settings.conf";
@@ -276,8 +276,8 @@ pub fn is_page(node: &Node) -> bool {
     }
 }
 
-/// `state` with the current values under `config.mcuCar`, and those of two rows
-/// of the same page: the tyres in Home's picture (`settings::tyres`) and the
+/// `state` with the current values under `config.mcuCar`, and those of rows
+/// of the same page: the car and the tyres in Home's picture (`settings::tyres`) and the
 /// camera's format and picture (`settings::camera_format`, `camera_view`).
 pub fn with_values(state: &Value) -> Value {
     let mut out = state.clone();
@@ -293,6 +293,7 @@ pub fn with_values(state: &Value) -> Value {
         out["config"] = json!({});
     }
     out["config"][CONFIG_KEY] = Value::Object(object);
+    out["config"][car_picture::CONFIG_KEY] = car_picture::value();
     if tyres::available() {
         out["config"][tyres::CONFIG_KEY] = tyres::value();
     }

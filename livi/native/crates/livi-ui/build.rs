@@ -151,13 +151,14 @@ fn main() {
 
     // OpenP2000: the phone logos, the pictures on Home and the font, where this
     // machine has its own (not in the repository, ui/assets/README.md); without
-    // them the UI has icons, two pictures of a car and Roboto.
+    // them the UI has icons, its own pictures of a car and Roboto.
     let assets = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("ui/assets");
     println!("cargo:rerun-if-changed={}", assets.display());
     let mut logos = String::new();
     for (name, file) in [
         ("CARPLAY", "carplay.png"),
         ("ANDROID_AUTO", "android-auto.png"),
+        ("HOME_SEDAN", "home-sedan.png"),
         ("HOME_SUMMER", "home-summer.png"),
         ("HOME_WINTER", "home-winter.png"),
     ] {

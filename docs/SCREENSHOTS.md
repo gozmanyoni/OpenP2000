@@ -1,12 +1,70 @@
 # Screenshots
 
 None of these were taken in the car. The unit's screens come from the UI
-simulator at the unit's resolution (1280x480); the web interface shots come
+simulator at the unit's resolution (1280x480, others where it says so); the web interface shots come
 from the web interface running on my Mac against a mock unit
 (`kernel-boot/k612/webui/run-mock.sh`), so the values shown are made up. What
 works on the car is in [STATUS.md](STATUS.md).
 
 ## The unit's screen
+
+### One interface for every screen (not released yet)
+
+Home, Vehicle and the settings are the same on every screen; they differ in size, and in look by car. Only
+1280x480 (BMW CIC) and 400x240 (Porsche PCM 3.0) have a car profile; the other two show that the layout
+fits. The gauges and the recorder need [the MCU extension](https://github.com/ygoz88/openp2000-mcu), which exists
+for the BMW CIC only: **a PCM 3.0 does not show Vehicle today**, its pictures here were made with it switched on.
+All values are made up.
+
+**1280x480**
+
+| What is playing | With the gauges (the panel is set into the picture) |
+| --- | --- |
+| <img src="images/ui-home-playing.png" width="420" alt="A car at the left, a song with its cover at the right, a bar with Phone, Media and Settings"> | <img src="images/ui-telemetry-home.png" width="420" alt="The car, the bar with Phone, Media, Vehicle and Settings, and the gauges at the right"> |
+
+| While a drive is recorded | One drive, by day |
+| --- | --- |
+| <img src="images/ui-home-recording.png" width="420" alt="The Vehicle entry says Recording and has a red dot"> | <img src="images/ui-one-drive-day.png" width="420" alt="Speed over time with a cursor, and six figures"> |
+
+Settings > Car > Home picture: Sedan (above, a placeholder drawing), Sports car, No car.
+
+| Sports car | No car |
+| --- | --- |
+| <img src="images/ui-home-picture-sports.png" width="420" alt="Home with a dark sports car"> | <img src="images/ui-home-picture-none.png" width="420" alt="Home with the OpenP2000 ring in place of a car"> |
+
+**400x240**
+
+| Home | Gauges |
+| --- | --- |
+| <img src="images/ui-400-home.png" width="400" alt="Home with a car and the bar"> | <img src="images/ui-400-gauges.png" width="400" alt="Gauges as a page of Vehicle"> |
+
+| Recording | Drives |
+| --- | --- |
+| <img src="images/ui-400-live.png" width="400" alt="Speed large, engine speed as a bar, lap times"> | <img src="images/ui-400-drives.png" width="400" alt="List of drives"> |
+
+| The recorder's second half | One drive |
+| --- | --- |
+| <img src="images/ui-400-live-second.png" width="400" alt="Engine speed, power, force, temperatures and the last lap, with New lap and Stop"> | <img src="images/ui-400-one-drive.png" width="400" alt="Speed over time and six figures"> |
+
+**800x480**
+
+| Home | Gauges |
+| --- | --- |
+| <img src="images/ui-800-home.png" width="400" alt="Home with a car and the bar"> | <img src="images/ui-800-gauges.png" width="400" alt="Gauges as a page of Vehicle"> |
+
+| Recording | Drives |
+| --- | --- |
+| <img src="images/ui-800-live.png" width="400" alt="Speed large, engine speed as a bar, lap times"> | <img src="images/ui-800-drives.png" width="400" alt="List of drives"> |
+
+**640x240**
+
+| Home | Gauges |
+| --- | --- |
+| <img src="images/ui-640-home.png" width="420" alt="Home with a car and the bar"> | <img src="images/ui-640-gauges.png" width="420" alt="Gauges as a page of Vehicle"> |
+
+| Recording | Drives |
+| --- | --- |
+| <img src="images/ui-640-live.png" width="420" alt="Speed large, engine speed as a bar, lap times"> | <img src="images/ui-640-drives.png" width="420" alt="List of drives"> |
 
 ### Drive recorder (0.14.0)
 
@@ -76,7 +134,7 @@ boost is an estimate.
 | Original MCU firmware | With the MCU extension |
 | --- | --- |
 | <img src="images/ui-no-telemetry-carplay.png" width="420" alt="The phone's picture over the whole screen"> | <img src="images/ui-telemetry-carplay.png" width="420" alt="Gauges at the right of the phone picture: engine speed, temperatures, power, torque, fuel, range, estimated boost, battery and throttle"> |
-| <img src="images/ui-no-telemetry-home.png" width="420" alt="Home screen with the landscape and no gauges"> | <img src="images/ui-telemetry-home.png" width="420" alt="Home screen with the gauges at the right in place of the landscape"> |
+| <img src="images/ui-no-telemetry-home.png" width="420" alt="Home screen without gauges"> | <img src="images/ui-telemetry-home.png" width="420" alt="Home screen with the gauges at the right"> |
 | <img src="images/ui-no-telemetry-settings.png" width="420" alt="Car settings ending at Camera shape, without Telemetry rows"> | <img src="images/ui-telemetry-settings.png" width="420" alt="Car settings with Telemetry, Engine, Supercharger, Maximum boost and Car warnings"> |
 
 Warnings of the car, only with the MCU extension:
@@ -97,7 +155,7 @@ are not confirmed on my car yet.
 
 | Home, no phone | Waiting for a phone |
 | --- | --- |
-| <img src="images/ui-home-phone-none.png" width="420" alt="Home screen with no phone: Phone, Media and Settings, and a mountain landscape"> | <img src="images/ui-projection-disconnected.png" width="420" alt="Phone page waiting for a phone, with a glowing phone over the landscape"> |
+| <img src="images/ui-home-phone-none.png" width="420" alt="Home screen with no phone: a car, and a bar with Phone, Media and Settings"> | <img src="images/ui-projection-disconnected.png" width="420" alt="Phone page waiting for a phone, with a glowing phone over the landscape"> |
 
 | Home, iPhone connected | Home, Android phone connected |
 | --- | --- |

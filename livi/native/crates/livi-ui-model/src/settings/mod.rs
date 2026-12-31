@@ -6,6 +6,7 @@ pub mod buttons;
 pub mod calibration;
 pub mod camera_format;
 pub mod camera_view;
+pub mod car_picture;
 pub mod car_setting;
 pub mod color;
 pub mod custom;

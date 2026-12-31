@@ -12,13 +12,12 @@ import { Icons, Theme, Ui } from "theme.slint";
 import { Focus } from "focus.slint";
 import { Metrics } from "settings/metrics.slint";
 import { RowFrame, Chevron } from "settings/row.slint";
-import { SettingsHeader } from "settings/header.slint";
 import { RowButton } from "settings/actions.slint";
 import { SignalBars } from "settings/device.slint";
 import { RoundButton, Transport } from "media_parts.slint";
 import { StationBadge } from "dab.slint";
 import { Progress } from "media.slint";
-import { CompactHeader } from "top_bar.slint";
+import { PageHeader } from "top_bar.slint";
 import { TileFace } from "tile.slint";
 
 export enum MediaMenuView { off, list, player, video }
@@ -61,7 +60,7 @@ export global MediaMenu {
     in property <bool> busy;
     in property <float> share;
     // The small panel: five rows under its top row, one less while a line of text is there.
-    out property <int> fit: Ui.compact ? (notice == "" ? 5 : 4) : max(1, floor((Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.header-h - Metrics.header-mb) / Metrics.row-h));
+    out property <int> fit: Ui.compact ? (notice == "" ? 5 : 4) : max(1, floor((Ui.height - Ui.top-row - Metrics.header-mb) / Metrics.row-h));
 
     // Now playing and the video's controls.
     in property <string> heading;
@@ -110,6 +109,20 @@ component CompactNotice inherits Rectangle {
     }
 }
 
+// Larger screens: between the clock and Home.
+component RowNotice inherits Text {
+    x: Ui.width / 2 + 60px;
+    y: 0px;
+    width: Ui.width - Ui.top-right - self.x;
+    height: Ui.top-row;
+    text: MediaMenu.notice;
+    color: Theme.primary;
+    font-size: Metrics.row-font * 0.85;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
 component MenuList inherits Rectangle {
     property <bool> pictured: MediaMenu.picture != "" && Theme.dark && root.width > 900px;
     property <length> list-w: root.pictured ? root.width * Amber.split : root.width;
@@ -126,7 +139,7 @@ component MenuList inherits Rectangle {
         image-fit: contain;
     }
 
-    if Ui.compact: CompactHeader {
+    PageHeader {
         x: 0px;
         y: 0px;
         title: MediaMenu.title;
@@ -134,32 +147,11 @@ component MenuList inherits Rectangle {
         back => { MediaMenu.pick(0); }
     }
     if Ui.compact && MediaMenu.notice != "": CompactNotice {}
-    head := SettingsHeader {
-        visible: !Ui.compact;
-        x: Metrics.pad-x;
-        y: Metrics.pad-top;
-        width: root.list-w - (root.pictured ? Metrics.pad-x : 2 * Metrics.pad-x);
-        title: MediaMenu.title;
-        can-back: true;
-        back-focused: Focus.main(0);
-        back => { MediaMenu.pick(0); }
-    }
-    if !Ui.compact && MediaMenu.notice != "": Text {
-        x: root.list-w * 0.36;
-        y: Metrics.pad-top;
-        width: root.list-w - self.x - 2 * Metrics.pad-x;
-        height: Metrics.header-h;
-        text: MediaMenu.notice;
-        color: Theme.primary;
-        font-size: Metrics.row-font * 0.85;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-        overflow: elide;
-    }
+    if !Ui.compact && MediaMenu.notice != "": RowNotice {}
     if MediaMenu.busy: Rectangle {
-        x: Ui.compact ? Ui.margin : head.x;
-        y: Ui.compact ? Ui.top-row : head.y + head.height + 2px;
-        width: Ui.compact ? root.width - 2 * Ui.margin : head.width;
+        x: Ui.margin;
+        y: Ui.top-row;
+        width: root.list-w - 2 * Ui.margin;
         height: 4px;
         background: Theme.track;
         Rectangle {
@@ -172,7 +164,7 @@ component MenuList inherits Rectangle {
     list := Rectangle {
         // Compact: the rows have the rest of the margin in themselves.
         x: Metrics.pad-x + (Ui.compact ? 0px : 0.5rem);
-        y: Ui.compact ? Ui.top-row + 4px + (MediaMenu.notice == "" ? 0px : Metrics.row-h) : head.y + head.height + Metrics.header-mb;
+        y: Ui.top-row + Metrics.header-mb + (Ui.compact && MediaMenu.notice != "" ? Metrics.row-h : 0px);
         width: root.list-w - 2 * Metrics.pad-x - (Ui.compact ? 0px : 1rem);
         property <length> gap: MediaMenu.rows.length > 0 && MediaMenu.rows[0].now ? 10px : 0px;
         // With the gap a full list has slightly lower rows.
@@ -319,7 +311,7 @@ component CompactPlayer inherits Rectangle {
     property <length> text-w: root.width - root.text-x - Ui.margin;
     background: Theme.background;
 
-    CompactHeader {
+    PageHeader {
         x: 0px;
         y: 0px;
         title: MediaMenu.title;
@@ -500,35 +492,23 @@ component MenuPlayer inherits Rectangle {
     property <bool> file: MediaMenu.extras == MediaMenuExtras.file;
     property <bool> airplay: MediaMenu.extras == MediaMenuExtras.airplay;
     property <bool> waits: MediaMenu.extras == MediaMenuExtras.waiting;
-    property <length> size: root.height * 0.215;
+    property <length> size: min(root.height * 0.215, root.width * 0.085);
     background: Theme.backdrop;
 
-    SettingsHeader {
-        x: Metrics.pad-x;
-        y: Metrics.pad-top;
-        width: root.width - 2 * Metrics.pad-x;
+    PageHeader {
+        x: 0px;
+        y: 0px;
         title: MediaMenu.title;
-        can-back: true;
         back-focused: Focus.main(0);
         back => { MediaMenu.pick(0); }
     }
-    if MediaMenu.notice != "": Text {
-        x: root.width * 0.36;
-        y: Metrics.pad-top;
-        width: root.width - self.x - 2 * Metrics.pad-x;
-        height: Metrics.header-h;
-        text: MediaMenu.notice;
-        color: Theme.primary;
-        font-size: Metrics.row-font * 0.85;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-        overflow: elide;
-    }
+    if MediaMenu.notice != "": RowNotice {}
 
     cover := Rectangle {
         x: root.width * 0.065;
         y: Metrics.pad-top + Metrics.header-h + root.height * 0.035;
-        height: min(root.height - self.y - root.height * 0.045, root.width * 0.30);
+        // (336: a cover is no larger, artwork.rs)
+        height: min(336px, min(root.height - self.y - root.height * 0.045, root.width * 0.30));
         width: self.height;
         clip: true;
         border-radius: 10px;

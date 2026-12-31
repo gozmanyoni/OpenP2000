@@ -3,7 +3,8 @@
 // Additional terms: see NOTICE
 
 //! The drive recorder's pages under Home > Vehicle (ui/drives.slint): Record, Drives, one
-//! drive and Timers. The knob's stops: 0 is the way back; then the rows, or in one drive the
+//! drive, Timers and one of them, and the gauges where they are a page (ui/gauges.slint).
+//! The places and sizes are the pages' own, `DrivesLayout`. The knob's stops: 0 is the way back; then the rows, or in one drive the
 //! places along its time. What is drawn there is worked out when the choice changes, not for
 //! each frame.
 //!
@@ -20,20 +21,55 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use livi_ui_model::settings::drives as rows;
 
 use super::drives::{Live, Open, Point, Recorder, Results, Summary, date};
+use super::telemetry;
 use super::timers::{TESTS, tenths};
-use crate::{AppWindow, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState};
+use crate::{AppWindow, DrivesFigure, DrivesLayout, DrivesPage, DrivesRow, DrivesRun, DrivesState, GaugesState, LiveState, Ui};
 
-/// Rows that are seen at once.
-const SEEN: usize = 6;
 const NAMES: [&str; TESTS] = ["0-100 km/h", "100-200 km/h", "80-120 km/h", "0-60 mph", "Quarter mile"];
 /// Places along one drive, and points of the line from one to the next.
 const PLACES: usize = 100;
 const FINER: usize = 2;
-/// Left, top, width and height of the large plot.
-const PLOT: (f32, f32, f32, f32) = (46.0, 165.0, 1188.0, 140.0);
-const SMALL: (f32, f32) = (560.0, 120.0);
-/// The bar of the best time, px, and the least.
-const BAR: (f32, f32) = (253.0, 12.0);
+/// The least bar of a timer's run, px.
+const LEAST_BAR: f32 = 12.0;
+
+/// What of the pages' layout is needed here (`DrivesLayout`, ui/drives.slint).
+#[derive(Clone, Copy, Debug, Default)]
+struct Layout {
+    /// A small screen: less text.
+    small: bool,
+    /// What is chosen in a list stands beside it.
+    wide: bool,
+    /// Rows that are seen at once.
+    seen: usize,
+    /// Left, top, width and height of the large plot.
+    plot: (f32, f32, f32, f32),
+    /// Width and height of the plot beside the list.
+    side: (f32, f32),
+    /// The size and the room of the reading at the cursor.
+    reading: (f32, f32),
+    /// The bar of the best time.
+    bar: f32,
+}
+
+impl Layout {
+    fn of(ui: &AppWindow) -> Self {
+        let (l, size) = (ui.global::<DrivesLayout>(), ui.global::<Ui>());
+        Self {
+            small: size.get_compact(),
+            wide: size.get_wide(),
+            seen: l.get_seen().max(1) as usize,
+            plot: (size.get_margin(), l.get_plot_y(), l.get_plot_w(), l.get_plot_h()),
+            side: (l.get_side_w(), l.get_small_h()),
+            reading: (l.get_reading(), l.get_reading_w()),
+            bar: l.get_run_w(),
+        }
+    }
+
+    /// 400x240: the live view has two halves.
+    fn halves(self) -> bool {
+        self.small && !self.wide
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Page {
@@ -41,12 +77,15 @@ enum Page {
     Drives,
     One,
     Timers,
+    /// One of them, where it has no place beside the list.
+    Timer,
     Live,
+    Gauges,
 }
 
 /// What a push offers while it records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Offer {
+pub enum Offer {
     Lap,
     Stop,
     Go,
@@ -77,17 +116,26 @@ pub struct Pages {
     offered: Option<Instant>,
     /// Which part of the live view is next.
     part: u8,
+    layout: Layout,
+    /// The second half of the live view is up ([`Layout::halves`]).
+    second: bool,
+    /// The timer that is open, of the list.
+    test: usize,
+    /// The page of the gauges.
+    gauge: usize,
 }
 
 impl Pages {
     /// `key`: `RECORD`, `TIMERS` or `DRIVES` of the settings' tree.
-    pub fn open(&mut self, key: &'static str, recorder: &mut Recorder, now: Instant) {
+    pub fn open(&mut self, ui: &AppWindow, key: &'static str, recorder: &mut Recorder, now: Instant) {
         let page = match key {
             rows::RECORD => Page::Live,
             rows::TIMERS => Page::Timers,
+            rows::GAUGES => Page::Gauges,
             _ => Page::Drives,
         };
-        *self = Self { page, key, ..Self::default() };
+        // (the gauges come back with the page they went with)
+        *self = Self { page, key, layout: Layout::of(ui), gauge: self.gauge, ..Self::default() };
         self.read(recorder, now);
     }
 
@@ -102,14 +150,51 @@ impl Pages {
     pub fn listens(&self) -> Open {
         match self.page {
             Page::Live => Open::Live,
-            Page::Timers => Open::Timers,
+            Page::Timers | Page::Timer => Open::Timers,
+            Page::Gauges => Open::Gauges,
             _ => Open::None,
         }
     }
 
-    /// The knob was turned on the live view while it records: on to the phone.
+    /// The knob was turned on the live view while it records: on to the phone, from the last half.
     pub fn turns_away(&self, recorder: &Recorder) -> bool {
-        self.page == Page::Live && recorder.recording() && self.offered.is_none()
+        self.page == Page::Live && recorder.recording() && self.offered.is_none() && !self.has_more()
+    }
+
+    /// The first half of the live view is up, and there is another.
+    fn has_more(&self) -> bool {
+        self.layout.halves() && !self.second
+    }
+
+    /// A turn there: the second half. Whether that was it.
+    pub fn turns_over(&mut self, recorder: &Recorder) -> bool {
+        let over = self.page == Page::Live && recorder.recording() && self.offered.is_none() && self.has_more();
+        self.second |= over;
+        over
+    }
+
+    /// A touch on the live view: the other half.
+    pub fn turn_over(&mut self) {
+        self.second = self.layout.halves() && !self.second;
+    }
+
+    /// The gauges are up: the stop their page is at.
+    pub fn gauge_stop(&self) -> Option<usize> {
+        (self.page == Page::Gauges).then_some(self.gauge + 1)
+    }
+
+    /// The gauges' next page or the one before; `None` past the last, and before the first.
+    pub fn turn_gauges(&mut self, on: bool) -> Option<usize> {
+        let to = if on { self.gauge + 1 } else { self.gauge.checked_sub(1)? };
+        (to < self.stops()).then(|| {
+            self.gauge = to;
+            to + 1
+        })
+    }
+
+    /// From which end the gauges begin.
+    pub fn gauges_from(&mut self, first: bool) {
+        self.gauge = if first { 0 } else { self.stops() - 1 };
     }
 
     /// The knob's stops besides the way back.
@@ -118,6 +203,8 @@ impl Pages {
             Page::Drives => self.drives.len(),
             Page::One => if self.trace_of_one().is_some() { PLACES } else { 0 },
             Page::Timers => TESTS,
+            Page::Timer => 0,
+            Page::Gauges => telemetry::sheets(self.layout.wide),
             Page::Live => if self.offered.is_some() { OFFERS.len() } else { 1 },
         }
     }
@@ -131,6 +218,10 @@ impl Pages {
         let at = stop.checked_sub(1)?;
         if self.page == Page::Live {
             return Some(self.push_live(at, recorder, now));
+        }
+        if self.page == Page::Timers && !self.layout.wide {
+            (self.page, self.test) = (Page::Timer, at);
+            return Some(0);
         }
         if self.page != Page::Drives || at >= self.drives.len() {
             return None;
@@ -165,6 +256,20 @@ impl Pages {
         1
     }
 
+    /// The buttons for a finger while it records: a lap, or the end. The stop to go on from.
+    pub fn touch_lap(&mut self, recorder: &mut Recorder, now: Instant) {
+        if self.page == Page::Live && recorder.recording() {
+            recorder.lap(now);
+        }
+    }
+
+    pub fn touch_stop(&mut self, recorder: &mut Recorder, now: Instant) -> Option<usize> {
+        (self.page == Page::Live && recorder.recording()).then(|| {
+            let id = recorder.finish();
+            self.recorded(id, recorder, now)
+        })
+    }
+
     /// A recording ended: it is shown. The stop to go on from.
     fn recorded(&mut self, id: Option<u32>, recorder: &mut Recorder, now: Instant) -> usize {
         self.offered = None;
@@ -180,6 +285,10 @@ impl Pages {
         if self.offered.take().is_some() {
             return Some(1);
         }
+        if self.page == Page::Timer {
+            self.page = Page::Timers;
+            return Some(self.test + 1);
+        }
         (self.page == Page::One && !self.saved).then(|| {
             self.page = Page::Drives;
             self.traced.take().map_or(0, |(at, ..)| at + 1)
@@ -193,7 +302,7 @@ impl Pages {
 
     /// The stop at a place on the large plot.
     pub fn along(&self, x: f32) -> usize {
-        let part = ((x - PLOT.0) / PLOT.2).clamp(0.0, 1.0);
+        let part = ((x - self.layout.plot.0) / self.layout.plot.2).clamp(0.0, 1.0);
         1 + (part * (PLACES - 1) as f32).round() as usize
     }
 
@@ -207,14 +316,25 @@ impl Pages {
     pub fn show(&mut self, ui: &AppWindow, stop: usize, recorder: &mut Recorder, now: Instant) {
         let s = ui.global::<DrivesState>();
         let chosen = stop.saturating_sub(1);
+        self.layout = Layout::of(ui);
         s.set_page(match self.page {
             Page::Drives => DrivesPage::Drives,
             Page::One => DrivesPage::Drive,
             Page::Timers => DrivesPage::Timers,
+            Page::Timer => DrivesPage::Timer,
             Page::Live => DrivesPage::Live,
+            Page::Gauges => DrivesPage::Gauges,
         });
+        if self.page == Page::Gauges {
+            s.set_at(if stop == 0 { -1 } else { 0 });
+            if stop > 0 {
+                self.gauge = chosen;
+            }
+            return self.show_gauges(ui, now);
+        }
         if self.page == Page::Live {
             self.offered = self.offered.map(|_| now);
+            s.set_title("Record".into());
             s.set_at(if stop == 0 { -1 } else { chosen as i32 });
             return self.show_live(ui, recorder, now);
         }
@@ -222,8 +342,13 @@ impl Pages {
             s.set_at(if stop == 0 { -1 } else { 0 });
             return self.show_one(&s, chosen);
         }
+        if self.page == Page::Timer {
+            s.set_at(-1);
+            s.set_title(NAMES[self.test].into());
+            return self.show_timer(&s, self.test);
+        }
         if stop > 0 {
-            self.top = self.top.clamp((chosen + 1).saturating_sub(SEEN), chosen);
+            self.top = self.top.clamp((chosen + 1).saturating_sub(self.layout.seen), chosen);
         }
         s.set_at(if stop == 0 { -1 } else { (chosen - self.top) as i32 });
         let rows: Vec<DrivesRow> = if self.page == Page::Timers {
@@ -231,7 +356,7 @@ impl Pages {
             NAMES.iter().zip(&self.results).map(|(name, r)| DrivesRow { label: (*name).into(), value: time(r).into() }).collect()
         } else {
             let row = |d: &Summary| DrivesRow { label: self.name(d).into(), value: distance(d).join(" ").into() };
-            self.drives.iter().skip(self.top).take(SEEN).map(row).collect()
+            self.drives.iter().skip(self.top).take(self.layout.seen).map(row).collect()
         };
         s.set_rows(model(rows));
         if self.page == Page::Timers {
@@ -240,11 +365,13 @@ impl Pages {
         } else {
             s.set_title("Drives".into());
             s.set_empty(self.drives.is_empty());
-            self.trace(chosen, SMALL.0 as usize / 4 + 1, recorder);
-            if let Some(d) = self.drives.get(chosen) {
+            if self.layout.wide {
+                self.trace(chosen, self.layout.side.0 as usize / 4 + 1, recorder);
+            }
+            if let Some(d) = self.drives.get(chosen).filter(|_| self.layout.wide) {
                 s.set_name(self.name(d).into());
                 s.set_figures(figures(d, false));
-                self.draw(&s, SMALL);
+                self.draw(&s, self.layout.side);
             }
         }
     }
@@ -252,7 +379,11 @@ impl Pages {
     /// Every so often while the page is open: ten times a second with each word on the car's
     /// motion, or without one for a second. The stop to go on from, if that changed.
     pub fn live(&mut self, ui: &AppWindow, recorder: &mut Recorder, now: Instant) -> Option<usize> {
-        if self.page == Page::Timers && recorder.timed() {
+        if self.page == Page::Gauges {
+            self.show_gauges(ui, now);
+            return None;
+        }
+        if matches!(self.page, Page::Timers | Page::Timer) && recorder.timed() {
             self.results = recorder.results();
             return Some(ui.global::<crate::Focus>().get_main_index().max(0) as usize);
         }
@@ -271,11 +402,11 @@ impl Pages {
         self.part = (self.part + 1) % 10;
         match self.part {
             0 => {
-                show_time(&l, &live);
+                self.show_time(&l, &live);
                 show_temperatures(&l, &live);
             }
             5 => {
-                show_time(&l, &live);
+                self.show_time(&l, &live);
                 self.show_laps(&l, &live);
             }
             n if n % 2 == 1 || live.speed.is_none() => show_engine(&l, &live),
@@ -290,13 +421,50 @@ impl Pages {
     fn show_live(&mut self, ui: &AppWindow, recorder: &mut Recorder, now: Instant) {
         let live = recorder.live(now);
         let l = ui.global::<LiveState>();
-        show_time(&l, &live);
+        l.set_touch(livi_core_proto::car::current().touch());
+        l.set_second(self.second);
+        self.show_time(&l, &live);
         show_temperatures(&l, &live);
         show_engine(&l, &live);
         show_motion(&l, &live);
         self.show_laps(&l, &live);
         let offers = OFFERS.iter().filter(|_| self.offered.is_some()).map(|o| SharedString::from(if o.0 == Offer::Lap && live.places.is_none() { "Lap" } else { o.1 })).collect();
         l.set_offers(model(offers));
+    }
+
+    fn show_time(&self, l: &LiveState, live: &Live) {
+        l.set_recording(live.recording.is_some());
+        l.set_time(live.recording.map(minutes).unwrap_or_default().into());
+        l.set_places(match live.places {
+            None => "No GPS".into(),
+            Some(0) => "GPS: slow".into(),
+            Some(n) if self.layout.small => format!("GPS: {n}/s").into(),
+            Some(n) => format!("GPS: {n} per second").into(),
+        });
+        l.set_talks(live.speed.is_some());
+    }
+
+    /// The gauges' values as they are now; only what changed is drawn.
+    fn show_gauges(&self, ui: &AppWindow, now: Instant) {
+        ui.global::<DrivesState>().set_title("Gauges".into());
+        let g = ui.global::<GaugesState>();
+        let sheet = telemetry::sheet(self.gauge, self.layout.wide, now);
+        let figure = |(label, number, unit): (&str, String, &str)| DrivesFigure { label: label.into(), number: number.into(), unit: unit.into() };
+        g.set_page(self.gauge as i32);
+        g.set_pages(telemetry::sheets(self.layout.wide) as i32);
+        g.set_main(figure(sheet.main));
+        g.set_share(sheet.share.unwrap_or(-1.0));
+        g.set_note(sheet.note.into());
+        let new: Vec<_> = sheet.values.into_iter().map(figure).collect();
+        let old = g.get_values();
+        if old.row_count() != new.len() {
+            return g.set_values(model(new));
+        }
+        for (at, value) in new.into_iter().enumerate() {
+            if old.row_data(at).as_ref() != Some(&value) {
+                old.set_row_data(at, value);
+            }
+        }
     }
 
     fn show_laps(&self, l: &LiveState, live: &Live) {
@@ -317,41 +485,49 @@ impl Pages {
     fn show_one(&self, s: &DrivesState, place: usize) {
         let Some((at, ..)) = &self.traced else { return };
         let d = &self.drives[*at];
+        let (left, top, width, height) = self.layout.plot;
         s.set_title(self.name(d).into());
         let laps = (d.laps > 0).then(|| {
             let best = d.best_lap.map_or(String::new(), |t| format!(", best {}", lap_time(t.into())));
             format!("{} {}{best}", d.laps, if d.laps == 1 { "lap" } else { "laps" })
         });
-        let note = if self.saved { "Saved. On a phone: the unit's Wi-Fi, then Drives" } else { "" };
+        let note = match self.saved {
+            false => "",
+            true if self.layout.small => "Saved. On a phone: Wi-Fi, then Drives",
+            true => "Saved. On a phone: the unit's Wi-Fi, then Drives",
+        };
         s.set_note(laps.into_iter().chain((!note.is_empty()).then(|| note.into())).collect::<Vec<_>>().join(".  ").into());
         s.set_figures(figures(d, true));
-        self.draw(s, (PLOT.2, PLOT.3));
+        self.draw(s, (width, height));
         let clock = |s: u32| d.start.map_or_else(|| format!("{}:{:02}", s / 3600, s / 60 % 60), |start| hour(start + s));
         s.set_from(clock(0).into());
         s.set_to(clock(d.seconds).into());
         let Some(trace) = self.trace_of_one() else { return };
         let most = fastest(trace);
-        let (step, y) = (PLOT.2 / (PLACES - 1) as f32, |p: Option<Point>| PLOT.1 + PLOT.3 * (1.0 - part(p, most)));
+        let (step, y) = (width / (PLACES - 1) as f32, |p: Option<Point>| top + height * (1.0 - part(p, most)));
         let point = trace.get(place * FINER).copied().flatten();
-        let x = PLOT.0 + step * place as f32;
+        let x = left + step * place as f32;
         s.set_cursor_on(true);
         s.set_cursor_x(x);
         s.set_cursor_y(y(point));
         s.set_reading(point.map_or("--".into(), |p| format!("{:.0} km/h", f32::from(p.speed) / 10.0)).into());
         // The reading stands at the right of the cursor, at its left near the end; higher up
         // where the line would cross it.
-        const WIDE: f32 = 134.0;
-        let left = x + 15.0 + WIDE > PLOT.0 + PLOT.2;
-        let from = if left { x - 15.0 - WIDE } else { x + 15.0 };
+        let (size, room) = self.layout.reading;
+        let before = x + 15.0 + room > left + width;
+        let from = if before { x - 15.0 - room } else { x + 15.0 };
+        let base = top + size;
         let crossed = trace.iter().enumerate().any(|(i, p)| {
-            let at = PLOT.0 + step * i as f32 / FINER as f32;
-            p.is_some() && (from - 6.0..from + WIDE + 6.0).contains(&at) && y(*p) < 200.0
+            let at = left + step * i as f32 / FINER as f32;
+            p.is_some() && (from - 6.0..from + room + 6.0).contains(&at) && y(*p) < base + 10.0
         });
-        s.set_reading_base(if crossed { 150.0 } else { 190.0 });
+        // (on a small screen the top row is above the plot: below the line's peaks then)
+        let above = crossed && !self.layout.small;
+        s.set_reading_base(if above { top - 14.0 } else { base });
         // (up there are the axis' names)
-        let from = if crossed { from.clamp(PLOT.0 + 64.0, PLOT.0 + PLOT.2 - 54.0 - WIDE) } else { from };
+        let from = if above { from.clamp(left + 64.0, left + width - 54.0 - room) } else { from };
         s.set_reading_x(from);
-        s.set_reading_left(left);
+        s.set_reading_left(before);
     }
 
     /// The line and what lies above it, `w` x `h`.
@@ -385,7 +561,7 @@ impl Pages {
         let runs = r.last.iter().map(|run| DrivesRun {
             when: run.when.map_or("No date".into(), |t| format!("{}, {}", self.today(t).unwrap_or_else(|| day(t, false)), hour(t))).into(),
             time: format!("{} s", seconds(run.time)).into(),
-            bar: bar(run.time, best.time),
+            bar: bar(run.time, best.time, self.layout.bar),
             best: tenths(run.time) == tenths(best.time),
         });
         s.set_runs(model(runs.collect()));
@@ -404,19 +580,9 @@ impl Pages {
     }
 }
 
-fn show_time(l: &LiveState, live: &Live) {
-    l.set_recording(live.recording.is_some());
-    l.set_time(live.recording.map(minutes).unwrap_or_default().into());
-    l.set_places(match live.places {
-        None => "No GPS".into(),
-        Some(0) => "GPS: slow".into(),
-        Some(n) => format!("GPS: {n} per second").into(),
-    });
-    l.set_talks(live.speed.is_some());
-}
 
 fn show_temperatures(l: &LiveState, live: &Live) {
-    let warmth = |v: Option<f32>| v.map_or("--".into(), |v| format!("{v:.0} °C"));
+    let warmth = |v: Option<f32>| v.map_or("--".into(), |v| format!("{v:.0}"));
     l.set_oil(warmth(live.oil).into());
     l.set_coolant(warmth(live.coolant).into());
 }
@@ -470,9 +636,9 @@ fn seconds(time: u16) -> String {
 
 /// Magnified, or five times that are much alike would look the same: a quarter slower
 /// than the best is nothing.
-fn bar(time: u16, best: u16) -> f32 {
+fn bar(time: u16, best: u16, most: f32) -> f32 {
     let (time, best) = (f32::from(tenths(time)), f32::from(tenths(best).max(1)));
-    (BAR.0 * (1.0 - 4.0 * (time - best) / best)).round().max(BAR.1)
+    (most * (1.0 - 4.0 * (time - best) / best)).round().max(LEAST_BAR)
 }
 
 fn hour(t: u32) -> String {
@@ -526,9 +692,9 @@ mod tests {
     #[test]
     fn bars_are_as_drawn() {
         for (time, drawn) in [(470, 207.0), (450, 253.0), (460, 230.0), (480, 184.0), (510, 115.0)] {
-            assert!((bar(time, 450) - drawn).abs() <= 3.0, "{time}: {}", bar(time, 450));
+            assert!((bar(time, 450, 253.0) - drawn).abs() <= 3.0, "{time}: {}", bar(time, 450, 253.0));
         }
-        assert_eq!((bar(570, 450), bar(9000, 450)), (BAR.1, BAR.1));
+        assert_eq!((bar(570, 450, 253.0), bar(9000, 450, 253.0)), (LEAST_BAR, LEAST_BAR));
     }
 
     #[test]

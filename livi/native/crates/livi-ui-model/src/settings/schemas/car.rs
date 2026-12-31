@@ -300,7 +300,10 @@ pub fn schema() -> Node {
         children.extend(crate::settings::camera_view::nodes());
         children.extend(crate::settings::reverse_volume::node());
     }
-    // Which picture of the car Home shows: only where the build has both.
+    // Which picture of a car Home shows, and the sports car's wheels.
+    if let Kind::Route { children, .. } = &mut page.kind {
+        children.extend(crate::settings::car_picture::node());
+    }
     if let (Some(row), Kind::Route { children, .. }) = (crate::settings::tyres::node(), &mut page.kind) {
         children.push(row);
     }

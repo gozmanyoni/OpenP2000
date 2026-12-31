@@ -413,6 +413,8 @@ pub enum Open {
     /// The live view.
     Live,
     Timers,
+    /// The gauges (telemetry.rs), which need nothing of the recorder.
+    Gauges,
 }
 
 /// The laps of the live view, 0.1 s.
@@ -541,7 +543,7 @@ impl Recorder {
 
     /// Somebody needs what the car says.
     pub fn listens(&self) -> bool {
-        self.wanted || self.open != Open::None
+        self.wanted || matches!(self.open, Open::Live | Open::Timers)
     }
 
     /// Which page is open now.
@@ -940,6 +942,23 @@ pub fn sample(dir: &Path) -> std::io::Result<Recorder> {
     let mut recorder = Recorder::at(logs, file);
     recorder.clock = day(28, 18, 42).map(|t| (Instant::now(), i64::from(t)));
     Ok(recorder)
+}
+
+/// A car on the motorway, for the checks.
+pub fn pretended(now: Instant) -> Readings {
+    let m = Message { bus: 0, id: 0x1d0, d: [0; 8], len: 8, sent: now, heard: now };
+    Readings {
+        rpm: m.good(5200.0, 60),
+        torque: m.good(386.0, 60),
+        throttle: m.good(78.0, 60),
+        oil: m.good(104.0, 60),
+        coolant: m.good(92.0, 60),
+        battery: m.good(14.2, 60),
+        outside: m.good(18.5, 60),
+        fuel: m.good(41.0, 60),
+        range: m.good(387.0, 60),
+        ..Readings::default()
+    }
 }
 
 /// For the simulator's checks: the car says for `seconds`, until `now`, that it stands and then

@@ -373,7 +373,7 @@ fn check_interactions(ui: &AppWindow, window: &MinimalSoftwareWindow) {
     }
     assert_eq!(
         *opened.borrow(),
-        vec![HomeTile::Carplay, HomeTile::Media, HomeTile::Settings],
+        vec![HomeTile::Phone, HomeTile::Media, HomeTile::Settings],
         "the three home tiles"
     );
     click(ui, 1530.0, 330.0);

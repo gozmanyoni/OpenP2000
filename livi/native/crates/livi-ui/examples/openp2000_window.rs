@@ -237,6 +237,7 @@ fn start(
         .env("OPENP2000_REVCAM_FILE", state.join("revcam.conf"))
         .env("OPENP2000_TOUCH_FILE", state.join("touch.conf"))
         .env("OPENP2000_TYRES_FILE", state.join("tyres.conf"))
+        .env("OPENP2000_CAR_PICTURE_FILE", state.join("car-picture.conf"))
         .env("OPENP2000_TOUCH_CALIBRATE", if calibrate { "" } else { "0" })
         .stdin(heard.map_or_else(Stdio::piped, Stdio::from))
         .stdout(Stdio::null())

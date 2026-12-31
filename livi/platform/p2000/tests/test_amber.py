@@ -30,7 +30,7 @@ class Resources(unittest.TestCase):
                 if target.parent == folder:
                     used.add(target)
         self.assertEqual(used, artwork)
-        self.assertEqual(len(artwork), 22)
+        self.assertEqual(len(artwork), 21)
         for img in artwork:
             header = img.read_bytes()[:24]
             self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
@@ -52,7 +52,7 @@ class Resources(unittest.TestCase):
         for line in (baked / "svg-sources.sha256").read_text().splitlines():
             digest, name = line.split()
             self.assertEqual(hashlib.sha256((UI / name).read_bytes()).hexdigest(), digest)
-        for name, size in [("media-note", 118), ("emblem", 36)]:
+        for name, size in [("emblem", 36)]:
             data = (baked / f"svg-{name}.omart").read_bytes()
             self.assertEqual(struct.unpack_from("<4sII", data), (b"OMA1", size, size))
 

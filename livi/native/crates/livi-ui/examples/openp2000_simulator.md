@@ -112,16 +112,32 @@ and Right turn the knob, Enter pushes it, Escape is Back.
 
 ## Home screen
 
-One page of three tiles, in the order of `AppWindow.home-tiles`: **CarPlay**
-(the phone's status under the globe; opens the projection page), **Media**
-(now playing; the Media page, see below) and **Settings**. With an MCU that can ask the car there is a fourth before Settings,
-**Vehicle** (its fault codes; `settings::faults`). The knob (Left/Right, also Up/Down) moves across the
-tiles and stops at either end; Enter opens the focused tile, which is
-routed by what it is (`tile_page`), not by its position. Back on Home does
-nothing (there is no side menu); Back elsewhere and the Home key return Home
-with the focus on CarPlay. With touch, a tile opens its page and the
-emblem returns Home from any other page (it does nothing on Home). The top
-bar shows the source or product name, the Bluetooth glyph and the clock.
+The same on every screen (`ui/home.slint`): the clock and the connections, a picture of a car, and
+a bar with every destination in the order of `AppWindow.home-tiles`: **Phone** (named CarPlay or
+Android Auto while one of them runs; opens the projection page), **Media**, **Vehicle** (only with an
+MCU that passes on the car's data; "Recording" with a red dot while a drive is recorded) and
+**Settings**. The knob (Left/Right, also Up/Down) moves along the bar and stops at either end; Enter opens
+the item, which is routed by what it is (`tile_page`), not by its position. Back on Home does
+nothing (there is no side menu); Back elsewhere and the Home key return Home with the focus on the first
+item. On a wide screen (`Ui.wide`) what plays is beside the car, with buttons for a finger; on 1280x480
+the gauges take that place when they are on.
+
+Settings > Car > Home picture chooses the car: Sedan (the BMW's default), Sports car (the PCM 3.0's; with
+it Tyres chooses its wheels) or No car, OpenP2000's ring (`settings::car_picture`).
+
+## Sizes
+
+Size and look are apart. `Theme.flat` is the look (grey and red for the PCM 3.0, else amber) and comes with
+the car's profile. `Ui` in `ui/theme.slint` has what follows from the screen:
+
+| Screen | `compact` (small text, five rows) | `wide` (a list has its details beside it) | Gauges |
+| --- | --- | --- | --- |
+| 1280x480 | no | yes | a panel beside the phone and on Home |
+| 800x480 | no | no | Home > Vehicle > Gauges, three pages |
+| 640x240 | yes | yes | the same, two pages |
+| 400x240, 480x240 | yes | no | the same, three pages |
+
+Only 1280x480 and 400x240 have a car's profile. The others are for the simulator so far.
 
 ## Media page
 
@@ -167,14 +183,9 @@ up, and from the main Settings page to Home, the same way as the Back key.
 
 ## Small panels (PCM 3.0, 400x240)
 
-Below 600x320 (`Ui.compact`) the UI has layouts of its own; 1280x480 is not
-touched by them. Home (`ui/home_compact.slint`) is a picture over a bar:
-Android Auto, CarPlay, Media and Settings. The knob walks
-through them. Back on a page they opened leads Home. Android
-Auto opens the projection page under its own name; no phone support is implied.
-Both have plain icons unless the build finds their logos in `ui/assets/local/`
-(not in the repository, `ui/assets/README.md`); Home's picture and a font in
-place of Roboto come from there too.
+Below 320 pixels of height (`Ui.compact`) the text and the rows are smaller. The phone's entry has a plain
+icon unless the build finds the logos in `ui/assets/local/` (not in the repository,
+`ui/assets/README.md`); a font in place of Roboto comes from there too.
 
 Home shows the clock and the connections over the picture (a phone in CarPlay or
 Android Auto, a phone's hands-free link, a USB stick with music; dimmed while
@@ -331,12 +342,13 @@ restarts and runs as a stand-alone UI while there is no core.
 
 ## Drive recorder
 
-Home > Vehicle > Record, on the 1280x480 screen, with an MCU that passes on the car's messages
+Home > Vehicle > Record, on every screen, with an MCU that passes on the car's messages
 (`openp2000/drives.rs`, `drives_ui.rs`, `laps.rs`, `timers.rs`, `ui/drives.slint`). Nothing is
 recorded until Record is pushed there.
 
 - The page shows speed, engine speed, estimated power, acceleration, temperatures and laps. A push
-  starts; a push while recording offers Lap, Stop and Keep recording. Turning the knob goes to the
+  starts; a push while recording offers Lap, Stop and Keep recording. With a touch panel New lap and Stop
+  have a button each. On 400x240 the page has two halves. Turning the knob goes to the other half, then to the
   phone, with a red dot on the gauges, and Home > Vehicle comes back. It stops by itself when the
   engine is off or the messages end.
 - A lap line is where Lap was pushed first (or a wheel button set to "Lap, while recording"); going
@@ -451,8 +463,8 @@ Flags (defaults in brackets); the unproven ones are marked:
 - `--car cic|pcm30`: the car's profile, in place of `OPENP2000_CAR` and
   `/etc/openp2000/car-profile` (`livi_core_proto::car`). `cic`, the default,
   has no touch panel and draws its parking sensors; `pcm30` has touch with a
-  calibration and no sensors. Run `--check` at 1280x480 with `cic` and at
-  400x240 with `pcm30`.
+  calibration and no sensors. Run `--check` at 1280x480, 800x480,
+  640x240 and 480x240 with `cic` and at 400x240 with `pcm30`.
 - `--parking-sensors`: draw the car with the sensor zones and the rear
   obstacles [off]; the `--radar-` flags matter only with it.
 - `--radar-rear-first`: the first four radar bytes are the rear zones

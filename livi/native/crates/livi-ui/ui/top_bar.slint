@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-// OpenP2000 (fork only): the top row of a small panel's pages (Ui.compact):
-// Back and the title on the left (each page draws its own, `CompactHeader`),
+// OpenP2000 (fork only): the top row of every page, on every screen:
+// Back and the title on the left (each page draws its own, `PageHeader`),
 // the clock in the middle, Home on the right (`TopBar`; on Home itself the
 // connections instead, and nothing on the left). What is seen of Back
 // and Home ends at the content's margin, Ui.margin; what takes the touch
@@ -23,59 +23,71 @@ export global Links {
 // 24 wide, in the icons' own units; Home's glyph is 4 to 20 of them.
 component Glyph inherits Image {
     in property <bool> lit;
-    width: 24px;
+    width: Ui.compact ? 24px : 38px;
     height: self.width;
     colorize: self.lit ? Theme.primary : Theme.text;
 }
 
-export component CompactBack inherits Rectangle {
+export component WayBack inherits Rectangle {
     in property <bool> focused;
     // Up to the end of the title beside it: that is touched too.
     in property <length> reach;
     // The title beside it is lit with it (the page draws it).
     out property <bool> pressed: touch.pressed;
     callback clicked();
-    width: max(Ui.margin + 34px, root.reach);
+    width: max(Ui.margin + (Ui.compact ? 34px : 52px), root.reach);
     height: Ui.top-row;
     // As high as the capitals of the title beside it (16 pixels), drawn for
     // this size: 45 degrees, so every row of pixels has the same share of it.
     Image {
         x: Ui.margin;
-        width: 8px;
-        height: 12px;
+        width: Ui.compact ? 8px : 14px;
+        height: Ui.compact ? 12px : 21px;
         source: @image-url("icons/TitleBack.svg");
-        // White with the knob on it too: no item of the page is marked then.
-        colorize: touch.pressed ? Theme.primary : Theme.text;
+        // The flat look: white with the knob on it too, no item of the page is marked then.
+        colorize: touch.pressed || (root.focused && !Theme.flat) ? Theme.primary : Theme.text;
     }
     touch := TouchArea {
         clicked => { root.clicked(); }
     }
 }
 
-export component CompactHeader inherits Rectangle {
+export component PageHeader inherits Rectangle {
     in property <string> title;
     in property <bool> can-back: true;
     in property <bool> back-focused;
+    // A red dot before the title: the drive recorder records.
+    in property <bool> dot;
+    // Where the clock's middle is, if the page is not as wide as the screen.
+    in property <length> clock-x: root.width / 2;
     callback back();
     height: Ui.top-row;
     // Not `if`: the title follows its touch.
-    way-back := CompactBack {
+    way-back := WayBack {
         visible: root.can-back;
         x: 0px;
         focused: root.back-focused;
-        reach: label.x + min(label.width, label.preferred-width) + 12px;
+        reach: label.x + min(label.width, label.preferred-width) + Ui.margin;
         clicked => { root.back(); }
     }
+    property <length> title-x: root.can-back ? Ui.margin + (Ui.compact ? 18px : 30px) : Ui.margin;
+    if root.dot: Rectangle {
+        x: root.title-x;
+        width: Ui.compact ? 10px : 16px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #ec3a2e;
+    }
     label := Text {
-        x: root.can-back ? Ui.margin + 18px : Ui.margin;
+        x: root.title-x + (root.dot ? (Ui.compact ? 16px : 26px) : 0px);
         // Up to the clock.
-        width: root.width / 2 - 26px - self.x;
+        width: root.clock-x - (Ui.compact ? 26px : 44px) - self.x;
         height: parent.height;
         // A title too long for one line gets two smaller ones.
-        property <bool> long: self.text.character-count * 7.6px > self.width;
+        property <bool> long: self.text.character-count * Ui.top-font * 0.475 > self.width;
         text: root.title;
         color: root.can-back && way-back.pressed ? Theme.primary : Theme.text;
-        font-size: self.long ? 13px : 16px;
+        font-size: self.long ? Ui.top-font * 0.8125 : Ui.top-font;
         wrap: self.long ? word-wrap : no-wrap;
         font-weight: Theme.weight-strong;
         vertical-alignment: center;
@@ -87,7 +99,7 @@ export component TopButton inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;
     callback clicked();
-    width: 36px;
+    width: Ui.top-row;
     height: Ui.top-row;
     opacity: root.enabled ? 1 : 0.35;
     Glyph {
@@ -102,8 +114,8 @@ export component TopButton inherits Rectangle {
 
 component Link inherits Image {
     in property <bool> on;
-    width: 18px;
-    height: 18px;
+    width: Ui.compact ? 18px : 29px;
+    height: self.width;
     colorize: self.on ? Theme.text : Theme.text.with-alpha(0.28);
 }
 
@@ -112,15 +124,16 @@ export component TopBar inherits Rectangle {
     // On Home the connections, on the other pages the button.
     in property <bool> on-home;
     callback home();
-    property <length> links-x: root.width - 68px;
+    property <length> step: Ui.compact ? 21px : 34px;
+    property <length> links-x: root.width - (Ui.compact ? 5px : 17px) - 3 * self.step;
     height: Ui.top-row;
     Text {
-        width: 52px;
+        width: Ui.compact ? 52px : 88px;
         x: (parent.width - self.width) / 2;
         height: parent.height;
         text: root.clock;
         color: Theme.text;
-        font-size: 16px;
+        font-size: Ui.top-font;
         font-weight: Theme.weight-strong;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -131,18 +144,18 @@ export component TopBar inherits Rectangle {
         on: Links.phone;
     }
     if root.on-home: Link {
-        x: root.links-x + 21px;
+        x: root.links-x + root.step;
         source: Icons.bluetooth;
         on: Links.bluetooth;
     }
     if root.on-home: Link {
-        x: root.links-x + 42px;
+        x: root.links-x + 2 * root.step;
         source: Icons.link-usb;
         on: Links.usb;
     }
     if !root.on-home: Rectangle {
         x: parent.width - self.width;
-        width: Ui.margin + 24px;
+        width: Ui.margin + (Ui.compact ? 24px : 38px);
         Glyph {
             x: parent.width - Ui.margin - self.width * 20 / 24;
             source: Icons.home;

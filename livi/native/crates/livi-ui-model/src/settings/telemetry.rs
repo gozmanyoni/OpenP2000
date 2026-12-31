@@ -376,7 +376,7 @@ pub fn wished() -> bool {
 
 /// The gauges are to be shown.
 pub fn on() -> bool {
-    with(|s| s.wish && fitted(s))
+    with(|s| s.wish && fitted(s) && !drives::gauges_page())
 }
 
 /// Where core's configuration has room for the panel.
@@ -402,7 +402,7 @@ pub fn arrange(config: &Value) -> Vec<Change> {
         return Vec::new();
     }
     with(|s| {
-        let want = (s.wish && fitted(s)).then(|| if config["hand"].as_u64() == Some(1) { Side::Right } else { Side::Left });
+        let want = (s.wish && fitted(s) && !drives::gauges_page()).then(|| if config["hand"].as_u64() == Some(1) { Side::Right } else { Side::Left });
         if s.beside != want || s.old {
             (s.beside, s.old) = (want, false);
             save(s);
@@ -432,7 +432,11 @@ fn rows(state: &State) -> Vec<Node> {
     if !fitted(state) {
         return state.mcu.why_not().map(|_| note_row()).into_iter().collect();
     }
-    let mut out = vec![row(), engine_row(), blower_row(), boost_row()];
+    let mut out = vec![engine_row(), blower_row(), boost_row()];
+    // (the switch is for the panel beside the phone; elsewhere the gauges are a page)
+    if !drives::gauges_page() {
+        out.insert(0, row());
+    }
     if state.mcu == Mcu::Ready {
         out.push(buttons::node(state.holds));
         out.push(warnings_row());

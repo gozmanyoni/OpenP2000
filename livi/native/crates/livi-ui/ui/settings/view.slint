@@ -14,7 +14,7 @@ import { SliderGrab } from "controls.slint";
 import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 import { WheelBody, WheelData } from "wheels.slint";
 import { EqualizerBody } from "equalizer.slint";
-import { CompactHeader, TopButton } from "../top_bar.slint";
+import { PageHeader, TopButton } from "../top_bar.slint";
 import { NoticeCard } from "../notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
@@ -217,9 +217,8 @@ export component SettingsView inherits Rectangle {
     }
 
     property <int> focus-index: Focus.zone == FocusZone.main ? Focus.main-index : -1;
-    // The small panel's header stays where it is; elsewhere it scrolls with the page.
+    // The header stays where it is.
     property <length> head: Metrics.header-h + Metrics.header-mb;
-    property <length> lead: Ui.compact ? 0px : root.head;
     property <bool> typing: Focus.editing && ((SettingsState.kind == ScreenKind.text && Focus.main(SettingsState.focus-base)) || (SettingsState.kind == ScreenKind.number && Focus.main(SettingsState.focus-base + 1)) || (SettingsState.kind == ScreenKind.color && Focus.main(SettingsState.focus-base)));
     property <bool> keyboard-shown: Keyboard.available && root.typing;
     property <KeyboardMode> keyboard-mode: SettingsState.kind == ScreenKind.number ? KeyboardMode.number : SettingsState.kind == ScreenKind.color ? KeyboardMode.hex : KeyboardMode.text;
@@ -241,7 +240,7 @@ export component SettingsView inherits Rectangle {
             return;
         }
         if (SettingsState.kind == ScreenKind.select) {
-            root.reveal(lead + (focus-index - SettingsState.focus-base) * Metrics.row-h, Metrics.row-h);
+            root.reveal((focus-index - SettingsState.focus-base) * Metrics.row-h, Metrics.row-h);
         }
     }
 
@@ -256,7 +255,7 @@ export component SettingsView inherits Rectangle {
     VerticalLayout {
         padding-left: Metrics.pad-x;
         padding-right: root.preview-shown ? root.width * (1 - Amber.split) : Metrics.pad-x;
-        padding-top: Metrics.pad-top + (Ui.compact ? root.head : 0px);
+        padding-top: Metrics.pad-top + root.head;
         padding-bottom: Metrics.pad-bottom;
 
         flick := Flickable {
@@ -265,17 +264,6 @@ export component SettingsView inherits Rectangle {
             content-height: body.preferred-height;
             body := VerticalLayout {
                 width: parent.width;
-                if !Ui.compact: SettingsHeader {
-                    title: SettingsState.title;
-                    can-back: SettingsState.can-back;
-                    show-apply: SettingsState.show-apply;
-                    apply-text: SettingsState.apply-text;
-                    back-focused: SettingsState.can-back && Focus.main(0);
-                    apply-focused: SettingsState.show-apply && Focus.main(SettingsState.can-back ? 1 : 0);
-                    back => { SettingsState.back(); }
-                    apply => { SettingsState.apply(); }
-                }
-                if !Ui.compact: Rectangle { height: Metrics.header-mb; }
                 VerticalLayout {
                     // Compact: rows have the rest of the margin in themselves.
                     property <length> side: !Ui.compact ? 0.5rem : SettingsState.kind == ScreenKind.list || SettingsState.kind == ScreenKind.select ? 0px : Ui.margin - Metrics.pad-x;
@@ -307,7 +295,7 @@ export component SettingsView inherits Rectangle {
                             property <bool> holds: self.stop >= 0 && self.stop < SettingsState.focus-rows.length && SettingsState.focus-rows[self.stop] == i;
                             changed holds => {
                                 if (self.holds) {
-                                    root.reveal(root.lead + self.y, self.height);
+                                    root.reveal(self.y, self.height);
                                 }
                             }
                             property <length> side: clamp(Ui.height * 0.28, 140px, 220px);
@@ -493,8 +481,8 @@ export component SettingsView inherits Rectangle {
                         moved(i, n) => { SettingsState.wheel-moved(i, n); }
                     }
                     if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
-                        // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
-                        height: Ui.compact ? Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.head - 2px : max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
+                        // The rest of the page, without scrolling.
+                        height: Ui.height - Metrics.pad-top - Metrics.pad-bottom - root.head - (Ui.compact ? 2px : 4px);
                         base: SettingsState.focus-base;
                         gains: SettingsState.eq-gains;
                         texts: SettingsState.eq-texts;
@@ -517,10 +505,23 @@ export component SettingsView inherits Rectangle {
         if root.keyboard-shown: KeyboardPanel {}
     }
 
-    // The small panel's header. A long list also has a page up or down at a tap
+    // The header. In the flat look a long list also has a page up or down at a tap
     // in it (dragging a list is hard on a resistive panel).
-    property <bool> scrolls: Ui.compact && root.scroll-end < -2px && !root.keyboard-shown;
-    if Ui.compact: CompactHeader {
+    property <bool> scrolls: Theme.flat && root.scroll-end < -2px && !root.keyboard-shown;
+    if SettingsState.show-apply: SettingsHeader {
+        x: Metrics.pad-x;
+        y: Metrics.pad-top;
+        width: root.width - self.x - Ui.top-right;
+        title: SettingsState.title;
+        can-back: SettingsState.can-back;
+        show-apply: true;
+        apply-text: SettingsState.apply-text;
+        back-focused: SettingsState.can-back && Focus.main(0);
+        apply-focused: Focus.main(SettingsState.can-back ? 1 : 0);
+        back => { SettingsState.back(); }
+        apply => { SettingsState.apply(); }
+    }
+    if !SettingsState.show-apply: PageHeader {
         x: 0px;
         y: 0px;
         title: SettingsState.title;
@@ -531,14 +532,14 @@ export component SettingsView inherits Rectangle {
     property <length> scroll-end: min(0px, flick.height - flick.content-height);
     property <length> scroll-step: 4 * Metrics.row-h;
     if root.scrolls: TopButton {
-        x: root.width - Ui.top-right - 72px;
+        x: root.width - Ui.top-right - 2 * Ui.top-row;
         y: 0px;
         icon: Icons.up;
         enabled: flick.content-y < -1px;
         clicked => { flick.content-y = min(0px, flick.content-y + root.scroll-step); }
     }
     if root.scrolls: TopButton {
-        x: root.width - Ui.top-right - 36px;
+        x: root.width - Ui.top-right - Ui.top-row;
         y: 0px;
         icon: Icons.down;
         enabled: flick.content-y > root.scroll-end + 1px;

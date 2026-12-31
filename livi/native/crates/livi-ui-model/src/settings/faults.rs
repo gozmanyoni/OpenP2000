@@ -397,15 +397,9 @@ pub fn vehicle() -> Option<Node> {
     (!rows.is_empty()).then(|| Node::route(VEHICLE, Label::plain("Vehicle"), rows).icon("car"))
 }
 
-/// Home has a Vehicle entry, and what it says there.
-pub fn vehicle_says() -> Option<&'static str> {
-    match (telemetry::drives_fitted(), fitted()) {
-        (true, _) if drives::recording() => Some("Recording"),
-        (true, true) => Some("Record, fault codes"),
-        (true, false) => Some("Record and drives"),
-        (false, true) => Some("Fault codes"),
-        (false, false) => None,
-    }
+/// Home has a Vehicle entry.
+pub fn has_vehicle() -> bool {
+    telemetry::drives_fitted() || fitted()
 }
 
 pub fn is_vehicle(node: &Node) -> bool {

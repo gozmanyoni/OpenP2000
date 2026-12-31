@@ -34,6 +34,9 @@
 //! pedal and torque ([`boost`]), for a car whose driver chose a kind of supercharger
 //! (Settings > Car). Performance leads with it then, and with power for any other.
 //!
+//! Where the screen has no room for the panel beside the phone, the same values are a page of
+//! the UI ([`sheet`], ui/gauges.slint) and none of what follows is used.
+//!
 //! The panel has a display layer of its own, OSD3 (`/dev/fb2`), so neither the
 //! phone's video nor Slint's screen is drawn again for it. OSD3 lies above the
 //! UI's layer, so it is up only while the UI itself draws nothing
@@ -59,7 +62,7 @@
 use std::cell::OnceCell;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::cardata::{Readings, at};
@@ -254,7 +257,7 @@ fn power(rpm: f32, torque: f32) -> f32 {
 type Heard = Arc<Mutex<Option<(Readings, Board)>>>;
 
 /// What to show: whether it is the car's, and the values.
-fn shown(heard: &Heard, now: Instant, demo_time: Option<f32>) -> (bool, Values) {
+fn shown(heard: &Mutex<Option<(Readings, Board)>>, now: Instant, demo_time: Option<f32>) -> (bool, Values) {
     match (*heard.lock().unwrap_or_else(|e| e.into_inner()), demo_time) {
         (None, Some(t)) => (false, demo(t)),
         (car, _) => (true, car.map_or_else(Values::default, |(car, board)| Values { board, ..Values::of(&car, now) })),
@@ -1039,6 +1042,67 @@ pub struct Panel {
     heard: Heard,
 }
 
+/// What the car said last, for the pages that Slint draws.
+static LAST: Mutex<Option<(Readings, Board)>> = Mutex::new(None);
+
+/// The gauges as a page of the UI, where the panel has no place beside the phone
+/// (ui/gauges.slint): a label, a number and a unit each.
+pub struct Sheet {
+    pub main: (&'static str, String, &'static str),
+    /// How far its bar reaches, if it has one.
+    pub share: Option<f32>,
+    pub values: Vec<(&'static str, String, &'static str)>,
+    pub note: &'static str,
+}
+
+/// The checks': what the car says.
+pub fn pretend(car: &Readings) {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((*car, Board::default()));
+}
+
+/// How many pages of them there are; `wide`: the first has Engine and Performance in one.
+pub fn sheets(wide: bool) -> usize {
+    if wide { 2 } else { 3 }
+}
+
+pub fn sheet(at: usize, wide: bool, now: Instant) -> Sheet {
+    static BEGUN: OnceLock<Instant> = OnceLock::new();
+    let time = made_up().then(|| now.saturating_duration_since(*BEGUN.get_or_init(|| now)).as_secs_f32());
+    let (live, values) = shown(&LAST, now, time);
+    let look = Look::chosen(View::Performance, Side::Right);
+    sheet_of(at, wide, look, live, &values.with_boost(look))
+}
+
+fn sheet_of(at: usize, wide: bool, look: Look, live: bool, v: &Values) -> Sheet {
+    const DEGREES: &str = "\u{b0}C";
+    let (coolant, oil) = (("Coolant", whole(v.coolant), DEGREES), ("Oil", whole(v.oil), DEGREES));
+    let (battery, outside) = (("Battery", tenths(v.battery), "V"), ("Outside", tenths(v.outside), DEGREES));
+    let (power, torque) = (("Power est.", whole(v.power), "hp"), ("Torque", whole(v.torque), "Nm"));
+    let pedal = ("Pedal", whole(v.throttle), "%");
+    let part = |v: Option<f32>, all: f32| Some((v.unwrap_or(0.0) / all).clamp(0.0, 1.0));
+    // As the panel: boost leads where there is a compressor, else power, with the pedal's bar.
+    let (lead, share) = match look.blower {
+        Some((_, most)) => (("Boost est.", tenths(v.boost), "psi"), part(v.boost, f32::from(most))),
+        None => (power.clone(), part(v.throttle, 100.0)),
+    };
+    let boosted = look.blower.is_some();
+    let (main, share, values) = match (at, wide) {
+        (0, true) => (lead, share, vec![torque, oil, if boosted { power } else { pedal }, coolant, battery, outside]),
+        (0, false) => (coolant, part(v.coolant.map(|c| c - 40.0), 90.0), vec![oil, battery, outside]),
+        (1, false) => (lead, share, vec![if boosted { power } else { torque.clone() }, if boosted { torque } else { pedal }, oil]),
+        _ => (("Range", whole(v.range), "km"), None, vec![("Fuel", whole(v.fuel), "L"), outside, battery]),
+    };
+    let nothing = Values { board: Board::default(), ..*v } == Values::default();
+    let note = match () {
+        () if v.flat => "Flat tyre",
+        () if !live => "Demo",
+        () if v.off => "Engine off",
+        () if nothing => "No car data",
+        () => "",
+    };
+    Sheet { main, share, values, note }
+}
+
 /// The chosen engine's redline, 1/min, if one is known.
 pub fn redline() -> Option<f32> {
     chosen_engine().and_then(|e| e.red).map(f32::from)
@@ -1047,6 +1111,7 @@ pub fn redline() -> Option<f32> {
 impl Panel {
     /// Car data; the panel's thread shows it at its next step.
     pub fn hear(&mut self, car: Readings, board: Board) {
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((car, board));
         *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some((car, board));
     }
 

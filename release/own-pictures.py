@@ -19,7 +19,7 @@ import sys
 K612 = "kernel-boot/k612"
 SPLASH = K612 + "/branding/local/splash.oms"
 UI = "native/crates/livi-ui/ui/assets/local"
-PICTURES = {"home-summer.png": (400, 186), "home-winter.png": (400, 186),
+PICTURES = {"home-sedan.png": (650, 302), "home-summer.png": (400, 186), "home-winter.png": (400, 186),
             "carplay.png": (60, 60), "android-auto.png": (60, 60),
             "carplay-icon-120.png": (120, 120), "carplay-icon-180.png": (180, 180), "carplay-icon-256.png": (256, 256)}
 # What livi-ui/build.rs puts in place of LIVI's icons (LOCAL_ICONS, BAR_ICONS)

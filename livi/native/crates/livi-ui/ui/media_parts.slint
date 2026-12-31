@@ -81,7 +81,7 @@ export component RoundButton inherits Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icon;
-            colorize: root.hover || root.down || (root.focused && !(Theme.flat && root.switches)) ? #ffffff : root.icon-color;
+            colorize: root.hover || root.down || (root.focused && !root.switches) ? #ffffff : root.icon-color;
         }
     }
     touch := TouchArea {

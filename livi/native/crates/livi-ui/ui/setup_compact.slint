@@ -9,7 +9,7 @@
 
 import { Theme } from "theme.slint";
 import { TileFace } from "tile.slint";
-import { CompactBack } from "top_bar.slint";
+import { WayBack } from "top_bar.slint";
 import { SetupState, SetupStep } from "setup.slint";
 
 component SetupButton inherits Rectangle {
@@ -117,7 +117,7 @@ export component CompactSetupPage inherits Rectangle {
     // Nothing under the page takes a touch.
     TouchArea {}
 
-    way-back := CompactBack {
+    way-back := WayBack {
         visible: SetupState.can-back;
         x: 0px;
         y: 0px;

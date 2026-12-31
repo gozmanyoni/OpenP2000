@@ -310,8 +310,9 @@ fn drive(b: &Bench, capture: Capture) -> Check {
     b.feed(on_drive(json!({"folder": folder(ROOT, TOP)})));
     assert_eq!(b.at(), 2, "on the folder that was left");
     // Touch: a drag moves the list, the focus stays in the window.
+    let far = 3.min(TOP.len() - fit);
     MediaMenu::get(b.ui).invoke_scroll(3);
-    assert_eq!((b.labels()[0].as_str(), b.at()), (TOP[3].0, 4));
+    assert_eq!((b.labels()[0].as_str(), b.at()), (TOP[far].0, far as i32 + 1));
     MediaMenu::get(b.ui).invoke_scroll(-9);
     assert_eq!(b.labels()[0], TOP[0].0);
     // A song: now playing at once, filled when core has it.
@@ -337,7 +338,7 @@ fn drive(b: &Bench, capture: Capture) -> Check {
         assert_eq!(b.sent(), [want], "stop {stop}");
     }
     // Just used, a switch still says whether it is on.
-    if crate::Ui::get(b.ui).get_compact() {
+    {
         for (stop, on, off) in [
             (1, json!({"shuffle": true}), json!({"shuffle": false})),
             (5, json!({"repeat": "all"}), json!({"repeat": "off"})),

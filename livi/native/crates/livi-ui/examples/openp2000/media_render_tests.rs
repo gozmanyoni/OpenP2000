@@ -74,7 +74,7 @@ fn a_knob_step_in_a_folder_of_thousands_repaints_two_rows() {
     c.media_touch(&ui, 2);
     feed(&ui, &mut c, json!({"folder": media_checks::folder(media_checks::ROOT, &names)}));
     assert_eq!(ui.global::<MediaMenu>().get_total(), 3000);
-    assert_eq!(slint::Model::row_count(&ui.global::<MediaMenu>().get_rows()), 6, "only what the screen shows");
+    assert_eq!(slint::Model::row_count(&ui.global::<MediaMenu>().get_rows()), 7, "only what the screen shows");
     assert!(frame(&window, &mut pixels) > 0);
     assert_eq!(frame(&window, &mut pixels), 0, "nothing to draw at rest");
     let two_rows = 2 * W as u32 * 60;

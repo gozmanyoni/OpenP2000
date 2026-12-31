@@ -56,15 +56,14 @@ export global Theme {
 // backend can still substitute pre-rasterised note and emblem textures.
 export global Art {
     in property <bool> sources: true;
-    in property <image> ridge: @image-url("assets/ridge.png");
-    in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
     in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
-    // The picture on the small panel's Home, 400x186; none: the emblem.
+    // The car on Home (`HomeCar` in the P2000 UI), at the size it is drawn; none: the emblem.
     in property <image> home;
-    // The phones on the small panel. A platform that has the logos sets
+    out property <length> home-width: Ui.compact ? (Ui.wide ? 330px : min(Ui.width, 400px)) : min(Ui.width - 2 * Ui.margin, 650px);
+    // The phones on Home's bar. A platform that has the logos sets
     // them and clears the tint; these are plain icons. `-bar`: at bar-icon's
     // size, as the software renderer scales pictures without smoothing.
-    out property <length> bar-icon: 28px;
+    out property <length> bar-icon: Ui.compact ? 28px : 42px;
     in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
     in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
     // They are line icons, in the text's colour as the bar's others; false: logos
@@ -89,6 +88,7 @@ export global Icons {
     in property <image> down: @image-url("icons/ExpandMore.svg");
     in property <image> home: @image-url("icons/HomeOutlined.svg");
     in property <image> settings: @image-url("icons/SettingsOutlined.svg");
+    in property <image> car: @image-url("icons/DirectionsCarOutlined.svg");
     in property <image> check: @image-url("icons/Check.svg");
     in property <image> phone: @image-url("icons/SmartphoneOutlined.svg");
     // The top row's: phone, hands-free link, USB stick.
@@ -111,25 +111,29 @@ export global Ui {
     in property <length> width: 1280px;
     in property <length> height: 720px;
     in property <float> zoom: 1;
-    out property <float> nbt-scale: max(0.45, min(width / 1600px, height / 600px));
+    out property <float> nbt-scale: max(0.45, min(width / 1250px, height / 600px));
     out property <bool> xs-icons: height * zoom <= 320px;
     out property <bool> show-clock: height > 220px;
     out property <length> icon-size: xs-icons ? 28px : 40px;
     out property <length> nav-width: xs-icons ? 56px : 88px;
     out property <length> nav-pad: 7px;
-    // OpenP2000 (fork only): a small panel (the Porsche PCM 3.0's 400x240), its size and
-    // nothing else: colours and shapes are Theme.flat's, and what the car has is `car.rs`'s.
-    // It has layouts of its own: a picture and a bar on Home, and a top row with
-    // the way back, the title, the clock and Home (top_bar.slint).
-    out property <bool> compact: width < 600px && height < 320px;
-    // Which layouts there are at this size: the pages of Home's Vehicle (drives.slint, the fault
-    // codes and what depends on the car's data), and the gauges' panel beside the phone and on
-    // Home (telemetry.rs draws it for this width). A layout for another size: here.
-    out property <bool> vehicle-pages: width == 1280px;
-    out property <bool> gauges-beside: width == 1280px;
-    // Of the small panel's pages: the content's distance from the left and right edge, the
-    // top row's height, and what Home takes of it at the right.
-    out property <length> margin: 12px;
-    out property <length> top-row: 36px;
-    out property <length> top-right: 40px;
+    // OpenP2000 (fork only): one UI for every screen. All sizes have the same pages: a top row
+    // with the way back, the title, the clock and Home (top_bar.slint), and on Home a picture over a
+    // bar with every destination (home.slint). Colours and shapes are Theme.flat's, not the size's.
+    // A low screen (400x240, 480x240, 640x240): the lines are smaller, there are fewer of them.
+    out property <bool> compact: height < 320px;
+    // Wide for its height (1280x480, 640x240): what fills a page of its own elsewhere stands
+    // beside the list or the picture.
+    out property <bool> wide: width >= height * 2.4;
+    // The gauges' panel beside the phone and on Home is a layer of the display, which telemetry.rs
+    // draws for this size only; elsewhere they are a page (gauges.slint).
+    out property <bool> gauges-beside: width == 1280px && height == 480px;
+    // The content's distance from the left and right edge, the top row's height, its text,
+    // and what Home takes of it at the right.
+    out property <length> margin: compact ? 12px : 24px;
+    out property <length> top-row: compact ? 36px : 56px;
+    out property <length> top-font: compact ? 16px : 27px;
+    out property <length> top-right: compact ? 40px : 74px;
+    // The bar at the bottom of Home.
+    out property <length> bar: compact ? 54px : 92px;
 }

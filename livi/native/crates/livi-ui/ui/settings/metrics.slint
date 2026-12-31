@@ -14,8 +14,9 @@ export global Metrics {
     out property <length> pad-top: Ui.compact ? 4px : clampf(8, 2.2 * vh, 18) * 1px;
     out property <length> pad-bottom: Ui.compact ? 0px : clampf(10, 2.2 * vh, 18) * 1px;
     out property <length> touch-size: Ui.compact ? 38px : round(clampf(44, 12 * vh, 72)) * 1px;
-    out property <length> header-h: Ui.compact ? 34px : clampf(44, 11.5 * vh, 70) * 1px;
-    out property <length> header-mb: Ui.compact ? 2px : 10px;
+    // The page's header is the top row; what follows begins a little below it.
+    out property <length> header-h: Ui.top-row - pad-top;
+    out property <length> header-mb: Ui.compact ? 4px : 10px;
     // Compact: the top row (Ui.top-row), 4 pixels and five whole rows fill 240.
     out property <length> row-h: Ui.compact ? 40px : max(touch-size, round(clampf(34, 10.3 * vh, 62)) * 1px);
     out property <length> row-pad: Ui.compact ? 6px : round(clampf(10, 1.9 * vh, 16)) * 1px;

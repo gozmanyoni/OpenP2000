@@ -7,10 +7,10 @@ scaled to 768 × 320 for the 1280 × 480 screen. It depicts a winding road
 through copper contour lines. It has no connection to navigation or GPS.
 The globe, gear and ID6 backdrop below are legacy sources.
 
-The 22 PNGs under `amber/` are original decorative sprites extracted from
+The 21 PNGs under `amber/` are original decorative sprites extracted from
 the OpenP2000 concept sheets generated on 2026-12-16. The dark theme draws
-them behind or beside real controls. The phone illustration and silver
-vehicle are generic. No camera picture, sensor readings, controls, text,
+them behind or beside real controls. The silver
+vehicle is generic. No camera picture, sensor readings, controls, text,
 phone artwork or credentials are supplied by a screenshot. Live album art
 still comes from core. Camera and sensor geometry stays in the reverse model.
 
@@ -18,17 +18,16 @@ still comes from core. Camera and sensor geometry stays in the reverse model.
 
 `emblem.svg` is OpenP2000's own ring mark (an open ring with a dot in its gap,
 the shape of the boot logo) on a dark disc: original OpenP2000 vector artwork
-under GPL-3.0-or-later. It sits in the status strip and returns Home when
-touched. No car maker's logo or badge is included in this interface.
+under GPL-3.0-or-later. Home shows it in place of a car ("No car"). No car maker's logo or badge is included in this interface.
 
 ## Phone logos, Home's picture and the font
 
-The small panel's items for CarPlay and Android Auto have plain icons here. The
+Home's entries for CarPlay and Android Auto have plain icons here. The
 logos themselves are trademarks of Apple Inc. and Google LLC and are not part of
 this repository. A build takes them from `local/carplay.png` and
-`local/android-auto.png` (60 x 60) if they exist, in the same way the picture on
-the small panel's Home, `local/home-summer.png` and `local/home-winter.png`
-(400 x 186, chosen in Settings > Car > Tyres; else those beside this file), and a
+`local/android-auto.png` (60 x 60) if they exist, in the same way the pictures on
+Home, `local/home-sedan.png` (650 x 302), `local/home-summer.png` and `local/home-winter.png`
+(400 x 186), chosen in Settings > Car > Home picture and Tyres (else those beside this file), and a
 font in place of Roboto, every `.ttf` in `local/` (one family, a file for each weight;
 the weights the pages use are in `theme.conf`, `local/theme.conf` overrides them),
 and icons in place of LIVI's, `local/icons/` (`LOCAL_ICONS` in `build.rs`);
@@ -39,6 +38,10 @@ that directory is ignored by git. Images built with them are not for publishing.
 `home-summer.png` and `home-winter.png` beside this file show a generic car on two
 sets of wheels, without any badge: generated pictures provided by Thomas Hack
 (2026-12-24), made smaller so that the car lies between the top row and the bar.
+
+`home-sedan.png` is a sedan of no make, without any badge: `home-sedan.svg`, original OpenP2000
+vector artwork under GPL-3.0-or-later, at 650 x 302 with a transparent background. It is a
+placeholder; `docs/graphics-brief.md` says what is to replace it.
 
 ## Rendered illustrations
 

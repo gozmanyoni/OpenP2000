@@ -574,12 +574,9 @@ fn wire(ui: &AppWindow, client: &Client) {
         move |tile| {
             if let Some(ui) = weak.upgrade() {
                 let path = match tile {
-                    HomeTile::Carplay => "/projection",
+                    HomeTile::Phone => "/projection",
                     HomeTile::Media if ui.get_home_media_enabled() => "/media",
                     HomeTile::Media => return,
-                    // The small panel's own tiles; this UI's settings have no
-                    // paths into the P2000's tree.
-                    HomeTile::AndroidAuto => "/projection",
                     HomeTile::Vehicle => return,
                     _ => "/settings",
                 };

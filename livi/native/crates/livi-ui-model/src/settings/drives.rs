@@ -25,16 +25,32 @@ const NOW: &str = "now";
 pub const RECORD: &str = "record";
 pub const DRIVES: &str = "drives";
 pub const TIMERS: &str = "timers";
+pub const GAUGES: &str = "gauges";
 
 /// The driver chose "Delete all".
 static ASKED: AtomicBool = AtomicBool::new(false);
 /// The recorder's word: it records now.
 static RECORDING: AtomicBool = AtomicBool::new(false);
 
-/// Home > Vehicle > Record, Timers and Drives.
-pub fn pages() -> [Node; 3] {
-    [(RECORD, "Record", "telemetry"), (TIMERS, "Timers", "car"), (DRIVES, "Drives", "car")]
+/// The gauges are a page: this screen has no room for them beside the phone.
+static GAUGES_PAGE: AtomicBool = AtomicBool::new(false);
+
+/// Said once by the UI at its start.
+pub fn set_gauges_page(on: bool) {
+    GAUGES_PAGE.store(on, Ordering::Relaxed);
+}
+
+pub fn gauges_page() -> bool {
+    GAUGES_PAGE.load(Ordering::Relaxed)
+}
+
+/// Home > Vehicle > Gauges (if they are a page), Record, Timers and Drives.
+pub fn pages() -> Vec<Node> {
+    [(GAUGES, "Gauges", "telemetry"), (RECORD, "Record", "telemetry"), (TIMERS, "Timers", "car"), (DRIVES, "Drives", "car")]
+        .into_iter()
+        .filter(|page| page.0 != GAUGES || gauges_page())
         .map(|(route, title, icon)| Node::route(route, Label::plain(title), Vec::new()).icon(icon))
+        .collect()
 }
 
 /// The last rows of Home > Vehicle.
