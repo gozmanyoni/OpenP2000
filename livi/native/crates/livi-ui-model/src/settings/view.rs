@@ -484,7 +484,7 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
         Kind::BtDeviceList => RowKind::Devices,
         _ => RowKind::Value,
     };
-    // OpenP2000: a wheel button's row that clears it acts at once.
+    // OpenP2000: a wheel button's rows that clear it or wait for its press act at once.
     let press = buttons::press(node).or_else(|| faults::press(node));
     let kind = if press.is_some() { RowKind::Button } else { kind };
     let kind = if faults::is_info(node) || drives::is_info(node) { RowKind::Info } else { kind };
@@ -512,6 +512,7 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
         },
         button: match press {
             Some(_) if faults::is_page(node) => "Read".into(),
+            Some(_) if buttons::learns(node) => "Learn".into(),
             Some(_) => "Clear".into(),
             None => String::new(),
         },

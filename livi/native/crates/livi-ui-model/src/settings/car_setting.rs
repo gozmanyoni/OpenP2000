@@ -196,6 +196,13 @@ pub fn load() -> Values {
     out
 }
 
+/// What the reverse view is to draw: the guide lines, the parking sensors.
+pub fn reverse_drawn() -> (bool, bool) {
+    let values = load();
+    let on = |id| ITEMS.iter().zip(values).any(|(item, v)| item.id == id && v != 0);
+    (on(0x93), on(0x94))
+}
+
 pub fn render(values: &Values) -> String {
     let mut text = String::from(
         "# Car settings written by the OpenP2000 Car Setting page (docs/VEHICLE.md).\n\

@@ -295,6 +295,8 @@ pub struct Wish {
 #[derive(Default)]
 pub struct Asker {
     shared: Option<Arc<(Mutex<Wish>, Condvar)>>,
+    /// The buttons the MCU was last told to hold back.
+    held: Arc<Mutex<Vec<Button>>>,
 }
 
 impl Asker {
@@ -305,11 +307,17 @@ impl Asker {
         }
     }
 
+    /// The MCU was told to hold back just these.
+    pub fn holds(&self, buttons: &[Button]) -> bool {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner()) == buttons
+    }
+
     pub fn follow(&mut self, wish: Wish) {
         let Some(shared) = &self.shared else {
             let shared = Arc::new((Mutex::new(wish), Condvar::new()));
             let theirs = shared.clone();
-            match std::thread::Builder::new().name("car-data".into()).spawn(move || run(&theirs)) {
+            let held = self.held.clone();
+            match std::thread::Builder::new().name("car-data".into()).spawn(move || run(&theirs, &held)) {
                 Ok(_) => self.shared = Some(shared),
                 Err(e) => println!("[telemetry] nobody asks for car data: {e}"),
             }
@@ -354,10 +362,6 @@ impl Turn {
             }
             return out;
         }
-        if !self.asked.as_ref().is_some_and(|(list, at)| *list == wish.list && now < *at + ASK_EVERY) {
-            out.push(line(&["--car-data", LEASE, "--listen", &words(&wish.list), "--send"]));
-            self.asked = Some((wish.list.clone(), now));
-        }
         // (others, or none: the ones before are let go first)
         if self.held.as_ref().is_some_and(|(buttons, _)| wish.buttons != *buttons) {
             out.push(line(&["--hold", "0", "--send"]));
@@ -366,6 +370,10 @@ impl Turn {
         if !wish.buttons.is_empty() && !self.held.as_ref().is_some_and(|(_, at)| now < *at + HOLD_EVERY) {
             out.push(line(&["--hold", HOLD, "--rules", &rules(&wish.buttons), "--send"]));
             self.held = Some((wish.buttons.clone(), now));
+        }
+        if !self.asked.as_ref().is_some_and(|(list, at)| *list == wish.list && now < *at + ASK_EVERY) {
+            out.push(line(&["--car-data", LEASE, "--listen", &words(&wish.list), "--send"]));
+            self.asked = Some((wish.list.clone(), now));
         }
         out
     }
@@ -377,18 +385,32 @@ impl Turn {
     }
 }
 
-fn run((ask, changed): &(Mutex<Wish>, Condvar)) {
+fn run((ask, changed): &(Mutex<Wish>, Condvar), held: &Mutex<Vec<Button>>) {
     super::telemetry::lowest_priority();
     let tool = std::env::var_os("OPENP2000_MCU_READY")
         .unwrap_or_else(|| livi_ui_model::settings::car_setting::TOOL.into());
     let mut turn = Turn::default();
     loop {
         let said = ask.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut told = None;
         for arguments in turn.due(&said, Instant::now()) {
+            let of_buttons = arguments[0] == "--hold";
             match Command::new(&tool).args(&arguments).stdin(Stdio::null()).stdout(Stdio::null()).status() {
                 Ok(status) if !status.success() => println!("[telemetry] asking the MCU ({}): {status}", arguments[0]),
                 Err(e) => println!("[telemetry] cannot ask the MCU: {e}"),
+                Ok(_) if of_buttons && arguments[1] == "0" => told = Some(Vec::new()),
+                Ok(_) if of_buttons => told = Some(said.buttons.clone()),
                 Ok(_) => {}
+            }
+        }
+        // Only after the whole turn: the MCU is to report the buttons too before a row
+        // asks for a press.
+        if let Some(told) = told {
+            let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+            if *held != told {
+                *held = told;
+                drop(held);
+                super::redraw_later()();
             }
         }
         let now = ask.lock().unwrap_or_else(|e| e.into_inner());
@@ -478,7 +500,7 @@ pub mod tests {
         assert_eq!(said(&on, s(4)), ["--hold 6"], "well before it ends");
         assert_eq!(said(&off, s(5)), ["--hold 0"], "at once");
         assert_eq!(said(&off, s(9)), [""; 0]);
-        assert_eq!(said(&on, s(10)), ["--car-data 30", "--hold 6"]);
+        assert_eq!(said(&on, s(10)), ["--hold 6", "--car-data 30"], "the buttons first: a press may be next");
         let other = Wish { buttons: vec![Button { bit: 0x10, ..button }], ..Wish::default() };
         assert_eq!(said(&other, s(11)), ["--hold 0", "--hold 6"]);
         assert_eq!(turn.rest(t + s(12)), s(2));

@@ -45,6 +45,13 @@ export global ReverseState {
     // drawn on top of it, or (`panel` off) not at all.
     in property <bool> wide;
     in property <bool> panel: true;
+    // "Reverse radar" is on. Off, the sensor panel's place stays, empty: the
+    // camera picture does not reach there.
+    in property <bool> radar: true;
+    // The knob sets the camera's picture: what, and -50 to 50 percent.
+    in property <bool> bar-shown;
+    in property <string> bar-name;
+    in property <int> bar-percent;
     // Where the whole camera picture lies (width 0: it fills the camera area);
     // the guide lines and obstacles are drawn on it.
     in property <length> picture-x;
@@ -170,6 +177,58 @@ export component ReverseView inherits Rectangle {
             font-size: Ui.compact ? 14px : 21 * root.u;
             font-weight: 300;
         }
+        // At the top: the ground next to the bumper is at the bottom. Opaque, as the
+        // layer has holes, no half-transparent pixels.
+        if ReverseState.bar-shown: Rectangle {
+            x: 24 * root.u;
+            y: 54 * root.u;
+            width: min(560 * root.u, parent.width - 48 * root.u);
+            height: 64 * root.u;
+            background: #14171d;
+            border-width: 1px;
+            border-color: #3a3f49;
+            property <length> text-size: Ui.compact ? 14px : 24 * root.u;
+            Text {
+                x: 16 * root.u;
+                height: parent.height;
+                vertical-alignment: center;
+                text: ReverseState.bar-name;
+                color: #ffffff;
+                font-size: parent.text-size;
+            }
+            track := Rectangle {
+                x: 176 * root.u;
+                y: (parent.height - self.height) / 2;
+                width: parent.width - 280 * root.u;
+                height: 6 * root.u;
+                background: #3a3f49;
+                property <float> at: ReverseState.bar-percent / 100;
+                // From the middle, which is the picture as it comes.
+                Rectangle {
+                    x: parent.width * (0.5 + min(0, parent.at));
+                    width: parent.width * abs(parent.at);
+                    height: parent.height;
+                    background: #ff8a1f;
+                }
+                Rectangle {
+                    width: 6 * root.u;
+                    height: 26 * root.u;
+                    x: parent.width * (0.5 + parent.at) - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    background: #ffffff;
+                }
+            }
+            Text {
+                x: parent.width - self.width - 16 * root.u;
+                width: 80 * root.u;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: (ReverseState.bar-percent > 0 ? "+" : "") + ReverseState.bar-percent + " %";
+                color: #ffffff;
+                font-size: parent.text-size;
+            }
+        }
     }
 
     if root.with-panel: Rectangle {
@@ -187,7 +246,7 @@ export component ReverseView inherits Rectangle {
             height: parent.height;
             background: #2a2e36;
         }
-        Rectangle {
+        if ReverseState.radar: Rectangle {
             x: -root.panel-shift;
             width: root.panel-full;
             // Keep sensor coordinates independent of the body artwork.
