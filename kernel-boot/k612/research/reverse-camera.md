@@ -434,6 +434,11 @@ reverse view drew lines and sensors whatever they said (issue 52). It now reads 
 each time it comes up (`car_setting::reverse_drawn`). Radar off leaves the sensor panel's place black,
 because the camera driver's picture does not reach there.
 
+**2026-12-31 (on the car):** both switches off, lines and sensors gone (test image switches1, owner's
+report). Test image knob1: the owner changed the live picture with the knob while reversing, so the MCU
+passes the knob on in reverse (`camera_bar.rs`). The saved MCU log starts after that reverse, so the
+frames themselves are not recorded. Camera driver: 821 frames, no deinterlace errors, none skipped.
+
 ## 10. Reverse view on the unit (2026-12-07, kernel 58b5e468…, root 164baf13…)
 
 - Boot: 13/59 then the six settings from `/newroot/etc/openp2000/car-settings.conf` (7 gate sessions,
