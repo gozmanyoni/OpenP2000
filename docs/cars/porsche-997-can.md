@@ -28,8 +28,8 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `512` | 2 | `06`: probably a step down | likely |
 | `301` | 4, 5, 6 | the car's clock: hours, minutes, seconds. No date is known | measured |
 | `211` | 0, 1 | engine speed, / 4; 0 when it stands still | measured |
-| `211` | 2, upper half | selector lever: `5` D, `7` R, `8` P, `D` manual | measured |
-| `211` | 2, upper half | `6`: N, as in `440` on the drive bus | not seen yet |
+| `211` | 2, upper half | selector lever: `5` D, `7` R, `8` P, `D` a shift by hand for a short time | measured |
+| `211` | 2, upper half | `6` N, `E` lever in manual, as in `440` on the drive bus | forum |
 | `211` | 2, lower half | gear: 1 to 5, `8` sixth, `9` seventh | measured: the lever; likely: the gears |
 | `211` | 4, and the upper half of 5 | coolant: byte 4 x 0.75 - 48 °C, the half byte its sixteenths | measured, at 45, 63 and 84 °C |
 | `211` | 6 | the lever again: `70` P, `80` R, `A0` D, `20` manual | measured |
@@ -37,14 +37,17 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `240` | 2 | fuel in the tank, / 2 l | measured, against the gauge |
 | `240` | 3 | outside temperature, / 2 - 50 °C; also `304` byte 0 | measured |
 | `270` | 0, 1, 2 | the clock again | likely |
-| `300` | 6 | battery, / 10 V: 9.3 while starting, 14.8 with the engine running | likely |
+| `300` | 6 | battery, / 10 V: 9.3 while starting, 14.8 with the engine running | measured, and forum |
 | `301` | 0, 1 | trip counter, / 10 km | measured |
 | `311` | 6 | oil pressure, x 0.04 bar: 0 with the engine off, 1.6 to 2.2 bar just after a cold start | measured |
 | `311` | 5 | oil temperature, x - 60 °C on a 997.2 | measured, at 13 and 79 °C |
 | `311` | 1, bit 7 | the engine runs | likely |
 | `311` | 2, 3 | two counters of the fuel used | likely |
 | `311` | 7 | engine compartment, see `441` below; read `28` cold | likely |
-| `503` | 2, bits 4 and 7 | Sport is on; not the PASM, which was switched back at once | likely, seen once |
+| `503` | 2, upper half | `9` Sport is on, `0` off; not the PASM, which was switched back at once | measured once, and forum |
+| `503` | 2, bits 0 and 2 | driver's door, passenger's door open | forum |
+| `503` | 2, bits 1 and 3 | came on together when the car drove off: doors locked? | likely, seen once |
+| `240` | 4 | lights: `00` off; on `B0` to `B6` here, `8C` on a 997.1 | measured, and forum |
 | `66c` | 0 to 7 | the same as `66d` over the long term | measured: consumption |
 | `66d` | 0, 1 | since the start, consumption: the lower 14 bits / 100 l/100 km; all set: none yet | likely |
 | `66d` | 1, 2 | since the start, minutes: byte 2 x 4 + the upper two bits of byte 1 | likely |
@@ -53,12 +56,14 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `372` | 0, 1 | speed, / 50 km/h | likely |
 | `371` | 4 to 6 | odometer in km, low byte first | likely |
 | `370` | 2 | steering angle | from the original MCU firmware |
-| `304` | 3 | lights and turn signals | from the original MCU firmware |
+| `370` | 3, bits 3 to 5 | gear of a Tiptronic; always 0 with PDK | forum |
+| `310` | 0 to 7 | four numbers that count on while the car drives, one a wheel?, with a message counter in the upper bits. The forum also names it for the PASM; not seen in it here | likely |
+| `304` | 3 | lights and turn signals: `00` off, `78` lights on; bits 0 and 1 came on for a second or so while driving, the two turn signals | lights measured; turn signals likely |
 | `503` | 4 | light sensor on the dashboard, 0 to 188; it is on the bus | forum |
 
 `311` has the same layout as `441` on the drive bus, which is how its fields were found.
 
-**Not found yet:** the range that is left, the PASM, the doors.
+**Not found yet:** the range that is left, the PASM.
 
 **Corrected on 2026-12-31:** `211` bytes 4 and 5 were taken for the battery and `372` byte 2 for the coolant. Both were wrong.
 
@@ -81,7 +86,7 @@ The unit does not receive these. They help to recognise the same fields on the d
 | `24A` | 0 to 7 | speed of the wheels: front left, front right, rear left, rear right, each low byte first, / 100 km/h | 987.2, 997.1 |
 | `308` | 0 | `80` or `90` normal, `A0` or `B0` Sport | 997.1, 997.2 |
 | `440` | 1, bits 0 to 3 | PDK gear: 0 P or N, 1 to 5, 7 R, 8 sixth, 9 seventh. Jumps to the next gear before the shift is done | 997.2 |
-| `440` | 1, bits 4 to 7 | selector lever: 5 D, 6 N, 7 R, 8 P, 14 manual, 15 fault | 997.2 |
+| `440` | 1, bits 4 to 7 | selector lever: 5 D, 6 N, 7 R, 8 P, 13 manual for a short time, 14 manual, 15 fault | 997.2 |
 | `441` | 5 | oil temperature: x - 60 °C on a .2, x 0.75 - 48 °C on a .1 | 997.1, 997.2 |
 | `441` | 6 | oil pressure, x 0.04 bar | 997.1, 997.2 |
 | `441` | 7, bits 1 to 6 | engine compartment: 4x - 50 °C on a .2, 3x - 48 °C on a .1 | 997.1, 997.2 |
@@ -89,7 +94,7 @@ The unit does not receive these. They help to recognise the same fields on the d
 | `44C` | 1, 2 | speed, low byte first, / 100: one owner reports that it does not work | 997.1, 987.2 |
 | `502` | 3 | light sensor in the instruments, 0 to 250 | 997.2 |
 
-- The lever and the gear in `440` byte 1 have the codes of `211` byte 2 on the display bus, except manual: `D` there.
+- The lever and the gear in `440` byte 1 have the codes of `211` byte 2 on the display bus: the gateway copies the byte (forum, from its firmware).
 - `311` byte 7 read `28`, so x is 20: 12 °C by the .1's formula and 30 °C by the .2's, in a garage at about
   13 °C. Which one holds for this car is open.
 - The OBD socket carries no broadcasts, only answers to requests.
@@ -100,7 +105,7 @@ The unit does not receive these. They help to recognise the same fields on the d
 - Rennlist, [CAN PIDs for 997.2](https://rennlist.com/forums/997-forum/1206692-can-pids-for-997-2-a-5.html)
 - Planet-9, [Oil pressure sensor and data on can bus?](https://www.planet-9.com/threads/oil-pressure-sensor-and-data-on-can-bus.254248/)
 - Autosport Labs, [Porsche 987.2 / 997.2 CAN bus data](https://forum.autosportlabs.com/viewtopic.php?t=5616)
-- 911uk, [997 CAN BUS wizards wanted](https://911uk.com/porsche/997-can-bus-wizards-wanted.97739/)
+- 911uk, [997 CAN BUS wizards wanted](https://911uk.com/porsche/997-can-bus-wizards-wanted.97739/), pages 9 to 12 for the display bus
 - GitHub, [DBC files of the drive bus, 987.1, 997.1, 986, 996](https://github.com/Goingnowherefast/Porsche-987.1-997.1-986-996-CANBUS)
 
 A recording that settles a "likely" is welcome: the car, model year and gearbox, the bytes, and what the car's own

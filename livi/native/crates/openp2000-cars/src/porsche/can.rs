@@ -40,8 +40,8 @@ const OFFERS: Offers = Offers {
         GaugePage { main: Gauge::Fuel, others: &[Gauge::Consumption, Gauge::Outside, Gauge::Distance] },
     ],
     oil: Some((80.0, 120.0)),
-    // (67 with four-wheel drive; only for the bar)
-    tank: 64.0,
+    // (with four-wheel drive, as the car this was found on; 64 without. Only for the bar)
+    tank: 67.0,
     buttons: true,
     named: NAMED,
     radio_hears: true,
@@ -136,8 +136,9 @@ fn word(low: u8, high: u8) -> u16 {
     u16::from_le_bytes([low, high])
 }
 
-/// The lever in the upper half, the gear in the lower. All were seen but N, which is 6 on the
-/// drive bus with the same numbers else.
+/// The lever in the upper half, the gear in the lower. The gateway copies the byte from the drive
+/// bus (`440` byte 1), so its numbers hold here too: 6 is N, 13 a shift by hand for a short time
+/// (lever in D), 14 the lever in manual. Not seen yet: 6 and 14.
 fn gear(byte: u8) -> Gear {
     let gear = match byte & 15 {
         n @ 1..=5 => Some(n),
@@ -150,7 +151,7 @@ fn gear(byte: u8) -> Gear {
         6 => Gear::Neutral,
         7 => Gear::Reverse,
         8 => Gear::Park,
-        0xd => Gear::Manual(gear),
+        0xd | 0xe => Gear::Manual(gear),
         _ => Gear::Other(byte),
     }
 }
@@ -237,8 +238,8 @@ mod tests {
 
     #[test]
     fn the_lever_and_the_gear() {
-        let said = [0x80, 0x77, 0x60, 0x50, 0x53, 0x58, 0x59, 0xd5, 0xd0, 0xf0].map(|byte| gear(byte).to_string());
-        assert_eq!(said, ["P", "R", "N", "D", "D3", "D6", "D7", "M5", "M", "xF0"]);
+        let said = [0x80, 0x77, 0x60, 0x50, 0x53, 0x58, 0x59, 0xd5, 0xd0, 0xe3, 0xf0].map(|byte| gear(byte).to_string());
+        assert_eq!(said, ["P", "R", "N", "D", "D3", "D6", "D7", "M5", "M", "M3", "xF0"]);
     }
 
     #[test]

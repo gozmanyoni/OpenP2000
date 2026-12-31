@@ -75,7 +75,7 @@ pub(crate) fn gauges_only_checks(
     capture("gauges-only-pressure")?;
     tap(ui, "Down")?;
     assert_eq!((stop(), g.get_main().number.as_str(), numbers()), (3, "48", vec!["10.9".into(), "6.5".into(), "32".into()]));
-    assert!(g.get_share() == 0.75);
+    assert_eq!(g.get_share(), 48.0 / 67.0);
     capture("gauges-only-fuel")?;
     tap(ui, "Up")?;
     tap(ui, "Escape")?;

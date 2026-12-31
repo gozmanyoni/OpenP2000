@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(says(&heard(95, 0)), "Oil temperature 95\u{b0}C | Oil pressure 3.4bar, Coolant 87\u{b0}C, Gear D3 | ");
         assert_eq!(says(&heard(95, 1)), "Oil pressure 3.4bar | Oil 95\u{b0}C, Engine speed 1071rpm, Battery 14.2V | ");
         assert_eq!(says(&heard(95, 2)), "Fuel 48L | Consumption 10.9L/100 km, Outside 6.5\u{b0}C, Since start 32km | ");
-        assert_eq!(heard(95, 2).share, Some(0.75));
+        assert_eq!(heard(95, 2).share, Some(48.0 / 67.0));
         assert_eq!([79, 80, 119, 120].map(|c| heard(c, 0).note), ["Oil is cold", "", "", "Oil is hot"]);
         assert_eq!([75, 170].map(|c| heard(c, 0).share), [Some(0.5), Some(1.0)]);
         assert!(car.list(For::default(), now).len() > 3);
