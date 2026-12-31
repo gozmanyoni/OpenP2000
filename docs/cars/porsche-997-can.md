@@ -33,7 +33,10 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `211` | 2, lower half | gear: 1 to 5, `8` sixth, `9` seventh | measured: the lever; likely: the gears |
 | `211` | 4, and the upper half of 5 | coolant: byte 4 x 0.75 - 48 °C, the half byte its sixteenths | measured, at 45, 63 and 84 °C |
 | `211` | 6 | the lever again: `70` P, `80` R, `A0` D, `20` manual | measured |
-| `212` | 0 to 7 | speed of the four wheels, two bytes each, / 100 km/h | measured; which wheel is which is open |
+| `110` | 1 | `18` while the brake pedal is pressed, else `00` | likely: 14 readings, only at a standstill, at the lever or while slowing down |
+| `110` | 3 | acceleration to the side: `80` none, to about 23 either way in bends | likely |
+| `110` | 4, and 5 bit 1 | how fast the car turns, and to which side (yaw rate) | likely |
+| `212` | 0 to 7 | speed of the four wheels, two bytes each, / 100 km/h | measured; the order is probably that of `24A`: the first two and the last two go together in bends |
 | `240` | 2 | fuel in the tank, / 2 l | measured, against the gauge |
 | `240` | 3 | outside temperature, / 2 - 50 °C; also `304` byte 0 | measured |
 | `270` | 0, 1, 2 | the clock again | likely |
@@ -85,6 +88,7 @@ The unit does not receive these. They help to recognise the same fields on the d
 | `246` | 3 | accelerator, / 255 | 987.2, 997.1 |
 | `24A` | 0 to 7 | speed of the wheels: front left, front right, rear left, rear right, each low byte first, / 100 km/h | 987.2, 997.1 |
 | `308` | 0 | `80` or `90` normal, `A0` or `B0` Sport | 997.1, 997.2 |
+| `308` | 1 | bit 7 Sport Plus, bit 3 lights on | 997.2 |
 | `440` | 1, bits 0 to 3 | PDK gear: 0 P or N, 1 to 5, 7 R, 8 sixth, 9 seventh. Jumps to the next gear before the shift is done | 997.2 |
 | `440` | 1, bits 4 to 7 | selector lever: 5 D, 6 N, 7 R, 8 P, 13 manual for a short time, 14 manual, 15 fault | 997.2 |
 | `441` | 5 | oil temperature: x - 60 °C on a .2, x 0.75 - 48 °C on a .1 | 997.1, 997.2 |
@@ -102,7 +106,7 @@ The unit does not receive these. They help to recognise the same fields on the d
 
 ## Sources
 
-- Rennlist, [CAN PIDs for 997.2](https://rennlist.com/forums/997-forum/1206692-can-pids-for-997-2-a-5.html)
+- Rennlist, [CAN PIDs for 997.2](https://rennlist.com/forums/997-forum/1206692-can-pids-for-997-2-a-5.html), all five pages
 - Planet-9, [Oil pressure sensor and data on can bus?](https://www.planet-9.com/threads/oil-pressure-sensor-and-data-on-can-bus.254248/)
 - Autosport Labs, [Porsche 987.2 / 997.2 CAN bus data](https://forum.autosportlabs.com/viewtopic.php?t=5616)
 - 911uk, [997 CAN BUS wizards wanted](https://911uk.com/porsche/997-can-bus-wizards-wanted.97739/), pages 9 to 12 for the display bus
