@@ -233,7 +233,7 @@ fits. Press and release are sent together.
 | Steering wheel, CAN 0x512 byte 0 = 02 | `17` (voice) |
 | Buttons 09 and 0a | `0b`, and the PCM's own picture |
 | Buttons 0b, 0c, 11 to 14, 19, 1b, 1c | none, and the PCM's own picture |
-| CAN 0x512 byte 0 = 01, the diamond on the steering wheel | none; switches between the unit's picture and the PCM's, but only after button 13 has chosen the unit's (seen) |
+| CAN 0x512 byte 0 = 01, the programmable button on the steering wheel | none; switches the screen between the PCM and the Mr12Volt box, but only after button 13 has chosen the box (seen) |
 | Button 13 while the PCM's picture shows | `0a`, and the unit's picture |
 
 There is no code for tilting or Home. `k612/tools/p2000-mcu-sim.py` plays this

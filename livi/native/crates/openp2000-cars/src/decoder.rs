@@ -48,7 +48,8 @@ pub enum Mcu {
     Ready,
 }
 
-/// The buttons the MCU application can keep from the original radio.
+/// The buttons the MCU application can keep from the original radio, or where that hears them
+/// by itself ([`Offers::radio_hears`]) from the unit's own functions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Holds {
     #[default]
@@ -72,7 +73,7 @@ impl Button {
     /// As its car's lists call it; any other goes by its place.
     pub fn name(self) -> String {
         let Self { id, byte, bit } = self;
-        crate::bmw::button_name(self).unwrap_or_else(|| format!("Button {id:X}-{byte}-{bit:02X}"))
+        crate::bmw::button_name(self).or_else(|| crate::porsche::button_name(self)).unwrap_or_else(|| format!("Button {id:X}-{byte}-{bit:02X}"))
     }
 }
 
@@ -348,13 +349,16 @@ pub struct Offers {
     pub warnings: bool,
     /// The steering wheel's buttons, or the controller's.
     pub buttons: bool,
+    /// The original radio hears those by itself: the MCU only keeps them from the unit's
+    /// own functions, and what the radio does with one it does too.
+    pub radio_hears: bool,
     /// Its values may go to the phone.
     pub phone: bool,
 }
 
 /// All there is.
 pub const ALL: Offers =
-    Offers { pages: &[], guesses: &[], oil: None, engine: true, drives: true, faults: true, warnings: true, buttons: true, phone: true };
+    Offers { pages: &[], guesses: &[], oil: None, engine: true, drives: true, faults: true, warnings: true, buttons: true, radio_hears: false, phone: true };
 
 /// Gauges and no more: a car names what it has besides.
 pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, ..ALL };
@@ -375,7 +379,7 @@ pub trait Decoder {
     fn wheel(&self) -> &'static [u32] {
         &[]
     }
-    /// Every bit of those that can be a button: all that are not set at rest. With an
+    /// Every bit of those that can be a button; no other is taken for one. With an
     /// MCU that can hold the controller's back ([`Holds::Controller`]) those as well.
     fn button_bits(&self, _holds: Holds) -> &'static [Button] {
         &[]
@@ -477,7 +481,7 @@ mod tests {
         let said = |line: Value| mcu(&line).map(|(mcu, decoder)| (mcu, decoder.is_some()));
         assert_eq!(said(json!({"signal": "mcu", "format": 2, "minor": 7, "build": 4, "slots": 32, "platform": "bmw-cic"})), Some((Mcu::Ready, true)));
         assert_eq!(said(json!({"signal": "mcu", "format": 2, "platform": "porsche-pcm31"})), Some((Mcu::OtherCar, false)));
-        assert_eq!(said(json!({"signal": "mcu", "format": 2, "minor": 0, "build": 2, "slots": 9, "platform": "porsche-pcm30"})), Some((Mcu::Ready, true)));
+        assert_eq!(said(json!({"signal": "mcu", "format": 2, "minor": 1, "build": 4, "slots": 9, "platform": "porsche-pcm30"})), Some((Mcu::Ready, true)));
         assert_eq!(said(json!({"signal": "mcu", "format": 2})), Some((Mcu::OtherCar, false)));
         assert_eq!(said(json!({"signal": "mcu", "format": 1})), Some((Mcu::TooOld, false)));
         assert_eq!(said(json!({"signal": "mcu", "car": 255, "relay": true})), Some((Mcu::TooOld, false)), "an earlier kernel image");

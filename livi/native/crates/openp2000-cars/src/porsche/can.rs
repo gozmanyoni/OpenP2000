@@ -12,13 +12,15 @@
 //! * `301` the clock: bytes 4 to 6 hours, minutes, seconds. No date;
 //! * `211` byte 6 the selector lever, bytes 4 and 5 a voltage: its upper twelve bits
 //!   in 0.01 V. 7x is P and 8x R; N, D and the gear in the lower half are assumed;
+//! * `512` the steering wheel: byte 0 its buttons, a bit each. Bytes 1 and 2 are its knobs,
+//!   as numbers; the MCU makes the right one the PCM's own knob, and Back the PCM's Back;
 //! * `372` byte 2, the coolant with the older 997's scale: a guess, and said to be one.
 //!
 //! The fuel in the tank is not found yet.
 
 use std::time::Instant;
 
-use crate::decoder::{CarClock, Decoder, Entry, For, GAUGES, Gauge, GaugePage, Gear, Message, News, Offers, Readings, of_car};
+use crate::decoder::{Button, CarClock, Decoder, Entry, For, GAUGES, Gauge, GaugePage, Gear, Holds, Message, News, Offers, Readings, of_car};
 
 /// What the MCU calls itself.
 pub const PLATFORM: &str = "porsche-pcm30";
@@ -33,8 +35,24 @@ const OFFERS: Offers = Offers {
     ],
     guesses: &[Gauge::Coolant],
     oil: Some((80.0, 120.0)),
+    buttons: true,
+    radio_hears: true,
     ..GAUGES
 };
+
+const WHEEL: u32 = 0x512;
+
+/// The steering wheel's buttons with a name.
+pub fn button_name(button: Button) -> Option<String> {
+    let name = match (button.id, button.byte, button.bit) {
+        // (a diamond is on it; the driver gives it a function in the PCM)
+        (WHEEL, 0, 0x01) => "Programmable button",
+        (WHEEL, 0, 0x02) => "Accept call",
+        (WHEEL, 0, 0x08) => "End call",
+        _ => return None,
+    };
+    Some(name.into())
+}
 
 #[derive(Default)]
 pub struct Porsche {
@@ -47,8 +65,22 @@ impl Decoder for Porsche {
         &OFFERS
     }
 
-    fn list(&self, _for: For, _now: Instant) -> Vec<Entry> {
-        vec![of_car(0x311, 10), of_car(0x211, 5), of_car(0x301, 50), of_car(0x372, 20)]
+    fn list(&self, for_: For, _now: Instant) -> Vec<Entry> {
+        let mut list = vec![of_car(0x311, 10), of_car(0x211, 5), of_car(0x301, 50), of_car(0x372, 20)];
+        if for_.buttons != Holds::None {
+            list.push(of_car(WHEEL, 1));
+        }
+        list
+    }
+
+    fn wheel(&self) -> &'static [u32] {
+        &[WHEEL]
+    }
+
+    fn button_bits(&self, holds: Holds) -> &'static [Button] {
+        // (not 04, Back: it goes back here as well)
+        const ALL: &[Button] = &[Button { id: WHEEL, byte: 0, bit: 0x0b }];
+        if holds == Holds::None { &[] } else { ALL }
     }
 
     fn hear(&mut self, m: &Message, _now: Instant) -> News {
@@ -155,13 +187,25 @@ mod tests {
         assert_eq!(clock.text(t + Duration::from_secs(50)), "00:00");
     }
 
-    /// Gauges only: nothing for the phone, no buttons, no warnings, and room in the MCU.
+    #[test]
+    fn the_wheels_buttons() {
+        let (t, car) = (Instant::now(), Porsche::default());
+        let of = |buttons| car.list(For { buttons, ..For::default() }, t);
+        assert!(of(Holds::Wheel)[..4] == of(Holds::None)[..], "the others keep their places");
+        assert_eq!(of(Holds::Wheel).last().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)));
+        assert!(of(Holds::Controller).len() <= 9, "the MCU's places");
+        assert!(car.button_bits(Holds::None).is_empty() && car.button_bits(Holds::Wheel).iter().all(|b| b.bit & 0x04 == 0), "never Back");
+        let name = |bit| Button { id: WHEEL, byte: 0, bit }.name();
+        assert_eq!([0x01, 0x02, 0x08, 0x10].map(name), ["Programmable button", "Accept call", "End call", "Button 512-0-10"]);
+    }
+
+    /// Gauges and buttons only: nothing for the phone, no warnings, and room in the MCU.
     #[test]
     fn what_it_does_not_have() {
         let t = Instant::now() + Duration::from_secs(1000);
         let car = car(&START, t);
         assert!(!car.offers().phone && car.phone(t, Some(0)).is_empty());
-        assert!(car.wheel().is_empty() && car.button_bits(crate::decoder::Holds::Controller).is_empty() && car.warnings(t).is_none());
+        assert!(car.controller(&message(0, WHEEL, 0, "01000000", t)).is_none() && car.warnings(t).is_none());
         assert!(car.list(For::default(), t).len() <= 9, "the MCU's places");
         assert!(car.offers().pages.iter().all(|p| p.others.len() == 3), "the small panel's room");
     }

@@ -445,8 +445,9 @@ fn rows(state: &State) -> Vec<Node> {
     if has.engine {
         out.extend([engine_row(), blower_row(), boost_row()]);
     }
-    if ready && has.buttons {
-        out.push(buttons::node(state.holds));
+    // (where the radio hears them by itself, an MCU without rules for them has its own use for them)
+    if ready && has.buttons && (state.holds != buttons::Holds::None || !has.radio_hears) {
+        out.push(buttons::node(state.holds, has.radio_hears));
     }
     if ready && has.warnings {
         out.push(warnings_row());
@@ -529,7 +530,8 @@ pub fn value() -> Value {
 
 /// What the buttons' rows read, under `config.<buttons::CONFIG_KEY>`.
 pub fn buttons_value() -> Value {
-    with(|s| s.buttons.value(s.holds))
+    let hears = offers().radio_hears;
+    with(|s| s.buttons.value(s.holds, hears))
 }
 
 /// `state` with the row's value.

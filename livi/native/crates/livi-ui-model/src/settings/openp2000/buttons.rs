@@ -10,7 +10,8 @@
 // original radio, or that would do its own thing with the press in the background.
 // Only an MCU application that can hold a button back does so (openp2000-mcu,
 // [`Holds`]), and only while our picture is on the screen; with another the
-// page says that the radio gets it too. No other part of the car is kept from it.
+// page says that the radio gets it too, as it does in a car whose radio hears the wheel
+// by itself (the Porsche). No other part of the car is kept from it.
 //
 // A line for each in the telemetry settings' file (telemetry.rs):
 //
@@ -192,8 +193,14 @@ impl Buttons {
         self.slots[slot].button = Some(button);
     }
 
-    /// What the rows read. `holds`: what the MCU can keep from the radio.
-    pub fn value(&self, holds: Holds) -> Value {
+    /// What the rows read. `holds`: what the MCU can keep from the radio. `hears`: the radio
+    /// hears them by itself all the same (`Offers::radio_hears`).
+    pub fn value(&self, holds: Holds, hears: bool) -> Value {
+        let radio = match holds {
+            Holds::None => "Gets it too (needs a newer MCU)",
+            _ if hears => "Gets it too",
+            _ => "",
+        };
         let mut out = Map::new();
         for (i, (keys, slot)) in KEYS.iter().zip(&self.slots).enumerate() {
             let waits = self.learning == Some(i);
@@ -216,7 +223,7 @@ impl Buttons {
             out.insert(keys.clear[0].into(), json!(if slot.button.is_some() { YES } else { "no" }));
             out.insert(keys.check[0].into(), json!(if self.unheard == Some(i) { "Ignition on? Another button?" } else { "" }));
             out.insert(keys.act[0].into(), json!(slot.act.key()));
-            out.insert(keys.radio[0].into(), json!(if holds >= Holds::Wheel { "" } else { "Gets it too (needs a newer MCU)" }));
+            out.insert(keys.radio[0].into(), json!(radio));
         }
         out.insert(CLEAR_ALL.into(), json!(if self.slots == [EMPTY; SLOTS] { "no" } else { YES }));
         Value::Object(out)
@@ -241,8 +248,8 @@ impl Buttons {
     }
 }
 
-/// The page. `holds`: as for [`Buttons::value`].
-pub fn node(holds: Holds) -> Node {
+/// The page. `holds` and `hears`: as for [`Buttons::value`].
+pub fn node(holds: Holds, hears: bool) -> Node {
     let page = |keys: &Keys| {
         let row = |title, path, choices| {
             Node::select(Label::plain(title), path, choices).icon("steering").display_value().page(Label::plain(title))
@@ -252,7 +259,7 @@ pub fn node(holds: Holds) -> Node {
         let acts = ACTS.iter().map(|a| text_choice(a.2, a.1)).collect();
         let clear = Node::select(Label::plain("Clear this button"), keys.clear[1], Vec::new()).icon("steering").hidden(keys.nothing);
         let mut rows = vec![button, row("Action", keys.act[1], acts)];
-        if holds == Holds::None {
+        if holds == Holds::None || hears {
             // (without choices: it only says so)
             rows.push(row("Original radio", keys.radio[1], Vec::new()));
         }
@@ -357,14 +364,14 @@ mod tests {
         b.learned(RECIRCULATE);
         assert_eq!(b, Buttons::default(), "nobody asked");
         assert!(!b.change(&json!({"button2": "learn"})) && b.learning(), "not for the file yet");
-        assert_eq!(b.value(Holds::Wheel)["button2"], "Press the button now...");
+        assert_eq!(b.value(Holds::Wheel, false)["button2"], "Press the button now...");
         b.learned(RECIRCULATE);
         assert!(!b.learning());
         assert!(b.change(&json!({"act2": "next-page"})));
         assert_eq!(b.lines(), "button2=1d6:1:10:next-page\n");
-        let v = b.value(Holds::Wheel);
+        let v = b.value(Holds::Wheel, false);
         assert_eq!((v["sum2"].as_str(), v["button2"].as_str()), (Some("Next telemetry page"), Some("Button 1D6-1-10")));
-        assert_eq!(b.value(Holds::None)["radio2"], "Gets it too (needs a newer MCU)");
+        assert_eq!(b.value(Holds::None, false)["radio2"], "Gets it too (needs a newer MCU)");
         // Another button for the same row keeps the row's choices; the same one elsewhere moves.
         b.change(&json!({"button1": "learn"}));
         b.learned(RECIRCULATE);
@@ -375,7 +382,7 @@ mod tests {
 
     #[test]
     fn an_empty_buttons_page_waits_at_once_and_goes_on_with_the_action() {
-        let page = node(Holds::Wheel);
+        let page = node(Holds::Wheel, false);
         let first = &page.children()[0];
         let mut b = Buttons::default();
         let Some(Change::Config(one)) = opened(first, &b) else { panic!("does not wait") };
@@ -383,11 +390,11 @@ mod tests {
         b.change(&one[CONFIG_KEY]);
         assert!(b.learning());
         b.settling = true;
-        assert_eq!(b.value(Holds::Wheel)["button1"], "One moment...");
+        assert_eq!(b.value(Holds::Wheel, false)["button1"], "One moment...");
         b.settling = false;
         // In vain: it says so until it is pushed again or left.
         b.unheard();
-        let says = |b: &Buttons| [b.value(Holds::Wheel)["button1"].clone(), b.value(Holds::Wheel)["check1"].clone()];
+        let says = |b: &Buttons| [b.value(Holds::Wheel, false)["button1"].clone(), b.value(Holds::Wheel, false)["check1"].clone()];
         assert!(!b.learning());
         assert_eq!(says(&b), ["None heard, push to retry", "Ignition on? Another button?"]);
         let Some(Change::Config(again)) = press(&first.children()[0]) else { panic!("no row that waits") };
@@ -407,21 +414,21 @@ mod tests {
         let b = read("button1=267:5:08:call");
         assert_eq!(b.lines(), "button1=267:5:08:call\n");
         assert_eq!(b.slots[0].act, Act::Call);
-        let said = |holds| b.value(holds)["button1"].as_str().unwrap().to_string();
+        let said = |holds| b.value(holds, false)["button1"].as_str().unwrap().to_string();
         assert_eq!(said(Holds::Controller), "Controller button 08");
         assert_eq!(said(Holds::Wheel), "Controller button 08 (needs a newer MCU)");
-        assert_eq!(b.value(Holds::Controller)["sum1"], "Answer or end call");
+        assert_eq!(b.value(Holds::Controller, false)["sum1"], "Answer or end call");
     }
 
     #[test]
     fn buttons_are_cleared() {
         let set = read("button1=1d6:1:10:next-page\nbutton3=1d6:1:40:home");
-        let shown = |b: &Buttons| ["clear1", "clear2", "clear3", "clearAll"].map(|k| b.value(Holds::Wheel)[k] == "yes");
+        let shown = |b: &Buttons| ["clear1", "clear2", "clear3", "clearAll"].map(|k| b.value(Holds::Wheel, false)[k] == "yes");
         assert_eq!((shown(&set), shown(&Buttons::default())), ([true, false, true, true], [false; 4]));
         // What the rows read is not what they send.
         let mut b = set;
-        assert!(!b.change(&set.value(Holds::Wheel)) && b == set);
-        let page = node(Holds::Wheel);
+        assert!(!b.change(&set.value(Holds::Wheel, false)) && b == set);
+        let page = node(Holds::Wheel, false);
         let Some(Change::Config(one)) = press(&page.children()[0].children()[3]) else { panic!("no row that clears") };
         assert!(b.change(&one[CONFIG_KEY]));
         assert_eq!(b.lines(), "button3=1d6:1:40:home\n");
@@ -433,9 +440,12 @@ mod tests {
 
     #[test]
     fn the_page_has_a_row_for_each() {
-        let page = node(Holds::Controller);
+        let page = node(Holds::Controller, false);
         assert_eq!(page.children().len(), SLOTS + 1, "and the one that clears them all");
-        assert_eq!([Holds::Controller, Holds::Wheel, Holds::None].map(|holds| node(holds).children()[0].children().len()), [4, 4, 5], "what an MCU without it cannot do is said");
+        assert_eq!([Holds::Controller, Holds::Wheel, Holds::None].map(|holds| node(holds, false).children()[0].children().len()), [4, 4, 5], "what an MCU without it cannot do is said");
+        assert_eq!(node(Holds::Wheel, true).children()[0].children().len(), 5, "a radio that hears them by itself is named");
+        let radio = |holds, hears| Buttons::default().value(holds, hears)["radio1"].clone();
+        assert_eq!([radio(Holds::Wheel, false), radio(Holds::Wheel, true)], ["", "Gets it too"]);
         assert!(is_page(&page) && !of_one(&page) && page.children().iter().all(|c| is_page(c) && c.children().iter().all(is_page)));
     }
 }

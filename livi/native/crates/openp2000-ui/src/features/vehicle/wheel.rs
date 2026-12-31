@@ -75,11 +75,14 @@ impl Wheel {
         // (a byte the message does not have is FF in both)
         let gone_down = |byte: usize| m.d[byte] & !before.d[byte];
         if chosen.learning() {
-            let bits: u32 = (0..8).map(|byte| gone_down(byte).count_ones()).sum();
-            let byte = (0..8).find(|byte| gone_down(*byte) != 0);
+            // (a knob in the same message is none)
+            let can = |byte: usize| all.iter().filter(|b| b.id == m.id && usize::from(b.byte) == byte).fold(0, |bits, b| bits | b.bit);
+            let new = |byte: usize| gone_down(byte) & can(byte);
+            let bits: u32 = (0..8).map(|byte| new(byte).count_ones()).sum();
+            let byte = (0..8).find(|byte| new(*byte) != 0);
             return match byte {
                 Some(byte) if bits == 1 => {
-                    let button = Button { id: m.id, byte: byte as u8, bit: gone_down(byte) };
+                    let button = Button { id: m.id, byte: byte as u8, bit: new(byte) };
                     self.learned = Some((button, now));
                     Heard::Learned(button)
                 }
@@ -218,6 +221,25 @@ mod tests {
         for (hex, what) in [("c00c", "at rest"), ("c0", "short"), ("", "empty"), ("c81c", "two")] {
             assert_eq!(Wheel::default().hear(&message(0, 0x1d6, 0, hex, t), &all, ALL, t), Heard::Nothing, "{what}");
         }
+    }
+
+    /// The Porsche's: buttons in the first byte, knobs as numbers in the next two.
+    #[test]
+    fn a_knob_or_back_is_not_learned() {
+        const PORSCHE: &[Button] = &[Button { id: 0x512, byte: 0, bit: 0x0b }];
+        let t = Instant::now() + Duration::from_secs(1000);
+        let mut all = Buttons::default();
+        all.change(&serde_json::json!({"button1": "learn"}));
+        let mut wheel = Wheel::default();
+        let mut said = |hex| wheel.hear(&message(0, 0x512, 0, hex, t), &all, PORSCHE, t);
+        for other in ["00040000", "00000000", "00000100", "00000000", "04000000", "00000000"] {
+            assert_eq!(said(other), Heard::Nothing, "{other}");
+        }
+        assert_eq!(said("01000000"), Heard::Learned(Button { id: 0x512, byte: 0, bit: 0x01 }));
+        let all = chosen(&["button1=512:0:01:next-track"]);
+        assert_eq!(wheel.hear(&message(0, 0x512, 0, "00000000", t), &all, PORSCHE, t), Heard::Nothing);
+        assert_eq!(wheel.hear(&message(0, 0x512, 0, "01000000", t), &all, PORSCHE, t), Heard::Press(Act::NextTrack));
+        assert_eq!(wheel.held(&all, PORSCHE, t), [Button { id: 0x512, byte: 0, bit: 0x01 }]);
     }
 
     #[test]

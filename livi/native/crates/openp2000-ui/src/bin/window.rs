@@ -366,7 +366,7 @@ fn car_says(n: u32) -> Vec<Value> {
     let volts = 1410 + n % 7 * 5;
     let can = |id: u32, d: [u32; 8]| json!({"signal":"can","bus":0,"id":id,"age":0,"d":d});
     vec![
-        json!({"signal":"mcu","format":2,"minor":0,"build":2,"slots":9,"platform":"porsche-pcm30"}),
+        json!({"signal":"mcu","format":2,"minor":1,"build":4,"slots":9,"platform":"porsche-pcm30"}),
         can(0x311, [0, 128, 0, 0, 0, oil + 60, pressure, 40]),
         can(0x211, [0, 16, 128, 0, volts >> 4, volts << 4 & 0xff, lever, 0]),
         can(0x372, [0, 0, (coolant + 48) * 4 / 3, 0, 0, 0, 0, 0]),

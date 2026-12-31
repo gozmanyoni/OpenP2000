@@ -8,4 +8,4 @@ pub mod can;
 pub mod engines;
 pub mod pcm30;
 
-pub use can::{PLATFORM, Porsche};
+pub use can::{PLATFORM, Porsche, button_name};

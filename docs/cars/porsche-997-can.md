@@ -21,7 +21,7 @@ Ids are hexadecimal, bytes count from 0.
 
 | Id | Bytes | Meaning | Label |
 | --- | --- | --- | --- |
-| `512` | 0 | steering wheel: `01` diamond, `02` accept a call, `04` Back, `08` end a call, `00` none | measured |
+| `512` | 0 | steering wheel: `01` the programmable button (marked with a diamond), `02` accept a call, `04` Back, `08` end a call, `00` none | measured |
 | `512` | 1 | volume knob: `01` pressed, `04` a step up | measured |
 | `512` | 1 | `06` and `0e`: probably steps down | likely |
 | `512` | 2 | right knob: `01` pressed, `04` a step up | measured |
