@@ -26,6 +26,8 @@ pub enum Heard {
     /// The row that waits for a button has it.
     Learned(Button),
     Press(Act),
+    /// The button for calls that accepts, or the one that ends.
+    Call { end: bool },
 }
 
 #[derive(Default)]
@@ -38,6 +40,9 @@ pub struct Wheel {
     /// Settings > Car > Wheel buttons or a page of it is open: what a row will wait for is
     /// asked for and held back before one waits, as that takes the MCU up to a second.
     pub open: bool,
+    /// The buttons that accept and end a call (`Offers::calls`), if the MCU can hold them back:
+    /// else its own code has a use for the first, and the two would act together.
+    pub calls: Option<[Button; 2]>,
     /// The controller's last message, and when it was sent.
     knock: Option<(Knock, Instant)>,
 }
@@ -89,7 +94,11 @@ impl Wheel {
                 _ => Heard::Nothing,
             };
         }
-        does(chosen, |b| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0)
+        let pressed = |b: Button| b.id == m.id && gone_down(usize::from(b.byte)) & b.bit != 0;
+        match self.calls.and_then(|calls| calls.into_iter().position(pressed)) {
+            Some(which) => Heard::Call { end: which == 1 },
+            None => does(chosen, pressed),
+        }
     }
 
     /// The controller's messages are presses, so there is nothing to compare one with;
@@ -105,6 +114,14 @@ impl Wheel {
             return Heard::Learned(button);
         }
         does(chosen, |b| b == button)
+    }
+
+    /// The messages with the buttons that are needed: [`wanted`], and those for calls always.
+    pub fn wanted(&self, chosen: &Buttons, holds: Holds) -> Holds {
+        match wanted(chosen, self.open, holds) {
+            Holds::None if self.calls.is_some() => Holds::Wheel,
+            needed => needed,
+        }
     }
 
     /// The buttons' pages are open, a row waits for a button, or the one it was given is still down.
@@ -126,7 +143,8 @@ impl Wheel {
         }
         let used = |s: &&Slot| s.act != Act::Nothing;
         let can = |b: &Button| all.iter().any(|a| a.id == b.id);
-        chosen.slots.iter().filter(used).filter_map(|s| s.button).filter(can).collect()
+        let driver = chosen.slots.iter().filter(used).filter_map(|s| s.button);
+        driver.chain(self.calls.into_iter().flatten()).filter(can).collect()
     }
 }
 
@@ -138,7 +156,7 @@ fn does(chosen: &Buttons, meant: impl Fn(Button) -> bool) -> Heard {
 
 /// The messages with the buttons that are needed: of the controller's only with an MCU
 /// that can hold them back.
-pub fn wanted(chosen: &Buttons, open: bool, holds: Holds) -> Holds {
+fn wanted(chosen: &Buttons, open: bool, holds: Holds) -> Holds {
     let all = open || chosen.learning();
     let used = |s: &Slot| s.act != Act::Nothing && s.button.is_some();
     if !all && !chosen.slots.iter().any(used) {
@@ -240,6 +258,26 @@ mod tests {
         assert_eq!(wheel.hear(&message(0, 0x512, 0, "00000000", t), &all, PORSCHE, t), Heard::Nothing);
         assert_eq!(wheel.hear(&message(0, 0x512, 0, "01000000", t), &all, PORSCHE, t), Heard::Press(Act::NextTrack));
         assert_eq!(wheel.held(&all, PORSCHE, t), [Button { id: 0x512, byte: 0, bit: 0x01 }]);
+    }
+
+    /// The Porsche's two for calls: always theirs, whatever is chosen for the third.
+    #[test]
+    fn the_buttons_for_calls() {
+        const PORSCHE: &[Button] = &[Button { id: 0x512, byte: 0, bit: 0x0b }];
+        let button = |bit| Button { id: 0x512, byte: 0, bit };
+        let t = Instant::now() + Duration::from_secs(1000);
+        let all = chosen(&["button1=512:0:01:next-track", "button2=512:0:08:home"]);
+        let mut wheel = Wheel { calls: Some([button(2), button(8)]), ..Wheel::default() };
+        let mut said = |hex| wheel.hear(&message(0, 0x512, 0, hex, t), &all, PORSCHE, t);
+        let (accept, end) = (Heard::Call { end: false }, Heard::Call { end: true });
+        assert_eq!(["00000000", "02000000", "02000000", "00000000"].map(&mut said), [Heard::Nothing, accept, Heard::Nothing, Heard::Nothing]);
+        assert_eq!(["08000000", "00000000", "01000000", "00000000"].map(&mut said), [end, Heard::Nothing, Heard::Press(Act::NextTrack), Heard::Nothing]);
+        let none = Buttons::default();
+        assert_eq!(wheel.held(&none, PORSCHE, t), [button(2), button(8)], "also with nothing chosen");
+        assert_eq!(wheel.wanted(&none, Holds::Wheel), Holds::Wheel);
+        wheel.calls = None;
+        assert!(wheel.held(&none, PORSCHE, t).is_empty() && wheel.wanted(&none, Holds::None) == Holds::None, "an MCU that cannot");
+        assert_eq!(wheel.hear(&message(0, 0x512, 0, "02000000", t), &none, PORSCHE, t), Heard::Nothing);
     }
 
     #[test]

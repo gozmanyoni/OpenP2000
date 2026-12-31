@@ -18,6 +18,7 @@ To release, add bullets under "Unreleased" and run
 - Reversing camera: if the picture processing once gives no answer, it starts again and the picture goes on. Before, the picture stayed away until the next time in reverse. *Offline, never seen on a unit.*
 - Settings and pairings: a few weak bits in the unit's memory no longer stop saving until the next start, and the kernel log says when something could not be saved. *Offline, never seen on a unit.*
 - Media: turning the knob on the seek bar jumps once, when the knob rests, instead of at every click. With two USB drives of similar names, only the one that plays says "Playing". *Offline, not confirmed on the car.*
+- PCM 3.0: the wheel's two phone buttons do what they say. Accept answers a call and starts the phone's assistant when there is none. End ends or rejects a call, or ends the assistant. They cannot be set to anything else any more, so a call can always be ended; Settings > Car > Wheel buttons sets what the programmable button (marked with a diamond) does. Needs build 6 of the PCM 3.0's [MCU application](https://github.com/ygoz88/openp2000-mcu). *On the car* (2027-01-01); the assistant with CarPlay is not confirmed.
 
 ## 0.15.0 (2027-01-01)
 

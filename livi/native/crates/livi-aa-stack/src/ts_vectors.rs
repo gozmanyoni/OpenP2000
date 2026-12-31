@@ -1054,6 +1054,8 @@ fn report_json(r: &Report) -> Vec<Json> {
             o.insert("command".into(), json!(cmd));
             vec![message("AudioData", o)]
         }
+        // (OpenP2000's own: LIVI's vectors have no line for it)
+        Report::VoiceSession(_) => Vec::new(),
         Report::Duck { level, duration_ms } => {
             let mut o = Map::new();
             let whole = level.fract() == 0.0;

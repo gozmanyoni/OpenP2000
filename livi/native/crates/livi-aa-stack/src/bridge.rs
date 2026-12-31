@@ -118,6 +118,8 @@ pub enum Report {
         projected: bool,
     },
     HostUiRequested,
+    /// OpenP2000: the phone's assistant listens, or no longer.
+    VoiceSession(bool),
     Audio {
         stream: AudioChannelType,
         sample_rate: u32,
@@ -357,9 +359,13 @@ impl Bridge {
             SessionEvent::MicStart => out.push(BridgeOut::StartMic("mic-start")),
             SessionEvent::MicStop => out.push(BridgeOut::StopMic("mic-stop")),
             SessionEvent::VoiceSession(true) => {
-                out.push(BridgeOut::StartMic("voice-session START"))
+                out.push(BridgeOut::StartMic("voice-session START"));
+                report(&mut out, Report::VoiceSession(true));
             }
-            SessionEvent::VoiceSession(false) => out.push(BridgeOut::StopMic("voice-session END")),
+            SessionEvent::VoiceSession(false) => {
+                out.push(BridgeOut::StopMic("voice-session END"));
+                report(&mut out, Report::VoiceSession(false));
+            }
             SessionEvent::HostUiRequested => {
                 println!("[AaEventBridge] host UI requested");
                 report(&mut out, Report::HostUiRequested);
@@ -733,7 +739,10 @@ mod tests {
         );
         assert_eq!(
             b.on_event(SessionEvent::VoiceSession(true), &cfg),
-            [BridgeOut::StartMic("voice-session START")]
+            [
+                BridgeOut::StartMic("voice-session START"),
+                BridgeOut::Report(Report::VoiceSession(true))
+            ]
         );
         assert_eq!(
             b.on_event(SessionEvent::MicStop, &cfg),

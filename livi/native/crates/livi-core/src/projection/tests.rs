@@ -3004,3 +3004,103 @@ async fn one_button_answers_and_ends_a_call_of_android_auto() {
     assert!(press(&[S::Inactive, S::Unknown], false).is_empty());
     assert!(press(&[], false).is_empty());
 }
+
+// OpenP2000
+#[tokio::test]
+async fn a_button_accepts_and_another_ends() {
+    let press = |rig: &mut Rig, end| {
+        rig.drain();
+        rig.p.call_button(end);
+        rig.drain()
+    };
+    let (accept, end) = (false, true);
+    let answer = [stack(1, StackCmd::Telephony(telephony_button::HOOK_SWITCH))];
+    let drop = [stack(1, StackCmd::Telephony(telephony_button::DROP))];
+    let siri = [stack(1, StackCmd::Siri)];
+    let mut rig = Rig::new();
+    assert!(press(&mut rig, accept).is_empty() && press(&mut rig, end).is_empty());
+    rig.connect(1, true);
+    assert_eq!(press(&mut rig, accept), siri);
+    assert!(press(&mut rig, end).is_empty(), "nothing to end");
+    let call = |rig: &mut Rig, phase| rig.p.on_event(CpEvent::Call { id: 1, phase });
+    call(&mut rig, CallPhase::Ringing);
+    assert_eq!(press(&mut rig, accept), answer);
+    assert_eq!(press(&mut rig, end), drop, "rejected");
+    call(&mut rig, CallPhase::Active);
+    assert!(press(&mut rig, accept).is_empty(), "it does not end one");
+    assert_eq!(press(&mut rig, end), drop);
+    call(&mut rig, CallPhase::Ended);
+    let speech = |rig: &mut Rig, active| rig.p.on_event(CpEvent::SpeechActive { id: 1, active });
+    for _ in 0..2 {
+        speech(&mut rig, true);
+        assert_eq!(press(&mut rig, end), drop, "Siri");
+        let back = press(&mut rig, end);
+        assert!(back.len() == 1 && back != drop, "it still listens: Back");
+        speech(&mut rig, false);
+        assert!(press(&mut rig, end).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_button_accepts_and_another_ends_with_android_auto() {
+    use livi_aa_stack::{CallState as S, PhoneCall};
+    let mut rig = Rig::new();
+    rig.aa_connect(5, true);
+    let press = |rig: &mut Rig, end| {
+        rig.aa_drain();
+        rig.p.call_button(end);
+        rig.aa_drain()
+    };
+    let calls = |rig: &mut Rig, states: &[S]| {
+        let call = |state: &S| PhoneCall {
+            state: *state,
+            duration_s: 0,
+            number: None,
+            caller_id: None,
+            number_type: None,
+            thumbnail: None,
+        };
+        let calls = states.iter().map(call).collect();
+        rig.p.on_aa(AaEvent::Calls { id: 5, calls });
+    };
+    let (accept, end) = (false, true);
+    let answer = [command(5, Command::AcceptPhone)];
+    let reject = [command(5, Command::RejectPhone)];
+    let voice = [
+        command(5, Command::VoiceAssistant),
+        command(5, Command::VoiceAssistantRelease),
+    ];
+    assert_eq!(press(&mut rig, accept), voice);
+    assert!(press(&mut rig, end).is_empty(), "nothing to end");
+    for (states, accepts) in [
+        (&[S::Incoming][..], &answer[..]),
+        (&[S::InCall], &[]),
+        (&[S::InCall, S::Incoming], &answer),
+    ] {
+        calls(&mut rig, states);
+        assert_eq!(press(&mut rig, accept), accepts, "{states:?}");
+        assert_eq!(press(&mut rig, end), reject, "{states:?}");
+    }
+    calls(&mut rig, &[]);
+    let session = |rig: &mut Rig, active| rig.p.on_aa(AaEvent::VoiceSession { id: 5, active });
+    session(&mut rig, true);
+    assert_eq!(press(&mut rig, end), reject, "the assistant");
+    assert_eq!(press(&mut rig, end), [command(5, Command::Back)], "it still listens");
+    session(&mut rig, false);
+    assert!(press(&mut rig, end).is_empty());
+    let speech = |rig: &mut Rig, active| {
+        rig.p.on_aa(AaEvent::Audio {
+            id: 5,
+            stream: livi_aa_stack::channels::audio::AudioChannelType::Speech,
+            sample_rate: 16_000,
+            channels: 1,
+            active,
+        });
+    };
+    speech(&mut rig, true);
+    for _ in 0..2 {
+        assert_eq!(press(&mut rig, end), reject, "it answers; Back could leave the map");
+    }
+    speech(&mut rig, false);
+    assert!(press(&mut rig, end).is_empty());
+}

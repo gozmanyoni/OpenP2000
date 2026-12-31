@@ -713,6 +713,11 @@ mod tests {
                 active: true
             }
         );
+        let voice = AaEvent::VoiceSession {
+            id: 7,
+            active: true,
+        };
+        assert_eq!(r.event().await, voice);
         r.phone(0, 0x0011, &[0x08, 0x02]);
         assert_eq!(
             r.event().await,
@@ -721,6 +726,11 @@ mod tests {
                 active: false
             }
         );
+        let voice = AaEvent::VoiceSession {
+            id: 7,
+            active: false,
+        };
+        assert_eq!(r.event().await, voice);
         assert_eq!(
             r.media.take(),
             [
@@ -852,6 +862,11 @@ mod tests {
             .filter(|e| e.get("micTap").is_some())
             .collect();
         assert_eq!(taps.len(), 2);
+        let voice = AaEvent::VoiceSession {
+            id: 7,
+            active: true,
+        };
+        assert_eq!(r.event().await, voice);
         r.helper.destroy();
         assert_eq!(r.event().await, AaEvent::Disconnected { id: 7 });
     }

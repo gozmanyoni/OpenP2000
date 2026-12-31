@@ -134,6 +134,7 @@ impl Projection {
                     "[core] CarPlay Siri {}",
                     if active { "active" } else { "done" }
                 );
+                self.call_signs(Link::Cp(id), |c| c.assistant(active));
                 if self.is_active(Link::Cp(id)) {
                     self.attend(Attention::VoiceAssistant, active);
                 }

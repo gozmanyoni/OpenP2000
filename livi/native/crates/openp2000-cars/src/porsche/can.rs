@@ -44,6 +44,7 @@ const OFFERS: Offers = Offers {
     tank: 67.0,
     buttons: true,
     named: NAMED,
+    calls: Some([ACCEPT, END]),
     radio_hears: true,
     ..GAUGES
 };
@@ -54,9 +55,10 @@ const WHEEL: u32 = 0x512;
 const NAMED: &[(Button, &str)] = &[
     // (a diamond is on it; the driver gives it a function in the PCM)
     (Button { id: WHEEL, byte: 0, bit: 0x01 }, "Programmable button"),
-    (Button { id: WHEEL, byte: 0, bit: 0x02 }, "Accept call"),
-    (Button { id: WHEEL, byte: 0, bit: 0x08 }, "End call"),
 ];
+
+const ACCEPT: Button = Button { id: WHEEL, byte: 0, bit: 0x02 };
+const END: Button = Button { id: WHEEL, byte: 0, bit: 0x08 };
 
 pub fn button_name(button: Button) -> Option<String> {
     NAMED.iter().find(|(b, _)| *b == button).map(|(_, name)| (*name).into())
@@ -74,10 +76,11 @@ impl Decoder for Porsche {
     }
 
     fn list(&self, for_: For, _now: Instant) -> Vec<Entry> {
-        let mut list = vec![of_car(0x211, 3), of_car(0x311, 10), of_car(0x300, 20), of_car(0x240, 50), of_car(0x66d, 50), of_car(0x301, 50)];
+        let mut list = Vec::new();
         if for_.buttons != Holds::None {
             list.push(of_car(WHEEL, 1));
         }
+        list.extend([of_car(0x211, 3), of_car(0x311, 10), of_car(0x300, 20), of_car(0x240, 50), of_car(0x66d, 50), of_car(0x301, 50)]);
         list
     }
 
@@ -254,14 +257,15 @@ mod tests {
     fn the_wheels_buttons() {
         let (t, car) = (Instant::now(), Porsche::default());
         let of = |buttons| car.list(For { buttons, ..For::default() }, t);
-        assert!(of(Holds::Wheel).starts_with(&of(Holds::None)), "the others keep their places");
-        assert_eq!(of(Holds::Wheel).last().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)));
+        assert!(of(Holds::Wheel).ends_with(&of(Holds::None)));
+        assert_eq!(of(Holds::Wheel).first().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)), "never what is cut off");
         assert!(of(Holds::Controller).len() <= 9, "the MCU's places");
         assert!(car.button_bits(Holds::None).is_empty() && car.button_bits(Holds::Wheel).iter().all(|b| b.bit & 0x04 == 0), "never Back");
-        let bits = car.offers().named.iter().fold(0, |bits, (b, _)| bits | b.bit);
-        assert_eq!(bits, car.button_bits(Holds::Wheel)[0].bit, "each that can be a button has a row");
+        let has = car.offers();
+        let bits = has.named.iter().map(|(b, _)| b).chain(has.calls.iter().flatten()).fold(0, |bits, b| bits | b.bit);
+        assert_eq!(bits, car.button_bits(Holds::Wheel)[0].bit, "each that can be a button has a row or is one for calls");
         let name = |bit| Button { id: WHEEL, byte: 0, bit }.name();
-        assert_eq!([0x01, 0x02, 0x08, 0x10].map(name), ["Programmable button", "Accept call", "End call", "Button 512-0-10"]);
+        assert_eq!([0x01, 0x10].map(name), ["Programmable button", "Button 512-0-10"]);
     }
 
     /// Gauges and buttons only: nothing for the phone, no warnings, and room in the MCU.

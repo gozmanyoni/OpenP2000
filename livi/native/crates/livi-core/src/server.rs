@@ -531,6 +531,10 @@ impl Core {
                 let _ = self.asks.commands.send(UiCommand::AnswerOrEndCall);
                 Ok(())
             }
+            Action::CallButton { end } => {
+                let _ = self.asks.commands.send(UiCommand::CallButton { end });
+                Ok(())
+            }
             Action::ForgetAllDevices => {
                 let _ = self.asks.commands.send(UiCommand::ForgetAllDevices);
                 Ok(())

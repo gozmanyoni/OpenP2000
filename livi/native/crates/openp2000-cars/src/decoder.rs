@@ -363,7 +363,10 @@ pub struct Offers {
     /// Those that are the same in each of these cars, by name: the settings have a row for each.
     /// Empty: they differ, and the driver presses the one that is meant.
     pub named: &'static [(Button, &'static str)],
-    /// The original radio hears those by itself: the MCU only keeps them from the unit's
+    /// The buttons that accept and end a call, where the wheel has one for each. What they do is
+    /// not up to the driver: calls and the phone's assistant, see core's `call_button`.
+    pub calls: Option<[Button; 2]>,
+    /// The original radio hears all of them by itself: the MCU only keeps them from the unit's
     /// own functions, and what the radio does with one it does too.
     pub radio_hears: bool,
     /// Its values may go to the phone.
@@ -372,7 +375,7 @@ pub struct Offers {
 
 /// All there is.
 pub const ALL: Offers =
-    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, named: &[], radio_hears: false, phone: true };
+    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, named: &[], calls: None, radio_hears: false, phone: true };
 
 /// Gauges and no more: a car names what it has besides.
 pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, ..ALL };
@@ -381,7 +384,7 @@ pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false,
 /// needs and what it reads; the rest it leaves out if it does not have it.
 pub trait Decoder {
     fn offers(&self) -> &'static Offers;
-    /// Which messages it needs now, [`Mcu`]'s slots at most.
+    /// Which messages it needs now, those first that matter most: an MCU with fewer slots gets no more.
     fn list(&self, for_: For, now: Instant) -> Vec<Entry>;
     fn hear(&mut self, message: &Message, now: Instant) -> News;
     /// What the drive recorder uses of it, after [`Decoder::hear`].
@@ -441,6 +444,11 @@ pub fn build(line: &Value) -> String {
     let plain = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
     let platform: String = line["platform"].as_str().unwrap_or("?").chars().filter(plain).collect();
     format!("{platform} {}.{}.{}", number("format"), number("minor"), number("build"))
+}
+
+/// How many messages the MCU of the line above can pass on. It refuses a longer list as a whole.
+pub fn slots(line: &Value) -> Option<usize> {
+    line["slots"].as_u64().map(|n| n as usize)
 }
 
 /// The buttons the MCU of the line above can hold back, by its minor number.
@@ -513,5 +521,6 @@ mod tests {
         let of = |minor| holds(&json!({"signal": "mcu", "format": 2, "minor": minor}));
         assert_eq!([0, 1, 2, 3, 9].map(of), [Holds::None, Holds::Wheel, Holds::Wheel, Holds::Controller, Holds::Controller]);
         assert_eq!(holds(&json!({"signal": "mcu", "format": 2})), Holds::None);
+        assert_eq!((slots(&json!({"slots": 9})), slots(&json!({}))), (Some(9), None));
     }
 }

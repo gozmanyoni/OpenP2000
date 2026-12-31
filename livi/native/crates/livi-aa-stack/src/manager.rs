@@ -70,6 +70,11 @@ pub enum AaEvent {
     HostUiRequested {
         id: SessionId,
     },
+    /// OpenP2000: the phone's assistant listens, or no longer.
+    VoiceSession {
+        id: SessionId,
+        active: bool,
+    },
     Audio {
         id: SessionId,
         stream: AudioChannelType,
@@ -138,6 +143,7 @@ impl AaEvent {
                 channels,
                 active,
             },
+            Report::VoiceSession(active) => Self::VoiceSession { id, active },
             Report::Duck { level, duration_ms } => Self::Duck {
                 id,
                 level,
