@@ -12,3 +12,8 @@ pub mod touch;
 /// OpenP2000: the media host's first-picture mark
 pub mod picture_mark;
 pub mod notice;
+pub mod art;
+pub mod banner;
+pub mod frame;
+pub mod framebuffer;
+pub mod input;

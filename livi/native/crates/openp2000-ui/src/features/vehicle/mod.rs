@@ -14,3 +14,4 @@ pub mod timers;
 pub mod laps;
 pub mod faults;
 pub mod wheel;
+pub mod control;

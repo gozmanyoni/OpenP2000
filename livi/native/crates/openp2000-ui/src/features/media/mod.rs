@@ -10,3 +10,4 @@ pub mod menu;
 pub mod bind;
 pub mod checks;
 pub mod demo;
+pub mod control;

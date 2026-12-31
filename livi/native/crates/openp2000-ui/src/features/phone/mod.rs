@@ -9,3 +9,6 @@ pub mod pairing;
 pub mod phones;
 /// `--core`: the "Connecting to <phone>" overlay's timing.
 pub mod connecting;
+pub mod control;
+#[cfg(test)]
+mod tests;

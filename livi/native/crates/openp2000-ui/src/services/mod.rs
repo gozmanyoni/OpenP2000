@@ -15,3 +15,5 @@ pub mod night;
 pub mod clock;
 #[path = "../../../openp2000-keys/src/night.rs"]
 pub mod night_wire;
+pub mod frame_log;
+pub mod trace;

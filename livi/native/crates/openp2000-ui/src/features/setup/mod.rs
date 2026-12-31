@@ -8,3 +8,4 @@
 pub mod flow;
 /// The touch panel's calibration.
 pub mod calibrate;
+pub mod control;

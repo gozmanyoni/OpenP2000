@@ -8,3 +8,4 @@
 pub mod view;
 /// The listener's touch lines as pointer events.
 pub mod camera_bar;
+pub mod control;
