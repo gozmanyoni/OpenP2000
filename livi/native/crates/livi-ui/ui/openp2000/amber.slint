@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Artwork keys match the English P2000 profile. Unrecognised pages stay full width.
+export global Amber {
+    out property <float> rail: 0.40;
+    out property <float> split: 0.48;
+    out property <float> row-fraction: 0.82;
+    out property <duration> pulse: 96ms;
+    public pure function illustrated(page: string) -> bool {
+        return page == "Devices" ||
+            page == "CarPlay" ||
+            page == "Car" ||
+            page == "Audio" ||
+            page == "System" ||
+            page == "About" ||
+            page == "Web interface" ||
+            page == "SSH access" ||
+            page == "Developer" ||
+            page == "Phone Appearance" ||
+            page == "Reverse camera" ||
+            page == "Reverse condition" ||
+            page == "Front camera time out" ||
+            page == "Dedicated right view" ||
+            page == "Reverse Guidelines" ||
+            page == "Reverse radar" ||
+            page == "Music volume" ||
+            page == "Navigation volume" ||
+            page == "Voice assistant volume" ||
+            page == "Call volume" ||
+            page == "Settings" ||
+            page == "Driving side" ||
+            page == "Media" ||
+            page == "Setup";
+    }
+    public pure function illustration(page: string) -> image {
+        return page == "Devices" ? @image-url("../assets/amber/devices.png") :
+            page == "CarPlay" ? @image-url("../assets/amber/connect.png") :
+            page == "Car" ? @image-url("../assets/amber/camera.png") :
+            page == "Audio" ? @image-url("../assets/amber/speaker.png") :
+            page == "System" ? @image-url("../assets/amber/ring.png") :
+            page == "About" ? @image-url("../assets/ridge.png") :
+            page == "Web interface" ? @image-url("../assets/amber/wifi.png") :
+            page == "SSH access" ? @image-url("../assets/amber/lock.png") :
+            page == "Developer" ? @image-url("../assets/amber/chip.png") :
+            page == "Phone Appearance" ? @image-url("../assets/amber/day.png") :
+            page == "Reverse camera" ? @image-url("../assets/amber/camera.png") :
+            page == "Reverse condition" ? @image-url("../assets/amber/gear.png") :
+            page == "Front camera time out" ? @image-url("../assets/amber/timer.png") :
+            page == "Dedicated right view" ? @image-url("../assets/amber/mirror.png") :
+            page == "Reverse Guidelines" ? @image-url("../assets/amber/guides.png") :
+            page == "Reverse radar" ? @image-url("../assets/amber/radar.png") :
+            page == "Music volume" ? @image-url("../assets/amber/music.png") :
+            page == "Navigation volume" ? @image-url("../assets/amber/navigation.png") :
+            page == "Voice assistant volume" ? @image-url("../assets/amber/assistant.png") :
+            page == "Call volume" ? @image-url("../assets/amber/call.png") :
+            page == "Settings" ? @image-url("../assets/amber/sliders.png") :
+            page == "Driving side" ? @image-url("../assets/amber/mirror.png") :
+            page == "Media" ? @image-url("../assets/amber/music.png") :
+            page == "Setup" ? @image-url("../assets/ridge.png") :
+            @image-url("../assets/emblem.svg");
+    }
+}

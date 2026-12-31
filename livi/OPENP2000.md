@@ -13,7 +13,7 @@ can change the UI, the system and the changelog together.
 - See a screen on the computer, or build a test image:
   [docs/BUILDING.md](../docs/BUILDING.md#which-build-for-ui-work).
 - The P2000 parts: `platform/p2000/` and
-  `native/crates/livi-ui/examples/openp2000_simulator.rs`.
+  `native/crates/openp2000-ui/`.
 - Keep changes to LIVI's own files small. That keeps updates easy.
 
 ## What differs from LIVI

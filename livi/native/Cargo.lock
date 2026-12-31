@@ -5805,6 +5805,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "openp2000-ui"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "fontique",
+ "i-slint-core",
+ "image",
+ "libc 1.0.0-alpha.5",
+ "livi-core-client",
+ "livi-core-proto",
+ "livi-ui-model",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "openssl"
 version = "0.10.82"
 source = "registry+https://github.com/rust-lang/crates.io-index"

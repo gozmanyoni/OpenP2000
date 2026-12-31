@@ -1,0 +1,260 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// OpenP2000 (fork only): Settings > Audio > Equalizer drawn as a graphic EQ
+// (livi-ui-model/src/settings/openp2000/dsp_eq.rs: `graph`, `knob`, `gain_y`). The 16
+// bands side by side, each a bar from 0 dB to its value with a dot on it and
+// a smooth line through the dots; Preset and Reset to flat above the graph.
+//
+// Focus stops (Focus.main-index from `base`): Preset, Reset, then the bands.
+// A band being adjusted is the focused band while Focus.editing is set.
+// Everything is static: it is drawn again only when a value or the focus
+// changes (no animation), and the line is one Path the model computes.
+
+import { Theme, Ui } from "../theme.slint";
+import { TileFace } from "tile.slint";
+import { Metrics } from "../settings/metrics.slint";
+import { Focus, FocusZone } from "../focus.slint";
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    callback clicked();
+
+    height: Metrics.pill-h-small;
+    width: label.preferred-width + (Ui.compact ? 20px : 36px);
+    border-radius: 0px;
+    background: Theme.flat ? transparent
+        : root.focused || touch.pressed ? Theme.selection : Theme.surface;
+    border-width: Theme.flat ? 0px : 1px;
+    border-color: root.focused ? Theme.selection-edge : Theme.divider;
+    if Theme.flat: TileFace {
+        lit: root.focused;
+        pressed: touch.pressed;
+    }
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.focused ? #ffffff : Theme.text;
+        font-size: Metrics.pill-font;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component EqualizerBody inherits Rectangle {
+    // The first focus stop after the header (SettingsState.focus-base).
+    in property <int> base;
+    // Gain indexes 0..36 (18 = 0 dB, 2/3 dB each).
+    in property <[int]> gains;
+    // Per band: "+4.7 dB", "63 Hz", "63".
+    in property <[string]> texts;
+    in property <[string]> names;
+    in property <[string]> labels;
+    // The line through the dots: path commands in a 1600 x 400 box.
+    in property <string> curve;
+    in property <string> preset;
+    // Touch: a band was touched (select it); dragged to a height (0 top, 1 bottom).
+    callback band(int);
+    callback drag(int, float);
+    callback open-preset();
+    callback open-reset();
+
+    property <int> sel: Focus.zone == FocusZone.main ? Focus.main-index - root.base - 2 : -1;
+    property <bool> has-sel: root.sel >= 0 && root.sel < root.gains.length;
+    property <bool> adjusting: root.has-sel && Focus.editing;
+
+    property <length> top-h: Metrics.pill-h-small;
+    property <length> label-h: Ui.compact ? 18px : 28px;
+    property <length> gutter: Ui.compact ? 40px : 64px;
+    property <length> plot-x: root.gutter;
+    property <length> plot-y: root.top-h + (Ui.compact ? 6px : 12px);
+    property <length> plot-w: root.width - root.gutter - (Ui.compact ? 2px : 8px);
+    property <length> plot-h: root.height - root.plot-y - root.label-h;
+    property <length> col-w: root.plot-w / max(1, root.gains.length);
+    property <length> zero-y: root.gy(18);
+
+    // dsp_eq::gain_y with MARGIN 0.06, in the plot.
+    pure function gy(g: int) -> length {
+        return root.plot-h * (0.06 + (1 - g / 36) * 0.88);
+    }
+
+    min-height: Ui.compact ? 150px : 220px;
+
+    // Preset, Reset and the readout.
+    HorizontalLayout {
+        y: 0;
+        height: root.top-h;
+        spacing: Ui.compact ? 8px : 12px;
+        Chip {
+            text: "Preset: " + root.preset;
+            focused: Focus.main(root.base);
+            clicked => { root.open-preset(); }
+        }
+        Chip {
+            text: "Reset to flat";
+            focused: Focus.main(root.base + 1);
+            clicked => { root.open-reset(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        // The small panel has room for one: the band's name, its value while adjusting.
+        if !Ui.compact: Text {
+            text: !root.has-sel ? "Turn to choose a band" : root.adjusting ? "Turn to set, push to finish" : "Push to adjust";
+            color: Theme.text-secondary;
+            font-size: Metrics.pill-font-small;
+            vertical-alignment: center;
+        }
+        if root.has-sel: Text {
+            text: Ui.compact ? (root.adjusting ? root.texts[root.sel] : root.names[root.sel]) : root.texts[root.sel] + " at " + root.names[root.sel];
+            color: root.adjusting && !Theme.flat ? Theme.primary : Theme.text;
+            font-size: Metrics.row-font;
+            font-weight: Theme.weight-strong;
+            vertical-alignment: center;
+        }
+    }
+
+    // The selected band's column (small panel: a lit tile while adjusting).
+    if root.has-sel: Rectangle {
+        x: root.plot-x + root.sel * root.col-w;
+        y: root.plot-y;
+        width: root.col-w;
+        height: root.plot-h + root.label-h;
+        background: root.adjusting && !Theme.flat ? Theme.primary.with-alpha(0.16) : #ffffff12;
+        border-width: root.adjusting && !Theme.flat ? 1px : 0px;
+        border-color: Theme.primary;
+        if Theme.flat && root.adjusting: TileFace {
+            width: 100%;
+            height: 100%;
+            lit: true;
+        }
+    }
+
+    // dB lines and their labels: +12, +6, 0, -6, -12.
+    for g[k] in [36, 27, 18, 9, 0]: Rectangle {
+        x: 0;
+        y: root.plot-y + root.gy(g) - 10px;
+        width: root.width;
+        height: 20px;
+        Text {
+            x: 0;
+            width: root.gutter - (Ui.compact ? 5px : 12px);
+            height: parent.height;
+            text: g == 18 ? "0 dB" : (g > 18 ? "+" : "") + (g - 18) * 2 / 3;
+            color: g == 18 ? Theme.text : Theme.text-secondary;
+            font-size: 13px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: root.plot-x;
+            y: (parent.height - self.height) / 2;
+            width: root.plot-w;
+            height: g == 18 ? 2px : 1px;
+            background: g == 18 ? Theme.text.with-alpha(0.55) : Theme.divider;
+        }
+    }
+
+    // Per band: the track, the bar from 0 dB to the value, the label.
+    for g[i] in root.gains: Rectangle {
+        x: root.plot-x + i * root.col-w;
+        y: root.plot-y;
+        width: root.col-w;
+        height: root.plot-h + root.label-h;
+        property <bool> on: i == root.sel;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.gy(36);
+            width: parent.on ? parent.width * 0.58 : 1px;
+            height: root.gy(0) - root.gy(36);
+            background: parent.on ? (Theme.flat ? Theme.text.with-alpha(0.2) : Theme.primary.with-alpha(0.23)) : Theme.text.with-alpha(0.10);
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: min(root.gy(g), root.zero-y);
+            width: parent.on ? 4px : 1px;
+            height: abs(root.gy(g) - root.zero-y);
+            background: parent.on ? Theme.primary : Theme.flat ? Theme.text.with-alpha(0.35) : Theme.primary.with-alpha(0.38);
+        }
+        Text {
+            x: Ui.compact ? -parent.width : 0px;
+            y: root.plot-h;
+            width: Ui.compact ? 3 * parent.width : parent.width;
+            height: root.label-h;
+            // Seventeen pixels a band on the small panel: every third label, the
+            // selected band's name is above the graph.
+            text: root.labels[i];
+            visible: !Ui.compact || mod(i, 3) == 0;
+            color: parent.on ? (Theme.flat ? Theme.text : Theme.primary) : Theme.text-secondary;
+            font-size: Ui.compact ? 11px : 17px;
+            font-weight: parent.on ? Theme.weight-bold : Theme.weight-text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // The line through the bands' values.
+    Path {
+        x: root.plot-x;
+        y: root.plot-y;
+        width: root.plot-w;
+        height: root.plot-h;
+        viewbox-width: 1600;
+        viewbox-height: 400;
+        fit: fill;
+        commands: root.curve;
+        stroke: Theme.primary;
+        stroke-width: 3px;
+    }
+
+    // The dots, the selected one larger (white-edged while adjusting). The small
+    // panel: red and smaller, the selected one white.
+    for g[i] in root.gains: Rectangle {
+        property <bool> on: i == root.sel;
+        property <length> size: Ui.compact ? (self.on ? 14px : 9px) : self.on ? 18px : 12px;
+        x: root.plot-x + (i + 0.5) * root.col-w - self.size / 2;
+        y: root.plot-y + root.gy(g) - self.size / 2;
+        width: self.size;
+        height: self.size;
+        border-radius: self.size / 2;
+        background: self.on != Theme.flat ? Theme.primary : Theme.text;
+        border-width: Theme.flat ? 0px : 2px;
+        border-color: self.on && root.adjusting ? #ffffff : Theme.primary;
+    }
+
+    // The selected band's value next to its dot.
+    if root.has-sel: Text {
+        property <length> dot-y: root.plot-y + root.gy(root.gains[root.sel]);
+        x: root.plot-x + root.sel * root.col-w - root.col-w / 2;
+        y: self.dot-y > root.plot-y + 30px ? self.dot-y - 32px : self.dot-y + 14px;
+        width: root.col-w * 2;
+        height: 20px;
+        visible: !Ui.compact;
+        text: root.texts[root.sel];
+        color: #ffffff;
+        font-size: 17px;
+        font-weight: Theme.weight-strong;
+        horizontal-alignment: center;
+    }
+
+    // Touch: a column selects its band; dragging in it sets the band's value.
+    for g[i] in root.gains: TouchArea {
+        x: root.plot-x + i * root.col-w;
+        y: root.plot-y;
+        width: root.col-w;
+        height: root.plot-h + root.label-h;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.band(i);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag(i, self.mouse-y / root.plot-h);
+            }
+        }
+    }
+}

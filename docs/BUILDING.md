@@ -159,7 +159,7 @@ repository.
 | To try UI work on a unit | `sh release/build-release.sh --dev-ui`, or with `--livi DIR` | A dev image in `release/out-dev/` |
 | A release | commit, then `sh release/build-release.sh` | `release/out/` |
 
-**The UI on the computer.** The LIVI fork's `openp2000_simulator` example runs
+**The UI on the computer.** The program `openp2000-ui` (`livi/native/crates/openp2000-ui`) runs
 the real screens without a unit, takes key presses as JSON lines and writes
 what the screen shows as PNG files. In `livi/`, with the build image
 and the crates a release build leaves behind (`C` is the cache directory, `OUT`
@@ -173,14 +173,13 @@ docker run --rm -i --network none -v "$PWD:/src:ro" -v "$C/livi-build/cargo:/car
   -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
   -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src mrlivi-builder:0.1 \
   cargo +beta-2026-10-18 run --offline --locked --manifest-path native/Cargo.toml \
-  -p livi-ui --example openp2000_simulator --no-default-features -- \
+  -p openp2000-ui -- \
   --width 1280 --height 480 --output /out --interactive
 ```
 
 The compiler output stays in the Docker volume `openp2000-ui-sim`. The commands
-are listed in the fork's `openp2000_simulator.md`. There is no desktop window
-for the UI in this fork, and the `openp2000_preview` example does not
-compile with it.
+are listed in that folder's `README.md`, with the desktop window (`openp2000-window`). Its
+`openp2000-preview` does not compile at present.
 
 **The dev image.** `--dev-ui` builds `HEAD`'s `livi/`. `--dev-ui --livi livi`
 builds the directory as it is, uncommitted and new files included (another

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Thomas Hack
 """Host test: simulated MCU -> pty -> real listener -> UI (no hardware).
 
-    python3 -I p2000-mcu-sim-test.py [--ui PATH/openp2000_simulator]
+    python3 -I p2000-mcu-sim-test.py [--ui PATH/openp2000-ui]
 
 Starts p2000-mcu-sim.py, which runs the real listener and ready tool. Checks:
 nothing but the start-up messages without 13/59 (takes 12 s), the start-up
@@ -224,7 +224,7 @@ def test_ui(tmp, ui):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--ui", help="LIVI's built openp2000_simulator")
+    p.add_argument("--ui", help="LIVI's built openp2000-ui")
     args = p.parse_args()
     check(re.search(r"03:RotateLeft.*17:Voice", sim.unit_key_map()) is not None, "the key map is the one in the unit's init")
     with tempfile.TemporaryDirectory(prefix="mcu-sim-test-") as tmp:

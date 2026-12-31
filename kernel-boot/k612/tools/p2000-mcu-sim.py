@@ -11,7 +11,7 @@ listener on a pty as the unit's init does (same key map) and sends 13/59 with
 the ready tool. What the listener forwards to its FIFO comes out on stdout, so
 stdout can be the input of the OpenP2000 UI:
 
-    p2000-mcu-sim.py | openp2000_simulator --core ...
+    p2000-mcu-sim.py | openp2000-ui --core ...
 
 Stdin takes what happens in the car, one JSON object per line, in the form the
 UI knows. Each becomes MCU frames and has to come back through the listener:

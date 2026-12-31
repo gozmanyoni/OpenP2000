@@ -88,16 +88,16 @@ edges. Day mode remains available with legible selected text.
 
 ## Verification and deployment
 
-The `openp2000_preview` example renders the actual Slint components using the
+The `openp2000-preview` program renders the actual Slint components using the
 existing software renderer, with synthetic media/settings data and no Pi, core,
 network or authentication access. Generated screenshots are development fixtures,
 not evidence of vehicle integration or hardware performance.
 
 ```sh
-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- home /tmp/openp2000-home.png 1600 600
-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- home2 /tmp/openp2000-home2.png 1600 600
-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- settings /tmp/openp2000-settings.png 1600 600
-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- check
+cargo run --manifest-path native/Cargo.toml -p openp2000-ui --features preview --bin openp2000-preview -- home /tmp/openp2000-home.png 1600 600
+cargo run --manifest-path native/Cargo.toml -p openp2000-ui --features preview --bin openp2000-preview -- home2 /tmp/openp2000-home2.png 1600 600
+cargo run --manifest-path native/Cargo.toml -p openp2000-ui --features preview --bin openp2000-preview -- settings /tmp/openp2000-settings.png 1600 600
+cargo run --manifest-path native/Cargo.toml -p openp2000-ui --features preview --bin openp2000-preview -- check
 ```
 
 `check` dispatches actual pointer events into the Slint components and verifies
@@ -120,8 +120,8 @@ docker run --rm --network none --platform linux/arm64 \
   -v /private/tmp/livi-core-pi5-build/target:/target \
   -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
   -w /src opennbt-ui-verify:local \
-  cargo run --manifest-path native/Cargo.toml -p livi-ui \
-  --example openp2000_preview --offline --locked -- check
+  cargo run --manifest-path native/Cargo.toml -p openp2000-ui \
+  --features preview --bin openp2000-preview --offline --locked -- check
 ```
 
 This local image and cache are not distributed by Git. Normal native build

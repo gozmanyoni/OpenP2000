@@ -4,7 +4,7 @@
 and two sheets that show where they go: `pages.png` (Engine, Performance, Trip) and
 `profiles.png` (Performance with even boost, with rising boost, without an estimate).
 
-They are sources. The unit never gets them: `p2000-art/telemetry.py` in the UI fork (patch 0553)
+They are sources. The unit never gets them: `openp2000-ui/art/telemetry.py` in the UI fork (patch 0553)
 puts them into the page pictures at the size they have on the screen:
 
     telemetry.py <this repository>/design/telemetry/instruments/metal

@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// The reverse view, in the manner of a parking display of the 2000s: the
+// camera area with parking guidelines and the rear obstacles drawn on the
+// ground on the left; on the right the car from above, with the parking
+// sensor zones as curved bands round the front and rear bumpers (only with
+// `ReverseState.sensors`; without, the camera area is all there is). Shown over
+// everything while reverse is engaged. No animations and no timers: it is
+// redrawn only when one of these properties changes, and it does not exist
+// while hidden. All the geometry except the car's drawing is computed by the
+// platform (OpenP2000: openp2000-ui, features/reverse/view.rs) as path commands in tight
+// boxes: the software renderer rasterises a Path over its whole box, so a
+// box is kept as small as its shape.
+
+import { Ui } from "../theme.slint";
+
+// A path in a box of a view: (x, y, w, h) in view units, commands relative
+// to the box's top-left corner. Empty commands: nothing.
+export struct ReversePath {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    commands: string,
+}
+
+// A path coloured by a sensor level, 1 (far) .. 4 (near): the lit bands of
+// a zone round the car, or a rear obstacle on the ground in the camera area.
+export struct ReverseShape {
+    path: ReversePath,
+    level: int,
+}
+
+export global ReverseState {
+    in property <bool> shown;
+    // The camera area is left transparent for a camera picture on a video
+    // layer under the UI; otherwise it is opaque black.
+    in property <bool> see-through;
+    // The car has parking sensors the MCU reads: the sensor panel is shown.
+    // Without, the camera area has the whole width.
+    in property <bool> sensors;
+    // The camera has the whole width: the sensor panel's car and bands are
+    // drawn on top of it, or (`panel` off) not at all.
+    in property <bool> wide;
+    in property <bool> panel: true;
+    // "Reverse radar" is on. Off, the sensor panel's place stays, empty: the
+    // camera picture does not reach there.
+    in property <bool> radar: true;
+    // The knob sets the camera's picture: what, and -50 to 50 percent.
+    in property <bool> bar-shown;
+    in property <string> bar-name;
+    in property <int> bar-percent;
+    // Where the whole camera picture lies (width 0: it fills the camera area);
+    // the guide lines and obstacles are drawn on it.
+    in property <length> picture-x;
+    in property <length> picture-y;
+    in property <length> picture-width;
+    in property <length> picture-height;
+    // Guideline pieces in the camera view box.
+    in property <ReversePath> red;
+    in property <ReversePath> yellow;
+    in property <ReversePath> green;
+    in property <float> view-width: 800;
+    in property <float> view-height: 480;
+    // The sensor panel's view box and the car's scale in it.
+    in property <float> panel-view-width: 432;
+    in property <float> panel-view-height: 480;
+    in property <float> px-per-m: 58;
+    // In the panel's view box: every band unlit (front, rear; fixed), and
+    // each zone's lit bands (front 0..3, rear 4..7, each outer-left,
+    // inner-left, inner-right, outer-right; empty commands: none lit).
+    in property <[ReversePath]> unlit;
+    in property <[ReverseShape]> zones;
+    // Rear obstacles in the camera view box (empty commands: none).
+    in property <[ReverseShape]> obstacles;
+}
+
+global Pdc {
+    // Level 1 far .. 4 near.
+    public pure function colour(level: int) -> color {
+        return level >= 4 ? #e8332b : level == 3 ? #ff8a1f : level == 2 ? #f5c400 : #3ccf4e;
+    }
+    out property <color> unlit: #ffffff25;
+}
+
+// A path in a tight box of a view (k: length per view unit; the stroke is
+// drawn round the box's shape, so the element is that much larger).
+component BoxPath inherits Path {
+    in property <ReversePath> box;
+    in property <length> kx;
+    in property <length> ky;
+    in property <length> ox;
+    in property <length> oy;
+    x: self.ox + self.box.x * self.kx - self.stroke-width / 2;
+    y: self.oy + self.box.y * self.ky - self.stroke-width / 2;
+    width: self.box.w * self.kx + self.stroke-width;
+    height: self.box.h * self.ky + self.stroke-width;
+    viewbox-width: self.box.w;
+    viewbox-height: self.box.h;
+    fit: fill;
+    visible: self.box.commands != "";
+    commands: self.box.commands;
+}
+
+export component ReverseView inherits Rectangle {
+    // The small panel: the sensor panel without its empty sides, so that the
+    // camera area gets the width (its content moves left by `panel-shift`).
+    property <length> panel-full: ReverseState.panel-view-width * root.u;
+    property <length> panel-shift: (root.panel-full - root.panel-width) / 2;
+    // Scale from the P2000's 480-pixel height.
+    property <length> u: root.height / 480;
+    property <bool> with-panel: ReverseState.sensors && (ReverseState.panel || !ReverseState.wide);
+    property <length> panel-width: !root.with-panel ? 0px : Ui.compact ? 140px : root.panel-full;
+
+    // The view takes every touch: nothing under it reacts while reversing.
+    TouchArea { }
+
+    camera := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: ReverseState.wide ? root.width : root.width - root.panel-width;
+        height: root.height;
+        background: ReverseState.see-through ? transparent : #000000;
+        // A line's start may swing out of the area at full lock.
+        clip: true;
+        property <bool> placed: ReverseState.see-through && ReverseState.picture-width > 0;
+        property <length> px: self.placed ? ReverseState.picture-x : 0px;
+        property <length> py: self.placed ? ReverseState.picture-y : 0px;
+        property <length> kx: (self.placed ? ReverseState.picture-width : self.width) / ReverseState.view-width;
+        property <length> ky: (self.placed ? ReverseState.picture-height : self.height) / ReverseState.view-height;
+
+        // Rear obstacles first, the guidelines over them.
+        for o in ReverseState.obstacles: BoxPath {
+            box: o.path;
+            kx: parent.kx;
+            ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
+            fill: Pdc.colour(o.level).with-alpha(0.85);
+            stroke: Pdc.colour(o.level);
+            stroke-width: 2px;
+        }
+        BoxPath {
+            box: ReverseState.green;
+            kx: parent.kx;
+            ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
+            stroke: #3ccf4e;
+            stroke-width: 5px;
+        }
+        BoxPath {
+            box: ReverseState.yellow;
+            kx: parent.kx;
+            ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
+            stroke: #f5c400;
+            stroke-width: 5px;
+        }
+        BoxPath {
+            box: ReverseState.red;
+            kx: parent.kx;
+            ky: parent.ky;
+            ox: parent.px;
+            oy: parent.py;
+            stroke: #e8332b;
+            stroke-width: 5px;
+        }
+        Text {
+            x: 24 * root.u;
+            y: 18 * root.u;
+            text: "Check the surroundings";
+            color: #ffffff;
+            font-size: Ui.compact ? 14px : 21 * root.u;
+            font-weight: 300;
+        }
+        // At the top: the ground next to the bumper is at the bottom. Opaque, as the
+        // layer has holes, no half-transparent pixels.
+        if ReverseState.bar-shown: Rectangle {
+            x: 24 * root.u;
+            y: 54 * root.u;
+            width: min(560 * root.u, parent.width - 48 * root.u);
+            height: 64 * root.u;
+            background: #14171d;
+            border-width: 1px;
+            border-color: #3a3f49;
+            property <length> text-size: Ui.compact ? 14px : 24 * root.u;
+            Text {
+                x: 16 * root.u;
+                height: parent.height;
+                vertical-alignment: center;
+                text: ReverseState.bar-name;
+                color: #ffffff;
+                font-size: parent.text-size;
+            }
+            track := Rectangle {
+                x: 176 * root.u;
+                y: (parent.height - self.height) / 2;
+                width: parent.width - 280 * root.u;
+                height: 6 * root.u;
+                background: #3a3f49;
+                property <float> at: ReverseState.bar-percent / 100;
+                // From the middle, which is the picture as it comes.
+                Rectangle {
+                    x: parent.width * (0.5 + min(0, parent.at));
+                    width: parent.width * abs(parent.at);
+                    height: parent.height;
+                    background: #ff8a1f;
+                }
+                Rectangle {
+                    width: 6 * root.u;
+                    height: 26 * root.u;
+                    x: parent.width * (0.5 + parent.at) - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    background: #ffffff;
+                }
+            }
+            Text {
+                x: parent.width - self.width - 16 * root.u;
+                width: 80 * root.u;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: (ReverseState.bar-percent > 0 ? "+" : "") + ReverseState.bar-percent + " %";
+                color: #ffffff;
+                font-size: parent.text-size;
+            }
+        }
+    }
+
+    if root.with-panel: Rectangle {
+        x: root.width - root.panel-width;
+        y: 0px;
+        width: root.panel-width;
+        height: root.height;
+        // Over the picture only the car and its bands: the layer has holes, no
+        // half-transparent pixels.
+        background: ReverseState.wide ? transparent : #000000;
+        if !ReverseState.wide: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 1px;
+            height: parent.height;
+            background: #2a2e36;
+        }
+        if ReverseState.radar: Rectangle {
+            x: -root.panel-shift;
+            width: root.panel-full;
+            // Keep sensor coordinates independent of the body artwork.
+            Image {
+                source: @image-url("../assets/amber/sedan.png");
+                image-fit: contain;
+                x: (ReverseState.panel-view-width / 2 - 1.10 * ReverseState.px-per-m) * root.u;
+                y: (ReverseState.panel-view-height / 2 - 2.265 * ReverseState.px-per-m) * root.u;
+                width: 2.20 * ReverseState.px-per-m * root.u;
+                height: 4.53 * ReverseState.px-per-m * root.u;
+            }
+            for b in ReverseState.unlit: BoxPath {
+                box: b;
+                kx: root.u;
+                ky: root.u;
+                fill: Pdc.unlit;
+            }
+            // A zone fills inwards from its outer band to the band of the
+            // obstacle's distance, all in that distance's colour.
+            for z in ReverseState.zones: BoxPath {
+                box: z.path;
+                kx: root.u;
+                ky: root.u;
+                fill: Pdc.colour(z.level);
+            }
+        }
+    }
+}

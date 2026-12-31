@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): what the pages with the car's data are made of: the drive
+// recorder's (drives.slint) and the gauges' (gauges.slint).
+import { Theme, Ui } from "../theme.slint";
+
+export struct DrivesFigure { label: string, number: string, unit: string }
+
+export global Colours {
+    out property <color> red: #ec3a2e;
+    out property <color> dim: Theme.dark ? #a8a8aa : #505154;
+    out property <color> unit: Theme.dark ? #c5c4c3 : #363639;
+    out property <color> fade: Theme.primary.mix(Theme.background, Theme.dark ? 0.37 : 0.28);
+    out property <color> off: Theme.dark ? #535457 : #77787b;
+    out property <color> line: Theme.dark ? #303234 : #bababb;
+    out property <color> shade-end: Theme.primary.mix(Theme.background, Theme.dark ? 0.06 : 0.01);
+}
+
+// A line of text by its base, as the artwork gives it.
+export component Line inherits Text {
+    in property <length> base;
+    in property <length> size: Ui.compact ? 14px : 20px;
+    y: self.base - self.size * 0.9277;
+    font-size: self.size;
+    font-weight: 400;
+    color: Theme.text;
+    overflow: elide;
+}
+
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Colours.line;
+}
+
+// A label, and a number with its unit below it. `y` is the top of the label.
+export component Figure inherits Rectangle {
+    in property <DrivesFigure> figure;
+    in property <length> size;
+    in property <length> label-size: Ui.compact ? 14px : 20px;
+    in property <length> gap: Ui.compact ? 4px : 7px;
+    height: root.label-size * 1.2 + root.size * 1.1;
+    Line { x: 0px; width: root.width; base: root.label-size; size: root.label-size; text: root.figure.label; color: Colours.dim; }
+    number := Line { x: 0px; width: self.preferred-width; base: root.label-size * 1.25 + root.size * 0.93; size: root.size; text: root.figure.number; font-weight: 700; overflow: clip; }
+    Line { x: number.width + root.gap; base: number.base; size: root.label-size; text: root.figure.unit; font-weight: 500; color: Colours.unit; }
+}

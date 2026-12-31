@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SETTINGS = REPO / "livi/native/crates/livi-ui-model/src/settings"
+SETTINGS = REPO / "livi/native/crates/livi-ui-model/src/settings/openp2000"
 FILE = re.compile(r'^pub const FILE: &str = "/newroot/(var/lib/openp2000/[^"]+)";$', re.M)
 
 

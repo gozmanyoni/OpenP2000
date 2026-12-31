@@ -24,7 +24,7 @@ PICTURES = {"home-sedan.png": (650, 302), "home-summer.png": (800, 372), "home-w
             "carplay-icon-120.png": (120, 120), "carplay-icon-180.png": (180, 180), "carplay-icon-256.png": (256, 256)}
 # The size these had first; a picture that fills the 400x240 screen.
 SMALL = {"home-summer.png": (400, 186), "home-winter.png": (400, 186)}
-# What livi-ui/build.rs puts in place of LIVI's icons (LOCAL_ICONS, BAR_ICONS)
+# What openp2000-ui/build.rs puts in place of LIVI's icons (LOCAL_ICONS, BAR_ICONS)
 ICONS = """adjust airplay android arrow-head-down arrow-head-left arrow-head-right arrow-head-up bluetooth camera check
 configurate coupe delete external folder globe home information lock logo-android-auto logo-apple-carplay microphone mobile
 mobile-status music-note north-arrow pause phone play radar radio refresh reset return road skip-backward skip-forward

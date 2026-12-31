@@ -410,7 +410,7 @@ tele '' 3,4, "empty"
 rm -f "$T/telemetry.conf"
 
 echo "== the UI writes the same list"
-KR=$K/../../livi/native/crates/livi-ui-model/src/settings/kept.rs
+KR=$K/../../livi/native/crates/livi-ui-model/src/settings/openp2000/kept.rs
 if [ -f "$KR" ]; then
 	sed -n 's/^    ("\([A-Za-z]*\)", Form::\([A-Za-z]*\)),$/\1 \2/p' "$KR" | tr '\n' ' ' > "$T/ui-keys"
 	[ "$(cat "$T/ui-keys")" = "autoConn Switch appearanceMode Appearance audioVolume Level navVolume Level voiceAssistantVolume Level callVolume Level hand Hand wirelessAaEnabled Switch wirelessCpEnabled Switch autoSwitchOnReverse Switch airplayEnabled Switch " ] &&

@@ -1,0 +1,54 @@
+[package]
+name = "openp2000-ui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "OpenP2000: the interface on the unit, and its simulator"
+default-run = "openp2000-ui"
+
+[features]
+# The simulator's window for a desktop (src/bin/window.rs).
+simulator-window = ["slint/backend-winit"]
+# src/bin/preview.rs, which does not build at present: LIVI's pages have changed since.
+preview = []
+
+[[bin]]
+name = "openp2000-ui"
+path = "src/main.rs"
+
+[[bin]]
+name = "openp2000-window"
+path = "src/bin/window.rs"
+required-features = ["simulator-window"]
+
+[[bin]]
+name = "openp2000-preview"
+path = "src/bin/preview.rs"
+required-features = ["preview"]
+
+[dependencies]
+base64.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+libc.workspace = true
+livi-core-client.workspace = true
+livi-core-proto.workspace = true
+livi-ui-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Software renderer only. Bundled fonts without an ARM fontconfig at link time, and the image
+# and SVG decoders for the artwork, without a desktop or GPU backend.
+fontique = { version = "0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["image-decoders", "svg"] }
+slint = { workspace = true, features = [
+  "std",
+  "compat-1-18",
+  "renderer-software",
+  "raw-window-handle-06",
+  "unstable-fontique-012",
+] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true
