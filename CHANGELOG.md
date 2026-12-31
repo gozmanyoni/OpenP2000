@@ -13,7 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- Reverse camera: the knob sets the picture while you reverse. Push it for brightness, push again for contrast, then saturation, and turn it to change the live picture. The bar closes after 4 seconds, with Back, or when you leave reverse, and the choice is kept. Idea from [@legomanx51v](https://github.com/legomanx51v) ([issue 52](https://github.com/ygoz88/OpenP2000/issues/52)). *Offline, not confirmed on the car.*
+- While the reverse view is up, the knob no longer reaches CarPlay or Android Auto below it. *Offline, not confirmed on the car.*
 
 ## 0.14.3 (2026-12-31)
 

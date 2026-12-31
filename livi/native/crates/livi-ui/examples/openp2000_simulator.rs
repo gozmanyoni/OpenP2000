@@ -60,6 +60,8 @@ mod night_wire;
 #[path = "openp2000/reverse.rs"]
 mod reverse;
 // The listener's touch lines as pointer events.
+#[path = "openp2000/camera_bar.rs"]
+mod camera_bar;
 #[path = "openp2000/touch.rs"]
 mod touch;
 // The touch panel's calibration.
@@ -3156,6 +3158,16 @@ fn place_picture(ui: &AppWindow, picture: Option<[i32; 4]>) {
     state.set_picture_height(h);
 }
 
+/// Draws the bar with which the knob sets the camera's picture, or takes it away.
+fn show_camera_bar(ui: &AppWindow, bar: &camera_bar::Bar) {
+    let state = ui.global::<ReverseState>();
+    if let Some((name, percent)) = bar.shown() {
+        state.set_bar_name(name.into());
+        state.set_bar_percent(percent.into());
+    }
+    state.set_bar_shown(bar.shown().is_some());
+}
+
 /// The reverse view's fixed settings and geometry, once at start-up.
 fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
     let state = ui.global::<ReverseState>();
@@ -4640,6 +4652,29 @@ fn camera_view_checks(
     for (i, a) in seen.iter().enumerate() {
         assert!(!seen[..i].contains(a), "every view is drawn differently");
     }
+    // The knob sets the picture: the bar over it, and the file only once it closes.
+    let mut rev = reverse::Reverse::new(cfg);
+    place_picture(ui, Some([0, 0, 848, 480]));
+    rev.heard(reverse::Signal::Reverse(true));
+    std::fs::write(&file, "")?;
+    apply_reverse(ui, &mut rev);
+    let before = capture("camera-bar-none")?["frame_fingerprint"].clone();
+    let (now, kept) = (std::time::Instant::now(), picture::current());
+    let mut bar = camera_bar::Bar::default();
+    for (key, name) in [("Enter", "brightness"), ("Right", "brighter"), ("Enter", "contrast"), ("Left", "less-contrast")] {
+        assert_ne!(bar.key(key, Some(key), true, true, true, now), camera_bar::Heard::Nothing);
+        show_camera_bar(ui, &bar);
+        assert_ne!(capture(&format!("camera-bar-{name}"))?["frame_fingerprint"], before);
+    }
+    assert_eq!(picture::current(), kept, "not saved while it is turned");
+    bar.close();
+    show_camera_bar(ui, &bar);
+    assert_eq!(capture("camera-bar-closed")?["frame_fingerprint"], before);
+    let saved = std::fs::read_to_string(picture::file_path())?;
+    assert!(saved.contains("CAMERA_BRIGHTNESS=5\n") && saved.contains("CAMERA_CONTRAST=-5\n"), "{saved}");
+    std::fs::remove_file(picture::file_path())?;
+    rev.heard(reverse::Signal::Reverse(false));
+    apply_reverse(ui, &mut rev);
     std::fs::remove_file(&file)?;
     state.set_see_through(false);
     place_picture(ui, None);
@@ -7746,6 +7781,7 @@ fn run_with_core(
     // the MCU can keep a button from the car's own head unit
     let mut holds = Holds::None;
     let mut wheel = wheel::Wheel::default();
+    let mut camera_bar = camera_bar::Bar::default();
     let mut warnings = notice::Notice::default();
     // The MCU says what it can do when the unit starts, and the listener again to
     // each UI; one that has not by then has no car data.
@@ -7848,7 +7884,7 @@ fn run_with_core(
                 match rx.recv_timeout(tick.min(poll)) {
                     Ok(msg) => msg,
                     Err(RecvTimeoutError::Timeout) => {
-                        if tick > poll && !camera.update(true) {
+                        if tick > poll && !camera.update(true) && !camera_bar.is_due(camera.live(), std::time::Instant::now()) {
                             continue;
                         }
                         frame_log::reason("camera");
@@ -8144,14 +8180,29 @@ fn run_with_core(
                             continue;
                         }
                     }
+                    // Reversing, the knob is the camera picture's: never the page's or the
+                    // phone's below, which the driver does not see.
+                    let ui_key = core_link::ui_key(&name.to_ascii_lowercase());
+                    let taken = match camera_bar.key(name, ui_key, pressed, reversing.on(), camera.live(), std::time::Instant::now()) {
+                        camera_bar::Heard::Pass => false,
+                        camera_bar::Heard::Nothing => continue,
+                        heard => {
+                            if let camera_bar::Heard::Picture(picture) = heard {
+                                show_picture(picture);
+                            }
+                            show_camera_bar(ui, &camera_bar);
+                            true
+                        }
+                    };
                     // Back dismisses the connecting overlay (and still acts).
-                    if pressed && name == "Back" {
+                    if pressed && name == "Back" && !taken {
                         connecting.dismiss();
                     }
                     let projection = ui.get_page() == Page::Projection
                         && ui.get_phone() == PhoneState::Streaming
                         && controller.borrow().calibration.is_none();
                     let route = match &client {
+                        _ if taken => Route::Drop,
                         Some(c) => {
                             let mirror = c.mirror();
                             keys.route(name, pressed, projection, &mirror.json["config"], std::time::Instant::now())
@@ -8190,6 +8241,7 @@ fn run_with_core(
                             emit_pass(core_time);
                             continue;
                         }
+                        Route::Drop if taken => {}
                         Route::Drop => continue,
                     }
                 }
@@ -8244,6 +8296,11 @@ fn run_with_core(
         // while the camera driver shows a live picture (read again here: the
         // reverse view may just have come up or gone down).
         camera.update(reversing.on());
+        if camera_bar.is_due(camera.live(), std::time::Instant::now()) {
+            camera_bar.close();
+            show_camera_bar(ui, &camera_bar);
+            controller.borrow_mut().redraw_settings(ui);
+        }
         let see_through = reversing.cfg.see_through || camera.live();
         let rs = ui.global::<ReverseState>();
         if rs.get_see_through() != see_through {

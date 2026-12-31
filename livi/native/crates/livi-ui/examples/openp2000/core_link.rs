@@ -270,7 +270,7 @@ fn code_for(config: &Value, name: &str) -> Option<String> {
 }
 
 /// The simulator key a listener name means while the UI has the screen.
-fn ui_key(name: &str) -> Option<&'static str> {
+pub fn ui_key(name: &str) -> Option<&'static str> {
     Some(match name {
         "left" | "tiltleft" | "rotateleft" | "knobleft" => "Left",
         "right" | "tiltright" | "rotateright" | "knobright" => "Right",

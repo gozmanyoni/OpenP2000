@@ -65,7 +65,25 @@ const SATURATION: u32 = 0x40;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Picture([i8; 6]);
 
+/// The camera's: brightness, contrast, saturation.
+pub const CAMERA_ROWS: usize = 3;
+const FIRST_OF_CAMERA: usize = 3;
+/// One detent of the knob, percent.
+const DETENT: i8 = 5;
+
 impl Picture {
+    /// One of the camera's: its name and percentage.
+    pub fn camera(&self, at: usize) -> (&'static str, i8) {
+        (ROWS[FIRST_OF_CAMERA + at].3, self.0[FIRST_OF_CAMERA + at])
+    }
+
+    /// Turns one of the camera's by so many detents; whether it changed.
+    pub fn turn_camera(&mut self, at: usize, detents: i8) -> bool {
+        let value = &mut self.0[FIRST_OF_CAMERA + at];
+        let new = (*value + detents * DETENT).clamp(-MOST, MOST);
+        std::mem::replace(value, new) != new
+    }
+
     /// The registers (physical address, value) that show it.
     pub fn registers(&self) -> [(u32, u32); 4] {
         // (what both together ask for may be more than a register holds)
@@ -149,7 +167,7 @@ pub fn is_page(node: &Node) -> bool {
 
 /// One detent of the knob: 5 %.
 pub fn step() -> f32 {
-    0.05
+    f32::from(DETENT) / 100.0
 }
 
 /// The slider's position, 0 to 1; the middle is 0 %.
@@ -185,12 +203,23 @@ pub fn take(changes: Vec<Change>) -> (Vec<Change>, Option<Picture>) {
     if after == before {
         return (rest, None);
     }
+    save(after);
+    (rest, Some(after))
+}
+
+/// Saves the camera's three as they are here; the screen's stay as the file has them.
+pub fn save_camera(picture: Picture) {
+    let mut all = current();
+    all.0[FIRST_OF_CAMERA..].copy_from_slice(&picture.0[FIRST_OF_CAMERA..]);
+    save(all);
+}
+
+fn save(picture: Picture) {
     let path = file_path();
-    if let Err(e) = livi_base::fs::write_atomic(&path, render(after), livi_base::fs::SHARED) {
+    if let Err(e) = livi_base::fs::write_atomic(&path, render(picture), livi_base::fs::SHARED) {
         // (shown all the same: it holds until the next start)
         println!("[ui] picture: cannot write {}: {e}", path.display());
     }
-    (rest, Some(after))
 }
 
 fn split(changes: Vec<Change>, mut picture: Picture) -> (Vec<Change>, Picture) {
