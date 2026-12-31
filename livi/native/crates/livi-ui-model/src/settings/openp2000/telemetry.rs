@@ -289,7 +289,8 @@ pub fn set_holds(holds: buttons::Holds) -> bool {
 
 /// The wheel's buttons as the driver set them.
 pub fn wheel_buttons() -> Buttons {
-    with(|s| s.buttons)
+    let named = offers().named;
+    with(|s| s.buttons.fitted(named))
 }
 
 /// The button that was pressed for the row that waits.
@@ -447,7 +448,7 @@ fn rows(state: &State) -> Vec<Node> {
     }
     // (where the radio hears them by itself, an MCU without rules for them has its own use for them)
     if ready && has.buttons && (state.holds != buttons::Holds::None || !has.radio_hears) {
-        out.push(buttons::node(state.holds, has.radio_hears));
+        out.push(buttons::node(state.holds, has));
     }
     if ready && has.warnings {
         out.push(warnings_row());
@@ -530,8 +531,8 @@ pub fn value() -> Value {
 
 /// What the buttons' rows read, under `config.<buttons::CONFIG_KEY>`.
 pub fn buttons_value() -> Value {
-    let hears = offers().radio_hears;
-    with(|s| s.buttons.value(s.holds, hears))
+    let has = offers();
+    with(|s| s.buttons.fitted(has.named).value(s.holds, has.radio_hears))
 }
 
 /// `state` with the row's value.
@@ -550,7 +551,11 @@ pub fn with_values(state: &Value) -> Value {
 pub fn take(changes: Vec<Change>) -> Vec<Change> {
     let (rest, picked) = split(changes);
     if picked != Picked::default() {
+        let named = offers().named;
         with(|s| {
+            if !picked.buttons.is_empty() {
+                s.buttons = s.buttons.fitted(named);
+            }
             let pressed = picked.buttons.iter().fold(false, |new, change| s.buttons.change(change) || new);
             if !pressed && picked.only_buttons() {
                 return; // (one waits for its press)

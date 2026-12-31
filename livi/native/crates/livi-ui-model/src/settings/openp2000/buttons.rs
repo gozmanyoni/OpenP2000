@@ -12,6 +12,8 @@
 // [`Holds`]), and only while our picture is on the screen; with another the
 // page says that the radio gets it too, as it does in a car whose radio hears the wheel
 // by itself (the Porsche). No other part of the car is kept from it.
+// Where the buttons are the same in every such car ([`Offers::named`], the Porsche again) the
+// page has a row for each, by its name, and nothing is learned.
 //
 // A line for each in the telemetry settings' file (telemetry.rs):
 //
@@ -20,7 +22,7 @@
 //                                 build's and says nothing now
 
 pub use openp2000_cars::bmw::CONTROLLER;
-pub use openp2000_cars::decoder::{Button, Holds};
+pub use openp2000_cars::decoder::{Button, Holds, Offers};
 use serde_json::{Map, Value, json};
 
 use crate::settings::node::{Condition, Label, Node, text_choice};
@@ -159,6 +161,18 @@ impl Buttons {
         }
     }
 
+    /// The same with a slot for each of the car's own buttons, in their order, if it names them.
+    pub fn fitted(mut self, named: &[(Button, &str)]) -> Self {
+        if !named.is_empty() {
+            let had = std::mem::replace(&mut self.slots, [EMPTY; SLOTS]);
+            for (slot, (button, _)) in self.slots.iter_mut().zip(named) {
+                let act = had.iter().find(|s| s.button == Some(*button)).map_or(Act::Nothing, |s| s.act);
+                *slot = Slot { button: Some(*button), act };
+            }
+        }
+        self
+    }
+
     /// The lines of the file.
     pub fn lines(&self) -> String {
         let line = |(keys, slot): (&Keys, &Slot)| {
@@ -248,12 +262,26 @@ impl Buttons {
     }
 }
 
-/// The page. `holds` and `hears`: as for [`Buttons::value`].
-pub fn node(holds: Holds, hears: bool) -> Node {
-    let page = |keys: &Keys| {
-        let row = |title, path, choices| {
-            Node::select(Label::plain(title), path, choices).icon("steering").display_value().page(Label::plain(title))
+/// The page. `holds`: as for [`Buttons::value`].
+pub fn node(holds: Holds, has: &Offers) -> Node {
+    let hears = has.radio_hears;
+    let row = |title, path, choices| {
+        Node::select(Label::plain(title), path, choices).icon("steering").display_value().page(Label::plain(title))
+    };
+    let title = if holds == Holds::Controller { "Wheel and controller buttons" } else { "Wheel buttons" };
+    if !has.named.is_empty() {
+        // (without an action the unit does with it what it did before)
+        let acts = || {
+            let there = ACTS.iter().filter(|a| a.0 != Act::Lap || has.drives);
+            there.map(|a| text_choice(if a.0 == Act::Nothing { "Original function" } else { a.2 }, a.1)).collect()
         };
+        let mut rows: Vec<Node> = KEYS.iter().zip(has.named).map(|(keys, (_, name))| row(name, keys.act[1], acts())).collect();
+        if hears {
+            rows.push(row("Original radio", KEYS[0].radio[1], Vec::new()));
+        }
+        return Node::route(ROUTE, Label::plain(title), rows).icon("steering");
+    }
+    let page = |keys: &Keys| {
         // (without choices: a push on it waits for the press, see `press`)
         let button = Node::select(Label::plain("Button"), keys.button[1], Vec::new()).icon("steering").display_value();
         let acts = ACTS.iter().map(|a| text_choice(a.2, a.1)).collect();
@@ -274,7 +302,6 @@ pub fn node(holds: Holds, hears: bool) -> Node {
         .icon("steering")
         .page(Label::plain("Clear all buttons"))
         .hidden(NOTHING_SET);
-    let title = if holds == Holds::Controller { "Wheel and controller buttons" } else { "Wheel buttons" };
     Node::route(ROUTE, Label::plain(title), KEYS.iter().map(page).chain([all]).collect()).icon("steering")
 }
 
@@ -327,6 +354,10 @@ pub fn is_page(node: &Node) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn node(holds: Holds, hears: bool) -> Node {
+        super::node(holds, &Offers { radio_hears: hears, ..openp2000_cars::decoder::ALL })
+    }
 
     const RECIRCULATE: Button = Button { id: 0x1d6, byte: 1, bit: 0x10 };
 
@@ -436,6 +467,23 @@ mod tests {
         assert!(b.change(&json!({"clearAll": "now"})));
         assert_eq!(b, Buttons::default(), "none waits either");
         assert!(page.children().iter().all(|c| press(c).is_none()), "all of them only on their page");
+    }
+
+    #[test]
+    fn a_car_that_names_its_buttons_has_a_row_for_each() {
+        use openp2000_cars::decoder::Decoder;
+        let car = openp2000_cars::porsche::Porsche::default();
+        let has = car.offers();
+        let page = super::node(Holds::Wheel, has);
+        assert_eq!(page.children().iter().map(|c| c.path).collect::<Vec<_>>(), [KEYS[0].act[1], KEYS[1].act[1], KEYS[2].act[1], KEYS[0].radio[1]]);
+        assert!(page.children().iter().all(|c| press(c).is_none() && !learns(c) && opened(c, &Buttons::default()).is_none()), "none waits for a press");
+        // What a file of the four rows says goes to its button; what is not this car's goes.
+        let mut b = read("button1=1d6:1:10:home\nbutton4=512:0:08:next-track").fitted(has.named);
+        assert_eq!(["act1", "act2", "act3"].map(|k| b.value(Holds::Wheel, true)[k].clone()), ["nothing", "nothing", "next-track"]);
+        assert!(b.change(&json!({"act1": "play-pause", "act3": "nothing"})));
+        assert_eq!(b.lines(), "button1=512:0:01:play-pause\nbutton2=512:0:02:nothing\nbutton3=512:0:08:nothing\n");
+        assert_eq!(read(&b.lines()).fitted(has.named), b);
+        assert_eq!(b.fitted(&[]), b, "any other car's stay as they are");
     }
 
     #[test]

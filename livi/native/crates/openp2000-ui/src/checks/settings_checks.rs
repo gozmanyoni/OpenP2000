@@ -648,7 +648,7 @@ pub(crate) fn car_setting_checks(
     let shown: Vec<_> = labels.iter().map(|l| value_of(l).unwrap_or_default()).collect();
     assert_eq!(
         shown,
-        ["After loading Track", "Gear Position", "0s", "Off", "On", "On"],
+        ["Aftermarket camera", "Gear Position", "0s", "Off", "On", "On"],
         "the image's default file is shown"
     );
     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
@@ -891,7 +891,7 @@ pub(crate) fn car_rows_checks(
         ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
     );
     let shown: Vec<_> = labels[1..].iter().map(|l| value_of(l).unwrap_or_default()).collect();
-    assert_eq!(shown, ["After loading Track", "Gear Position", "0s", "Off", "On", "On"], "the image's default file is shown");
+    assert_eq!(shown, ["Aftermarket camera", "Gear Position", "0s", "Off", "On", "On"], "the image's default file is shown");
     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
     capture("car-setting")?;
     // The knob: one stop a row after Back, in order, the last one the end.

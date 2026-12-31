@@ -53,7 +53,8 @@ struct Item {
     default: u8,
 }
 
-/// Stock order and labels (docs/VEHICLE.md); the same order the tool sends.
+/// Stock order and labels (docs/vendor-system/VEHICLE.md), the same order the tool sends; only its
+/// "After loading Track", a wrong translation, is "Aftermarket camera" here.
 const ITEMS: [Item; 6] = [
     Item {
         id: 0x83,
@@ -63,7 +64,7 @@ const ITEMS: [Item; 6] = [
         label: "Reverse camera",
         choices: &[
             "None",
-            "After loading Track",
+            "Aftermarket camera",
             "OE Camera",
             "AfterMarket 360",
         ],

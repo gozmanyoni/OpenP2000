@@ -28,6 +28,22 @@ pub(crate) fn gauges_only_checks(
     c.borrow_mut().telemetry_fitted(ui);
     assert_eq!((ui.get_home_vehicle(), ui.get_home_tiles().row_count()), (true, tiles + 1));
     assert!(telemetry_setting::nodes().is_empty(), "nothing of it to set");
+    // Its wheel's buttons have a row each, by name, once the MCU knows them.
+    let row = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.node).ok_or(label.to_string());
+    telemetry_setting::set_holds(Holds::Wheel);
+    c.borrow_mut().telemetry_fitted(ui);
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    for label in ["Car", "Wheel buttons"] {
+        let node = row(label)?;
+        c.borrow_mut().open_touch(ui, node);
+    }
+    let labels: Vec<_> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+    assert_eq!(labels, ["Programmable button", "Accept call", "End call", "Original radio"]);
+    capture("named-buttons")?;
+    telemetry_setting::set_holds(Holds::None);
+    c.borrow_mut().home(ui);
+    c.borrow_mut().telemetry_fitted(ui);
     turn_to(ui, HomeTile::Vehicle)?;
     capture("gauges-only-home")?;
     tap(ui, "Enter")?;

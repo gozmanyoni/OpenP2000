@@ -360,6 +360,9 @@ pub struct Offers {
     pub warnings: bool,
     /// The steering wheel's buttons, or the controller's.
     pub buttons: bool,
+    /// Those that are the same in each of these cars, by name: the settings have a row for each.
+    /// Empty: they differ, and the driver presses the one that is meant.
+    pub named: &'static [(Button, &'static str)],
     /// The original radio hears those by itself: the MCU only keeps them from the unit's
     /// own functions, and what the radio does with one it does too.
     pub radio_hears: bool,
@@ -369,7 +372,7 @@ pub struct Offers {
 
 /// All there is.
 pub const ALL: Offers =
-    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, radio_hears: false, phone: true };
+    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, named: &[], radio_hears: false, phone: true };
 
 /// Gauges and no more: a car names what it has besides.
 pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, ..ALL };

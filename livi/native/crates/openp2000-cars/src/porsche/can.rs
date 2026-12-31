@@ -43,22 +43,23 @@ const OFFERS: Offers = Offers {
     // (67 with four-wheel drive; only for the bar)
     tank: 64.0,
     buttons: true,
+    named: NAMED,
     radio_hears: true,
     ..GAUGES
 };
 
 const WHEEL: u32 = 0x512;
 
-/// The steering wheel's buttons with a name.
+/// The steering wheel's buttons that can be given a purpose.
+const NAMED: &[(Button, &str)] = &[
+    // (a diamond is on it; the driver gives it a function in the PCM)
+    (Button { id: WHEEL, byte: 0, bit: 0x01 }, "Programmable button"),
+    (Button { id: WHEEL, byte: 0, bit: 0x02 }, "Accept call"),
+    (Button { id: WHEEL, byte: 0, bit: 0x08 }, "End call"),
+];
+
 pub fn button_name(button: Button) -> Option<String> {
-    let name = match (button.id, button.byte, button.bit) {
-        // (a diamond is on it; the driver gives it a function in the PCM)
-        (WHEEL, 0, 0x01) => "Programmable button",
-        (WHEEL, 0, 0x02) => "Accept call",
-        (WHEEL, 0, 0x08) => "End call",
-        _ => return None,
-    };
-    Some(name.into())
+    NAMED.iter().find(|(b, _)| *b == button).map(|(_, name)| (*name).into())
 }
 
 #[derive(Default)]
@@ -256,6 +257,8 @@ mod tests {
         assert_eq!(of(Holds::Wheel).last().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)));
         assert!(of(Holds::Controller).len() <= 9, "the MCU's places");
         assert!(car.button_bits(Holds::None).is_empty() && car.button_bits(Holds::Wheel).iter().all(|b| b.bit & 0x04 == 0), "never Back");
+        let bits = car.offers().named.iter().fold(0, |bits, (b, _)| bits | b.bit);
+        assert_eq!(bits, car.button_bits(Holds::Wheel)[0].bit, "each that can be a button has a row");
         let name = |bit| Button { id: WHEEL, byte: 0, bit }.name();
         assert_eq!([0x01, 0x02, 0x08, 0x10].map(name), ["Programmable button", "Accept call", "End call", "Button 512-0-10"]);
     }
