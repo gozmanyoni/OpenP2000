@@ -33,10 +33,11 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `211` | 2, lower half | gear: 1 to 5, `8` sixth, `9` seventh | measured: the lever; likely: the gears |
 | `211` | 4, and the upper half of 5 | coolant: byte 4 x 0.75 - 48 °C, the half byte its sixteenths | measured, at 45, 63 and 84 °C |
 | `211` | 6 | the lever again: `70` P, `80` R, `A0` D, `20` manual | measured |
-| `110` | 1 | `18` while the brake pedal is pressed, else `00` | likely: 14 readings, only at a standstill, at the lever or while slowing down |
-| `110` | 3 | acceleration to the side: `80` none, to about 23 either way in bends | likely |
-| `110` | 4, and 5 bit 1 | how fast the car turns, and to which side (yaw rate) | likely |
-| `212` | 0 to 7 | speed of the four wheels, two bytes each, / 100 km/h | measured; the order is probably that of `24A`: the first two and the last two go together in bends |
+| `110` | 1, bits 3 and 4 | brake pedal pressed, as in `14A` byte 1: 14 readings, only at a standstill, at the lever or while slowing down | measured |
+| `110` | 1, bits 5 and 7 | PSM off, handbrake, if the rest of `14A` byte 1 holds too | not seen yet |
+| `110` | 3 | acceleration to the side, `80` is none, about 0.01 g a step, as `14A` byte 7 | measured: fits speed x yaw rate (correlation 0.94) |
+| `110` | 4, 5 | yaw rate: byte 4 and bit 0 of byte 5 x 0.0021326 rad/s, bit 1 of byte 5 the side, as `44B` bytes 2, 3 | measured, the same way |
+| `212` | 0 to 7 | speed of the four wheels, two bytes each, / 100 km/h | measured; the order is probably that of `24A`: front left, front right, rear left, rear right; the first two and the last two go together in bends |
 | `240` | 2 | fuel in the tank, / 2 l | measured, against the gauge |
 | `240` | 3 | outside temperature, / 2 - 50 °C; also `304` byte 0 | measured |
 | `270` | 0, 1, 2 | the clock again | likely |
@@ -44,7 +45,8 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `301` | 0, 1 | trip counter, / 10 km | measured |
 | `311` | 6 | oil pressure, x 0.04 bar: 0 with the engine off, 1.6 to 2.2 bar just after a cold start | measured |
 | `311` | 5 | oil temperature, x - 60 °C on a 997.2 | measured, at 13 and 79 °C |
-| `311` | 1, bit 7 | the engine runs | likely |
+| `311` | 0 | warnings, as `441` byte 0. Bits: 0 and 1 check engine (flashing, steady), 2 fuel reserve, 3 reduced power, 4 engine compartment fan, 5 oil temperature sensor, 6 oil pressure, 7 battery or generator | likely: bit 1 came on while starting, the lamps' test; else all 0 |
+| `311` | 1, bit 7 | the engine runs | measured |
 | `311` | 2, 3 | two counters of the fuel used | likely |
 | `311` | 7 | engine compartment, see `441` below; read `28` cold | likely |
 | `503` | 2, upper half | `9` Sport is on, `0` off; not the PASM, which was switched back at once | measured once, and forum |
@@ -66,7 +68,10 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 
 `311` has the same layout as `441` on the drive bus, which is how its fields were found.
 
-**Not found yet:** the range that is left, the PASM.
+**Not found yet:** the range that is left, the PASM. `603` byte 0 rose from 27 to 53 in half an hour's drive and never fell; it was 50 the day
+before with a cold engine, so it is no temperature.
+
+The gateway builds many of these messages from pieces of the drive bus: where a layout there is known, look for it here.
 
 **Corrected on 2026-12-31:** `211` bytes 4 and 5 were taken for the battery and `372` byte 2 for the coolant. Both were wrong.
 
