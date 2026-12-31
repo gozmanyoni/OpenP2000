@@ -488,6 +488,9 @@ pub(crate) fn run_with_core(
                         continue;
                     }
                     let news = decoder.hear(&message, now);
+                    if let Some(said) = decoder.calendar() {
+                        clock::from_car(said);
+                    }
                     // (not before core has spoken: what the unit keeps is not in place then)
                     let on = welcomed && controller.borrow().drives.listens();
                     let told = decoder.drive(&message).filter(|_| on);

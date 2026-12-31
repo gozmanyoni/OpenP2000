@@ -407,6 +407,11 @@ pub trait Decoder {
     fn clock(&self) -> Option<CarClock> {
         None
     }
+    /// Its date and time as it counts them, in s since 1970 there, and when it said so.
+    /// In the car's own zone, and the date may never have been set.
+    fn calendar(&self) -> Option<(i64, Instant)> {
+        None
+    }
     /// The numbers of the warnings the car shows now; `None` while that is not known.
     fn warnings(&self, _now: Instant) -> Option<Vec<u16>> {
         None
