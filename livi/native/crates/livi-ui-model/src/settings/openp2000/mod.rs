@@ -11,7 +11,6 @@ pub mod car_picture;
 pub mod car_setting;
 pub mod drives;
 pub mod dsp_eq;
-pub mod engines;
 pub mod faults;
 pub mod first_setup;
 pub mod kept;

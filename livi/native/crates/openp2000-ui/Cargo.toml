@@ -33,6 +33,7 @@ libc.workspace = true
 livi-core-client.workspace = true
 livi-core-proto.workspace = true
 livi-ui-model.workspace = true
+openp2000-cars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Software renderer only. Bundled fonts without an ARM fontconfig at link time, and the image

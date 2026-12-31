@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 //! What the messages of a Porsche with PCM 3.0 mean (997.2, PDK), for the small
-//! panel's Car page (`ui/car.slint`) and its clock. See `cardata.rs` for how they
+//! panel's Car page (`ui/car.slint`) and its clock. See `decoder.rs` for how they
 //! get here; nothing is ever sent to the car. None of it goes to the phone.
 //!
 //! The bus is the one the PCM is on. Found on a 997.2 Carrera 4S:
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::cardata::{Entry, FORMAT, Message, Timed, at, of_car};
+use crate::decoder::{Entry, FORMAT, Message, Timed, at, of_car};
 
 /// What the MCU calls itself.
 pub const PLATFORM: &str = "porsche-pcm30";
@@ -161,7 +161,7 @@ fn gear(lever: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cardata::tests::message;
+    use crate::testing::message;
     use serde_json::json;
 
     fn car(lines: &[(u32, &str)], now: Instant) -> Porsche {

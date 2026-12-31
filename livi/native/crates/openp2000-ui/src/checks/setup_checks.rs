@@ -513,7 +513,7 @@ pub(crate) fn setup_checks(
     tap(ui, "Enter")?;
     assert!(first_setup::mcu_accepted("bmw-cic 2.1.5") && first_setup::done(), "recorded, and the rest kept");
     assert!(telemetry_setting::mcu_ready(), "used from now on");
-    if livi_core_proto::car::current().gauges() {
+    if car_profile::current().asks_engine {
         assert_eq!((step(), s().get_rows().row_count()), (Some(setup::Step::Engines), 5));
         capture("setup-engines")?;
         tap(ui, "Right")?;

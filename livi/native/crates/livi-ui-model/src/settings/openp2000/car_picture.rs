@@ -17,7 +17,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use livi_core_proto::car::{self, Car};
+use livi_core_proto::car;
 use serde_json::{Value, json};
 
 use crate::settings::node::{Label, Node, text_choice};
@@ -32,45 +32,7 @@ const PATH: &str = "openp2000CarPicture.shown";
 /// A file longer than this is not ours.
 const MAX_BYTES: usize = 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Picture {
-    Sedan,
-    Sports,
-    /// OpenP2000's ring.
-    None,
-}
-
-impl Picture {
-    pub const ALL: [Self; 3] = [Self::Sedan, Self::Sports, Self::None];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Sedan => "sedan",
-            Self::Sports => "sports",
-            Self::None => "none",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Sedan => "Sedan",
-            Self::Sports => "Sports car",
-            Self::None => "No car",
-        }
-    }
-
-    fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.key() == key)
-    }
-
-    /// The one a car has until its driver chooses.
-    pub fn of(car: Car) -> Self {
-        match car {
-            Car::Cic => Self::Sedan,
-            Car::Pcm30 => Self::Sports,
-        }
-    }
-}
+pub use openp2000_cars::profile::Picture;
 
 /// The driver's choice as this process has it: the file is read once.
 static CHOSEN: Mutex<Option<Option<Picture>>> = Mutex::new(None);
@@ -164,6 +126,7 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Option<Picture>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use livi_core_proto::car::Car;
 
     #[test]
     fn the_file_says_what_was_saved() {

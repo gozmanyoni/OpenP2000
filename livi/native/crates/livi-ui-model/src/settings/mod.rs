@@ -10,6 +10,7 @@ pub mod node;
 // OpenP2000: its settings, under the names they have here.
 mod openp2000;
 pub use openp2000::*;
+pub use openp2000_cars::engines;
 pub mod schemas;
 pub mod sources;
 pub mod value;

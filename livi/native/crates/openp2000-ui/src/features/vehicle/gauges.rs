@@ -6,7 +6,7 @@
 //! at the right of Home, in its picture's place (test build).
 //!
 //! The panel is offered only once the MCU has said that it passes on the car's
-//! messages, and this build knows what they mean (`cardata.rs`). Its values are the
+//! messages, and this build knows what they mean (openp2000-cars). Its values are the
 //! decoder's [`Readings`].
 //!
 //! Three pages: Engine (coolant, oil, battery), Performance (load) and Trip (range,
@@ -1605,7 +1605,7 @@ mod tests {
 
     /// A value that is good for `life` seconds from `t` on.
     fn known(value: f32, life: u64, t: Instant) -> Option<Timed<f32>> {
-        crate::cardata::tests::message(0, 0, 0, "", t).good(value, life)
+        openp2000_cars::testing::message(0, 0, 0, "", t).good(value, life)
     }
 
     #[test]
@@ -1638,7 +1638,7 @@ mod tests {
         assert_eq!(later, Values { fuel: Some(47.0), range: Some(307.0), ..Values::default() }, "each has its own time");
         assert!(!v(&Readings { torque: known(-60.0, 3, t), ..none }).off, "speed not known");
         for (flat, says) in [(true, true), (false, false)] {
-            let flat = crate::cardata::tests::message(0, 0, 0, "", t).good(flat, 15);
+            let flat = openp2000_cars::testing::message(0, 0, 0, "", t).good(flat, 15);
             assert_eq!(v(&Readings { flat, ..none }).flat, says);
         }
     }

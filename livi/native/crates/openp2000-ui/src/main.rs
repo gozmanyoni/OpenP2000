@@ -35,7 +35,6 @@ use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecM
 
 slint::include_modules!();
 
-mod cars;
 mod checks;
 mod controller;
 mod display;
@@ -46,14 +45,14 @@ mod run;
 mod run_tests;
 mod services;
 
-use cars::{bmw, cardata, porsche};
+use openp2000_cars::{decoder as cardata, porsche::can as porsche, profile as car_profile};
 use display::{artwork, notice, picture_mark, spinner, touch};
-use services::{clock, core_link, core_state, frame_log, night, night_wire, trace};
+use services::{clock, core_link, core_state, frame_log, night, night_wire, mcu, trace};
 use features::media::{bind as media_ui, checks as media_checks, demo as media_demo, menu as media};
 use features::phone::{connecting, pairing, phones};
 use features::reverse::{camera_bar, view as reverse};
 use features::setup::{calibrate, flow as setup};
-use features::vehicle::{drives, drives_bind as drives_ui, engine, faults, gauges as telemetry, laps, timers, wheel};
+use features::vehicle::{drives, drives_bind as drives_ui, faults, gauges as telemetry, laps, timers, wheel};
 
 use checks::*;
 use controller::*;
@@ -287,15 +286,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Where the gauges have no place beside the phone they are a page of Vehicle.
     drives_setting::set_gauges_page(!size.get_gauges_beside());
     // The look is the car's, whatever the size.
-    if car::current().flat() {
+    let style = car_profile::current().style;
+    let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+    if style.flat {
         theme.set_flat(true);
         set_font(&ui);
-        theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
-        if theme.get_primary_override().alpha() == 0 {
-            let red = slint::Color::from_rgb_u8(0xf0, 0x38, 0x32);
-            theme.set_primary_override(red);
-            theme.set_highlight_override(red);
-        }
+    }
+    if let Some(background) = style.background {
+        theme.set_background_override(colour(background));
+    }
+    if let Some(accent) = style.accent.map(colour).filter(|_| theme.get_primary_override().alpha() == 0) {
+        theme.set_primary_override(accent);
+        theme.set_highlight_override(accent);
     }
     {
         set_logos(&ui);

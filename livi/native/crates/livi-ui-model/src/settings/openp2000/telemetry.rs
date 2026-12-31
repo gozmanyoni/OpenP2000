@@ -23,7 +23,7 @@
 //     panel=glass              the phone's picture goes on below the panel, whose
 //                              safe area is GLASS_WIDTH, a width core takes
 //                              for a plain margin (core reads this line)
-//     engine=KEY               the engine in the car (engines.rs); none: not chosen
+//     engine=KEY               the engine in the car (openp2000-cars); none: not chosen
 //     blower=off|flat|rising   a supercharger, by how its boost follows the
 //                              engine's speed: the boost tile, estimated; not
 //                              used with an engine that has a turbo
@@ -39,6 +39,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use livi_core_proto::message::Action;
+pub use openp2000_cars::decoder::Mcu;
 use serde_json::{Value, json};
 
 use crate::settings::buttons::{self, Buttons};
@@ -91,35 +92,14 @@ pub const GLASS_WIDTH: u32 = 392;
 /// A file longer than this is not ours.
 const MAX_BYTES: usize = 1024;
 
-/// What the MCU says of the car's messages.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mcu {
-    /// Nothing: the maker's own application, as far as is known.
-    #[default]
-    Silent,
-    /// It passes them on in an older format than this build speaks.
-    TooOld,
-    /// In a newer one.
-    TooNew,
-    /// From a car this build cannot read.
-    OtherCar,
-    /// It could, but the driver has not accepted the notice about such an MCU
-    /// (`first_setup::mcu_accepted`): nothing is asked of it.
-    NotAccepted,
-    /// It passes them on, and this build can read them.
-    Ready,
-}
-
-impl Mcu {
-    /// Why there are no gauges, for the row in their place.
-    fn why_not(self) -> Option<&'static str> {
-        match self {
-            Self::Silent | Self::Ready => None,
-            Self::TooOld => Some("Update the MCU"),
-            Self::TooNew => Some("Update OpenP2000"),
-            Self::OtherCar => Some("Not for this car yet"),
-            Self::NotAccepted => Some("See System > Setup"),
-        }
+/// Why there are no gauges, for the row in their place.
+fn why_not(mcu: Mcu) -> Option<&'static str> {
+    match mcu {
+        Mcu::Silent | Mcu::Ready => None,
+        Mcu::TooOld => Some("Update the MCU"),
+        Mcu::TooNew => Some("Update OpenP2000"),
+        Mcu::OtherCar => Some("Not for this car yet"),
+        Mcu::NotAccepted => Some("See System > Setup"),
     }
 }
 
@@ -430,7 +410,7 @@ pub fn nodes() -> Vec<Node> {
 
 fn rows(state: &State) -> Vec<Node> {
     if !fitted(state) {
-        return state.mcu.why_not().map(|_| note_row()).into_iter().collect();
+        return why_not(state.mcu).map(|_| note_row()).into_iter().collect();
     }
     let mut out = vec![engine_row(), blower_row(), boost_row()];
     // (the switch is for the panel beside the phone; elsewhere the gauges are a page)
@@ -513,7 +493,7 @@ pub fn value() -> Value {
         BLOWER: state.blower.key(),
         BOOST: state.boost.to_string(),
         WARNINGS: warnings(),
-        NOTE: state.mcu.why_not().unwrap_or(""),
+        NOTE: why_not(state.mcu).unwrap_or(""),
     })
 }
 

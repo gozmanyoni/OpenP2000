@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 //! What the messages of a BMW of the E series with CIC mean (E60, E70, E81 to
-//! E93). See `cardata.rs` for how they get here.
+//! E93). See `decoder.rs` for how they get here.
 //!
 //! * `0AA` engine speed and pedal, `0A8` torque, `1D0` coolant and oil, `3B4`
 //!   battery, `330` fuel and range, `2CA` outside: the gauges, and a part of it the
@@ -32,10 +32,25 @@ use std::time::{Duration, Instant};
 use livi_core_proto::vss::paths as p;
 use serde_json::{Map, Value, json};
 
-use crate::cardata::{Decoder, Entry, For, Knock, Message, Motion, News, Position, Readings, Told, at, of_car};
-use crate::drives::{date, days};
-use crate::engine::Engine;
-use livi_ui_model::settings::buttons::{Button, CONTROLLER, Holds};
+use crate::decoder::{Button, Holds, Decoder, Entry, For, Knock, Message, Motion, News, Position, Readings, Told, at, of_car};
+use crate::calendar::{date, days};
+use super::engine_log::Engine;
+
+/// The message with the controller's buttons.
+pub const CONTROLLER: u32 = 0x267;
+
+/// Names from public lists of the E series.
+pub fn button_name(button: Button) -> Option<String> {
+    Some(match (button.id, button.byte, button.bit) {
+        (0x1d6, 0, 0x08) => "Volume up".into(),
+        (0x1d6, 0, 0x04) => "Volume down".into(),
+        (0x1d6, 0, 0x01) => "Phone".into(),
+        (0x1d6, 1, 0x01) => "Voice".into(),
+        // (which of them is Radio, CD, Tel or Option differs, and is not known for sure)
+        (CONTROLLER, _, bit) => format!("Controller button {bit:02X}"),
+        _ => return None,
+    })
+}
 
 /// The parts of the list of warnings that are listened for.
 const PARTS: usize = 3;
@@ -405,7 +420,7 @@ impl Track {
 mod tests {
     use super::*;
 
-    use crate::cardata::tests::message;
+    use crate::testing::message;
 
     /// Longer ago than any age in these tests, whenever the machine started.
     fn start() -> (Instant, Bmw) {

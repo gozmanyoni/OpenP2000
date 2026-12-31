@@ -21,6 +21,7 @@
 //! letters beside the list and the back chevron do what the knob would.
 
 use livi_core_proto::car::Car;
+use openp2000_cars::profile;
 use livi_ui_model::settings::engines::{self, Engine};
 use livi_ui_model::settings::telemetry::{self, Mcu};
 use livi_ui_model::settings::wifi_country::{self, Country, NOT_SET};
@@ -60,7 +61,7 @@ impl Step {
 /// The notice is in all: it is about the unit, whatever the car.
 pub fn plan(car: Car) -> &'static [Step] {
     use Step::*;
-    if car.gauges() {
+    if profile::of(car).asks_engine {
         &[Welcome, Country, Time, Notice, Engines, Engine, Supercharger, Boost, Done]
     } else {
         &[Welcome, Country, Time, Notice, Done]
@@ -100,7 +101,7 @@ impl Vehicle {
 
     /// There is a step this unit has not been through.
     pub fn open_steps(&self) -> bool {
-        self.modified() && (!self.accepted || (self.mcu == Mcu::Ready && self.car.gauges() && !self.engine_asked))
+        self.modified() && (!self.accepted || (self.mcu == Mcu::Ready && profile::of(self.car).asks_engine && !self.engine_asked))
     }
 }
 

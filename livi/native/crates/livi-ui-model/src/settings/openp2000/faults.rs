@@ -10,7 +10,7 @@
 // the driver says so here. The asking itself: the P2000 UI's, faults.rs.
 //
 // A code is shown as the car gives it, a number of four hex digits and a status of
-// two, with what it means where that is known: fault_texts.tsv, from Klemme15 (its
+// two, with what it means where that is known: openp2000-cars, bmw/fault_texts.tsv, from Klemme15 (its
 // head says how far to trust it). The owner can put a list of their own on the unit,
 // which goes first, read when the codes are:
 //
@@ -86,7 +86,7 @@ fn known() -> &'static BTreeMap<(u8, u16), Known> {
         let key = (u8::from_str_radix(unit, 16).ok()?, u16::from_str_radix(code, 16).ok()?);
         Some((key, Known { engines: engines.split(',').filter(|e| !e.is_empty()).collect(), text, hint }))
     };
-    KNOWN.get_or_init(|| include_str!("fault_texts.tsv").lines().filter(|l| !l.starts_with('#')).filter_map(line).collect())
+    KNOWN.get_or_init(|| openp2000_cars::bmw::FAULT_TEXTS.lines().filter(|l| !l.starts_with('#')).filter_map(line).collect())
 }
 
 /// What is said about one code.
@@ -603,7 +603,7 @@ mod tests {
     #[test]
     fn what_a_code_means() {
         let none = Texts::new();
-        assert_eq!(known().len(), include_str!("fault_texts.tsv").lines().filter(|l| !l.starts_with('#')).count(), "every line is whole, none twice");
+        assert_eq!(known().len(), openp2000_cars::bmw::FAULT_TEXTS.lines().filter(|l| !l.starts_with('#')).count(), "every line is whole, none twice");
         assert!(known().iter().all(|((unit, _), k)| !k.text.is_empty() && (UNITS.iter().any(|u| u.address == *unit) || [0x12, 0x18, 0x29].contains(unit))));
         // the engines' names are those of Settings > Car, or not in its list at all
         let (&(unit, code), one) = known().iter().find(|(_, k)| k.engines == ["S65"]).unwrap();

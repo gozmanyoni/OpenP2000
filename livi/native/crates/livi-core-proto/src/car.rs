@@ -4,6 +4,7 @@
 
 //! OpenP2000: the car the unit is in. What differs between cars and is not a setting (whether
 //! there is a touch panel, whether the MCU reads parking sensors, the panel's size) hangs on it.
+//! Look, engines and messages, which only the interface needs, are in openp2000-cars.
 //!
 //! The name comes from `OPENP2000_CAR`, else from the root image's `/etc/openp2000/car-profile`
 //! (one word). Without a known name it is the BMW with CIC.
@@ -48,17 +49,6 @@ impl Car {
             Self::Cic => (1280, 480),
             Self::Pcm30 => (400, 240),
         }
-    }
-
-    /// The interface's look: flat grey tiles and red, after Porsche's newer PCM; else amber.
-    /// How big things are and where they lie follows the screen's size, not the car.
-    pub fn flat(self) -> bool {
-        self == Self::Pcm30
-    }
-
-    /// The gauges are made for its screen and engines, so the first-start setup asks for the engine.
-    pub fn gauges(self) -> bool {
-        self == Self::Cic
     }
 
     /// The MCU reads parking sensors. The PCM 3.0's reads none but reports "nothing near".
@@ -109,7 +99,5 @@ mod tests {
     fn the_cic_has_parking_sensors_and_no_touch() {
         assert!(!Car::Cic.touch() && Car::Cic.parking_sensors());
         assert!(Car::Pcm30.touch() && !Car::Pcm30.parking_sensors());
-        assert!(!Car::Cic.flat() && Car::Pcm30.flat());
-        assert!(Car::Cic.gauges() && !Car::Pcm30.gauges());
     }
 }

@@ -36,7 +36,7 @@ pub(crate) fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gaug
 }
 
 /// Asks for the messages the car's decoder needs now, if there is one.
-pub(crate) fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds, c: &Controller) {
+pub(crate) fn ask_car(asker: &mut mcu::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds, c: &Controller) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if telemetry_setting::demo() {
         return;
@@ -49,7 +49,7 @@ pub(crate) fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::
         let up = gauges.wanted() || c.drive_pages.gauge_stop().is_some();
         let (chosen, drives) = (telemetry_setting::wheel_buttons(), c.drives.listens());
         let now = std::time::Instant::now();
-        asker.follow(cardata::Wish {
+        asker.follow(mcu::Wish {
             list: car.list(cardata::For { gauges: up, buttons: wheel::wanted(&chosen, wheel.open, holds), drives }, now),
             buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, car.button_bits(holds), now) },
             quiet: false,

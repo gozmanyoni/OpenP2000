@@ -160,8 +160,8 @@ pub(crate) fn run_with_core(
     let mut car_feed = telemetry::Feed::default();
     // What the car's messages mean, once the MCU has said which car it is.
     let mut car: Option<Box<dyn cardata::Decoder>> = None;
-    let mut asker = cardata::Asker::default();
-    let mut porsche_asker = cardata::Asker::default();
+    let mut asker = mcu::Asker::default();
+    let mut porsche_asker = mcu::Asker::default();
     let mut fault_asker = faults::Asker::default();
     // the MCU can keep a button from the car's own head unit
     let mut holds = Holds::None;
@@ -421,7 +421,7 @@ pub(crate) fn run_with_core(
                 // (to all else it stays another car's MCU: no gauges, no setup)
                 if porsche::speaks(&event) && ui.global::<Ui>().get_compact() {
                     owed |= controller.borrow_mut().porsche_fitted(ui);
-                    porsche_asker.follow(cardata::Wish { list: porsche::list(), ..cardata::Wish::default() });
+                    porsche_asker.follow(mcu::Wish { list: porsche::list(), ..mcu::Wish::default() });
                 }
                 if let Some((mcu, decoder)) = cardata::mcu(&event) {
                     // (one that says it again: what is known stays)

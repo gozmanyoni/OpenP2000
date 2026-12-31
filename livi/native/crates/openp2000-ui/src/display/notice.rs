@@ -10,7 +10,7 @@
 //! take 0.3-0.4 s on the unit and the gauges down. Another page leaves it up.
 //! Only the reverse camera's picture has none; what comes up meanwhile waits.
 //!
-//! The cluster stays what counts: the texts are not BMW's (`car_messages.tsv`),
+//! The cluster stays what counts: the texts are not BMW's (openp2000-cars, `bmw/messages.tsv`),
 //! and a number without one is shown as it is.
 
 use std::time::{Duration, Instant};
@@ -42,7 +42,7 @@ enum Severity {
 }
 
 fn text_of(code: u16) -> (Severity, String) {
-    let line = include_str!("car_messages.tsv").lines().filter(|l| !l.starts_with('#')).find_map(|line| {
+    let line = openp2000_cars::bmw::MESSAGES.lines().filter(|l| !l.starts_with('#')).find_map(|line| {
         let mut parts = line.splitn(3, '\t');
         (parts.next()?.parse() == Ok(code)).then_some((parts.next()?, parts.next()?))
     });
@@ -286,7 +286,7 @@ mod tests {
     fn every_text_fits_and_is_not_black() {
         let art = Art::load().expect("the pictures");
         let (mut texts, mut widest) = (0, 0);
-        for line in include_str!("car_messages.tsv").lines().filter(|l| !l.starts_with('#')) {
+        for line in openp2000_cars::bmw::MESSAGES.lines().filter(|l| !l.starts_with('#')) {
             let code = line.split('\t').next().unwrap().parse().unwrap();
             let (severity, text) = text_of(code);
             assert!(!text.starts_with("Car message") && text.bytes().all(|c| (32..127).contains(&c)), "{line}");

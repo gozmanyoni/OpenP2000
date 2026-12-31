@@ -18,6 +18,8 @@
 //                                 action; `:pass` or `:hold` after it is a test
 //                                 build's and says nothing now
 
+pub use openp2000_cars::bmw::CONTROLLER;
+pub use openp2000_cars::decoder::{Button, Holds};
 use serde_json::{Map, Value, json};
 
 use crate::settings::node::{Condition, Label, Node, text_choice};
@@ -28,21 +30,6 @@ pub const CONFIG_KEY: &str = "openp2000Buttons";
 pub const ROUTE: &str = "wheelButtons";
 /// As many as there are rows; the MCU takes 8.
 pub const SLOTS: usize = 4;
-
-/// The buttons the MCU application can keep from the original radio.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Holds {
-    #[default]
-    None,
-    /// Its minor number is 1 or 2.
-    Wheel,
-    /// 3: the controller's around the knob as well. Without it those cannot be used at
-    /// all, as a press of one switches to the original radio's picture.
-    Controller,
-}
-
-/// The message with the controller's buttons.
-pub const CONTROLLER: u32 = 0x267;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -81,29 +68,6 @@ impl Act {
 
     fn from_key(key: &str) -> Option<Self> {
         ACTS.iter().find(|a| a.1 == key).map(|a| a.0)
-    }
-}
-
-/// A button: a bit that is set in a message of the car's own bus while it is down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Button {
-    pub id: u32,
-    pub byte: u8,
-    pub bit: u8,
-}
-
-impl Button {
-    /// Names from public lists of the BMW E series; any other goes by its place.
-    fn name(self) -> String {
-        match (self.id, self.byte, self.bit) {
-            (0x1d6, 0, 0x08) => "Volume up".into(),
-            (0x1d6, 0, 0x04) => "Volume down".into(),
-            (0x1d6, 0, 0x01) => "Phone".into(),
-            (0x1d6, 1, 0x01) => "Voice".into(),
-            // (which of them is Radio, CD, Tel or Option differs, and is not known for sure)
-            (CONTROLLER, _, bit) => format!("Controller button {bit:02X}"),
-            (id, byte, bit) => format!("Button {id:X}-{byte}-{bit:02X}"),
-        }
     }
 }
 

@@ -8,8 +8,6 @@
 pub mod gauges;
 pub mod drives;
 pub mod drives_bind;
-/// `--core`: the car's own messages, and its warnings over the phone's picture.
-pub mod engine;
 pub mod timers;
 pub mod laps;
 pub mod faults;

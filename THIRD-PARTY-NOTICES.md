@@ -164,10 +164,10 @@ certificate or the key.
 ## Klemme15
 
 The numbers, severities and short titles of the car's messages in the user
-interface (`car_messages.tsv` in the fork, added by patch `openp2000-0548`) are
+interface (`openp2000-cars/src/bmw/messages.tsv` in the fork, added by patch `openp2000-0548`) are
 from `check-control.json` of Klemme15 (<https://github.com/Expos-AI/Klemme15>),
 GPL-3.0, in that project's own words. The meanings of the fault codes and what to
-check (`fault_texts.tsv`, patch `openp2000-0559`) are from its `bmw-codes.json`,
+check (`openp2000-cars/src/bmw/fault_texts.tsv`, patch `openp2000-0559`) are from its `bmw-codes.json`,
 commit 272103d6, GPL-3.0-or-later, also in its own words. How the car's bus messages are laid out was
 learnt from <https://github.com/superwofy/E9X-M-CAN-Integration-Module> (MIT)
 and <https://github.com/mr-perfekt/bmw-cic-tpms> (GPL-3.0); no code of theirs is

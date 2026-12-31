@@ -148,7 +148,7 @@ pub fn wanted(chosen: &Buttons, open: bool, holds: Holds) -> Holds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cardata::tests::message;
+    use openp2000_cars::testing::message;
 
     const ALL: &[Button] = &[Button { id: 0x1d6, byte: 0, bit: 0x3f }, Button { id: 0x1d6, byte: 1, bit: 0xf3 }];
 

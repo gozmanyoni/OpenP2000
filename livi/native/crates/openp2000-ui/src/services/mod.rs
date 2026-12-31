@@ -15,5 +15,7 @@ pub mod night;
 pub mod clock;
 #[path = "../../../openp2000-keys/src/night.rs"]
 pub mod night_wire;
+/// Asks the MCU for the car's messages.
+pub mod mcu;
 pub mod frame_log;
 pub mod trace;

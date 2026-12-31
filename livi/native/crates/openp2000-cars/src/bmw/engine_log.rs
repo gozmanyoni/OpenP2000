@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-//! Two of the car's messages (`bmw.rs`) that nothing on the screen uses yet:
+//! Two of the car's messages (`can.rs`) that nothing on the screen uses yet:
 //! they are written to the log, for a boost figure from what the engine burns
 //! and for telling cars apart (test build).
 //!
@@ -18,7 +18,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::cardata::Message;
+use crate::decoder::Message;
 
 /// Pedal, %.
 const FULL: f32 = 78.0;
@@ -126,7 +126,7 @@ fn told(d: [u8; 7]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cardata::tests::message;
+    use crate::testing::message;
 
     fn burnt(count: u8, fuel: u16, at: Instant) -> Message {
         let [a, b] = fuel.to_le_bytes();
