@@ -14,7 +14,8 @@ can change the UI, the system and the changelog together.
   [docs/BUILDING.md](../docs/BUILDING.md#which-build-for-ui-work).
 - The P2000 parts: `platform/p2000/` and
   `native/crates/openp2000-ui/`.
-- Keep changes to LIVI's own files small. That keeps updates easy.
+- Our code goes beside LIVI's files, not into them. The rules, and where what goes:
+  [AGENTS.md](../AGENTS.md#working-in-livi). They hold for people too.
 
 ## What differs from LIVI
 
