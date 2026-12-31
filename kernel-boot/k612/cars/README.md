@@ -10,6 +10,9 @@ build time is here; all other files are shared.
 | `p2000-openmmi.conf` | defaults of the settings: driving side, knob or touch. In the root image as `/etc/p2000-openmmi.conf` |
 | `car-settings.conf` | the camera settings sent to the MCU at every start. In the root image as `/etc/openp2000/car-settings.conf` |
 
+`car.conf` is packed into the kernel as it is, so even a changed comment gives another `BASE`. That is why its
+comment still calls `make-car-header.sh` by its old name, `car-h.sh`.
+
 `CAR` names the directory, for every build script: `CAR=cic sh release/build-release.sh`. Without it
 the car is `cic`.
 
