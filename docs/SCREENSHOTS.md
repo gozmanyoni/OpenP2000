@@ -37,7 +37,13 @@ Settings > Car > Home picture: Sedan (above), Sports car, No car.
 
 | Home | Gauges |
 | --- | --- |
-| <img src="images/ui-400-home.png" width="400" alt="Home with a car and the bar"> | <img src="images/ui-400-gauges.png" width="400" alt="Gauges as a page of Vehicle"> |
+| <img src="images/ui-400-home.png" width="400" alt="Home with a car and the bar"> | <img src="images/ui-400-gauges.png" width="400" alt="The PCM 3.0's gauges: oil temperature large, oil pressure, coolant and gear"> |
+
+| The PCM 3.0's fuel page | Its wheel buttons |
+| --- | --- |
+| <img src="images/ui-400-gauges-fuel.png" width="400" alt="Fuel large, consumption, outside temperature and distance since the start"> | <img src="images/ui-400-wheel-buttons.png" width="400" alt="Programmable button, Accept call and End call, each with Original function"> |
+
+The recorder and the drives need values that so far only a BMW gives; here they show that the layout fits.
 
 | Recording | Drives |
 | --- | --- |
