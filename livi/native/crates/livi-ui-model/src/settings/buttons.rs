@@ -122,11 +122,13 @@ pub struct Buttons {
     learning: Option<usize>,
     /// The row that waited in vain.
     unheard: Option<usize>,
+    /// The MCU does not hold the buttons back yet: a press now would be the radio's too.
+    pub settling: bool,
 }
 
 impl Default for Buttons {
     fn default() -> Self {
-        Self { slots: [EMPTY; SLOTS], learning: None, unheard: None }
+        Self { slots: [EMPTY; SLOTS], learning: None, unheard: None, settling: false }
     }
 }
 
@@ -232,6 +234,7 @@ impl Buttons {
         for (i, (keys, slot)) in KEYS.iter().zip(&self.slots).enumerate() {
             let waits = self.learning == Some(i);
             let name = match slot.button {
+                _ if waits && self.settling => "One moment...".to_string(),
                 _ if waits => "Press the button now...".to_string(),
                 _ if self.unheard == Some(i) => "None heard, push to retry".to_string(),
                 Some(button) if button.id == CONTROLLER && holds < Holds::Controller => {
@@ -340,6 +343,11 @@ pub fn of_one(node: &Node) -> bool {
     node.path.starts_with("openp2000Buttons.")
 }
 
+/// The page with all of them or one below it (not the page that lists it).
+pub fn is_own_page(node: &Node) -> bool {
+    of_one(node) || node.route_key() == Some(ROUTE)
+}
+
 /// The same, or the page with all of them: what needs the values.
 pub fn is_page(node: &Node) -> bool {
     of_one(node) || node.children().iter().any(of_one)
@@ -410,6 +418,9 @@ mod tests {
         assert!(opened(&page, &b).is_none() && next(first, &b).is_none());
         b.change(&one[CONFIG_KEY]);
         assert!(b.learning());
+        b.settling = true;
+        assert_eq!(b.value(Holds::Wheel)["button1"], "One moment...");
+        b.settling = false;
         // In vain: it says so until it is pushed again or left.
         b.unheard();
         let says = |b: &Buttons| [b.value(Holds::Wheel)["button1"].clone(), b.value(Holds::Wheel)["check1"].clone()];

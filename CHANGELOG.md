@@ -18,7 +18,7 @@ Nothing yet.
 ## 0.14.3 (2026-12-31)
 
 - Settings > Car > Reverse Guidelines and Reverse radar now do what they say on OpenP2000's reverse view: Off hides the guide lines, or the parking sensors and obstacles. Before, the choice went only to the MCU and both were drawn anyway (reported by [@legomanx51v](https://github.com/legomanx51v), [issue 52](https://github.com/ygoz88/OpenP2000/issues/52)). With the radar off beside the camera picture, the display's place stays black; Settings > Car > Camera size makes the picture full screen. *Offline, not confirmed on the car.*
-- Settings > Car > Wheel buttons: setting a button takes fewer steps. Opening an empty button waits for your press at once, and the choice of its action opens by itself. The first press now counts; before, it could be missed. If none is heard for 15 seconds, the page says so and what to check. *Offline, not confirmed on the car.*
+- Settings > Car > Wheel buttons: setting a button takes fewer steps. Opening an empty button waits for your press at once, and the choice of its action opens by itself. The first press now counts; before, it could be missed. If none is heard for 15 seconds, the page says so and what to check. While these pages are open, the wheel's buttons are kept from the original radio (needs an MCU that can hold them back), and the page asks for the press only once they are. *Offline, not confirmed on the car.*
 
 ## 0.14.2 (2026-12-31)
 

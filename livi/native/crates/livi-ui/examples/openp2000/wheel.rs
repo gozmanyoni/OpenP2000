@@ -35,6 +35,9 @@ pub struct Wheel {
     last: Vec<(Message, Instant)>,
     /// The button a row was just given, until it is let go.
     learned: Option<(Button, Instant)>,
+    /// Settings > Car > Wheel buttons or a page of it is open: what a row will wait for is
+    /// asked for and held back before one waits, as that takes the MCU up to a second.
+    pub open: bool,
     /// The controller's last message, and when it was sent.
     knock: Option<(Knock, Instant)>,
 }
@@ -101,10 +104,10 @@ impl Wheel {
         does(chosen, |b| b == button)
     }
 
-    /// A row waits for a button, or the one it was given is still down.
+    /// The buttons' pages are open, a row waits for a button, or the one it was given is still down.
     fn listens(&self, chosen: &Buttons, now: Instant) -> bool {
         let end = |b: Button| if b.id == CONTROLLER { LET_GO } else { SILENCE };
-        chosen.learning() || self.learned.is_some_and(|(b, at)| now.saturating_duration_since(at) < end(b))
+        self.open || chosen.learning() || self.learned.is_some_and(|(b, at)| now.saturating_duration_since(at) < end(b))
     }
 
     /// Those the original radio does not get while our picture is up (the MCU sees to that):
@@ -132,12 +135,13 @@ fn does(chosen: &Buttons, meant: impl Fn(Button) -> bool) -> Heard {
 
 /// The messages with the buttons that are needed: of the controller's only with an MCU
 /// that can hold them back.
-pub fn wanted(chosen: &Buttons, holds: Holds) -> Holds {
+pub fn wanted(chosen: &Buttons, open: bool, holds: Holds) -> Holds {
+    let all = open || chosen.learning();
     let used = |s: &Slot| s.act != Act::Nothing && s.button.is_some();
-    if !chosen.learning() && !chosen.slots.iter().any(used) {
+    if !all && !chosen.slots.iter().any(used) {
         return Holds::None;
     }
-    let knob = chosen.learning() || chosen.slots.iter().any(|s| used(s) && s.button.is_some_and(|b| b.id == CONTROLLER));
+    let knob = all || chosen.slots.iter().any(|s| used(s) && s.button.is_some_and(|b| b.id == CONTROLLER));
     if knob && holds == Holds::Controller { Holds::Controller } else { Holds::Wheel }
 }
 
@@ -224,11 +228,11 @@ mod tests {
         let held = |chosen: &Buttons| wheel.held(chosen, ALL, t);
         let bits = |b: Vec<Button>| b.iter().map(|b| b.bit).collect::<Vec<_>>();
         assert_eq!(bits(held(&all)), [0x10, 0x40, 0x04], "a page and a lap too, whatever is up");
-        let needs = |lines: &[&str]| wanted(&chosen(lines), Holds::Controller);
-        assert_eq!((wanted(&all, Holds::Controller), needs(&[]), needs(&["button3=1d6:0:08:nothing"])), (Holds::Wheel, Holds::None, Holds::None));
+        let needs = |lines: &[&str]| wanted(&chosen(lines), false, Holds::Controller);
+        assert_eq!((wanted(&all, false, Holds::Controller), needs(&[]), needs(&["button3=1d6:0:08:nothing"])), (Holds::Wheel, Holds::None, Holds::None));
         let mut learning = all;
         learning.change(&serde_json::json!({"button4": "learn"}));
-        assert!(held(&learning) == ALL && wanted(&learning, Holds::None) == Holds::Wheel);
+        assert!(held(&learning) == ALL && wanted(&learning, false, Holds::None) == Holds::Wheel);
         // the press that is learned is held back to its end, though the row waits no more
         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &learning, ALL, t);
         assert!(matches!(wheel.hear(&message(0, 0x1d6, 0, "c01c", t), &learning, ALL, t), Heard::Learned(_)));
@@ -236,6 +240,17 @@ mod tests {
         assert_eq!(wheel.held(&all, ALL, t + SILENCE).len(), 3, "its end was never heard");
         wheel.hear(&message(0, 0x1d6, 0, "c00c", t), &all, ALL, t);
         assert_eq!(wheel.held(&all, ALL, t).len(), 3);
+    }
+
+    #[test]
+    fn all_are_held_as_long_as_the_pages_are_open() {
+        let t = Instant::now();
+        let none = Buttons::default();
+        let mut wheel = Wheel { open: true, ..Wheel::default() };
+        assert_eq!(wheel.held(&none, ALL, t), ALL, "before a row waits, and while an action is chosen");
+        assert_eq!([Holds::Wheel, Holds::Controller].map(|h| wanted(&none, true, h)), [Holds::Wheel, Holds::Controller]);
+        wheel.open = false;
+        assert!(wheel.held(&none, ALL, t).is_empty() && wanted(&none, false, Holds::Controller) == Holds::None);
     }
 
     #[test]
@@ -258,7 +273,7 @@ mod tests {
         let held = |wheel: &Wheel, chosen: &Buttons, all: &[Button], at| wheel.held(chosen, all, t + ms(at));
         assert_eq!(held(&wheel, &all, &with, 0).len(), 2);
         assert_eq!(held(&wheel, &all, ALL, 0).len(), 1, "an MCU that would drop the whole list for it is not asked");
-        assert_eq!([Holds::Controller, Holds::Wheel].map(|h| wanted(&all, h)), [Holds::Controller, Holds::Wheel]);
+        assert_eq!([Holds::Controller, Holds::Wheel].map(|h| wanted(&all, false, h)), [Holds::Controller, Holds::Wheel]);
         all.change(&serde_json::json!({"button3": "learn"}));
         assert_eq!(wheel.knocked(knock(0x10, 20), t + ms(20_000), &all, t + ms(20_010)), Heard::Learned(button(0x10)));
         all.stop_learning();

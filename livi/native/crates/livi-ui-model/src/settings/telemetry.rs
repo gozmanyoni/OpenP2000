@@ -307,6 +307,11 @@ pub fn learned(button: buttons::Button) {
     });
 }
 
+/// Whether the MCU is still to hold the buttons back for a row that waits; whether that is news.
+pub fn settling(on: bool) -> bool {
+    with(|s| std::mem::replace(&mut s.buttons.settling, on) != on)
+}
+
 /// No press came in time for the row that waits.
 pub fn unheard() {
     with(|s| s.buttons.unheard());

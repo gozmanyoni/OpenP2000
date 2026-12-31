@@ -1655,6 +1655,11 @@ impl Controller {
         self.enter_main(ui);
     }
 
+    /// Settings > Car > Wheel buttons or a page of it is on the screen.
+    fn on_buttons(&self, ui: &AppWindow) -> bool {
+        ui.get_page() == Page::Settings && self.settings().node(&self.route).is_some_and(buttons::is_own_page)
+    }
+
     /// A row waits for its press only so long: then it says that none came, and the
     /// buttons are the radio's again.
     fn follow_learning(&mut self, ui: &AppWindow, now: std::time::Instant) {
@@ -1666,8 +1671,10 @@ impl Controller {
             self.learn_since = Some(now);
             let wake = redraw_later();
             let _ = std::thread::Builder::new().name("learn-wait".into()).spawn(move || {
-                std::thread::sleep(LEARN_FOR + Duration::from_millis(100));
-                wake();
+                for wait in [SETTLE_FOR, LEARN_FOR - SETTLE_FOR + Duration::from_millis(100)] {
+                    std::thread::sleep(wait);
+                    wake();
+                }
             });
             return;
         };
@@ -2950,6 +2957,9 @@ fn wifi_text(answer: &str, band: &str) -> String {
 
 /// How long a wheel button's row waits for its press.
 const LEARN_FOR: Duration = Duration::from_secs(15);
+
+/// How long it waits at most for the MCU to hold the buttons back.
+const SETTLE_FOR: Duration = Duration::from_secs(3);
 
 /// For a settings helper thread: wakes the `--core` loop to draw the open
 /// page again (`Msg::Redraw`); without `--core` nothing (the checks redraw).
@@ -5255,7 +5265,9 @@ fn car_rows_checks(
         let holds = fits != Holds::None;
         telemetry_setting::set_holds(fits);
         c.borrow_mut().telemetry_fitted(ui);
+        assert!(!c.borrow().on_buttons(ui), "Car's page is not one of them");
         open("Wheel buttons")?;
+        assert!(c.borrow().on_buttons(ui));
         assert_eq!(value_of("Button 1").as_deref(), Some(if holds { "Next telemetry page" } else { "Not set" }));
         capture(if holds { "wheel-buttons-set" } else { "wheel-buttons" })?;
         // An empty one waits at once, and goes on with the action; one that is set waits for a push.
@@ -5284,6 +5296,7 @@ fn car_rows_checks(
         assert_eq!(title(), if holds { "Button 1" } else { "Action" });
         if !holds {
             capture("wheel-button-action")?;
+            assert!(c.borrow().on_buttons(ui), "held while the action is chosen");
             tap(ui, "Down")?;
             tap(ui, "Down")?;
             tap(ui, "Enter")?;
@@ -8252,7 +8265,18 @@ fn run_with_core(
         make_room(ui, gauges.usable());
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
         controller.borrow_mut().follow_learning(ui, std::time::Instant::now());
+        wheel.open = controller.borrow().on_buttons(ui) && !reversing.on();
         ask_car(&mut asker, &car, &wheel, &gauges, holds, controller.borrow().drives.listens());
+        {
+            // "Press the button now..." only once the MCU keeps it from the radio; not for
+            // ever, if it cannot be told.
+            let mut c = controller.borrow_mut();
+            let all = car.as_ref().map_or(&[][..], |car| car.button_bits(holds));
+            let young = c.learn_since.is_some_and(|since| since.elapsed() < SETTLE_FOR);
+            if telemetry_setting::settling(young && !asker.holds(all)) {
+                c.redraw_settings(ui);
+            }
+        }
         let ask = controller.borrow_mut().faults_ask.take();
         if let Some(ask) = ask {
             fault_asker.start(ask, redraw_later());
@@ -8458,7 +8482,7 @@ fn ask_car(asker: &mut cardata::Asker, car: &Option<Box<dyn cardata::Decoder>>, 
         let (up, chosen) = (gauges.wanted(), telemetry_setting::wheel_buttons());
         let now = std::time::Instant::now();
         asker.follow(cardata::Wish {
-            list: car.list(cardata::For { gauges: up, buttons: wheel::wanted(&chosen, holds), drives }, now),
+            list: car.list(cardata::For { gauges: up, buttons: wheel::wanted(&chosen, wheel.open, holds), drives }, now),
             buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, car.button_bits(holds), now) },
             quiet: false,
         });
