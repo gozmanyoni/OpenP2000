@@ -6,7 +6,7 @@ source=${OPENP2000_SOURCE:-$(CDPATH= cd -- "$port/../.." && pwd)}
 repo=${OPENP2000_P2000_REPO:-$(CDPATH= cd -- "$source/.." && pwd)}
 cache=${OPENP2000_BUILD:-$repo/.local/mrlivi-build}
 mode=${1:-ui}
-test -f "$source/native/crates/livi-ui/examples/openp2000_simulator.rs"
+test -f "$source/native/crates/openp2000-ui/src/main.rs"
 mkdir -p "$cache/target" "$cache/artifacts"
 # Shown in Settings > System > About: the fork commit (with -dirty for uncommitted
 # changes) and its date (the commit's, so equal sources give equal binaries).
@@ -48,11 +48,11 @@ case "$mode" in
                 map=/target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui-order-$order.map
                 link="-C link-arg=-Wl,-Map=$map"
                 if [ -f /port/ui-link-order.ld ]; then link="$link -C link-arg=-Wl,--section-ordering-file=/port/ui-link-order.ld"; fi
-                cargo +beta-2026-10-18 rustc --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded -- $link
+                cargo +beta-2026-10-18 rustc --offline --manifest-path native/Cargo.toml -p openp2000-ui --bin openp2000-ui --target armv7-unknown-linux-musleabihf --profile embedded -- $link
                 if [ -f /port/ui-link-order.ld ] && ! python3 /port/ui_order.py check $map /port/ui-link-order.ld; then
                     echo "WARNING: platform/p2000/ui-link-order.ld no longer fits this build (slower start on the P2000): run build.sh order" >&2
                 fi
-                cp /target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator /artifacts/openp2000-ui-armv7
+                cp /target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui /artifacts/openp2000-ui-armv7
                 gcc -static -Os -Wall -Wextra -Werror /port/activate_virtual_fb.c -o /artifacts/openp2000-activate-virtual-fb'
         ;;
     order)
@@ -68,8 +68,8 @@ case "$mode" in
             -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=arm-linux-gnueabihf-gcc \
             -e 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-C target-cpu=cortex-a5 -C link-self-contained=yes -C target-feature=+crt-static' \
             mrlivi-builder:0.1 sh -c 'set -e
-                cargo +beta-2026-10-18 rustc --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded -- -C link-arg=-Wl,-Map=/target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui-unordered.map
-                ui=/target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator
+                cargo +beta-2026-10-18 rustc --offline --manifest-path native/Cargo.toml -p openp2000-ui --bin openp2000-ui --target armv7-unknown-linux-musleabihf --profile embedded -- -C link-arg=-Wl,-Map=/target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui-unordered.map
+                ui=/target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui
                 python3 /port/ui_order.py trace $ui /tmp/start.trace
                 traces=/tmp/start.trace
                 if [ -x /artifacts/openp2000-app/livi-core ] && [ -d /stickroot/usr/lib/arm-linux-gnueabihf ]; then
@@ -83,21 +83,21 @@ case "$mode" in
     art|art-check)
         # Rasterise the home SVGs at the P2000 screen's sizes with the same code
         # (and ARM build, run under qemu-arm) that used to do it at start-up.
-        # `art` rewrites examples/p2000-art/svg-*.omart; `art-check` rebakes
+        # `art` rewrites crates/openp2000-ui/art/svg-*.omart; `art-check` rebakes
         # into a scratch directory and fails if any committed file differs.
         # Both first verify the pinned SVG sources.
-        if [ "$mode" = art ]; then dest=/src/native/crates/livi-ui/examples/p2000-art; else dest=/tmp/art; fi
+        if [ "$mode" = art ]; then dest=/src/native/crates/openp2000-ui/art; else dest=/tmp/art; fi
         "$@" -e CC_armv7_unknown_linux_musleabihf=arm-linux-gnueabihf-gcc \
             -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=arm-linux-gnueabihf-gcc \
             -e 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-C target-cpu=cortex-a5 -C link-self-contained=yes -C target-feature=+crt-static' \
             -e "ART_MODE=$mode" -e "ART_DEST=$dest" \
             mrlivi-builder:0.1 sh -c 'set -e
-                (cd native/crates/livi-ui && sha256sum -c examples/p2000-art/svg-sources.sha256)
-                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded
-                qemu-arm-static -cpu cortex-a7 /target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator --bake-art "$ART_DEST" --output /tmp/openp2000-ui-bake
+                (cd native/crates/livi-ui && sha256sum -c ../openp2000-ui/art/svg-sources.sha256)
+                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p openp2000-ui --bin openp2000-ui --target armv7-unknown-linux-musleabihf --profile embedded
+                qemu-arm-static -cpu cortex-a7 /target/armv7-unknown-linux-musleabihf/embedded/openp2000-ui --bake-art "$ART_DEST" --output /tmp/openp2000-ui-bake
                 if [ "$ART_MODE" = art-check ]; then
                     for f in "$ART_DEST"/*.omart; do
-                        if cmp -s "$f" "native/crates/livi-ui/examples/p2000-art/$(basename "$f")"; then echo "$(basename "$f"): ok"; else echo "$(basename "$f"): DIFFERS"; exit 1; fi
+                        if cmp -s "$f" "native/crates/openp2000-ui/art/$(basename "$f")"; then echo "$(basename "$f"): ok"; else echo "$(basename "$f"): DIFFERS"; exit 1; fi
                     done
                 fi'
         ;;
@@ -176,7 +176,7 @@ case "$mode" in
             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openp2000-keys
             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-core-proto
             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-video-player --features arkfb-sink --lib --examples
-            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features'
+            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openp2000-ui --bin openp2000-ui'
         ;;
     *) echo "usage: $0 ui|order|art|art-check|video|app|tests" >&2; exit 2 ;;
 esac

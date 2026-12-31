@@ -52,7 +52,7 @@ sed -i '/^endmenu/e cat /tmp/timer.kconfig' "$S/drivers/clocksource/Kconfig"
 echo 'obj-$(CONFIG_ARKMICRO_TIMER)		+= timer-arkmicro.o' >> "$S/drivers/clocksource/Makefile"
 mkdir -p "$S/arch/arm/boot/dts/arkmicro"
 cp /k612/ark1668-p2000-spike.dts /k612/ark1668-p2000-spike-i2cgpio2.dts "$S/arch/arm/boot/dts/arkmicro/"
-sh /k612/cars/car-h.sh "$CAR" > "$S/arch/arm/boot/dts/arkmicro/car.h"
+sh /k612/cars/make-car-header.sh "$CAR" > "$S/arch/arm/boot/dts/arkmicro/car.h"
 echo 'dtb-$(CONFIG_ARCH_ARKMICRO) += ark1668-p2000-spike.dtb ark1668-p2000-spike-i2cgpio2.dtb' > "$S/arch/arm/boot/dts/arkmicro/Makefile"
 echo 'subdir-y += arkmicro' >> "$S/arch/arm/boot/dts/Makefile"
 # GPIO banks and the MUSB glue (host only).

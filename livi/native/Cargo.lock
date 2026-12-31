@@ -4753,6 +4753,7 @@ dependencies = [
  "livi-base",
  "livi-core-proto",
  "livi-i18n",
+ "openp2000-cars",
  "serde_json",
 ]
 
@@ -5795,6 +5796,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "openp2000-cars"
+version = "0.1.0"
+dependencies = [
+ "livi-core-proto",
+ "serde_json",
+]
+
+[[package]]
 name = "openp2000-keys"
 version = "0.1.0"
 dependencies = [
@@ -5802,6 +5811,25 @@ dependencies = [
  "livi-core-client",
  "livi-core-proto",
  "serde_json",
+]
+
+[[package]]
+name = "openp2000-ui"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "fontique",
+ "i-slint-core",
+ "image",
+ "libc 1.0.0-alpha.5",
+ "livi-core-client",
+ "livi-core-proto",
+ "livi-ui-model",
+ "openp2000-cars",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

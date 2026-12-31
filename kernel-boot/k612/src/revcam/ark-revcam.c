@@ -65,7 +65,7 @@
 #include <linux/timer.h>
 #include <linux/workqueue.h>
 
-#include "car.h"	/* the car's panel and camera area (cars/car-h.sh) */
+#include "car.h"	/* the car's panel and camera area (cars/make-car-header.sh) */
 #include "rn6752-tables.h"
 
 /* ---- parameters ------------------------------------------------------- */

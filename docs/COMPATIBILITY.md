@@ -9,7 +9,7 @@ quickest way to tell them apart.
 | Case | Unit | OpenP2000 status |
 | --- | --- | --- |
 | **Grey** plastic | P2000, the latest revision: built-in DSP and a connection for the car's own (OEM) microphone. Made by Mr12Volt. | **Tested.** Run in one right-hand-drive BMW with CIC. |
-| **Blue** plastic | P2000, the revision before the grey one: built-in DSP, but no connection for the car's own microphone (it uses the supplied external microphone) | **Untested.** It has the same DSP and takes the same vendor updates as the grey unit, so it will probably work, but nobody has tried it. An owner says it is wired at the iDrive controller instead of the head unit's main plug, so a steering wheel button chosen in Settings > Car probably still reaches the original radio; the controller's own buttons are the ones to use there (not tried). Calls use the external microphone, so the call audio path differs from the tested unit. |
+| **Blue** plastic | P2000, the revision before the grey one: built-in DSP, but no connection for the car's own microphone (it uses the supplied external microphone) | **Runs in one car with a Porsche PCM 3.0** (Thomas Hack, since 2026-12-23), untested with a BMW. It has the same DSP and takes the same vendor updates as the grey unit, so it will probably work there too. An owner says it is wired at the iDrive controller instead of the head unit's main plug, so a steering wheel button chosen in Settings > Car probably still reaches the original radio; the controller's own buttons are the ones to use there (not tried). Calls use the external microphone, so the call audio path differs from the tested unit. |
 | **Black** plastic, or **blue metal** | P2000, early revisions (as owners describe the order: blue metal, black plastic, blue plastic, grey plastic) | **Untested and unknown.** I have no information on whether these take the same updates. |
 | **Green** | **P3000**, the successor | **Do not install.** Different hardware. OpenP2000 is built for the P2000 only; installing it on a P3000 would very likely leave the unit unable to start. |
 
@@ -23,13 +23,13 @@ OpenP2000.
 
 ## Car platforms
 
-**BMW CIC only at the moment.** The vendor sells the same P2000 family for
+**BMW CIC, and the Porsche PCM 3.0 with one tester.** The vendor sells the same P2000 family for
 several car platforms. The table lists every platform for which the vendor
 publishes an MCU firmware package, with what I know about it.
 
 | Platform | Vendor MCU package label | OpenP2000 status | Notes |
 | --- | --- | --- | --- |
-| BMW CIC | `LP2021_bmwCIC` | **Tested: my right-hand-drive BMW with CIC** | MCU firmware v3.8. iDrive knob, no touchscreen, 1280x480. The only platform OpenP2000 has run on. |
+| BMW CIC | `LP2021_bmwCIC` | **Tested: my right-hand-drive BMW with CIC** | MCU firmware v3.8. iDrive knob, no touchscreen, 1280x480. The platform the releases are for. |
 | BMW CCC | `LP2020_bmwCCC` | Untested — testers wanted | Same vendor system configuration as CIC. Own MCU firmware: serial messages compared offline only (below); CAN messages and screen timing not examined. |
 | BMW NBT | `LP2022_bmwNBT` | Untested — testers wanted | Same vendor system configuration as CIC. Own MCU firmware: serial messages compared offline only (below); CAN messages and screen timing not examined. |
 | Audi MMI 3G | `LP2012_MMI3G` | Untested — testers wanted | Same vendor system configuration as CIC. Own MCU firmware: serial messages compared offline only (below); CAN messages not examined. |
@@ -37,7 +37,8 @@ publishes an MCU firmware package, with what I know about it.
 | Mercedes-Benz NTG 3.0 | `LP2030_NTG30` | Untested — testers wanted | Same vendor system configuration as CIC. Own MCU firmware: serial messages compared offline only (below); CAN messages not examined. |
 | Mercedes-Benz NTG 3.5 | `LP2031_NTG35` | Untested — testers wanted | Same vendor system configuration as CIC. Own MCU firmware: serial messages compared offline only (below); CAN messages not examined. |
 | Mercedes-Benz NTG 4.5 | `LP2032_NTG45` | Untested — testers wanted | Same vendor system configuration as CIC. Own MCU firmware: serial messages compared offline only (below); CAN messages not examined. |
-| Porsche PCM 3.0 and 3.1 | `LP2050_PCM3x` | Untested — testers wanted | The vendor's configuration switches on touch for Android Auto (`AndroidAutoUseTS=1`), which suggests touchscreen input. The interface has a `pcm30` profile (touch, 400x240) from Thomas Hack's fork, which runs on his PCM 3.0. An image can be built here with `CAR=pcm30` ([BUILDING.md](BUILDING.md#release-build)); one built from this repository has not run on a unit yet, and the releases do not contain it. PCM 3.1: nothing known. Own MCU firmware. |
+| Porsche PCM 3.0 | `LP2050_PCM3x` | **Runs on one unit** — more testers wanted | A blue P2000 in a 997.2 with PDK, MCU firmware v3.3 (Thomas Hack). Touch, knob, buttons, wireless CarPlay, Android Auto and an aftermarket reverse camera work there by his report. 400x240. An image he built from this repository with `CAR=pcm30` ([BUILDING.md](BUILDING.md#release-build)) has run on it since 2026-12-30; the versioned releases do not contain one. Without PDK: untested. Parking sensors cannot be shown, this MCU does not read them. |
+| Porsche PCM 3.1 | `LP2050_PCM3x` | Untested — testers wanted | The same MCU package as the PCM 3.0, which reports another panel (800x480). There is no image for it. |
 | "XF" (vendor label). The vendor's system package for this group names Jaguar XF150 and XF250, Land Rover Discovery 4 and Range Rover. | `LP2060_XF` | Untested — testers wanted | Shares the vendor's configuration with the Porsche group, including the touch setting. The match between this MCU package and those cars is by file name only. Own MCU firmware: serial messages compared offline only (below); CAN messages not examined. |
 
 How to read this table:
@@ -60,10 +61,11 @@ How to read this table:
   Only the radar distance scaling constant differs per car. Details in
   [the research note](../kernel-boot/k612/research/mcu-platform-compat-20261220.md).
   Which CAN messages mean reverse, gear, buttons and radar on each car was
-  not examined, and none of this is confirmed on a car other than CIC.
-  Screen resolution is not in the MCU packages. Touch coordinates (13/20) were
-  not decoded.
-- **Nothing but CIC is tested.** On any other platform, expect the first
+  not examined, but for the PCM 3.0 ([its messages](cars/porsche-997-can.md)), and
+  little of this is confirmed on a car other than CIC.
+  Screen resolution is not in the MCU packages. Touch coordinates (13/20) are
+  known from the PCM 3.0 only ([MCU.md](vendor-system/MCU.md#touch-and-panel-profile-pcm-3x-static-analysis-2026-12-21)).
+- **Nothing but CIC and one PCM 3.0 is tested.** On any other platform, expect the first
   boot to need work, and read [STATUS.md](STATUS.md#known-gaps-and-risks)
   and [SAFETY.md](SAFETY.md) first.
 - **Other variables on a CIC car.** Another MCU firmware version (the vendor

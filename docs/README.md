@@ -15,10 +15,12 @@ tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 | [Legal notices](LEGAL.md) | No warranty, your responsibility, names and trademarks, how the original system was studied, donations. |
 | [Building and installing](BUILDING.md) | Build, install, tests, repository layout. |
 | [Hardware](HARDWARE.md) | What is inside the unit. |
+| [Porsche 997: CAN messages](cars/porsche-997-can.md) | What the messages on the car's bus mean: measured, likely, or from forums. |
 | [Porting](PORTING.md) | Reusing the kernel work on other ARK1668 units: what carries over, what is P2000-only, where to start. |
 | [Roadmap](ROADMAP.md) | What comes next. |
 | [Testers](TESTERS.md) | Testing on your own unit and writing a useful report. |
 | [Screenshots](SCREENSHOTS.md) | The UI and the web interface. |
+| [Graphics brief](graphics-brief.md) | What the car pictures on Home must be. |
 | [Linux 6.12 and the OpenP2000 system](KERNEL_612.md) | What runs on the unit, the dated results from each session on the unit, the plan and the open points. It is a log: later sections supersede earlier ones. |
 | [Linux 4.19](KERNEL_419.md) | The earlier stage: the 4.19 diagnostic kernel and why 6.12 was chosen. |
 | [Install guide](INSTALL.md) | Installing a release from a USB stick: what you need, checking the download, flashing, the first start, updating. |

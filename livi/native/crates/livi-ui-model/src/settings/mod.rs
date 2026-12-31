@@ -2,37 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-pub mod buttons;
 pub mod calibration;
-pub mod camera_format;
-pub mod camera_view;
-pub mod car_setting;
 pub mod color;
 pub mod custom;
 pub mod mask;
-pub mod drives;
-pub mod dsp_eq;
-pub mod faults;
-pub mod first_setup;
-pub mod kept;
 pub mod node;
-pub mod mic_boost;
-pub mod overall_volume;
-pub mod picture;
-pub mod profile;
-pub mod reverse_volume;
+// OpenP2000: its settings, under the names they have here.
+mod openp2000;
+pub use openp2000::*;
+pub use openp2000_cars::engines;
 pub mod schemas;
 pub mod sources;
-pub mod ssh_access;
-pub mod sysinfo;
-pub mod touch_panel;
-pub mod telemetry;
-pub mod engines;
-pub mod tyres;
 pub mod value;
 pub mod view;
-pub mod web_setting;
-pub mod wifi_country;
 
 use node::{Label, Node};
 

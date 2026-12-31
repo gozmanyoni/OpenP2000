@@ -1,4 +1,4 @@
-# The cars CI builds (release/cars.py), directories of kernel-boot/k612/cars.
+# The cars CI builds (release/car-images.py), directories of kernel-boot/k612/cars.
 # all: in every release. latest: only in the untested main-latest, until the image CI built has run
 # on a unit of that car.
 # car	releases	unit

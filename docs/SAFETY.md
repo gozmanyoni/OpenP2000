@@ -38,7 +38,12 @@ start stops the ready command for that start.
 I mapped these messages on my unit, with MCU firmware v3.8 for BMW CIC. The
 MCU is the part that is connected to the car's data buses. What the same
 messages do on another MCU firmware version or another car platform is not
-known.
+known, with one exception:
+
+**Porsche PCM 3.0** (MCU firmware v3.3, studied in an emulator and run on one unit). The MCU only listens on
+the car's bus, and no message from Linux was found that makes it send. It forgets the camera settings without
+power, so the image sends them at every start. It reads no parking sensors, and what it reports looks like a free
+path: OpenP2000 does not show it.
 
 With an MCU whose firmware reports car data (a separate project,
 [openp2000-mcu](https://github.com/ygoz88/openp2000-mcu); the original firmware does not) the unit also asks the MCU to pass on a list of
@@ -84,6 +89,9 @@ unit, and a power loss during a flash has not been tested.
   recovery stick, before the first install.
 - Take the stick out when the unit is up. A stick with an `update` file
   flashes again at every cold start.
+- **The files for one car must not go into another.** The boot loader does not check which car they are for.
+- **The unit's microSD slot, where it has one, belongs to the MCU.** On a PCM 3.0 a card with an MCU file starts
+  flashing the MCU as soon as it is put in. Put no OpenP2000 files on such a card, and never leave it in the unit.
 
 ## Driving
 

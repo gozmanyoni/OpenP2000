@@ -110,7 +110,7 @@ and start again with the stick in.
   original system once, on 17 December 2026. Its kernel is byte-identical to
   the 2022-11-21 kernel that `make-stick.sh recovery` accepts; its root and
   other files were not compared. Downloads for other car brands were not
-  tried. See
+  tried; the Porsche's was examined ([C3](#c3-the-vendors-own-update-with-your-own-package)). See
   [the vendor firmware notes](vendor-system/FIRMWARE.md#where-to-get-a-package).
 - **A Mac** with this repository. The stick tool,
   `kernel-boot/k612/install/make-stick.sh`, needs macOS (`diskutil`).
@@ -326,6 +326,12 @@ Know what this does. It is the vendor's procedure, not OpenP2000's:
   the original and modified original systems. On 17 December 2026 it was run
   once on the tested unit with OpenP2000 installed (kernel, root and state
   partition), and the original system started. That is one run on one unit.
+
+**Porsche PCM 3.0.** The package is the one for "Porsche PCM 3.0 PCM 3.1" on the same page; the one of 2025-11-21
+was examined. By its files it restores everything an OpenP2000 install writes, but for the state partition, which
+the original system never reads. Its kernel is the one `recovery` accepts. It erases the settings and pairings,
+and the touchscreen has to be calibrated again (Mr12Volt says so). **It has not been run on a PCM 3.0 after an
+OpenP2000 install.**
 
 A stick made by hand with only the vendor's `zImage`, the vendor's
 `rootfs.img` and an `update` file containing `kernel` and `filesystem` would,

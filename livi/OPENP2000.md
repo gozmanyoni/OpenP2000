@@ -13,8 +13,9 @@ can change the UI, the system and the changelog together.
 - See a screen on the computer, or build a test image:
   [docs/BUILDING.md](../docs/BUILDING.md#which-build-for-ui-work).
 - The P2000 parts: `platform/p2000/` and
-  `native/crates/livi-ui/examples/openp2000_simulator.rs`.
-- Keep changes to LIVI's own files small. That keeps updates easy.
+  `native/crates/openp2000-ui/`.
+- Our code goes beside LIVI's files, not into them. The rules, and where what goes:
+  [AGENTS.md](../AGENTS.md#working-in-livi). They hold for people too.
 
 ## What differs from LIVI
 

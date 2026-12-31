@@ -159,7 +159,7 @@ jobs:
           RELEASE_CACHE: ${{ github.workspace }}/release/cache
           RELEASE_CACHE_KEEP: 1
           RELEASE_REUSE: ${{ inputs.fresh && '0' || '1' }}
-        run: python3 release/cars.py build release/packages
+        run: python3 release/car-images.py build release/packages
       - name: Build records
         if: always()
         run: |
@@ -241,7 +241,7 @@ jobs:
       - name: The other cars' packages
         env:
           KIND: ${{ steps.v.outputs.kind }}
-        run: python3 release/cars.py publish "$KIND" packages out
+        run: python3 release/car-images.py publish "$KIND" packages out
       - name: Versioned release v${{ steps.v.outputs.full }}
         if: steps.v.outputs.kind == 'versioned'
         env:

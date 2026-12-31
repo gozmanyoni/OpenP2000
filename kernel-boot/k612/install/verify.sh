@@ -317,7 +317,7 @@ for img in imgs.split():
     # The boot splash (research/boot-branding.md): the car's CAR_SPLASH, drawn into the
     # first half (where OSD1 points), the console flip to the second half on OSD1's
     # address register, a 60 s deadline; the old stripe is gone.
-    own = "branding/local/splash.oms"    # the owner's own, not in Git (release/own-pictures.py)
+    own = "branding/local/splash.oms"    # the owner's own, not in Git (release/custom-assets.py)
     splash = own if os.path.exists(os.path.join(k612, own)) else car["CAR_SPLASH"]
     oms = rd(os.path.join(k612, splash))
     pimg = subprocess.run(["fdtget", "-t", "bx", dtbp, "/coldboot", "p2000,splash-image"], capture_output=True, text=True).stdout.split()

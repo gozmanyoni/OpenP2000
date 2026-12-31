@@ -45,7 +45,7 @@ The ring is our own shape; nothing imitates BMW's, Apple's or any other brand's 
 | `bootlogo.jpg` | the same in the exact JPEG form U-Boot decodes (10,611 bytes) | same (`make-bootlogo.py`'s encoder) |
 | `splash.oms` | the selected kernel splash, OMS1 (9,255 bytes; the install build includes it in the device tree) | same |
 | `splash-400x240.oms` | the same for a 400x240 panel (Porsche PCM 3.0, `../cars/pcm30`): the whole tile and the credit line | same |
-| `local/splash.oms` | an owner's own start picture, used instead if it is there; ignored by Git | `release/own-pictures.py` |
+| `local/splash.oms` | an owner's own start picture, used instead if it is there; ignored by Git | `release/custom-assets.py` |
 | `carplay-icon-{120,180,256}.png` | the default picture of CarPlay's button back to the car: the `ring` variant's ring and dot alone, on a dark square (RGBA, every pixel opaque; the phone rounds the corners). The LIVI fork carries the same bytes as `livi-core-proto/res/icon-*.b64` (patch 0016) | `make-brand.py carplay-icons` (and `render`) |
 | `make-brand.py` | outlines from the Roboto TTFs, SVG masters, an anti-aliased rasteriser, PNG and OMS1 writer and reader, `check` | - |
 | `make-bootlogo.py` | PNG to U-Boot's JPEG form and back, the gates, the comparison with the stock logo | - |

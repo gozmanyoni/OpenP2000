@@ -136,9 +136,10 @@ Every file is optional; what is missing stays OpenP2000's. A wrong name or size 
 | --- | --- | --- |
 | `splash.png` | the panel's: 1280x480 (CIC), 400x240 (PCM 3.0) | the kernel's start picture. Reduced to 256 colours; at most 32 KiB packed, so large plain areas help |
 | `carplay-icon-120.png`, `-180`, `-256` | 120x120, 180x180, 256x256 | the picture of CarPlay's button back to the car. 8-bit RGBA, every pixel opaque, under 24 KB each |
-| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/own-pictures.py`. `mobile-status` and `usb-status` are shown at 18x18 |
-| `home-summer.png`, `home-winter.png` | 400x186 | the car on Home, 400x240 screen only. Settings > Car > Tyres chooses; leave the top 36 pixels dark |
-| `carplay.png`, `android-auto.png` | 60x60 | the phone symbols, 400x240 screen only |
+| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/custom-assets.py`. `mobile-status` and `usb-status` are shown at 18x18 |
+| `home-sedan.png` | 650x302 | the sedan on Home (Settings > Car > Home picture), the BMW's default. A transparent background fits both the dark and the light look |
+| `home-summer.png`, `home-winter.png` | 800x372, or 400x186 | the sports car on Home, the PCM 3.0's default. Settings > Car > Tyres chooses. Transparent background; an opaque picture fills the 400x240 screen, so leave its top fifth dark for the clock |
+| `carplay.png`, `android-auto.png` | 60x60 | the phone symbols on Home |
 | `*.ttf` | - | Roboto, 400x240 screen only: one family, a file for each weight |
 | `theme.conf` | - | that font's weights: `font-weight-text`, `font-weight-strong`, `font-weight-bold`, 100 to 900 |
 
@@ -158,7 +159,7 @@ repository.
 | To try UI work on a unit | `sh release/build-release.sh --dev-ui`, or with `--livi DIR` | A dev image in `release/out-dev/` |
 | A release | commit, then `sh release/build-release.sh` | `release/out/` |
 
-**The UI on the computer.** The LIVI fork's `openp2000_simulator` example runs
+**The UI on the computer.** The program `openp2000-ui` (`livi/native/crates/openp2000-ui`) runs
 the real screens without a unit, takes key presses as JSON lines and writes
 what the screen shows as PNG files. In `livi/`, with the build image
 and the crates a release build leaves behind (`C` is the cache directory, `OUT`
@@ -172,14 +173,13 @@ docker run --rm -i --network none -v "$PWD:/src:ro" -v "$C/livi-build/cargo:/car
   -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
   -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src mrlivi-builder:0.1 \
   cargo +beta-2026-10-18 run --offline --locked --manifest-path native/Cargo.toml \
-  -p livi-ui --example openp2000_simulator --no-default-features -- \
+  -p openp2000-ui -- \
   --width 1280 --height 480 --output /out --interactive
 ```
 
 The compiler output stays in the Docker volume `openp2000-ui-sim`. The commands
-are listed in the fork's `openp2000_simulator.md`. There is no desktop window
-for the UI in this fork, and the `openp2000_preview` example does not
-compile with it.
+are listed in that folder's `README.md`, with the desktop window (`openp2000-window`). Its
+`openp2000-preview` does not compile at present.
 
 **The dev image.** `--dev-ui` builds `HEAD`'s `livi/`. `--dev-ui --livi livi`
 builds the directory as it is, uncommitted and new files included (another
@@ -264,7 +264,7 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    ticked (or `gh workflow run release.yml -f fresh=true`). GitHub never
    overwrites a cache whose key exists: to replace a cached output there,
    delete its cache too (`gh cache delete`).
-   Then `release/cars.py build` does the same for every other car in
+   Then `release/car-images.py build` does the same for every other car in
    `release/CARS` and packs its files into `openp2000-<version>-<car>.zip`.
    It reuses the first root and the slim FFmpeg of the build before; the
    rest runs again (about 23 of 27 minutes on an Apple Silicon Mac). A car

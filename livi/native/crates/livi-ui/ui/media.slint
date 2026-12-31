@@ -3,8 +3,8 @@
 // Additional terms: see NOTICE
 
 import { Icons, Theme, Ui } from "theme.slint";
-import { TileFace } from "tile.slint";
-import { CompactHeader } from "top_bar.slint";
+import { TileFace } from "openp2000/tile.slint";
+import { PageHeader } from "openp2000/top_bar.slint";
 import { Focus } from "focus.slint";
 import { MediaGeometry, MediaSource, MediaText, Press, SourceData, Spectrum, Transport } from "media_parts.slint";
 import { DabPage, DabState, StationData } from "dab.slint";
@@ -54,10 +54,10 @@ export component Progress inherits Rectangle {
             Rectangle {
                 y: (parent.height - root.bar-height) / 2;
                 height: root.bar-height;
-                border-radius: Ui.compact ? 0px : root.bar-height / 1.6;
+                border-radius: Theme.flat ? 0px : root.bar-height / 1.6;
                 clip: true;
                 background: Theme.track;
-                drop-shadow-blur: Ui.compact ? 0 : 8px;
+                drop-shadow-blur: Theme.flat ? 0 : 8px;
                 drop-shadow-color: root.focused ? Theme.highlight.with-alpha(0.35) : transparent;
                 Rectangle {
                     x: 0;
@@ -66,14 +66,14 @@ export component Progress inherits Rectangle {
                 }
             }
             // The small panel: a square handle like the volumes' (controls.slint).
-            if root.can-seek && Ui.compact: Rectangle {
+            if root.can-seek && Theme.flat: Rectangle {
                 width: 10px;
                 height: 20px;
                 y: (parent.height - self.height) / 2;
                 x: root.shown * (parent.width - self.width);
                 background: root.focused || root.dragging ? #ffffff : #a8a8aa;
             }
-            if root.can-seek && !Ui.compact: Rectangle {
+            if root.can-seek && !Theme.flat: Rectangle {
                 width: root.knob-w + 16px;
                 height: root.knob-h + 16px;
                 y: (parent.height - self.height) / 2;
@@ -83,7 +83,7 @@ export component Progress inherits Rectangle {
                 opacity: root.focused ? 1 : 0;
                 animate opacity, background { duration: 140ms; }
             }
-            if root.can-seek && !Ui.compact: Rectangle {
+            if root.can-seek && !Theme.flat: Rectangle {
                 width: root.knob-w;
                 height: root.knob-h;
                 y: (parent.height - self.height) / 2;
@@ -168,12 +168,12 @@ component PhonePlayer inherits Rectangle {
 
     // P2000 phone playback keeps the same three transport stops. Other
     // source types and small displays retain the upstream layout below.
-    property <bool> wide-phone: !root.art-stop && !root.extras && !root.has-placeholder && root.width > 800px && root.height > 300px;
+    property <bool> wide-phone: !root.art-stop && !root.extras && !root.has-placeholder && !Ui.compact;
     if root.wide-phone: Rectangle {
         cover := Rectangle {
             x: root.width * 0.065;
             y: root.height * 0.16;
-            height: min(root.height * 0.78, root.width * 0.30);
+            height: min(336px, min(root.height * 0.78, root.width * 0.30));
             width: self.height;
             clip: true;
             border-radius: 10px;
@@ -561,33 +561,12 @@ export component MediaPage inherits Rectangle {
         spectrum-changed(on) => { root.spectrum-changed(on); }
     }
     property <bool> phone-heading: root.can-back && !DabState.can-pick && DabState.view == MediaSource.phone;
-    if root.phone-heading && !DabState.picking && Ui.compact: CompactHeader {
+    if root.phone-heading && !DabState.picking: PageHeader {
         x: 0px;
         y: 0px;
         title: "Media";
         back-focused: Focus.main(0);
         back => { root.back(); }
-    }
-    if root.phone-heading && !DabState.picking && !Ui.compact: Rectangle {
-        x: Metrics.pad-x;
-        y: Metrics.pad-top;
-        height: Metrics.header-h;
-        width: root.width * 0.4;
-        Image {
-            x: 24px;
-            width: Metrics.icon-px;
-            height: self.width;
-            source: @image-url("icons/ArrowBackIosOutlined.svg");
-            colorize: Focus.main(0) ? Theme.primary : Theme.text;
-        }
-        Text {
-            x: Metrics.slot-left + 8px;
-            text: "Media";
-            color: Theme.text;
-            font-size: Metrics.title-px;
-            vertical-alignment: center;
-        }
-        TouchArea { width: Metrics.slot-left; x: 0px; clicked => { root.back(); } }
     }
     header := SourceHeader {
         visible: !DabState.picking && !root.phone-heading;

@@ -174,7 +174,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("cameraSharpness", "GrainOutlined"),
     ("carCameraSize", "FullscreenOutlined"),
     ("carCameraShape", "AspectRatioOutlined"),
-    // OpenP2000: the picture on Home (settings::tyres).
+    // OpenP2000: the picture on Home (settings::car_picture, tyres).
+    ("homePicture", "ImageOutlined"),
     ("tyres", "Tyre"),
     ("telemetry", "SpeedOutlined"),
 ];

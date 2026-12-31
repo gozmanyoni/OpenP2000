@@ -5,7 +5,7 @@
 //! Day or night for core, from the car's headlights.
 //!
 //! Shared source: `openp2000-keys` uses it as a module, and the framebuffer UI
-//! (`livi-ui/examples/openp2000_simulator.rs`, `--core`) includes this same
+//! (`openp2000-ui`, `--core`) includes this same
 //! file, because it reads the listener's FIFO in place of `openp2000-keys`.
 
 use livi_core_proto::config::NIGHT_MODE_KEYS;

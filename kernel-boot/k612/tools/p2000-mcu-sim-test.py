@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Thomas Hack
 """Host test: simulated MCU -> pty -> real listener -> UI (no hardware).
 
-    python3 -I p2000-mcu-sim-test.py [--ui PATH/openp2000_simulator]
+    python3 -I p2000-mcu-sim-test.py [--ui PATH/openp2000-ui]
 
 Starts p2000-mcu-sim.py, which runs the real listener and ready tool. Checks:
 nothing but the start-up messages without 13/59 (takes 12 s), the start-up
@@ -178,8 +178,8 @@ def test_ui(tmp, ui):
     s = Sim()
     env = dict(os.environ, LIVI_CORE_SOCKET=state + "/no-core.sock", OPENP2000_PROFILE="p2000", OPENP2000_SETUP="0", OPENP2000_MOTION="0",
                OPENP2000_SETUP_FILE=state + "/setup.conf", OPENP2000_UI_SETTINGS_FILE=state + "/ui.conf",
-               OPENP2000_TOUCH_FILE=state + "/touch.conf", OPENP2000_TYRES_FILE=state + "/tyres.conf", OPENP2000_TOUCH_CALIBRATE="0")
-    u = subprocess.Popen([ui, "--width", "400", "--height", "240", "--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input",
+               OPENP2000_TOUCH_FILE=state + "/touch.conf", OPENP2000_TYRES_FILE=state + "/tyres.conf", OPENP2000_CAR_PICTURE_FILE=state + "/car-picture.conf", OPENP2000_TOUCH_CALIBRATE="0")
+    u = subprocess.Popen([ui, "--car", "pcm30", "--width", "400", "--height", "240", "--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input",
                           "--raw-framebuffer", fb, "--output", state + "/out"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, env=env)
 
@@ -224,7 +224,7 @@ def test_ui(tmp, ui):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--ui", help="LIVI's built openp2000_simulator")
+    p.add_argument("--ui", help="LIVI's built openp2000-ui")
     args = p.parse_args()
     check(re.search(r"03:RotateLeft.*17:Voice", sim.unit_key_map()) is not None, "the key map is the one in the unit's init")
     with tempfile.TemporaryDirectory(prefix="mcu-sim-test-") as tmp:

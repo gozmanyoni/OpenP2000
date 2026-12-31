@@ -111,7 +111,7 @@ wrong-key.*
 !/kernel-boot/k612/branding/bootlogo.png
 !/kernel-boot/k612/branding/bootlogo.jpg
 !/kernel-boot/k612/branding/carplay-icon-*.png
-# An owner's own start picture (release/own-pictures.py): never in the repository.
+# An owner's own start picture (release/custom-assets.py): never in the repository.
 /kernel-boot/k612/branding/local/
 # And the documentation screenshots (simulator and mock web interface, no unit identifiers).
 !/docs/images/*.png

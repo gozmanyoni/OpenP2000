@@ -24,13 +24,6 @@ desktop = [
   "slint/unstable-winit-030",
 ]
 
-# The simulator's window for a desktop (examples/openp2000_window.rs).
-simulator-window = ["slint/backend-winit"]
-
-[[example]]
-name = "openp2000_window"
-required-features = ["simulator-window"]
-
 [dependencies]
 base64.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

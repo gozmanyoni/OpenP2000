@@ -30,7 +30,7 @@ class Resources(unittest.TestCase):
                 if target.parent == folder:
                     used.add(target)
         self.assertEqual(used, artwork)
-        self.assertEqual(len(artwork), 22)
+        self.assertEqual(len(artwork), 21)
         for img in artwork:
             header = img.read_bytes()[:24]
             self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
@@ -38,21 +38,21 @@ class Resources(unittest.TestCase):
             self.assertTrue(0 < width <= 768 and 0 < height <= 480, img)
 
     def test_camera_choices_have_art(self):
-        settings = UI.parent / "livi-ui-model/src/settings"
+        settings = UI.parent / "livi-ui-model/src/settings/openp2000"
         car = (settings / "car_setting.rs").read_text()
         choices = re.findall(r'label: "([^"]+)",\s+choices: &\[', car)
         self.assertEqual(len(choices), 6)
-        routing = (UI / "ui/amber.slint").read_text()
+        routing = (UI / "ui/openp2000/amber.slint").read_text()
         for label in choices + ["Phone Appearance", "Driving side", "Music volume",
                                 "Call volume", "Navigation volume", "Voice assistant volume"]:
             self.assertIn(f'page == "{label}" ? @image-url', routing)
 
     def test_baked_assets(self):
-        baked = UI / "examples/p2000-art"
+        baked = UI.parent / "openp2000-ui/art"
         for line in (baked / "svg-sources.sha256").read_text().splitlines():
             digest, name = line.split()
             self.assertEqual(hashlib.sha256((UI / name).read_bytes()).hexdigest(), digest)
-        for name, size in [("media-note", 118), ("emblem", 36)]:
+        for name, size in [("emblem", 36)]:
             data = (baked / f"svg-{name}.omart").read_bytes()
             self.assertEqual(struct.unpack_from("<4sII", data), (b"OMA1", size, size))
 

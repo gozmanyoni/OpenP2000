@@ -6,7 +6,7 @@ P2000/Box-P260. It retains the existing physical Linux 3.4 kernel and targets
 
 ## Implemented source
 
-- `native/crates/livi-ui/examples/openp2000_simulator.rs`: actual inherited Slint
+- `native/crates/openp2000-ui/`: actual inherited Slint
   screens, software framebuffer platform, real D-pad key press/release events,
   deterministic navigation checks and labelled simulator replay frames.
 - `native/crates/openp2000-ark-video`: common CarPlay AVCC / Android Auto Annex-B
@@ -21,10 +21,8 @@ adding a target desktop stack. Retain `NOTICE` and all upstream attribution.
 
 ```sh
 cargo test --manifest-path native/Cargo.toml -p openp2000-ark-video
-cargo test --manifest-path native/Cargo.toml -p livi-ui \
-  --example openp2000_simulator --no-default-features
-cargo build --manifest-path native/Cargo.toml -p livi-ui \
-  --example openp2000_simulator --no-default-features
+cargo test --manifest-path native/Cargo.toml -p openp2000-ui
+cargo build --manifest-path native/Cargo.toml -p openp2000-ui
 ```
 
 This exploratory fork supplies `platform/p2000/` for isolated cross

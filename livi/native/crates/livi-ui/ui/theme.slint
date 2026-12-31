@@ -6,7 +6,7 @@ export global Theme {
     // OpenP2000 (fork only): a platform with a font of its own names it here.
     in property <string> font: "Roboto";
     // Its weights: running text and rows; the top row, buttons and the bar; titles
-    // and the row under the knob. The small panel's come from assets/theme.conf.
+    // and the row under the knob. The flat look's come from assets/theme.conf.
     in property <int> weight-text: 500;
     in property <int> weight-strong: 600;
     in property <int> weight-bold: 700;
@@ -25,10 +25,13 @@ export global Theme {
     out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #ff922f : #ae441d);
     out property <color> divider: dark ? #a7abb24a : #0000001f;
     in property <bool> motion: true;
-    // The small panel: the row under the knob is flat dark grey, as a button
-    // that is off (tile.slint), without an edge.
-    out property <color> selection-edge: Ui.compact ? transparent : primary;
-    out property <brush> selection: Ui.compact ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
+    // OpenP2000 (fork only): the look, whatever the screen's size (that is Ui.compact). Set: flat
+    // grey tiles with a line under what is lit (tile.slint), after Porsche's newer PCM; the row
+    // under the knob is as a button that is off, without an edge. Else amber's gradients and
+    // frames. The platform sets it for the car (livi-core-proto's `Car::flat`).
+    in property <bool> flat;
+    out property <color> selection-edge: flat ? transparent : primary;
+    out property <brush> selection: flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
     out property <brush> panel: dark ? #151517 : #ffffff;
     out property <brush> backdrop: background;
     out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
@@ -38,10 +41,10 @@ export global Theme {
     pure function tinted(alpha: float, tint: float) -> color {
         return text.mix(primary, tint / (tint + alpha * (1 - tint))).with-alpha(tint + alpha * (1 - tint));
     }
-    out property <brush> row: Ui.compact ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
-    out property <brush> row-pressed: Ui.compact ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
-    out property <color> row-edge: Ui.compact ? selection-edge : tinted(1, 0.07);
-    out property <color> row-edge-pressed: Ui.compact ? selection-edge : tinted(1, 0.1);
+    out property <brush> row: flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
+    out property <brush> row-pressed: flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
+    out property <color> row-edge: flat ? selection-edge : tinted(1, 0.07);
+    out property <color> row-edge-pressed: flat ? selection-edge : tinted(1, 0.1);
     out property <color> lit-pressed: text.with-alpha(0.1);
     out property <color> surface: dark ? #ffffff0f : #0000000f;
     out property <color> button: dark ? #ffffff29 : #0000001a;
@@ -53,15 +56,17 @@ export global Theme {
 // backend can still substitute pre-rasterised note and emblem textures.
 export global Art {
     in property <bool> sources: true;
-    in property <image> ridge: @image-url("assets/ridge.png");
-    in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
     in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
-    // The picture on the small panel's Home, 400x186; none: the emblem.
+    // The car on Home (`HomeCar` in the P2000 UI), at the size it is drawn; none: the emblem.
     in property <image> home;
-    // The phones on the small panel. A platform that has the logos sets
+    // An opaque picture (a builder's own) fills the small screen, its dark top under the clock;
+    // a cut-out car stays below the clock.
+    in property <bool> home-opaque;
+    out property <length> home-width: Ui.compact ? (Ui.wide || !root.home-opaque ? 330px : min(Ui.width, 400px)) : min(Ui.width - 2 * Ui.margin, 650px);
+    // The phones on Home's bar. A platform that has the logos sets
     // them and clears the tint; these are plain icons. `-bar`: at bar-icon's
     // size, as the software renderer scales pictures without smoothing.
-    out property <length> bar-icon: 28px;
+    out property <length> bar-icon: Ui.compact ? 28px : 42px;
     in property <image> carplay-bar: @image-url("icons/PlayCircleOutlined.svg");
     in property <image> android-auto-bar: @image-url("icons/NavigationOutlined.svg");
     // They are line icons, in the text's colour as the bar's others; false: logos
@@ -86,6 +91,7 @@ export global Icons {
     in property <image> down: @image-url("icons/ExpandMore.svg");
     in property <image> home: @image-url("icons/HomeOutlined.svg");
     in property <image> settings: @image-url("icons/SettingsOutlined.svg");
+    in property <image> car: @image-url("icons/DirectionsCarOutlined.svg");
     in property <image> check: @image-url("icons/Check.svg");
     in property <image> phone: @image-url("icons/SmartphoneOutlined.svg");
     // The top row's: phone, hands-free link, USB stick.
@@ -108,19 +114,29 @@ export global Ui {
     in property <length> width: 1280px;
     in property <length> height: 720px;
     in property <float> zoom: 1;
-    out property <float> nbt-scale: max(0.45, min(width / 1600px, height / 600px));
+    out property <float> nbt-scale: max(0.45, min(width / 1250px, height / 600px));
     out property <bool> xs-icons: height * zoom <= 320px;
     out property <bool> show-clock: height > 220px;
     out property <length> icon-size: xs-icons ? 28px : 40px;
     out property <length> nav-width: xs-icons ? 56px : 88px;
     out property <length> nav-pad: 7px;
-    // OpenP2000 (fork only): a small panel (the Porsche PCM 3.0's 400x240). It has
-    // layouts of its own: a picture and a bar on Home, and a top row with
-    // the way back, the title, the clock and Home (top_bar.slint).
-    out property <bool> compact: width < 600px && height < 320px;
-    // Of these pages: the content's distance from the left and right edge, the
-    // top row's height, and what Home takes of it at the right.
-    out property <length> margin: 12px;
-    out property <length> top-row: 36px;
-    out property <length> top-right: 40px;
+    // OpenP2000 (fork only): one UI for every screen. All sizes have the same pages: a top row
+    // with the way back, the title, the clock and Home (top_bar.slint), and on Home a picture over a
+    // bar with every destination (home.slint). Colours and shapes are Theme.flat's, not the size's.
+    // A low screen (400x240, 480x240, 640x240): the lines are smaller, there are fewer of them.
+    out property <bool> compact: height < 320px;
+    // Wide for its height (1280x480, 640x240): what fills a page of its own elsewhere stands
+    // beside the list or the picture.
+    out property <bool> wide: width >= height * 2.4;
+    // The gauges' panel beside the phone and on Home is a layer of the display, which telemetry.rs
+    // draws for this size only; elsewhere they are a page (gauges.slint).
+    out property <bool> gauges-beside: width == 1280px && height == 480px;
+    // The content's distance from the left and right edge, the top row's height, its text,
+    // and what Home takes of it at the right.
+    out property <length> margin: compact ? 12px : 24px;
+    out property <length> top-row: compact ? 36px : 56px;
+    out property <length> top-font: compact ? 16px : 27px;
+    out property <length> top-right: compact ? 40px : 74px;
+    // The bar at the bottom of Home.
+    out property <length> bar: compact ? 54px : 92px;
 }

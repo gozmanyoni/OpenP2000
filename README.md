@@ -92,7 +92,7 @@ has been tried with these releases. See
 
 | Home | Media | Reverse view |
 | --- | --- | --- |
-| <img src="docs/images/ui-home-phone-none.png" width="270" alt="Home screen with no phone: Phone, Media and Settings, and a mountain landscape"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/artwork-media.png" width="270" alt="Media player with album art, title, artist and controls"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/reverse-right-20-front-rear.png" width="270" alt="Reverse view turning right, with guide lines and front and rear parking sensors"> |
+| <img src="docs/images/ui-home-phone-none.png" width="270" alt="Home screen: a car, what is playing, and a bar with Phone, Media and Settings"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/artwork-media.png" width="270" alt="Media player with album art, title, artist and controls"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/reverse-right-20-front-rear.png" width="270" alt="Reverse view turning right, with guide lines and front and rear parking sensors"> |
 
 | Equalizer | Telemetry, with the MCU extension | Web interface |
 | --- | --- | --- |

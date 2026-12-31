@@ -20,3 +20,18 @@ What I found inside my unit:
 Details and the evidence behind each line are in
 [KERNEL_612.md](KERNEL_612.md) and
 [vendor-system/SYSTEM.md](vendor-system/SYSTEM.md).
+
+## A second unit: blue, Porsche PCM 3.0
+
+What Thomas Hack found in his, where it differs or confirms the table:
+
+| Part | Finding |
+| --- | --- |
+| Unit | P2000 for the PCM 3.0, blue plastic, no connection for the car's own microphone |
+| SoC, MCU | ARK1668 and GD32F105RBT6 (read off the chips) |
+| Display output | 400x240. Its pixels are not square: the picture area is 1.80 times as wide as high, measured from a photo, so a circle looks about 8 % too wide |
+| Wi-Fi | Realtek on USB, `0bda:c811` (RTL8811CU/8821CU family), runs with the same driver |
+| Bluetooth | BT825B module with a Realtek RTL8761 |
+| Camera input | works with an aftermarket NTSC camera |
+| microSD slot | belongs to the MCU, only for its updates: see [SAFETY.md](SAFETY.md#flashing) |
+| Kernel and boot loaders | the vendor's package for the PCM has the same as the one for BMW |

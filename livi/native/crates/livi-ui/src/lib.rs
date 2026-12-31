@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-// OpenP2000: the P2000 UI (examples/openp2000_simulator.rs) builds with
+// OpenP2000: the P2000 UI (the crate openp2000-ui) builds with
 // --no-default-features and draws with its own software platform; the desktop
 // application in this library needs the winit backend of `desktop`.
 #![cfg(any(feature = "desktop", target_os = "android", target_os = "ios"))]
@@ -574,12 +574,9 @@ fn wire(ui: &AppWindow, client: &Client) {
         move |tile| {
             if let Some(ui) = weak.upgrade() {
                 let path = match tile {
-                    HomeTile::Carplay => "/projection",
+                    HomeTile::Phone => "/projection",
                     HomeTile::Media if ui.get_home_media_enabled() => "/media",
                     HomeTile::Media => return,
-                    // The small panel's own tiles; this UI's settings have no
-                    // paths into the P2000's tree.
-                    HomeTile::AndroidAuto => "/projection",
                     HomeTile::Vehicle => return,
                     _ => "/settings",
                 };

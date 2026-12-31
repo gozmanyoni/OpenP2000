@@ -137,10 +137,10 @@ export component ConnectOverlay inherits Rectangle {
     opacity: OverlayState.connect-alpha;
     background: @linear-gradient(160deg, #232224, #0c0b0b);
     // The small panel: a lit tile's red line at the bottom, no frame (tile.slint).
-    border-width: Ui.compact ? 0px : 2px;
+    border-width: Theme.flat ? 0px : 2px;
     border-color: Theme.primary;
-    border-radius: Ui.compact ? 0px : 22px * Ui.nbt-scale;
-    if Ui.compact: Rectangle {
+    border-radius: Theme.flat ? 0px : 22px * Ui.nbt-scale;
+    if Theme.flat: Rectangle {
         y: parent.height - 2px;
         height: 2px;
         background: Theme.primary;

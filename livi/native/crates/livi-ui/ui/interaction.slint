@@ -58,7 +58,7 @@ export component InteractionPage inherits Rectangle {
                 text: InteractionState.code;
                 height: Ui.compact ? 46px : 60px;
                 vertical-alignment: center;
-                color: Ui.compact ? Theme.text : Theme.primary;
+                color: Theme.flat ? Theme.text : Theme.primary;
                 font-size: Ui.compact ? 40px : 48px;
                 font-weight: Theme.weight-bold;
                 letter-spacing: 4px;
@@ -70,7 +70,7 @@ export component InteractionPage inherits Rectangle {
                 Rectangle {
                     width: min(root.width - 48px, 444px);
                     height: 4px;
-                    background: Ui.compact ? Theme.track : Theme.primary.with-alpha(0.3);
+                    background: Theme.flat ? Theme.track : Theme.primary.with-alpha(0.3);
                     Rectangle {
                         x: 0;
                         width: parent.width * InteractionState.progress;

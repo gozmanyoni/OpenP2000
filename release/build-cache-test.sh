@@ -53,7 +53,7 @@ changed "a check the kernel build runs" kernel - $X/install/nand-test.sh
 changed "a file of the root" kernel root1 $X/rootfs/files/usr/local/sbin/openp2000-services
 changed "the call helper" - root1 audio/aec3-spa/call-aec/openp2000-call-aec
 changed "a licence notice in the root" - root1 SOURCE.md
-changed "a UI source file" - - livi/native/crates/livi-ui-model/src/settings/kept.rs
+changed "a UI source file" - - livi/native/crates/livi-ui-model/src/settings/openp2000/kept.rs
 changed "the UI's crates" - - livi/native/Cargo.lock
 changed "a research note" - - "$(one "$X/research/*.md")"
 changed "a kernel README" - - $X/README.md
@@ -187,7 +187,7 @@ g add -A -f release; g commit -q --allow-empty -m scripts; FIRST=$(g rev-parse H
 ck() { sh "$G/release/ci-cache-keys.sh"; }
 c0=$(ck)
 is "ci-cache-keys.sh gives three keys" [ "$(printf '%s\n' "$c0" | grep -cE '^(downloads|built|images)=[0-9a-f]{64}$')" = 3 ]
-echo "// changed" >> "$G/livi/native/crates/livi-ui-model/src/settings/kept.rs"; g commit -q -a -m ui
+echo "// changed" >> "$G/livi/native/crates/livi-ui-model/src/settings/openp2000/kept.rs"; g commit -q -a -m ui
 is "a UI change without crate or Dockerfile changes keeps all of CI's keys" [ "$(ck)" = "$c0" ]; g reset -q --hard "$FIRST"
 for p in "downloads livi/native/Cargo.lock" "images livi/platform/p2000/Dockerfile"; do
 	echo "# changed" >> "$G/${p#* }"; g commit -q -a -m "$p"

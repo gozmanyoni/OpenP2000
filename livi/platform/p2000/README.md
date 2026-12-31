@@ -68,7 +68,7 @@ directory records executable/rootfs identities, QEMU invocation and serial outpu
 
 `build.sh tests` covers framing, buffer lifetimes, failure cleanup and framebuffer
 conversion. Additional checks include strict Clippy on the two new targets,
-native UI-model/protocol tests, `openp2000_preview check`, the ARM32 D-pad scenario
+native UI-model/protocol tests, `openp2000-preview check`, the ARM32 D-pad scenario
 runner, original-loader execution and the app-local compatibility probe.
 `platform/p2000/tests/test_tools.py` rejects wrong-architecture evidence and checks control
 timeouts/readiness without starting QEMU.

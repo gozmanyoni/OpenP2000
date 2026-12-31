@@ -123,7 +123,8 @@ NAND_STATE_ENABLE=etc/openp2000/state-flash.enable
 # from the last stick that had a p2000-revcam.conf (revcam.conf, KEY=value lines,
 # install/p2000-autostart revcam_keep). The touch panel's calibration (touch.conf, one
 # matrix= line, written by the UI on the PCM 3.0) and the tyres in Home's picture (tyres.conf,
-# tyres=summer or winter, also the UI's), as is the sound chip's level (volume.conf,
+# tyres=summer or winter, also the UI's) and which car that shows (car-picture.conf,
+# picture=sedan, sports or none), as is the sound chip's level (volume.conf,
 # volume=0..32: only what the UI shows, the MCU keeps the level itself) and the microphone
 # boost for calls (mic-boost.conf, MIC_BOOST_DB=0..24, read by openp2000-call-aec), the colours of
 # the phone's and the camera's picture (picture.conf, percent) and how loud music is in reverse
@@ -133,7 +134,7 @@ NAND_STATE_ENABLE=etc/openp2000/state-flash.enable
 # carry, SSH material or anything from userdata: state_path_ok refuses such
 # names here too.
 NAND_STATE_BIND="var/lib/bluetooth var/lib/lockdown root/.local/state/wireplumber"
-NAND_STATE_COPY="root/.config/LIVI/devices.json var/lib/openp2000/car-settings.conf var/lib/openp2000/call-audio.conf root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/airplay-pairings.json root/.config/LIVI/cp/accessory-id var/lib/openp2000/dsp-eq.conf var/lib/openp2000/dsp-eq.conf.sent var/lib/openp2000/webui.conf var/lib/openp2000/ui-settings.conf var/lib/openp2000/wifi-country.conf var/lib/openp2000/setup.conf var/lib/openp2000/carplay-label.conf var/lib/openp2000/carplay-icon-120.png var/lib/openp2000/carplay-icon-180.png var/lib/openp2000/carplay-icon-256.png var/lib/openp2000/car-name.conf var/lib/openp2000/revcam.conf var/lib/openp2000/touch.conf var/lib/openp2000/tyres.conf var/lib/openp2000/volume.conf var/lib/openp2000/mic-boost.conf var/lib/openp2000/telemetry.conf var/lib/openp2000/picture.conf var/lib/openp2000/reverse-volume.conf var/lib/openp2000/drives.dat"
+NAND_STATE_COPY="root/.config/LIVI/devices.json var/lib/openp2000/car-settings.conf var/lib/openp2000/call-audio.conf root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/airplay-pairings.json root/.config/LIVI/cp/accessory-id var/lib/openp2000/dsp-eq.conf var/lib/openp2000/dsp-eq.conf.sent var/lib/openp2000/webui.conf var/lib/openp2000/ui-settings.conf var/lib/openp2000/wifi-country.conf var/lib/openp2000/setup.conf var/lib/openp2000/carplay-label.conf var/lib/openp2000/carplay-icon-120.png var/lib/openp2000/carplay-icon-180.png var/lib/openp2000/carplay-icon-256.png var/lib/openp2000/car-name.conf var/lib/openp2000/revcam.conf var/lib/openp2000/touch.conf var/lib/openp2000/tyres.conf var/lib/openp2000/car-picture.conf var/lib/openp2000/volume.conf var/lib/openp2000/mic-boost.conf var/lib/openp2000/telemetry.conf var/lib/openp2000/picture.conf var/lib/openp2000/reverse-volume.conf var/lib/openp2000/drives.dat"
 NAND_STATE_SYNC_S=${NAND_STATE_SYNC_S:-5}
 # What LIVI's core keeps of its media sources (research/usb-media-20261223.md): files it
 # rewrites all the time, so p2000-state copies them on its own slow round (every

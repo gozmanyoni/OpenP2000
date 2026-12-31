@@ -20,7 +20,7 @@ def conf(car):
 
 
 def header(car):
-    return subprocess.run(["sh", str(K612 / "cars/car-h.sh"), car], capture_output=True, text=True)
+    return subprocess.run(["sh", str(K612 / "cars/make-car-header.sh"), car], capture_output=True, text=True)
 
 
 class Cars(unittest.TestCase):
@@ -52,12 +52,12 @@ class Cars(unittest.TestCase):
     def test_a_bad_file_stops_the_header(self):
         good = (K612 / "cars/cic/car.conf").read_text()
         with tempfile.TemporaryDirectory() as t:
-            shutil.copy(K612 / "cars/car-h.sh", t)
+            shutil.copy(K612 / "cars/make-car-header.sh", t)
             (Path(t) / "x").mkdir()
             for bad in (good.replace("CAR_PANEL_W=1280\n", ""), good.replace("=1280", "=12 80"),
                         good.replace("=1280", "=wide"), good.replace("848,480,0,0", "848,480")):
                 (Path(t) / "x/car.conf").write_text(bad)
-                r = subprocess.run(["sh", t + "/car-h.sh", "x"], capture_output=True, text=True)
+                r = subprocess.run(["sh", t + "/make-car-header.sh", "x"], capture_output=True, text=True)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertTrue(r.stderr)
 

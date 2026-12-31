@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Thomas Hack
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the top row of every page, on every screen:
+// Back and the title on the left (each page draws its own, `PageHeader`),
+// the clock in the middle, Home on the right (`TopBar`; on Home itself the
+// connections instead). What is seen of Back
+// and Home ends at the content's margin, Ui.margin; what takes the touch
+// reaches the panel's edge.
+
+import { Icons, Theme, Ui } from "../theme.slint";
+import { Focus } from "../focus.slint";
+
+// What is connected. As on the unit's original system the symbols are always
+// there, and lit while it is so: a phone in CarPlay or Android Auto, a phone's
+// hands-free link, a USB stick with music.
+export global Links {
+    in property <bool> phone;
+    in property <bool> bluetooth;
+    in property <bool> usb;
+}
+
+// 24 wide, in the icons' own units; Home's glyph is 4 to 20 of them.
+component Glyph inherits Image {
+    in property <bool> lit;
+    width: Ui.compact ? 24px : 38px;
+    height: self.width;
+    colorize: self.lit ? Theme.primary : Theme.text;
+}
+
+export component WayBack inherits Rectangle {
+    in property <bool> focused;
+    // Up to the end of the title beside it: that is touched too.
+    in property <length> reach;
+    // The title beside it is lit with it (the page draws it).
+    out property <bool> pressed: touch.pressed;
+    out property <bool> lit: touch.pressed || (root.focused && !Focus.top-home && !Focus.touched);
+    callback clicked();
+    width: max(Ui.margin + (Ui.compact ? 34px : 52px), root.reach);
+    height: Ui.top-row;
+    // As high as the capitals of the title beside it (16 pixels), drawn for
+    // this size: 45 degrees, so every row of pixels has the same share of it.
+    Image {
+        x: Ui.margin;
+        width: Ui.compact ? 8px : 14px;
+        height: Ui.compact ? 12px : 21px;
+        source: @image-url("../icons/TitleBack.svg");
+        colorize: root.lit ? Theme.primary : Theme.text;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PageHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> can-back: true;
+    in property <bool> back-focused;
+    // A red dot before the title: the drive recorder records.
+    in property <bool> dot;
+    // Where the clock's middle is, if the page is not as wide as the screen.
+    in property <length> clock-x: root.width / 2;
+    callback back();
+    height: Ui.top-row;
+    // Not `if`: the title follows its touch.
+    way-back := WayBack {
+        visible: root.can-back;
+        x: 0px;
+        focused: root.back-focused;
+        reach: label.x + min(label.width, label.preferred-width) + Ui.margin;
+        clicked => { root.back(); }
+    }
+    property <length> title-x: root.can-back ? Ui.margin + (Ui.compact ? 18px : 30px) : Ui.margin;
+    if root.dot: Rectangle {
+        x: root.title-x;
+        width: Ui.compact ? 10px : 16px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #ec3a2e;
+    }
+    label := Text {
+        x: root.title-x + (root.dot ? (Ui.compact ? 16px : 26px) : 0px);
+        // Up to the clock.
+        width: root.clock-x - (Ui.compact ? 26px : 44px) - self.x;
+        height: parent.height;
+        // A title too long for one line gets two smaller ones.
+        property <bool> long: self.text.character-count * Ui.top-font * 0.475 > self.width;
+        text: root.title;
+        color: root.can-back && (way-back.pressed || (Theme.flat && way-back.lit)) ? Theme.primary : Theme.text;
+        font-size: self.long ? Ui.top-font * 0.8125 : Ui.top-font;
+        wrap: self.long ? word-wrap : no-wrap;
+        font-weight: Theme.weight-strong;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component TopButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: Ui.top-row;
+    height: Ui.top-row;
+    opacity: root.enabled ? 1 : 0.35;
+    Glyph {
+        source: root.icon;
+        lit: touch.pressed;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Link inherits Image {
+    in property <bool> on;
+    width: Ui.compact ? 18px : 29px;
+    height: self.width;
+    colorize: self.on ? Theme.text : Theme.text.with-alpha(0.28);
+}
+
+export component TopBar inherits Rectangle {
+    in property <string> clock;
+    // On Home the connections, on the other pages the button.
+    in property <bool> on-home;
+    in property <bool> home-focused;
+    callback home();
+    property <length> step: Ui.compact ? 21px : 34px;
+    property <length> links-x: root.width - (Ui.compact ? 5px : 17px) - 3 * self.step;
+    height: Ui.top-row;
+    Text {
+        width: Ui.compact ? 52px : 88px;
+        x: (parent.width - self.width) / 2;
+        height: parent.height;
+        text: root.clock;
+        color: Theme.text;
+        font-size: Ui.top-font;
+        font-weight: Theme.weight-strong;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.on-home: Link {
+        x: root.links-x;
+        source: Icons.link-phone;
+        on: Links.phone;
+    }
+    if root.on-home: Link {
+        x: root.links-x + root.step;
+        source: Icons.bluetooth;
+        on: Links.bluetooth;
+    }
+    if root.on-home: Link {
+        x: root.links-x + 2 * root.step;
+        source: Icons.link-usb;
+        on: Links.usb;
+    }
+    if !root.on-home: Rectangle {
+        x: parent.width - self.width;
+        width: Ui.margin + (Ui.compact ? 24px : 38px);
+        Glyph {
+            x: parent.width - Ui.margin - self.width * 20 / 24;
+            source: Icons.home;
+            lit: touch.pressed || (root.home-focused && !Focus.touched);
+        }
+        touch := TouchArea {
+            clicked => { root.home(); }
+        }
+    }
+}

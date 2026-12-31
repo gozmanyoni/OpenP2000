@@ -13,7 +13,22 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+One interface for every screen. All of it is *offline*: it ran in the simulator, not on a unit. The design of Home is Thomas Hack's ([@ThomasHack](https://github.com/ThomasHack)), from the PCM 3.0.
+
+- Home is the same on the BMW and the Porsche: a car, and a bar at the bottom with Phone, Media, Vehicle and Settings. On the BMW's wide screen it also shows what is playing, or the gauges when they are on.
+- The phone has one entry. It is called Phone, and CarPlay or Android Auto while one of them runs. On the PCM 3.0 these were two entries.
+- Settings > Car > Home picture chooses the car: Sedan (the BMW's default), Sports car (the PCM 3.0's default, with the Tyres choice) or No car. The car pictures are new and generated, of no real make.
+- The gauges, the drive recorder, the timers and the fault codes now have a layout for every screen. Where the gauges do not fit beside the phone they are pages under Home > Vehicle > Gauges. They need an MCU application that passes on the car's data, such as [the MCU extension](https://github.com/ygoz88/openp2000-mcu) for the BMW CIC; without one there is no Vehicle.
+- Drive recorder: with a touch panel, New lap and Stop have a button each while it records.
+- All pages have the same top row: Back and the title, the clock, and Home.
+- Media: with the knob on shuffle or repeat, the icon now shows whether it is on.
+- For builders: the simulator also runs its checks at 800x480, 640x240 and 480x240. Your own sedan is `home-sedan.png` in `ASSETS`.
+- PCM 3.0 screen: the knob goes through a page in the order of the screen: Back, Home, then the page's items. A page opens on its first item, and the knob now also reaches Home. Going back in Settings leads to the row and scroll position you left. Back and Home turn red under the knob. *Offline, not confirmed on the car.*
+- PCM 3.0 screen: the equalizer clearly shows which band the knob is setting, and its value. *Offline, not confirmed on the car.*
+- Vehicle on the PCM 3.0, only with an MCU application that passes on the car's messages: three pages with oil temperature, oil pressure, coolant, gear, engine speed, battery, fuel, consumption, outside temperature and the kilometres since the start, and the clock is the car's own, without a phone. Nothing of it goes to the phone. The values were read from a recorded drive with a 997.2 and fit its instruments. *The pages: offline, not confirmed on the car.*
+- PCM 3.0: Settings > Car > Wheel buttons, with a row for each: the programmable button (marked with a diamond), Accept call and End call. The actions are the BMW's; with "Original function" a button works as with the original firmware. The PCM hears every press as well. Needs build 4 of the PCM 3.0's [MCU application](https://github.com/ygoz88/openp2000-mcu). *Offline, neither has been on a unit.*
+- Settings > Car > Reverse camera: "After loading Track", a wrong translation in the original firmware, is now "Aftermarket camera".
+- For developers: the interface is a crate of its own (`openp2000-ui`, no longer an example of `livi-ui`), and what differs between the cars is in `openp2000-cars`, a folder for each brand.
 
 ## 0.14.3 (2026-12-31)
 

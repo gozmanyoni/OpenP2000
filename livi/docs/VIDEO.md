@@ -34,7 +34,7 @@ Source identities and limits are recorded in
 | Display/audio/vehicle | ARK source plus examined P2000 libraries and firmware contracts | Preserve MCU, audio routing, reversing and input ownership while replacing visible UI and projection stages. |
 
 The UI manifest enables both femtovg and the Slint software renderer. The
-existing `livi-ui/examples/openp2000_preview.rs` renders the actual UI through
+existing `openp2000-ui/src/bin/preview.rs` renders the actual UI through
 `MinimalSoftwareWindow`, so reusing the native screens without a browser is
 already supported by source and development checks. That preview does not
 provide a production ARK framebuffer/input backend. Production currently uses

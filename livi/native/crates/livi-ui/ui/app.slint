@@ -7,7 +7,7 @@ import "fonts/Roboto-400.ttf";
 import "fonts/Roboto-500.ttf";
 import "fonts/Roboto-700.ttf";
 import { Art, Icons, Theme, Ui } from "theme.slint";
-import { Amber } from "amber.slint";
+import { Amber } from "openp2000/amber.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { Page, PhoneState, TabData } from "nav.slint";
 import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
@@ -21,16 +21,16 @@ import { MaskData, ViewArea } from "mask.slint";
 import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint";
 import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
 import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
-import { HomePage, HomeTile } from "home.slint";
-import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
-import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
-import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000_media.slint";
-import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState, DrivesView } from "drives.slint";
-import { CompactHome } from "home_compact.slint";
-import { CompactSetupPage } from "setup_compact.slint";
-import { Links, TopBar } from "top_bar.slint";
+import { HomePage, HomeTile } from "openp2000/home.slint";
+import { ReverseView, ReverseState, ReversePath, ReverseShape } from "openp2000/reverse.slint";
+import { SetupPage, SetupState, SetupStep, SetupRow } from "openp2000/setup.slint";
+import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000/media.slint";
+import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, DrivesView } from "openp2000/drives.slint";
+import { GaugesState } from "openp2000/gauges.slint";
+import { CompactSetupPage } from "openp2000/setup_compact.slint";
+import { Links, TopBar } from "openp2000/top_bar.slint";
 
-export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState }
+export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, GaugesState }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -51,31 +51,25 @@ export component AppWindow inherits Window {
         }
     }
     in-out property <Page> page: Page.home;
-    // The home tiles in screen order; the knob's focus index is a position here.
-    // The car can be asked something, or is recorded: there is a Vehicle entry, and what it has.
+    // The car can be asked something, or is recorded: there is a Vehicle entry; and it records now.
     in property <bool> home-vehicle;
-    in property <string> home-vehicle-text;
-    in property <[HomeTile]> home-tiles: Ui.compact ? [
-        HomeTile.android-auto, HomeTile.carplay, HomeTile.media, HomeTile.settings,
-    ] : root.home-vehicle ? [HomeTile.carplay, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
-        : [HomeTile.carplay, HomeTile.media, HomeTile.settings];
-    // The tile that opened the projection page (Ui.compact names the page after it).
-    in property <bool> projection-android: false;
-    // Sizes at which home artwork is drawn (see the Art global).
-    out property <length> home-media-note-size: home.media-note-size;
+    in property <bool> home-recording;
+    // The home tiles in screen order; the knob's focus index is a position here.
+    in property <[HomeTile]> home-tiles: root.home-vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
+        : [HomeTile.phone, HomeTile.media, HomeTile.settings];
     // The Settings preview (settings/view.slint) fills the page right of
     // Amber.split; a square picture with image-fit contain gets this side.
     out property <length> settings-preview-size: min(page-area.width - page-area.width * Amber.split, page-area.height);
     in property <bool> home-media-enabled: true;
     // OpenP2000: how much of Home, at the right, is the gauges' (home.slint).
     in property <length> home-gauges;
-    property <length> bar-end: root.width - (root.page == Page.home && !Ui.compact ? root.home-gauges : 0px);
+    property <length> bar-end: root.width - (root.page == Page.home ? root.home-gauges : 0px);
     callback home-open(HomeTile);
     // There is no side menu; the desktop's key model still reads its list.
     in property <[TabData]> tabs;
     in property <image> projection-icon;
     in property <PhoneState> phone;
-    // The wide Home's first tile and its page: "CarPlay" or "Android Auto" while one runs.
+    // Home's first tile and its page: "CarPlay" or "Android Auto" while one runs.
     in property <string> phone-name: "Phone";
     in property <string> clock;
     in property <string> calendar-day;
@@ -130,7 +124,7 @@ export component AppWindow inherits Window {
     callback seek(float);
     callback spectrum-changed(bool);
 
-    property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && (root.local-video || MediaMenu.view == MediaMenuView.video));
+    out property <bool> nav-hidden: (root.page == Page.projection && (root.phone == PhoneState.streaming || root.simulator-replay-active)) || (root.page == Page.media && (root.local-video || MediaMenu.view == MediaMenuView.video));
     property <bool> nav-asleep;
     // While reversing the reverse view covers the window: what lies under it
     // is not drawn (no cost, and no picture under a see-through camera area).
@@ -205,56 +199,8 @@ export component AppWindow inherits Window {
         view-area: root.view-area;
     }
 
-    property <length> chrome-height: root.nav-hidden || Ui.compact ? 0px : 62px * Ui.nbt-scale;
-    if !root.nav-hidden && !root.reversing && !Ui.compact: Rectangle {
-        y: 0px;
-        height: root.chrome-height;
-        background: Theme.background;
-        Image {
-            x: 24px * Ui.nbt-scale;
-            y: 7px * Ui.nbt-scale;
-            width: Art.emblem-size;
-            height: self.width;
-            source: Art.emblem;
-        }
-        // Touch: the emblem goes Home from any other page.
-        TouchArea {
-            x: 12px * Ui.nbt-scale;
-            width: 88px * Ui.nbt-scale;
-            enabled: root.page != Page.home;
-            clicked => {
-                root.page = Page.home;
-                root.page-chosen(Page.home);
-                Focus.zone = FocusZone.none;
-            }
-        }
-        Text {
-            x: 85px * Ui.nbt-scale;
-            width: min(root.width * 0.56, 580px * Ui.nbt-scale);
-            text: root.app != "" ? root.app : root.product-name;
-            color: Theme.text-secondary;
-            font-size: 32px * Ui.nbt-scale;
-            horizontal-alignment: left;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if root.phone != PhoneState.none: Image {
-            x: root.bar-end - 208px * Ui.nbt-scale;
-            width: 26px * Ui.nbt-scale;
-            height: self.width;
-            source: @image-url("icons/BluetoothOutlined.svg");
-            colorize: Theme.text-secondary;
-        }
-        Text {
-            x: root.bar-end - 162px * Ui.nbt-scale;
-            width: 128px * Ui.nbt-scale;
-            text: root.clock;
-            color: Theme.text;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-            font-size: 29px * Ui.nbt-scale;
-        }
-    }
+    // Pages without a title of their own begin below the top row.
+    property <length> chrome-height: !root.nav-hidden && (root.page == Page.dashboard || root.page == Page.camera || (root.page == Page.media && !root.media-can-back)) ? Ui.top-row : 0px;
     HorizontalLayout {
         x: 0px;
         y: root.chrome-height;
@@ -263,28 +209,24 @@ export component AppWindow inherits Window {
         page-area := Rectangle {
             horizontal-stretch: 1;
             visible: !root.reversing;
-            home := HomePage {
-                visible: root.page == Page.home && !Ui.compact;
-                interactive: root.page == Page.home && !Ui.compact;
+            if root.page == Page.home: HomePage {
                 width: parent.width;
                 height: parent.height;
                 tiles: root.home-tiles;
-                phone: root.phone;
                 phone-name: root.phone-name;
+                recording: root.home-recording;
                 track-title: root.track-title;
                 artist: root.artist;
                 artwork: root.artwork;
                 has-artwork: root.has-artwork;
+                playing: root.playing;
+                progress: root.progress;
                 media-enabled: root.home-media-enabled;
                 gauges: root.home-gauges;
-                vehicle-text: root.home-vehicle-text;
                 open(i) => { root.home-open(i); }
-            }
-            if Ui.compact && root.page == Page.home: CompactHome {
-                width: parent.width;
-                height: parent.height;
-                tiles: root.home-tiles;
-                open(i) => { root.home-open(i); }
+                prev => { root.prev(); }
+                play-pause => { root.play-pause(); }
+                next => { root.next(); }
             }
             if root.page == Page.projection && !root.simulator-replay-active: ProjectionPage {
                 width: parent.width;
@@ -318,15 +260,6 @@ export component AppWindow inherits Window {
                 mirror-leave => { root.mirror-leave(); }
                 can-back: root.projection-can-back;
                 phone-name: root.phone-name;
-                android: root.projection-android;
-                back => { root.projection-back(); }
-            }
-            if root.page == Page.other-phone: ProjectionPage {
-                width: parent.width;
-                height: parent.height;
-                can-back: true;
-                other: true;
-                android: root.projection-android;
                 back => { root.projection-back(); }
             }
             if root.page == Page.media && root.local-video: Rectangle {
@@ -409,7 +342,8 @@ export component AppWindow inherits Window {
                 height: parent.height;
             }
             if root.page == Page.settings && SettingsState.kind == ScreenKind.drives: DrivesView {
-                top: root.chrome-height;
+                width: parent.width;
+                height: parent.height;
             }
             if root.page == Page.interaction: InteractionPage {
                 width: parent.width;
@@ -426,13 +360,14 @@ export component AppWindow inherits Window {
         }
     }
 
-    // The small panel: clock and Home (on Home the connections) over every page, but not over a question.
-    if Ui.compact && !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
+    // Clock and Home (on Home the connections) over every page, but not over a question.
+    if !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
         on-home: root.page == Page.home;
         x: 0px;
         y: 0px;
-        width: root.width;
+        width: root.bar-end;
         clock: root.clock;
+        home-focused: Focus.top-home && Focus.main(0);
         home => {
             root.page = Page.home;
             root.page-chosen(Page.home);

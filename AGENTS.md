@@ -28,12 +28,68 @@ vendor binaries, vendor-derived files or decompiler output.
 - Current findings belong in `docs/` and in the dated notes under
   `kernel-boot/k612/research/`. Attempts belong in Git history. Build output
   is local and ignored.
-- Change LIVI in `livi/` with normal commits, never as patch files. Update it
-  from upstream only with `scripts/update-livi.sh`.
+- Change LIVI in `livi/` with normal commits, never as patch files, and by the
+  rules in [Working in livi/](#working-in-livi).
 - Some old names are kept on purpose because installed systems or signed
   files use them: `p2000-openmmi.conf`, the OTA product id `p2000-openmmi`,
   `/usr/share/p2000-stock`, and the build output at `.local/mrlivi-build`. See
   `kernel-boot/k612/research/openp2000-rename.md` before renaming anything.
+
+## Working in livi/
+
+`livi/` is a copy of [LIVI](https://github.com/f-io/LIVI) that is updated from
+there regularly. Each line of LIVI's own files that differs here can become a
+conflict in every later update. So OpenP2000's code lives beside LIVI's, not in
+it.
+
+**Where code goes**
+
+| What | Where |
+| --- | --- |
+| Interface logic, pages, services | `livi/native/crates/openp2000-ui/` |
+| Screens (Slint) | `livi/native/crates/livi-ui/ui/openp2000/` |
+| Settings of ours | `livi/native/crates/livi-ui-model/src/settings/openp2000/` |
+| What only one brand has: messages, engines, look | `livi/native/crates/openp2000-cars/src/BRAND/` |
+| What only one head unit has: panel, touch, car settings | `kernel-boot/k612/cars/CAR/` |
+| Building LIVI for the P2000 | `livi/platform/p2000/` |
+| Anything else that is new | a crate `livi/native/crates/openp2000-NAME/` |
+
+A brand is a folder, never a branch. Shared code does not ask which car it is;
+it asks what the car offers (`Offers` of its decoder) or its profile.
+
+**Before you change a file of LIVI's**, look for a way without it: a setting, an
+environment variable, an existing trait or callback. If there is none:
+
+- Add the smallest hook, a call or a parameter, and put the code behind it into
+  a file of ours.
+- LIVI's own behaviour stays the default. What only the P2000 needs is switched
+  on by the feature `p2000`, a setting or a variable.
+- Do not move, rename, delete, split, reformat or tidy LIVI's files, and do not
+  reorder what is in them. LIVI's structure and naming win over ours there.
+- Tests for our changes go into files of our own where the language allows it.
+- Say in the commit message why it could not be done outside of LIVI's file.
+- A fix that every LIVI user needs should also go to LIVI, so that the
+  difference here ends with an update. That is a person's decision: LIVI wants
+  an issue first, a signed CLA and an author who stands behind each line
+  ([livi/CONTRIBUTING.md](livi/CONTRIBUTING.md)).
+
+This lists every file of LIVI's that differs. A change should not make it longer
+without need:
+
+```sh
+BASE=$(git log -1 --format=%H --grep='^git-subtree-dir: livi$')
+git diff --diff-filter=MDR --stat "$BASE" HEAD:livi
+```
+
+**Updating LIVI**
+
+- Only with `scripts/update-livi.sh`, in a pull request of its own with nothing
+  else in it, merged with a merge commit. Small and often, best with each LIVI
+  release.
+- In a conflict start from LIVI's new version and put our change back into it.
+  Drop ours if LIVI now does the same.
+- A merge without conflicts can still be wrong: our crates use LIVI's types and
+  functions. Build, and run the tests of LIVI and of our crates.
 
 ## Safety rules
 

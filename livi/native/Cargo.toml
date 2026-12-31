@@ -111,6 +111,7 @@ livi-screen-stream = { path = "crates/livi-screen-stream" }
 livi-session-io = { path = "crates/livi-session-io" }
 livi-i18n = { path = "crates/livi-i18n" }
 livi-ui = { path = "crates/livi-ui" }
+openp2000-cars = { path = "crates/openp2000-cars" }
 livi-ui-model = { path = "crates/livi-ui-model" }
 livi-video = { path = "crates/livi-video" }
 livi-video-player = { path = "crates/livi-video-player" }
