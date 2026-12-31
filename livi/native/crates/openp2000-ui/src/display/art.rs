@@ -254,10 +254,14 @@ pub(crate) fn load(bytes: Option<&[u8]>) -> Option<image::RgbaImage> {
 }
 
 /// Home's picture: the car chosen in Settings > Car, the sports car on the tyres chosen there.
+/// The owner's own of the sports car go before the built-in ones (`home_picture`).
 /// Made once at the size it is drawn, as the renderer scales without smoothing.
 pub(crate) fn set_home_picture(ui: &AppWindow) {
     let sports = car_picture::current() == Picture::Sports;
-    tyres::set_available(sports && logos::HOME_SUMMER.is_some() && logos::HOME_WINTER.is_some());
+    home_picture::seen();
+    let there = |built_in: Option<&[u8]>, tyres| built_in.is_some() || home_picture::there(tyres);
+    tyres::set_available(sports && there(logos::HOME_SUMMER, tyres::Tyres::Summer) && there(logos::HOME_WINTER, tyres::Tyres::Winter));
+    let own = sports.then(|| home_picture::own(tyres::current())).flatten();
     let bytes = match (car_picture::current(), tyres::current()) {
         (Picture::Sedan, _) => logos::HOME_SEDAN,
         (Picture::Sports, tyres::Tyres::Summer) => logos::HOME_SUMMER,
@@ -265,7 +269,7 @@ pub(crate) fn set_home_picture(ui: &AppWindow) {
         (Picture::None, _) => None,
     };
     let art = ui.global::<Art>();
-    let image = load(bytes).filter(|i| i.width() > 0);
+    let image = own.or_else(|| load(bytes)).filter(|i| i.width() > 0);
     let opaque = image.as_ref().is_some_and(|i| i.pixels().all(|p| p.0[3] == 255));
     art.set_home_opaque(opaque);
     let width = (art.get_home_width() * ui.window().scale_factor()).round() as u32;

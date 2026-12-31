@@ -178,7 +178,8 @@ def test_ui(tmp, ui):
     s = Sim()
     env = dict(os.environ, LIVI_CORE_SOCKET=state + "/no-core.sock", OPENP2000_PROFILE="p2000", OPENP2000_SETUP="0", OPENP2000_MOTION="0",
                OPENP2000_SETUP_FILE=state + "/setup.conf", OPENP2000_UI_SETTINGS_FILE=state + "/ui.conf",
-               OPENP2000_TOUCH_FILE=state + "/touch.conf", OPENP2000_TYRES_FILE=state + "/tyres.conf", OPENP2000_CAR_PICTURE_FILE=state + "/car-picture.conf", OPENP2000_TOUCH_CALIBRATE="0")
+               OPENP2000_TOUCH_FILE=state + "/touch.conf", OPENP2000_TYRES_FILE=state + "/tyres.conf", OPENP2000_CAR_PICTURE_FILE=state + "/car-picture.conf",
+               OPENP2000_HOME_PICTURE_DIR=state, OPENP2000_TOUCH_CALIBRATE="0")
     u = subprocess.Popen([ui, "--car", "pcm30", "--width", "400", "--height", "240", "--core", "--core-wait", "0", "--no-headlight-night", "--exit-with-input",
                           "--raw-framebuffer", fb, "--output", state + "/out"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, env=env)

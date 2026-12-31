@@ -25,6 +25,15 @@ pub(crate) fn home_tile(ui: &AppWindow, index: i32) -> Option<HomeTile> {
 pub(crate) const MEDIA_STOPS: i32 = 4;
 
 impl Controller {
+    /// Home's picture, if the owner's own have changed since it was made.
+    pub(crate) fn home_picture_again(&mut self, ui: &AppWindow) {
+        if home_picture::changed() {
+            set_home_picture(ui);
+            // (the Tyres row may come or go with it)
+            self.settings = std::cell::OnceCell::new();
+        }
+    }
+
     /// The small panel's order: a page starts on its first item, before it are Home and Back,
     /// and the way back leads to where the page was left.
     pub(crate) fn small_order(&self, ui: &AppWindow) -> bool {
@@ -58,6 +67,9 @@ impl Controller {
         self.trail.clear();
         self.entry = 0;
         ui.set_simulator_replay_active(false);
+        if page == Page::Home {
+            self.home_picture_again(ui);
+        }
         ui.set_page(page);
         if page == Page::Settings {
             // Also the parts whose changes do not redraw the pages (signals).
