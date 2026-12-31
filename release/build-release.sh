@@ -48,7 +48,7 @@
 # Environment (all optional):
 #   CAR=cic  the car, a directory of kernel-boot/k612/cars (its README). One build makes one car's image.
 #   ASSETS=DIR  your own start picture, Home pictures, icons and font instead of OpenP2000's
-#        (release/own-pictures.py; docs/BUILDING.md, "Your own pictures"). Only for your own unit:
+#        (release/custom-assets.py; docs/BUILDING.md, "Your own pictures"). Only for your own unit:
 #        BUILDINFO says "OWN PICTURES", and CI refuses to build or pack such an image.
 #   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out, and
 #        .local/release-cache in the main checkout, which all worktrees of a clone share; CI sets
@@ -244,10 +244,10 @@ fi
 # The owner's own pictures, in directories Git ignores: they are in no source archive.
 OWNSPLASH=
 if [ -n "$ASSETS" ]; then
-	python3 -I "$S/release/own-pictures.py" "$ASSETS" "$CAR" "$S" "$L" > "$WORK/own-pictures.txt" || die "the pictures in ASSETS"
+	python3 -I "$S/release/custom-assets.py" "$ASSETS" "$CAR" "$S" "$L" > "$WORK/custom-assets.txt" || die "the pictures in ASSETS"
 	[ -z "$(git -C "$S" status --porcelain; git -C "$L" status --porcelain)" ] || die "Git does not ignore the own pictures"
 	[ ! -f "$K/branding/local/splash.oms" ] || OWNSPLASH=kernel-boot/k612/branding/local/splash.oms
-	echo "   own pictures: $(wc -l < "$WORK/own-pictures.txt" | tr -d ' ') files"
+	echo "   own pictures: $(wc -l < "$WORK/custom-assets.txt" | tr -d ' ') files"
 fi
 # Downloads the build scripts would otherwise make themselves, into the cache (hash-checked).
 DB=$S/ssh/build/sources
@@ -543,7 +543,7 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo "version             $FULL (VERSION $VERSION, release/STAGE ${STAGE:-empty})"
 	echo "commit              $COMMIT ($SOURCE_URL)"
 	echo "car                 $CAR (kernel-boot/k612/cars/$CAR)"
-	[ -z "$ASSETS" ] || echo "own pictures        $(tr '\n' ' ' < "$WORK/own-pictures.txt")"
+	[ -z "$ASSETS" ] || echo "own pictures        $(tr '\n' ' ' < "$WORK/custom-assets.txt")"
 	echo "commit date         $(git -C "$REPO" log -1 --format=%cI "$COMMIT") (SOURCE_DATE_EPOCH $EPOCH)"
 	echo "built by            release/build-release.sh"
 	echo "image flags         MCU_READY=1 STATE_FLASH=1 DSP_EQ=1; no access point passphrase (made on each unit);"

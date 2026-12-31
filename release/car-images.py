@@ -3,10 +3,10 @@
 # Copyright (C) 2026 Thomas Hack
 """The images of the cars in release/CARS besides the BMW CIC, for .github/workflows/release.yml.
 
-    cars.py build PACKAGES            build and pack each of them, after the CIC's build
-    cars.py pack CAR OUT PACKAGES     pack one finished build (release/build-release.sh's OUT)
-    cars.py publish KIND PACKAGES OUT put the packages next to the CIC's files in OUT and into its
-                                      SHA256SUMS; KIND is versioned or rolling
+    car-images.py build PACKAGES             build and pack each of them, after the CIC's build
+    car-images.py pack CAR OUT PACKAGES      pack one finished build (release/build-release.sh's OUT)
+    car-images.py publish KIND PACKAGES OUT  put the packages next to the CIC's files in OUT and into its
+                                             SHA256SUMS; KIND is versioned or rolling
 
 The unit's boot loader reads fixed file names and does not check which car they are for. The CIC's
 files are published under those names; every other car's come as one ZIP that names the car.

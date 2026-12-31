@@ -13,7 +13,7 @@ build time is here; all other files are shared.
 `CAR` names the directory, for every build script: `CAR=cic sh release/build-release.sh`. Without it
 the car is `cic`.
 
-- **Device trees and the camera driver** get the values as `car.h`, made by `car-h.sh`.
+- **Device trees and the camera driver** get the values as `car.h`, made by `make-car-header.sh`.
 - **The start scripts** in the initramfs read `car.conf` itself, `/lib/p2000/car.conf` there. Without
   that file they take the CIC's values.
 - **The interface** knows the car by its profile (`livi-core-proto/src/car.rs`). The profile has the

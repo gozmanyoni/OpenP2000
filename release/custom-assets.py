@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Thomas Hack
 """Your own pictures, icons and font in an image you build for yourself (ASSETS=DIR of build-release.sh).
 
-  own-pictures.py DIR CAR OPENP2000 LIVI
+  custom-assets.py DIR CAR OPENP2000 LIVI
 
 checks every file in DIR, then puts them where the build of these two source trees reads them, in
 directories Git ignores. What DIR does not have stays OpenP2000's. Prints what it took, for BUILDINFO.
@@ -73,7 +73,7 @@ def main(argv):
     src, car, openp2000, livi = argv[1:]
     names = files_in(src) if os.path.isdir(src) else []
     if not names:
-        sys.exit("own-pictures: no files in %s" % src)
+        sys.exit("custom-assets: no files in %s" % src)
     splash = panel(openp2000, car)
     bad = ["%s %s" % (n, p) for n in names if (p := problem(src, n, splash))]
     for group in TOGETHER:
@@ -81,7 +81,7 @@ def main(argv):
         if have and len(have) < len(group):
             bad.append("%s missing, needed with %s" % (" and ".join(n for n in group if n not in names), " and ".join(have)))
     if bad:
-        sys.exit("own-pictures: %s\n  %s\n(docs/BUILDING.md, \"Your own pictures\")" % (src, "\n  ".join(bad)))
+        sys.exit("custom-assets: %s\n  %s\n(docs/BUILDING.md, \"Your own pictures\")" % (src, "\n  ".join(bad)))
     for name in names:
         path = os.path.join(src, name)
         out = os.path.join(openp2000, SPLASH) if name == "splash.png" else os.path.join(livi, UI, name)
@@ -89,7 +89,7 @@ def main(argv):
         if name == "splash.png":
             tool = os.path.join(openp2000, K612, "branding/make-brand.py")
             if subprocess.run([sys.executable, "-I", tool, "png-to-oms", path, out], stdout=subprocess.DEVNULL).returncode:
-                sys.exit("own-pictures: splash.png cannot be the start picture")
+                sys.exit("custom-assets: splash.png cannot be the start picture")
         else:
             shutil.copyfile(path, out)
         print(name)

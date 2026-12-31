@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Thomas Hack
-"""release/own-pictures.py: an owner's files go where the build reads them, or it says what is wrong."""
+"""release/custom-assets.py: an owner's files go where the build reads them, or it says what is wrong."""
 import shutil
 import struct
 import subprocess
@@ -41,7 +41,7 @@ class OwnPictures(unittest.TestCase):
         for name, data in files.items():
             (self.src / name).parent.mkdir(parents=True, exist_ok=True)
             (self.src / name).write_bytes(data)
-        return subprocess.run([sys.executable, "-I", str(ROOT / "release/own-pictures.py"), str(self.src), car,
+        return subprocess.run([sys.executable, "-I", str(ROOT / "release/custom-assets.py"), str(self.src), car,
                                str(self.system), str(self.livi)], capture_output=True, text=True)
 
     def installed(self):

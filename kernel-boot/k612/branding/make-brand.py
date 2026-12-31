@@ -16,7 +16,7 @@ kernel splash, with the Python standard library only (no Pillow, no Cairo).
                                        byte for byte with the committed files
   make-brand.py oms-to-png IN.oms OUT.png   decode a splash file (round trip)
   make-brand.py png-to-oms IN.png OUT.oms   any picture of the panel's size as a splash
-                                       file (release/own-pictures.py), at most 256 colours
+                                       file (release/custom-assets.py), at most 256 colours
   make-brand.py carplay-icons [--out DIR]   only carplay-icon-{120,180,256}.png (render
                                        makes them too): the ring mark on a dark square,
                                        the default picture of CarPlay's button back to

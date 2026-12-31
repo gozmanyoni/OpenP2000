@@ -136,7 +136,7 @@ Every file is optional; what is missing stays OpenP2000's. A wrong name or size 
 | --- | --- | --- |
 | `splash.png` | the panel's: 1280x480 (CIC), 400x240 (PCM 3.0) | the kernel's start picture. Reduced to 256 colours; at most 32 KiB packed, so large plain areas help |
 | `carplay-icon-120.png`, `-180`, `-256` | 120x120, 180x180, 256x256 | the picture of CarPlay's button back to the car. 8-bit RGBA, every pixel opaque, under 24 KB each |
-| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/own-pictures.py`. `mobile-status` and `usb-status` are shown at 18x18 |
+| `icons/NAME.svg` | 24x24 | single icons, one colour. The names are in `release/custom-assets.py`. `mobile-status` and `usb-status` are shown at 18x18 |
 | `home-sedan.png` | 650x302 | the sedan on Home (Settings > Car > Home picture), the BMW's default. A transparent background fits both the dark and the light look |
 | `home-summer.png`, `home-winter.png` | 800x372, or 400x186 | the sports car on Home, the PCM 3.0's default. Settings > Car > Tyres chooses. Transparent background; an opaque picture fills the 400x240 screen, so leave its top fifth dark for the clock |
 | `carplay.png`, `android-auto.png` | 60x60 | the phone symbols on Home |
@@ -264,7 +264,7 @@ tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
    ticked (or `gh workflow run release.yml -f fresh=true`). GitHub never
    overwrites a cache whose key exists: to replace a cached output there,
    delete its cache too (`gh cache delete`).
-   Then `release/cars.py build` does the same for every other car in
+   Then `release/car-images.py build` does the same for every other car in
    `release/CARS` and packs its files into `openp2000-<version>-<car>.zip`.
    It reuses the first root and the slim FFmpeg of the build before; the
    rest runs again (about 23 of 27 minutes on an Apple Silicon Mac). A car

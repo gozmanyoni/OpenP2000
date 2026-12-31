@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Thomas Hack
-"""release/cars.py and release/CARS: which car's image is published where, and under which name."""
+"""release/car-images.py and release/CARS: which car's image is published where, and under which name."""
 import hashlib
 import shutil
 import subprocess
@@ -20,7 +20,7 @@ class ReleaseCars(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         (self.dir / "release").mkdir()
-        shutil.copy(ROOT / "release/cars.py", self.dir / "release")
+        shutil.copy(ROOT / "release/car-images.py", self.dir / "release")
         self.cars("cic\tall\tBMW CIC\npcm30\tlatest\tPorsche PCM 3.0\n")
         self.packages, self.out = self.dir / "packages", self.dir / "cic-out"
         self.packages.mkdir()
@@ -39,7 +39,7 @@ class ReleaseCars(unittest.TestCase):
         return out
 
     def run_tool(self, *args):
-        return subprocess.run([sys.executable, "-I", str(self.dir / "release/cars.py"), *map(str, args)],
+        return subprocess.run([sys.executable, "-I", str(self.dir / "release/car-images.py"), *map(str, args)],
                               capture_output=True, text=True)
 
     def test_an_image_with_own_pictures_is_not_packed(self):

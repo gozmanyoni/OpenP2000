@@ -24,7 +24,7 @@
  */
 /dts-v1/;
 
-#include "car.h"	/* the car's panel (cars/car-h.sh) */
+#include "car.h"	/* the car's panel (cars/make-car-header.sh) */
 
 / {
 	model = "P2000 Linux 6.12 spike";
