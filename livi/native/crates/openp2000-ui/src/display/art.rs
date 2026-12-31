@@ -275,11 +275,10 @@ pub(crate) fn set_home_picture(ui: &AppWindow) {
     let width = (art.get_home_width() * ui.window().scale_factor()).round() as u32;
     let image = image.map(|image| {
         let height = (image.height() * width + image.width() / 2) / image.width();
-        if image.dimensions() == (width, height) {
-            return picture(&image, None);
-        }
+        let as_drawn = image.dimensions() == (width, height);
         // (a studio's dark ground ends at the screen's edges only on the screen it is made for)
-        picture(&if opaque { faded(image) } else { image }, Some((width, height)))
+        let image = if opaque && !(as_drawn && width >= ui.window().size().width) { faded(image) } else { image };
+        picture(&image, (!as_drawn).then_some((width, height)))
     });
     art.set_home(image.unwrap_or_default());
 }

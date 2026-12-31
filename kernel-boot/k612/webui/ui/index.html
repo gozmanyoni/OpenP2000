@@ -143,7 +143,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
       <div class="row"><label class="muted">Tyres <select id="hpwhich"><option value="summer">Summer</option><option value="winter">Winter</option></select></label><label class="muted">Picture <input id="hpfile" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
       <div class="row icons wide" id="hpnew"></div>
       <div class="row"><button class="b" id="hpsave" disabled>Save</button><button class="b sec" id="hpdel" disabled>Remove your own</button><span class="muted" id="hpstat">Loading...</span></div>
-      <p class="muted">The picture is made in the size the unit shows (<span id="hpsize"></span> pixels), here in the browser. A photo or a car on a ground of its own is cut to that shape from the centre; a car on a transparent ground is fitted in whole. The unit shows it as soon as Home is opened again. Use only a picture you have the right to use.</p>
+      <p class="muted">The picture is made in the size the unit shows (<span id="hpsize"></span> pixels) and small enough to be kept, here in the browser: any size will do, and a very detailed one gets fewer colours. A photo or a car on a ground of its own is cut to that shape from the centre; a car on a transparent ground is fitted in whole. The unit shows it as soon as Home is opened again. Use only a picture you have the right to use.</p>
     </div>
   </section>
   <section data-p="drives" class="hide">
@@ -224,6 +224,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 
 <script src="tune.js"></script>
 <script src="replay.js"></script>
+<script src="picture.js"></script>
 <script>
 (function(){
 'use strict';
@@ -735,13 +736,12 @@ $('cbreset').addEventListener('click',function(){
   });
 });
 
-/* ---- the car on Home ---- */
-var hp=null,hpPic=null;
+/* ---- the car on Home (picture.js makes what the unit gets) ---- */
+var hp=null,hpPic=null,hpTurn=0;
 function hpFigure(p,text){return'<figure><img alt="" src="data:image/'+p.type+';base64,'+p.image+'"><figcaption>'+esc(text)+'</figcaption></figure>';}
-function hpBytes(b){return b.length*3/4-b.match(/=*$/)[0].length;}
 function hpRender(j){
-  hp=j;hpPic=null;$('hpfile').value='';$('hpnew').innerHTML='';
-  $('hpsize').textContent=j.width+' x '+j.height;
+  hp=j;hpPic=null;hpTurn++;$('hpfile').value='';$('hpnew').innerHTML='';
+  $('hpsize').textContent=j.sizes[0].join(' x ');
   $('hpnow').innerHTML=(j.summer?hpFigure(j.summer,'Summer, yours'):'')+(j.winter?hpFigure(j.winter,'Winter, yours'):'');
   $('hpstat').textContent=(j.summer||j.winter?'':'No pictures of your own yet.')+(j.kept?'':' This unit keeps nothing without power: a picture is gone after the next power-off.');
   hpCheck();
@@ -749,45 +749,25 @@ function hpRender(j){
 function hpCheck(){$('hpsave').disabled=!hp||!hpPic;$('hpdel').disabled=!hp||!hp[$('hpwhich').value];}
 function loadHome(){api('GET','/api/home-picture').then(function(j){if(j._status===200)hpRender(j);else $('hpstat').textContent='Not available: '+errText(j);});}
 $('hpwhich').addEventListener('change',hpCheck);
-function hpCanvas(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;var g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';return[c,g];}
-/* the part sx,sy,sw,sh of img at x,y,w,h of a canvas W x H, scaled down in halving steps */
-function hpDraw(img,sx,sy,sw,sh,x,y,w,h,W,H){
-  var c;
-  while(sw/2>=w&&sh/2>=h){c=hpCanvas(Math.round(sw/2),Math.round(sh/2));c[1].drawImage(img,sx,sy,sw,sh,0,0,c[0].width,c[0].height);img=c[0];sx=sy=0;sw=img.width;sh=img.height;}
-  c=hpCanvas(W,H);c[1].drawImage(img,sx,sy,sw,sh,x,y,w,h);return c;
-}
-/* what the unit gets, or null when no way makes it small enough */
-function hpMake(img,W,H,max){
-  var w=img.naturalWidth,h=img.naturalHeight,i,k;
-  var t=hpDraw(img,0,0,w,h,0,0,64,64,64,64)[1].getImageData(0,0,64,64).data,clear=false;
-  for(i=3;i<t.length;i+=4)if(t[i]<250){clear=true;break;}
-  var s=clear?Math.max(w/W,h/H):Math.min(w/W,h/H),c;
-  if(clear)c=hpDraw(img,0,0,w,h,(W-w/s)/2,(H-h/s)/2,w/s,h/s,W,H);
-  else c=hpDraw(img,(w-W*s)/2,(h-H*s)/2,W*s,H*s,0,0,W,H,W,H);
-  function out(type,q){var b=c[0].toDataURL('image/'+type,q).split(',')[1];return hpBytes(b)<=max?{type:type,image:b}:null;}
-  var made=out('png');
-  if(!clear)for(k=.95;!made&&k>.45;k-=.1)made=out('jpeg',k);
-  /* a JPEG has no transparency: fewer shades instead, which a PNG packs better */
-  if(clear)for(k=4;!made&&k<=32;k*=2){
-    var d=c[1].getImageData(0,0,W,H),p=d.data;
-    for(i=0;i<p.length;i++)p[i]=Math.min(255,Math.round(p[i]/k)*k);
-    c[1].putImageData(d,0,0);made=out('png');
-  }
-  return made;
-}
 $('hpfile').addEventListener('change',function(){
-  var f=this.files&&this.files[0];hpPic=null;$('hpnew').innerHTML='';$('hpstat').textContent='';hpCheck();
+  var f=this.files&&this.files[0],turn=++hpTurn;hpPic=null;$('hpnew').innerHTML='';$('hpstat').textContent='';hpCheck();
   if(!f||!hp)return;
+  function unread(){if(turn===hpTurn)$('hpstat').textContent='The picture could not be read.';}
+  $('hpstat').textContent='Making the picture...';
   var rd=new FileReader();
   rd.onload=function(){
     var img=new Image();
     img.onload=function(){
-      hpPic=img.naturalWidth?hpMake(img,hp.width,hp.height,hp.max_bytes):null;
-      if(hpPic)$('hpnew').innerHTML=hpFigure(hpPic,'New, '+Math.ceil(hpBytes(hpPic.image)/1024)+' KB');
-      else $('hpstat').textContent='Too detailed: it stays over '+hp.max_bytes/1024+' KB. Try a picture without transparency.';
-      hpCheck();
+      if(turn!==hpTurn)return;	/* another one was chosen meanwhile */
+      if(!img.naturalWidth){unread();return;}
+      Picture.make(img,hp.sizes,hp.max_bytes).then(function(made){
+        if(turn!==hpTurn)return;
+        hpPic=made;$('hpstat').textContent='';
+        $('hpnew').innerHTML=hpFigure(made,'New, '+made.width+' x '+made.height+', '+Math.ceil(made.bytes/1024)+' KB');
+        hpCheck();
+      }).catch(unread);
     };
-    img.onerror=function(){$('hpstat').textContent='The picture could not be read.';};
+    img.onerror=unread;
     img.src=rd.result;
   };
   rd.readAsDataURL(f);

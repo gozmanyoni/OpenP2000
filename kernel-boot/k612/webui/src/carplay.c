@@ -23,9 +23,10 @@
  * for the make and model it is told.
  *
  * The owner's pictures of the car on Home (home-summer.img, home-winter.img: the sports car
- * on its two sets of wheels), a PNG or JPEG of the size this car's image has, at most HOME_MAX
+ * on its two sets of wheels), a PNG or JPEG of a size in HOME_SIZES, at most HOME_MAX
  * bytes. The UI shows them in place of the built-in ones (openp2000-ui, display/home_picture.rs).
- * Checked like the button's: the header, not the picture. The page makes size and format.
+ * Checked like the button's: the header, not the picture. The page makes size and format
+ * (ui/picture.js).
  *
  * All the files are kept in the NAND state (nand-root.sh NAND_STATE_COPY). Nothing
  * here talks to the phone, LIVI or the MCU.
@@ -329,6 +330,11 @@ out:
 
 static const char *const HOME[2] = { "summer", "winter" };
 
+/* the sizes taken, the best first: as Home draws it on the BMW CIC (Art.home-width in theme.slint),
+ * and on the PCM 3.0, which the CIC takes too for a picture that does not fit in HOME_MAX */
+static const uint32_t HOME_SIZES[2][2] = { { 650, 302 }, { 400, 186 } };
+static int home_first(void) { return is_pcm30() ? 1 : 0; }
+
 static void home_path(char *buf, size_t n, int i) { char f[32]; snprintf(f, sizeof f, "/home-%s.img", HOME[i]); path_of(buf, n, f); }
 
 /* a JPEG whose frame header has that width and height */
@@ -348,11 +354,15 @@ static int jpeg_is(const unsigned char *d, size_t n, uint32_t w, uint32_t h)
 	return 0;
 }
 
-/* "png" or "jpeg" for a picture of this car's size, NULL for anything else */
+/* "png" or "jpeg" for a picture of a size this car takes, NULL for anything else */
 static const char *home_kind(const unsigned char *d, size_t n)
 {
-	uint32_t w = is_pcm30() ? 400 : 800, h = is_pcm30() ? 186 : 372;
-	return n > HOME_MAX ? NULL : png_is(d, n, w, h) ? "png" : jpeg_is(d, n, w, h) ? "jpeg" : NULL;
+	if (n > HOME_MAX) return NULL;
+	for (int i = home_first(); i < 2; i++) {
+		if (png_is(d, n, HOME_SIZES[i][0], HOME_SIZES[i][1])) return "png";
+		if (jpeg_is(d, n, HOME_SIZES[i][0], HOME_SIZES[i][1])) return "jpeg";
+	}
+	return NULL;
 }
 
 /* what is free in the flash state, bytes; -1 without one: then all of this is gone with the power */
@@ -368,9 +378,9 @@ static long long state_free(void)
 void home_pictures_get(struct sb *b)
 {
 	unsigned char *buf = malloc(HOME_MAX + 1);
-	int pcm30 = is_pcm30();
-	sb_printf(b, "{\"width\":%d,\"height\":%d,\"max_bytes\":%d,\"kept\":%s", pcm30 ? 400 : 800, pcm30 ? 186 : 372, HOME_MAX,
-		  state_free() >= 0 ? "true" : "false");
+	sb_puts(b, "{\"sizes\":[");
+	for (int i = home_first(); i < 2; i++) sb_printf(b, "[%u,%u]%s", HOME_SIZES[i][0], HOME_SIZES[i][1], i < 1 ? "," : "");
+	sb_printf(b, "],\"max_bytes\":%d,\"kept\":%s", HOME_MAX, state_free() >= 0 ? "true" : "false");
 	for (int i = 0; i < 2; i++) {
 		char path[512];
 		home_path(path, sizeof path, i);
@@ -410,8 +420,8 @@ int home_picture_set(const char *body, size_t len, char *err, size_t errcap)
 	long long room;
 	if (!text || !pic) { snprintf(err, errcap, "out of memory"); goto out; }
 	if (json_str(v, ve, text, cap) || (n = b64_decode(text, pic, HOME_MAX)) < 0 || !home_kind(pic, n)) {
-		int pcm30 = is_pcm30();
-		snprintf(err, errcap, "the picture must be a base64 PNG or JPEG of %d x %d pixels, at most %d bytes", pcm30 ? 400 : 800, pcm30 ? 186 : 372, HOME_MAX);
+		const uint32_t *size = HOME_SIZES[home_first()];
+		snprintf(err, errcap, "the picture must be a base64 PNG or JPEG of %u x %u pixels, at most %d bytes", size[0], size[1], HOME_MAX);
 		rc = 400;
 		goto out;
 	}

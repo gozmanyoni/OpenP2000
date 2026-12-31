@@ -114,6 +114,26 @@ mod tests {
         assert_eq!(decode(&long), None, "too long");
     }
 
+    /// 3x2 pixels as the page packs a cut-out car (webui/ui/picture.js): a PNG with a palette
+    /// of 4 bits a pixel, whose colours have an alpha.
+    #[test]
+    fn a_picture_with_a_palette_keeps_its_transparency() {
+        #[rustfmt::skip]
+        let bytes = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 4,
+            3, 0, 0, 0, 111, 90, 123, 41, 0, 0, 0, 9, 80, 76, 84, 69, 0, 0, 0, 250, 250, 250, 200,
+            10, 20, 163, 188, 150, 143, 0, 0, 0, 3, 116, 82, 78, 83, 0, 128, 255, 236, 247, 179, 24,
+            0, 0, 0, 17, 73, 68, 65, 84, 120, 1, 1, 6, 0, 249, 255, 0, 32, 16, 0, 32, 16, 1, 54, 0,
+            97, 228, 183, 151, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let picture = decode(&bytes).unwrap();
+        assert_eq!(picture.dimensions(), (3, 2));
+        for row in picture.rows() {
+            let row: Vec<_> = row.map(|p| p.0).collect();
+            assert_eq!(row, [[200, 10, 20, 255], [0, 0, 0, 0], [250, 250, 250, 128]]);
+        }
+    }
+
     #[test]
     fn a_new_file_and_a_removed_one_are_noticed() {
         let dir = std::env::temp_dir().join(format!("openp2000-home-picture-{}", std::process::id()));

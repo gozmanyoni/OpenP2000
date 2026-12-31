@@ -255,7 +255,7 @@ class Basic(unittest.TestCase):
         self.assertEqual(h["x-frame-options"], "DENY")
         self.assertNotIn(b"https://", text)
         self.assertNotIn(CODE.encode(), text)
-        self.assertLess(len(text), 110 * 1024)	# (64 KiB until the CarPlay cards, 2026-12-16; 80 until the drives, 2026-12-29; 100 until those met the car's name, 2026-12-30: 102,872 bytes)
+        self.assertLess(len(text), 120 * 1024)	# (64 KiB until the CarPlay cards, 2026-12-16; 80 until the drives, 2026-12-29; 100 until those met the car's name, 2026-12-30: 102,872 bytes; 110 until the car's pictures got their own packing, 2026-12-31: 117,129)
 
     def test_info_unpaired(self):
         st, _, j, _ = self.u.req("GET", "/api/info")
@@ -803,8 +803,8 @@ class CarPlaySettings(unittest.TestCase):
         """the owner's pictures of the car on Home: files the UI reads, one for each set of tyres"""
         self.u.pair()
         st, _, j, _ = self.u.req("GET", "/api/home-picture")
-        self.assertEqual((st, j), (200, {"width": 800, "height": 372, "max_bytes": 49152, "kept": False, "summer": None, "winter": None}))
-        summer, winter = self.png(800, 372, 49152), self.jpeg(800, 372, 49152)	# as large as they may be
+        self.assertEqual((st, j), (200, {"sizes": [[650, 302], [400, 186]], "max_bytes": 49152, "kept": False, "summer": None, "winter": None}))
+        summer, winter = self.png(650, 302, 49152), self.jpeg(650, 302, 49152)	# as large as they may be
         st, _, j, _ = self.u.req("POST", "/api/home-picture", {"which": "summer", "image": self.b64(summer)})
         self.assertEqual((st, j["summer"], j["winter"]), (200, {"type": "png", "image": self.b64(summer)}, None))
         st, _, j, _ = self.u.req("POST", "/api/home-picture", {"which": "winter", "image": self.b64(winter)})
@@ -812,13 +812,17 @@ class CarPlaySettings(unittest.TestCase):
         self.assertEqual(self.files(), ["home-summer.img", "home-winter.img"])
         self.assertEqual((self.read("home-summer.img", "rb"), self.read("home-winter.img", "rb")), (summer, winter))
         # what is not a picture of this car's size leaves the saved one
-        for bad in (self.png(400, 186), self.jpeg(400, 186), self.jpeg(372, 800), self.png(800, 372, 49153), self.png(800, 372)[:30],
-                    self.jpeg(800, 372)[:24], b"\xff\xd8\xff\xe0\x00\x00", b"GIF89a" + bytes(100), b""):
+        for bad in (self.png(800, 372), self.jpeg(800, 372), self.jpeg(302, 650), self.png(650, 186), self.png(650, 302, 49153), self.png(650, 302)[:30],
+                    self.jpeg(650, 302)[:24], b"\xff\xd8\xff\xe0\x00\x00", b"GIF89a" + bytes(100), b""):
             self.assertEqual(self.u.req("POST", "/api/home-picture", {"which": "summer", "image": self.b64(bad)})[0], 400, bad[:12])
         for bad in ({}, {"which": "summer"}, {"which": "sedan", "image": None}, {"which": "../x", "image": None}, {"image": self.b64(summer)},
                     {"which": "summer", "image": "!!!!"}, {"which": "summer", "image": 5}):
             self.assertEqual(self.u.req("POST", "/api/home-picture", bad)[0], 400, bad)
         self.assertEqual(self.read("home-summer.img", "rb"), summer)
+        # the smaller size, for one that does not fit in the larger
+        for small in (self.png(400, 186), self.jpeg(400, 186)):
+            self.assertEqual(self.u.req("POST", "/api/home-picture", {"which": "summer", "image": self.b64(small)})[0], 200)
+            self.assertEqual(self.read("home-summer.img", "rb"), small)
         # removed: the built-in one is back; removing it again is no error
         for _ in range(2):
             st, _, j, _ = self.u.req("POST", "/api/home-picture", {"which": "summer", "image": None})
@@ -832,8 +836,8 @@ class CarPlaySettings(unittest.TestCase):
         with open(profile, "w") as f:
             f.write("pcm30\n")
         j = self.u.req("GET", "/api/home-picture")[2]
-        self.assertEqual((j["width"], j["height"]), (400, 186))
-        for size, status in (((400, 186), 200), ((800, 372), 400)):
+        self.assertEqual(j["sizes"], [[400, 186]])
+        for size, status in (((400, 186), 200), ((650, 302), 400)):
             self.assertEqual(self.u.req("POST", "/api/home-picture", {"which": "winter", "image": self.b64(self.jpeg(*size))})[0], status)
 
     def test_driving_side_rewrites_only_its_line(self):
