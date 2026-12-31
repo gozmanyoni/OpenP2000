@@ -3,13 +3,14 @@
 For whoever, or whatever, draws the pictures. Branch: `claude/unified-ui-strategy-c1e2c8`.
 
 Home shows a car above the bar at the bottom. The driver chooses it in Settings > Car > Home picture.
-The sedan there now is a plain drawing, a placeholder. **One picture is needed; two more would be good.**
+**Done on 2026-12-31**: all three pictures below are in place (`ui/assets/README.md` says how they were made).
+This stays as the brief for a replacement.
 
 | File, in `livi/native/crates/livi-ui/ui/assets/` | What | Size |
 | --- | --- | --- |
-| `home-sedan.png` (needed, replaces the placeholder) | a sporty four-door sedan, the default for the BMW | exactly 650 x 302 |
-| `home-summer.png` (optional) | the sports car on summer wheels, sharper than today's 400 x 186 | exactly 800 x 372 |
-| `home-winter.png` (optional) | the same picture, only the wheels differ | exactly 800 x 372 |
+| `home-sedan.png`  | a sporty four-door sedan, the default for the BMW | exactly 650 x 302 |
+| `home-summer.png` | the sports car on summer wheels | exactly 800 x 372 |
+| `home-winter.png` | the same picture, only the wheels differ | exactly 800 x 372 |
 
 ## What every picture must be
 
@@ -31,10 +32,8 @@ The sedan there now is a plain drawing, a placeholder. **One picture is needed; 
 ## Handing them over
 
 1. Replace the files under the same names. Nothing in the code changes for `home-sedan.png`.
-2. Delete `home-sedan.svg`, the placeholder's source.
-3. In `ui/assets/README.md` replace the sentence on the sedan: the tool, the date, the prompt, and that it
+2. In `ui/assets/README.md` replace what is said on the picture: the tool, the date, the prompt, and that it
    is a generated picture of no real car.
-4. For the 800 x 372 pictures: keep Thomas Hack's credit for today's ones in that file's history, and say
-   there who made the new ones.
-5. Look at it: the simulator (`docs/BUILDING.md`) at 1280x480, 800x480, 640x240 and 400x240, dark and light.
-6. Commit with `git commit -s`.
+3. Keep Thomas Hack's credit for the first sports car pictures in that file's history.
+4. Look at it: the simulator (`docs/BUILDING.md`) at 1280x480, 800x480, 640x240 and 400x240, dark and light.
+5. Commit with `git commit -s`.

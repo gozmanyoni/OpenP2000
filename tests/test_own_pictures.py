@@ -53,6 +53,11 @@ class OwnPictures(unittest.TestCase):
         self.assertEqual(self.installed(), ["My Font.ttf", "icons/home.svg"])
         self.assertFalse(self.splash.exists())
 
+    def test_the_sports_car_has_two_sizes(self):
+        for w, h in ((800, 372), (400, 186)):
+            r = self.install(**{"home-summer.png": png(w, h), "home-winter.png": png(w, h)})
+            self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_the_start_picture_has_the_size_of_the_car_s_panel(self):
         for car, w, h in (("cic", 1280, 480), ("pcm30", 400, 240)):
             with self.subTest(car):
@@ -70,7 +75,8 @@ class OwnPictures(unittest.TestCase):
         for files, says in (({}, "no files"), ({"splahs.png": png(400, 240)}, "not one of the names"),
                             ({"icons/house.svg": b"<svg/>"}, "not one of the names"),
                             ({"icons/usb.svg": b"\x89PNG"}, "not an SVG"), ({"a.ttf": b"OTTO"}, "not a TrueType font"),
-                            ({"home-summer.png": png(400, 186)}, "home-winter.png missing")):
+                            ({"home-summer.png": png(400, 186)}, "home-winter.png missing"),
+                            ({"home-summer.png": png(400, 180), "home-winter.png": png(400, 186)}, "is 400x180, not 800x372")):
             with self.subTest(says):
                 r = self.install(**(dict(good, **files) if files else {}))
                 self.assertNotEqual(r.returncode, 0)

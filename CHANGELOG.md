@@ -17,7 +17,7 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 
 - Home is the same on the BMW and the Porsche: a car, and a bar at the bottom with Phone, Media, Vehicle and Settings. On the BMW's wide screen it also shows what is playing, or the gauges when they are on.
 - The phone has one entry. It is called Phone, and CarPlay or Android Auto while one of them runs. On the PCM 3.0 these were two entries.
-- Settings > Car > Home picture chooses the car: Sedan (the BMW's default), Sports car (the PCM 3.0's default, with the Tyres choice) or No car.
+- Settings > Car > Home picture chooses the car: Sedan (the BMW's default), Sports car (the PCM 3.0's default, with the Tyres choice) or No car. The car pictures are new and generated, of no real make.
 - The gauges, the drive recorder, the timers and the fault codes now have a layout for every screen. Where the gauges do not fit beside the phone they are pages under Home > Vehicle > Gauges. They still need car data, which only [the MCU extension](https://github.com/ygoz88/openp2000-mcu) for the BMW CIC passes on, so **the PCM 3.0 does not show Vehicle**.
 - Drive recorder: with a touch panel, New lap and Stop have a button each while it records.
 - All pages have the same top row: Back and the title, the clock, and Home.

@@ -59,7 +59,10 @@ export global Art {
     in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
     // The car on Home (`HomeCar` in the P2000 UI), at the size it is drawn; none: the emblem.
     in property <image> home;
-    out property <length> home-width: Ui.compact ? (Ui.wide ? 330px : min(Ui.width, 400px)) : min(Ui.width - 2 * Ui.margin, 650px);
+    // An opaque picture (a builder's own) fills the small screen, its dark top under the clock;
+    // a cut-out car stays below the clock.
+    in property <bool> home-opaque;
+    out property <length> home-width: Ui.compact ? (Ui.wide || !root.home-opaque ? 330px : min(Ui.width, 400px)) : min(Ui.width - 2 * Ui.margin, 650px);
     // The phones on Home's bar. A platform that has the logos sets
     // them and clears the tint; these are plain icons. `-bar`: at bar-icon's
     // size, as the software renderer scales pictures without smoothing.

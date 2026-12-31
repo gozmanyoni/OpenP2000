@@ -196,7 +196,7 @@ export component HomePage inherits Rectangle {
     property <length> room: root.width - root.gauges;
     property <length> cell-w: self.room / max(1, root.tiles.length);
     property <bool> beside: Ui.wide && root.gauges == 0px;
-    // The picture ends on the bar's line; on 400x240 it is as wide as the screen.
+    // The picture ends on the bar's line; an opaque one is as wide as a 400x240 screen.
     property <length> picture-h: Art.home-width * 186 / 400;
     background: Theme.background;
     if Art.home.width > 0: Image {

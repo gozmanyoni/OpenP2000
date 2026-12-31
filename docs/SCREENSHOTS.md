@@ -26,7 +26,7 @@ All values are made up.
 | --- | --- |
 | <img src="images/ui-home-recording.png" width="420" alt="The Vehicle entry says Recording and has a red dot"> | <img src="images/ui-one-drive-day.png" width="420" alt="Speed over time with a cursor, and six figures"> |
 
-Settings > Car > Home picture: Sedan (above, a placeholder drawing), Sports car, No car.
+Settings > Car > Home picture: Sedan (above), Sports car, No car.
 
 | Sports car | No car |
 | --- | --- |

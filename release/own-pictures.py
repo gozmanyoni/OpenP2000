@@ -19,9 +19,11 @@ import sys
 K612 = "kernel-boot/k612"
 SPLASH = K612 + "/branding/local/splash.oms"
 UI = "native/crates/livi-ui/ui/assets/local"
-PICTURES = {"home-sedan.png": (650, 302), "home-summer.png": (400, 186), "home-winter.png": (400, 186),
+PICTURES = {"home-sedan.png": (650, 302), "home-summer.png": (800, 372), "home-winter.png": (800, 372),
             "carplay.png": (60, 60), "android-auto.png": (60, 60),
             "carplay-icon-120.png": (120, 120), "carplay-icon-180.png": (180, 180), "carplay-icon-256.png": (256, 256)}
+# The size these had first; a picture that fills the 400x240 screen.
+SMALL = {"home-summer.png": (400, 186), "home-winter.png": (400, 186)}
 # What livi-ui/build.rs puts in place of LIVI's icons (LOCAL_ICONS, BAR_ICONS)
 ICONS = """adjust airplay android arrow-head-down arrow-head-left arrow-head-right arrow-head-up bluetooth camera check
 configurate coupe delete external folder globe home information lock logo-android-auto logo-apple-carplay microphone mobile
@@ -61,7 +63,7 @@ def problem(src, name, splash):
     if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
         return "is not a PNG"
     got = struct.unpack(">II", data[16:24])
-    return None if got == size else "is %dx%d, not %dx%d" % (got + size)
+    return None if got in (size, SMALL.get(name)) else "is %dx%d, not %dx%d" % (got + size)
 
 
 def main(argv):

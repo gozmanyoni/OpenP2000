@@ -772,14 +772,17 @@ fn set_home_picture(ui: &AppWindow) {
         (Picture::None, _) => None,
     };
     let art = ui.global::<Art>();
+    let image = load(bytes).filter(|i| i.width() > 0);
+    let opaque = image.as_ref().is_some_and(|i| i.pixels().all(|p| p.0[3] == 255));
+    art.set_home_opaque(opaque);
     let width = (art.get_home_width() * ui.window().scale_factor()).round() as u32;
-    let image = load(bytes).filter(|i| i.width() > 0).map(|image| {
+    let image = image.map(|image| {
         let height = (image.height() * width + image.width() / 2) / image.width();
         if image.dimensions() == (width, height) {
             return picture(&image, None);
         }
         // (a studio's dark ground ends at the screen's edges only on the screen it is made for)
-        picture(&if image.pixels().all(|p| p.0[3] == 255) { faded(image) } else { image }, Some((width, height)))
+        picture(&if opaque { faded(image) } else { image }, Some((width, height)))
     });
     art.set_home(image.unwrap_or_default());
 }

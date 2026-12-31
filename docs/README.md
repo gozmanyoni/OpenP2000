@@ -19,7 +19,7 @@ tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 | [Roadmap](ROADMAP.md) | What comes next. |
 | [Testers](TESTERS.md) | Testing on your own unit and writing a useful report. |
 | [Screenshots](SCREENSHOTS.md) | The UI and the web interface. |
-| [Graphics brief](graphics-brief.md) | The car pictures Home still needs. |
+| [Graphics brief](graphics-brief.md) | What the car pictures on Home must be. |
 | [Linux 6.12 and the OpenP2000 system](KERNEL_612.md) | What runs on the unit, the dated results from each session on the unit, the plan and the open points. It is a log: later sections supersede earlier ones. |
 | [Linux 4.19](KERNEL_419.md) | The earlier stage: the 4.19 diagnostic kernel and why 6.12 was chosen. |
 | [Install guide](INSTALL.md) | Installing a release from a USB stick: what you need, checking the download, flashing, the first start, updating. |
