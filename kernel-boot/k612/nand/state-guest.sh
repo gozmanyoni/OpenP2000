@@ -325,6 +325,15 @@ verify_files() {	# every committed file holds its last committed value or the on
 	find /s -type f -exec cat {} + > /dev/null 2>&1 || badn=$((badn + 1))
 	[ $badn = 0 ]
 }
+# The kernel's UBI and UBIFS errors since the last "dmesg -c". Not one: "ubifs_scan: bad node" right
+# before "recovered master node": the cut hit one of UBIFS's two copies of it, and it took the other.
+mount_errors() {
+	dmesg | grep -E 'UBIFS|UBI error' | awk '
+		held != "" { if ($0 !~ /recovered master node from LEB/) print held; held = "" }
+		/UBIFS error.*ubifs_scan: bad node/ { held = $0; next }
+		/UBIFS error|UBI error/ { print }
+		END { if (held != "") print held }'
+}
 cuts() {	# cuts KIND: CYCLES cut cycles
 	kind=$1; cut_seen=0; I=0; : > /tmp/committed; : > /tmp/inflight
 	tool up p2000-state 2 p2000-state > /dev/null; mount -t ubifs -o sync ubi2:p2000-state /s
@@ -349,9 +358,9 @@ cuts() {	# cuts KIND: CYCLES cut cycles
 		if [ $rc = 0 ] && [ $urc = 0 ] && mount -t ubifs -o sync ubi2:p2000-state /s; then
 			sync
 			if verify_files; then
-				errs=$(dmesg | grep -c -E "UBIFS error|UBI error")
-				[ "$errs" = 0 ] && ok "cycle $c: $([ $pc -gt 0 ] && echo "power cut ($(grep -o -m1 -E 'failing in [a-zA-Z ]+LEB [0-9]+|power cut when writing [A-Z]+ header' /tmp/cut-$kind-$c.log))" || echo "no cut within 100 s") after $I writes; re-attached, mounted ($(dmesg | grep -q 'recovery needed' && echo 'UBIFS recovery ran' || echo 'no recovery needed')), self-checks clean, $(cut -d' ' -f1 /tmp/committed | sort -u | wc -l) files hold a value written whole" ||
-					bad "cycle $c: $errs UBI/UBIFS errors after the remount: $(dmesg | grep -E 'UBIFS error|UBI error' | head -n 3 | tr '\n' '|')"
+				errs=$(mount_errors | grep -c .)
+				[ "$errs" = 0 ] && ok "cycle $c: $([ $pc -gt 0 ] && echo "power cut ($(grep -o -m1 -E 'failing in [a-zA-Z ]+LEB [0-9]+|power cut when writing [A-Z]+ header' /tmp/cut-$kind-$c.log))" || echo "no cut within 100 s") after $I writes; re-attached, mounted ($(dmesg | grep -q 'recovery needed' && echo "UBIFS recovery ran$(dmesg | grep -q 'recovered master node' && echo ', master node from its other copy')" || echo 'no recovery needed')), self-checks clean, $(cut -d' ' -f1 /tmp/committed | sort -u | wc -l) files hold a value written whole" ||
+					bad "cycle $c: $errs UBI/UBIFS errors after the remount: $(mount_errors | head -n 3 | tr '\n' '|')"
 			else
 				bad "cycle $c: FILES WRONG after the cut"
 			fi

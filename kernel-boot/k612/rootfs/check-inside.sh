@@ -146,15 +146,24 @@ for c in "bluetoothd --version" "bluetoothctl --version" "btmgmt -v" "pipewire -
 done
 
 echo "== unresolved dependencies (ldd over every ELF file)"
-n=0
-missing=0
+# has_interp FILE: it names a program interpreter (PT_INTERP, 3). A static program has none and
+# nothing to resolve; ldd's "ld.so --verify" crashes on openp2000-ui under qemu, or never returns.
+has_interp() {
+	set -- "$1" $(od -An -tu4 -j28 -N4 "$1") $(od -An -tu2 -j42 -N4 "$1")	# e_phoff, e_phentsize, e_phnum (ELF32)
+	[ $# = 4 ] && od -An -v -tu4 -j"$2" -N$(($3 * $4)) "$1" |
+		awk -v size=$(($3 / 4)) '{ for (i = 1; i <= NF; i++) if (n++ % size == 0 && $i == 3) found = 1 } END { exit !found }'
+}
+: > /tmp/ldd.static
 find /usr /opt -type f \( -perm /111 -o -name '*.so*' \) 2>/dev/null | while read -r f; do
 	[ "$(head -c4 "$f" 2>/dev/null | od -An -c | tr -d ' ')" = '177ELF' ] || continue
+	# a library has no interpreter either, but may miss others: only programs are skipped
+	case ${f##*/} in *.so | *.so.*) ;; *) has_interp "$f" || { echo "$f" >> /tmp/ldd.static; continue; } ;; esac
 	ldd "$f" 2>&1 | grep -q 'not found' && echo "NOTFOUND $f: $(ldd "$f" 2>&1 | grep 'not found' | tr -d '\t' | tr '\n' ' ')"
 done > /tmp/ldd.out
 # ldd cannot see these two (private systemd lib via RUNPATH, libcaca's optional GL driver); identical in the untrimmed image
 grep -v -E 'systemd/libsystemd-core-257.so|caca/libgl_plugin' /tmp/ldd.out > /tmp/ldd.real || true
 if [ -s /tmp/ldd.real ]; then cat /tmp/ldd.real; bad "unresolved dependencies"; else ok "no 'not found' in ldd of any ELF"; fi
+echo "static programs, nothing to resolve: $(tr '\n' ' ' < /tmp/ldd.static)"
 echo "ELF files checked: $(find /usr /opt -type f \( -perm /111 -o -name '*.so*' \) 2>/dev/null | wc -l) candidates"
 
 echo "== CarPlay services support (research/rootfs-carplay-deps.md)"
