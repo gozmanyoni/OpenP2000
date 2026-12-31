@@ -1,8 +1,35 @@
-# OpenP2000 software platform
+# OpenP2000's interface
 
-`openp2000-ui` runs the existing native Slint screens without winit, Wayland,
-phone services or vehicle services. The default target is the BMW CIC wide
-1280×480 profile; `--width` and `--height` select another explicit size.
+`openp2000-ui` is the program that draws the unit's screens, with Slint and without winit or Wayland.
+What differs between the cars is not here but in `../openp2000-cars`, a folder for each brand.
+
+## Where things are
+
+| Folder | What is in it |
+| --- | --- |
+| `src/run.rs` | the main loop: what comes in from core, the MCU and the panel |
+| `src/controller.rs`, `navigation.rs` | the state shared by the pages; pages, knob, Back |
+| `src/features/` | a folder for each feature: `phone`, `media`, `vehicle`, `settings`, `setup`, `reverse` |
+| `src/services/` | the unit around it: core's connection, the MCU, clock, night, logs |
+| `src/display/` | framebuffer, touch, input, pictures |
+| `src/checks/` | what `--check` goes through, by feature |
+| `../livi-ui/ui/openp2000/` | the screens (Slint) |
+| `../livi-ui-model/src/settings/openp2000/` | the rows of the settings and their files |
+| `../openp2000-cars/` | the cars: messages, what a car offers, engines, look |
+
+The gauges' page (`features/vehicle`) has the form the other features are to get, one at a time:
+
+1. `state.rs`: the state, what can happen (`Event`), what follows (`Effect`). Only `reduce` changes it.
+2. `view_model.rs`: what the page shows, made of the state and `services/env.rs`.
+3. `bind.rs`: gives that to Slint, and only what is new.
+4. `control.rs`: turns input into events and carries out the effects.
+
+For another car: `../openp2000-cars/src/lib.rs` says what it needs. Code here never asks which car it is, but
+what the car's decoder offers (`Offers`) and what its profile says.
+
+## Running it
+
+The default target is the BMW CIC's 1280x480; `--car`, `--width` and `--height` select another.
 
 ```sh
 cargo build --offline --manifest-path native/Cargo.toml -p openp2000-ui
@@ -45,7 +72,7 @@ and key release does not duplicate navigation.
 ## Touch
 
 The MCU listener's touch lines work in `--interactive` and `--core`
-(`openp2000/touch.rs`):
+(`src/display/touch.rs`):
 
 ```json
 {"signal":"touch","pressed":true,"x":32512,"y":32512}
@@ -61,7 +88,7 @@ passed to a phone session yet.
 
 ### Calibration (small panel only)
 
-Four crosses, then a fifth to prove the result (`openp2000/calibrate.rs`,
+Four crosses, then a fifth to prove the result (`src/features/setup/calibrate.rs`,
 `ui/touch_calibration.slint`). They read the raw values, so it does not matter
 how wrong the matrix in use is; that one stays until the fifth cross is hit
 with the new one. Refused, from the first cross again: touches that do not lie
@@ -110,7 +137,7 @@ and Right turn the knob, Enter pushes it, Escape is Back.
 
 ## Home screen
 
-The same on every screen (`ui/home.slint`): the clock and the connections, a picture of a car, and
+The same on every screen (`ui/openp2000/home.slint`): the clock and the connections, a picture of a car, and
 a bar with every destination in the order of `AppWindow.home-tiles`: **Phone** (named CarPlay or
 Android Auto while one of them runs; opens the projection page), **Media**, **Vehicle** (only with an
 MCU that passes on the car's data; "Recording" with a red dot while a drive is recorded) and
@@ -141,7 +168,7 @@ Only 1280x480 and 400x240 have a car's profile. The others are for the simulator
 
 With the phone as the only source the page is the phone's now playing. With a
 USB drive, a USB DAB+ receiver or the AirPlay switch on (Settings > Media)
-it is a list of the sources (`openp2000/media.rs`), and it opens on the one
+it is a list of the sources (`src/features/media/menu.rs`), and it opens on the one
 that plays. A drive opens as folders, a radio as its stations, AirPlay as a
 page that says how to connect. Back leads one step up and Home from the list.
 A list holds only the rows on the screen, so a knob step repaints two rows
@@ -168,9 +195,9 @@ went wrong, and what plays has the red line of a lit tile. Now playing has the
 layout of the phone's page. The other pages are the same.
 
 `openp2000-window --demo` has a phone that plays, a made-up stick and receiver
-(`openp2000/media_demo.rs`): folders open and songs seem to play.
+(`src/features/media/demo.rs`): folders open and songs seem to play.
 
-`--check` drives these pages on made-up core states (`openp2000/media_checks.rs`).
+`--check` drives these pages on made-up core states (`src/features/media/checks.rs`).
 No drive, receiver, phone or video layer is involved.
 
 ## Settings pages
@@ -188,17 +215,17 @@ icon unless the build finds the logos in `ui/assets/local/` (not in the reposito
 Home shows the clock and the connections over the picture (a phone in CarPlay or
 Android Auto, a phone's hands-free link, a USB stick with music; dimmed while
 there is none, as on the original system). Every other page has a top row
-(`ui/top_bar.slint`): Back and the title on the left, the clock in the middle and
+(`ui/openp2000/top_bar.slint`): Back and the title on the left, the clock in the middle and
 a Home button on the right. Back stays white with the knob on it; no item of the
 page is marked then. What is seen ends 12 pixels from the edges, as the content does (`Ui.margin`). A list longer
 than the page has up and down buttons beside the clock, which move four rows; the row
 itself does not scroll. Settings > Connections (LIVI's Devices) has a bin on each
 phone, an open icon on the CarPlay row and one full-width "Forget all"; without
 phones it shows the card the CarPlay and Android Auto pages have
-(`ui/notice.slint`). Buttons and switches are flat square tiles, lighter and
+(`ui/openp2000/notice.slint`). Buttons and switches are flat square tiles, lighter and
 with a red line at the bottom while on, touched or under the knob
-(`ui/tile.slint`); page titles have no line under them.
-The first-start setup is `ui/setup_compact.slint`. The accent is red unless
+(`ui/openp2000/tile.slint`); page titles have no line under them.
+The first-start setup is `ui/openp2000/setup_compact.slint`. The accent is red unless
 `OPENP2000_ACCENT` says otherwise. `--check` at 400x240 also opens every item by
 knob and touch and uses the top row's buttons (`compact-*.png`).
 
@@ -320,7 +347,7 @@ restarts and runs as a stand-alone UI while there is no core.
   `--keep-black` writes them as rendered. Pixel rows the partial repaint
   leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
   frame.
-- The settings pages show core's state (`openp2000/core_state.rs`): Settings >
+- The settings pages show core's state (`src/services/core_state.rs`): Settings >
   Connections lists the paired phones (see below), and what is changed on a page
   goes to core as `setConfig`. The home page's
   track title follows `nowPlaying`. Without a core the stand-alone state is
@@ -332,7 +359,7 @@ restarts and runs as a stand-alone UI while there is no core.
 - A key's release goes to the side its press went to, also when the page
   changed in between.
 - The listener's reversing lines show the reverse view over everything,
-  the phone's page included (`openp2000/reverse.rs`, `ui/reverse.slint`); see
+  the phone's page included (`src/features/reverse/view.rs`, `ui/openp2000/reverse.slint`); see
   below. While it is shown, key presses for the UI are dropped. Only while
   "Automatic on reverse gear" (core's `autoSwitchOnReverse`, default on) is
   on: off, reverse gear leaves the page as it is, and turning it off while
@@ -341,7 +368,7 @@ restarts and runs as a stand-alone UI while there is no core.
 ## Drive recorder
 
 Home > Vehicle > Record, on every screen, with an MCU that passes on the car's messages
-(`openp2000/drives.rs`, `drives_ui.rs`, `laps.rs`, `timers.rs`, `ui/drives.slint`). Nothing is
+(`src/features/vehicle/drives.rs`, `drives_ui.rs`, `laps.rs`, `timers.rs`, `ui/openp2000/drives.slint`). Nothing is
 recorded until Record is pushed there.
 
 - The page shows speed, engine speed, estimated power, acceleration, temperatures and laps. A push
@@ -366,7 +393,7 @@ recorded until Record is pushed there.
 When a phone pairs, BlueZ asks the helper's agent, the helper asks core, and
 core publishes the request as `interaction` (`pairing`: the phone's name and
 the six-digit code) until it gets `AnswerPairing` back. The UI shows LIVI's
-own pairing page over the page in front (`openp2000/pairing.rs`, words and
+own pairing page over the page in front (`src/features/phone/pairing.rs`, words and
 choices from `livi_ui_model::interaction`): turning the knob moves between
 Decline and Pair, pushing chooses, Back declines, touch takes the buttons. It
 closes when it is answered or when core closes the request, and the page it
@@ -382,7 +409,7 @@ declined after 10 s: no phone could pair from the screen.
 ## Settings > Connections
 
 LIVI's Devices page, named Connections on the P2000 (`profile::LABELS`), drawn by
-`openp2000/phones.rs` from the same state publish as before:
+`src/features/phone/phones.rs` from the same state publish as before:
 
 - the list: each phone core knows, by name (with "· Connected" while it
   has a session) and a "Forget" button; then, while a phone has a session,
@@ -444,7 +471,7 @@ The view costs nothing while reverse is off: it does not exist, and steering
 or radar lines then draw nothing; they are applied when it comes on. On, a
 frame is drawn only when the guidelines, a zone or an obstacle actually
 change, and only those paths' boxes are redrawn: every computed path is
-sent in a tight box (`PathBox` in `openp2000/reverse.rs`), as the software
+sent in a tight box (`PathBox` in `src/features/reverse/view.rs`), as the software
 renderer rasterises a path over its whole box.
 
 Radar values seen near a wall behind the car: bytes 4..7 `03 02 03 02`,

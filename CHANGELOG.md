@@ -18,14 +18,15 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 - Home is the same on the BMW and the Porsche: a car, and a bar at the bottom with Phone, Media, Vehicle and Settings. On the BMW's wide screen it also shows what is playing, or the gauges when they are on.
 - The phone has one entry. It is called Phone, and CarPlay or Android Auto while one of them runs. On the PCM 3.0 these were two entries.
 - Settings > Car > Home picture chooses the car: Sedan (the BMW's default), Sports car (the PCM 3.0's default, with the Tyres choice) or No car. The car pictures are new and generated, of no real make.
-- The gauges, the drive recorder, the timers and the fault codes now have a layout for every screen. Where the gauges do not fit beside the phone they are pages under Home > Vehicle > Gauges. They still need car data, which only [the MCU extension](https://github.com/ygoz88/openp2000-mcu) for the BMW CIC passes on, so **the PCM 3.0 does not show Vehicle**.
+- The gauges, the drive recorder, the timers and the fault codes now have a layout for every screen. Where the gauges do not fit beside the phone they are pages under Home > Vehicle > Gauges. They need an MCU application that passes on the car's data, such as [the MCU extension](https://github.com/ygoz88/openp2000-mcu) for the BMW CIC; without one there is no Vehicle.
 - Drive recorder: with a touch panel, New lap and Stop have a button each while it records.
 - All pages have the same top row: Back and the title, the clock, and Home.
 - Media: with the knob on shuffle or repeat, the icon now shows whether it is on.
 - For builders: the simulator also runs its checks at 800x480, 640x240 and 480x240. Your own sedan is `home-sedan.png` in `ASSETS`.
-- PCM 3.0 screen: the knob goes through a page in the order of the screen: Back, Home, then the page's items. A page opens on its first item, and the knob now also reaches Home. Going back in Settings leads to the row and scroll position you left. Back, Home and the car button turn red under the knob. *Offline, not confirmed on the car.*
+- PCM 3.0 screen: the knob goes through a page in the order of the screen: Back, Home, then the page's items. A page opens on its first item, and the knob now also reaches Home. Going back in Settings leads to the row and scroll position you left. Back and Home turn red under the knob. *Offline, not confirmed on the car.*
 - PCM 3.0 screen: the equalizer clearly shows which band the knob is setting, and its value. *Offline, not confirmed on the car.*
-- PCM 3.0 screen, only with an MCU application that passes on the car's messages: a car button on Home opens a page with oil temperature, oil pressure, coolant (a guess), gear and battery, and the clock is the car's own, without a phone. *Offline, not confirmed on the car.*
+- Vehicle on the PCM 3.0, only with an MCU application that passes on the car's messages: two pages with oil temperature, oil pressure, coolant (a guess), gear and battery, and the clock is the car's own, without a phone. Nothing of it goes to the phone. *Offline, not confirmed on the car.*
+- For developers: the interface is a crate of its own (`openp2000-ui`, no longer an example of `livi-ui`), and what differs between the cars is in `openp2000-cars`, a folder for each brand.
 
 ## 0.14.3 (2026-12-31)
 
