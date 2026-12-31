@@ -161,7 +161,6 @@ pub(crate) fn run_with_core(
     // What the car's messages mean, once the MCU has said which car it is.
     let mut car: Option<Box<dyn cardata::Decoder>> = None;
     let mut asker = mcu::Asker::default();
-    let mut porsche_asker = mcu::Asker::default();
     let mut fault_asker = faults::Asker::default();
     // the MCU can keep a button from the car's own head unit
     let mut holds = Holds::None;
@@ -287,7 +286,7 @@ pub(crate) fn run_with_core(
                     .chain(controller.media_wait())
                     .chain(warnings.wait(waited_from))
                     .chain(controller.drives_wait(ui))
-                    .chain(controller.porsche_wait(ui))
+                    .chain(controller.vehicle.clock.map(|clock| clock.next_minute(waited_from)))
                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
             }) {
                 Ok(msg) => msg,
@@ -364,7 +363,6 @@ pub(crate) fn run_with_core(
                 let mut c = controller.borrow_mut();
                 c.drives_live(ui, now);
                 c.gauges_live(ui, now);
-                c.porsche_shows(ui, now);
             }
             Msg::InputClosed if exit_with_input => break,
             Msg::InputClosed => {
@@ -418,15 +416,14 @@ pub(crate) fn run_with_core(
                     tell_night(&client, night.heard(on));
                     continue;
                 }
-                // (to all else it stays another car's MCU: no gauges, no setup)
-                if porsche::speaks(&event) && ui.global::<Ui>().get_compact() {
-                    owed |= controller.borrow_mut().porsche_fitted(ui);
-                    porsche_asker.follow(mcu::Wish { list: porsche::list(), ..mcu::Wish::default() });
-                }
                 if let Some((mcu, decoder)) = cardata::mcu(&event) {
                     // (one that says it again: what is known stays)
                     if car.is_none() || decoder.is_none() {
                         car = decoder;
+                    }
+                    let offers = car.as_ref().map(|car| car.offers());
+                    if let Some(offers) = offers {
+                        telemetry_setting::set_offers(offers);
                     }
                     holds = cardata::holds(&event);
                     if telemetry_setting::set_holds(holds) && mcu == telemetry_setting::Mcu::Ready {
@@ -437,7 +434,7 @@ pub(crate) fn run_with_core(
                         if c.mcu != mcu {
                             println!("[ui] the MCU is a modified one: {mcu:?} ({event})");
                         }
-                        c.mcu_asks = faults::fitted(&event);
+                        c.mcu_asks = faults::fitted(&event) && offers.is_some_and(|has| has.faults);
                         let new = c.mcu_heard(ui, mcu, &cardata::build(&event));
                         if welcomed {
                             if new {
@@ -457,13 +454,7 @@ pub(crate) fn run_with_core(
                 }
                 let now = std::time::Instant::now();
                 let message = cardata::Message::read(&event, came);
-                if let Some(message) = &message && controller.borrow().porsche.is_some() {
-                    let news = message.is_some_and(|m| controller.borrow_mut().porsche_hears(ui, &m, now));
-                    // (under the camera's picture nothing of it is seen)
-                    if !news || reversing.on() {
-                        continue;
-                    }
-                } else if let Some(message) = message {
+                if let Some(message) = message {
                     let (Some(decoder), Some(message)) = (&mut car, message) else {
                         continue;
                     };
@@ -511,11 +502,11 @@ pub(crate) fn run_with_core(
                     // The gauges draw it on their own layer: no frame here.
                     let board = if on { controller.borrow_mut().drives.board(now) } else { timers::Board::default() };
                     gauges.hear(car.readings(), board);
-                    let live = live | controller.borrow_mut().gauges_live(ui, now);
+                    let live = live | controller.borrow_mut().vehicle_hears(ui, car.readings(), board, car.clock(), now);
                     if news != cardata::News::All && !live {
                         continue;
                     }
-                    if welcomed && let Some(core) = &client {
+                    if car.offers().phone && welcomed && let Some(core) = &client {
                         let clock = Some(clock::now_ms()).filter(|ms| *ms >= clock::PLAUSIBLE * 1000);
                         let news = [car_feed.changed(&car.readings(), car.tank(), now), car_feed.offer(car.phone(now, clock))];
                         for values in news.into_iter().flatten() {

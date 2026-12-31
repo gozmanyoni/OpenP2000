@@ -45,14 +45,16 @@ mod run;
 mod run_tests;
 mod services;
 
-use openp2000_cars::{decoder as cardata, porsche::can as porsche, profile as car_profile};
+use openp2000_cars::{decoder as cardata, profile as car_profile};
 use display::{artwork, notice, picture_mark, spinner, touch};
-use services::{clock, core_link, core_state, frame_log, night, night_wire, mcu, trace};
+use services::{clock, core_link, core_state, frame_log, night, night_wire, env, mcu, trace};
 use features::media::{bind as media_ui, checks as media_checks, demo as media_demo, menu as media};
 use features::phone::{connecting, pairing, phones};
 use features::reverse::{camera_bar, view as reverse};
 use features::setup::{calibrate, flow as setup};
-use features::vehicle::{drives, drives_bind as drives_ui, faults, gauges as telemetry, laps, timers, wheel};
+use env::Env;
+use features::vehicle::state::{self as vehicle, Effect, Event, GAUGES_STEP};
+use features::vehicle::{bind, view_model, drives, drives_bind as drives_ui, faults, gauges as telemetry, laps, timers, wheel};
 
 use checks::*;
 use controller::*;
@@ -439,11 +441,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (weak, c) = (ui.as_weak(), controller.clone());
     ui.global::<GaugesState>().on_next(move || {
         if let Some(ui) = weak.upgrade() {
-            let mut c = c.borrow_mut();
-            if c.drive_pages.turn_gauges(true).is_none() {
-                c.drive_pages.gauges_from(true);
-            }
-            c.enter_main(&ui);
+            c.borrow_mut().tap_gauges(&ui);
         }
     });
     // Touching an option of a choice (Tyres, Gear, ...) or a number's minus and plus.
@@ -526,14 +524,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_prev(media(controller.clone(), MediaControl::Prev));
     ui.on_play_pause(media(controller.clone(), MediaControl::PlayPause));
     ui.on_next(media(controller.clone(), MediaControl::Next));
-    let weak = ui.as_weak();
-    let c = controller.clone();
-    ui.global::<CarState>().on_open(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<Focus>().set_main_index(ui.get_home_tiles().row_count() as i32);
-            c.borrow_mut().activate(&ui);
-        }
-    });
     let (c, weak) = (controller.clone(), ui.as_weak());
     ui.on_page_chosen(move |page| {
         if let Some(ui) = weak.upgrade() {

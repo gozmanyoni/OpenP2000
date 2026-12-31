@@ -222,7 +222,8 @@ impl Controller {
             s.set_kind(ScreenKind::Drives);
             let now = std::time::Instant::now();
             self.drive_pages.open(ui, key, &mut self.drives, now);
-            return self.drive_pages.show(ui, 0, &mut self.drives, now);
+            self.step_vehicle(Event::Opened { wide: ui.global::<Ui>().get_wide() }, now);
+            return self.show_drives(ui, 0);
         }
         let Some(screen) = self
             .settings()

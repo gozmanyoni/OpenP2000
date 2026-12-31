@@ -4,74 +4,6 @@
 
 use crate::*;
 
-/// The Car page: its button on Home is there once the MCU has said that it passes on
-/// the car's messages; the knob and a finger open it, and it shows what the car says.
-pub(crate) fn car_page_checks(
-    ui: &AppWindow,
-    c: &Rc<RefCell<Controller>>,
-    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let f = ui.global::<Focus>();
-    let state = ui.global::<CarState>();
-    let tiles = ui.get_home_tiles().row_count() as i32;
-    let (button, home) = ((20.0, 18.0), (ui.global::<Ui>().get_width() - 20.0, 18.0));
-    let turn_past = || -> Result<(), String> {
-        tap(ui, "Home")?;
-        (0..tiles + 2).try_for_each(|_| tap(ui, "Right"))
-    };
-    turn_past()?;
-    assert_eq!(f.get_main_index(), tiles - 1, "no button without such an MCU");
-    touch_at(ui, button.0, button.1);
-    assert_eq!(ui.get_page(), Page::Home);
-    assert!(c.borrow_mut().porsche_fitted(ui) && !c.borrow_mut().porsche_fitted(ui), "a frame for the first word only");
-    turn_past()?;
-    assert_eq!(f.get_main_index(), tiles - 1, "not after the last tile");
-    tap(ui, "Home")?;
-    assert_eq!(f.get_main_index(), 0, "Home starts on its first tile");
-    tap(ui, "Left")?;
-    tap(ui, "Left")?;
-    assert_eq!(f.get_main_index(), tiles, "before the first tile, as on the screen");
-    tap(ui, "Right")?;
-    assert_eq!(f.get_main_index(), 0);
-    tap(ui, "Left")?;
-    capture("compact-home-car")?;
-    tap(ui, "Enter")?;
-    assert_eq!((ui.get_page(), f.get_main_index()), (Page::Car, 0));
-    assert!(state.get_bars().iter().all(|b| b.value == "–") && state.get_values().iter().all(|v| v.value == "–"));
-    let now = std::time::Instant::now();
-    let hear = |id: u32, d: [u8; 8]| {
-        let line = json!({"signal": "can", "bus": 0, "id": id, "age": 0, "d": d});
-        let message = cardata::Message::read(&line, now).flatten().expect("a message");
-        c.borrow_mut().porsche_hears(ui, &message, now)
-    };
-    let engine = [0, 0x80, 113, 128, 0, 155, 85, 40];
-    assert!(hear(0x311, engine) && !hear(0x311, engine), "a frame for news only");
-    assert!(hear(0x211, [0xbc, 0x10, 0x80, 0, 0x58, 0xd0, 0x70, 0]));
-    let shown: Vec<_> = state.get_bars().iter().map(|b| b.value).chain(state.get_values().iter().map(|v| v.value)).collect();
-    assert_eq!(shown, ["95 °C", "3.4 bar", "–", "P", "–", "14.2 V"]);
-    let clock = ui.get_clock();
-    assert!(hear(0x301, [0x96, 3, 0, 0, 13, 58, 4, 0]) && ui.get_clock() == "13:58", "the car's time");
-    capture("compact-car")?;
-    assert!(hear(0x311, [0, 0x80, 113, 128, 0, 185, 85, 40]) && state.get_bars().iter().next().is_some_and(|b| b.hot));
-    capture("compact-car-hot")?;
-    tap(ui, "Enter")?;
-    assert_eq!(ui.get_page(), Page::Home, "a push leads Home");
-    assert!(!hear(0x311, engine), "nothing to draw on Home");
-    touch_at(ui, button.0, button.1);
-    assert_eq!(ui.get_page(), Page::Car, "touched");
-    assert_eq!(state.get_bars().iter().next().map(|b| b.value), Some("95 °C".into()), "what came meanwhile");
-    touch_at(ui, 30.0, 18.0);
-    assert_eq!(ui.get_page(), Page::Car, "the title is no way back");
-    touch_at(ui, home.0, home.1);
-    assert_eq!(ui.get_page(), Page::Home, "the top row's Home");
-    // As before for the checks after this one.
-    c.borrow_mut().porsche = None;
-    state.set_fitted(false);
-    ui.set_clock(clock);
-    tap(ui, "Home")?;
-    Ok(())
-}
-
 /// The knob's order on the small panel (`Controller::small_order`): a page starts on its first
 /// item, before that are Home and Back; the way back leads to the row and the scroll position the
 /// page was left with; a finger takes the light off the top row. From and back to Home.
@@ -211,7 +143,7 @@ pub(crate) fn compact_checks(
     tap(ui, "Home")?;
     touch_at(ui, width / 2.0, height / 3.0);
     assert_eq!(ui.get_page(), Page::Home);
-    car_page_checks(ui, c, capture)?;
+    gauges_only_checks(ui, c, capture)?;
     small_order_checks(ui, c, capture)?;
     // From Settings itself Back on Connections leads to Settings.
     tap(ui, "Home")?;

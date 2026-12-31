@@ -385,13 +385,9 @@ pub fn vehicle() -> Option<Node> {
         return None;
     }
     let engine = telemetry::engine().map(|e| e.key);
-    let mut rows = Vec::new();
-    let recorder = telemetry::drives_fitted();
-    if recorder {
-        rows.extend(drives::pages());
-    }
+    let mut rows = drives::pages();
     with(|s| if s.fitted { rows.push(page(s, engine)) });
-    if recorder {
+    if telemetry::drives_fitted() {
         rows.extend(drives::delete());
     }
     (!rows.is_empty()).then(|| Node::route(VEHICLE, Label::plain("Vehicle"), rows).icon("car"))
@@ -399,7 +395,7 @@ pub fn vehicle() -> Option<Node> {
 
 /// Home has a Vehicle entry.
 pub fn has_vehicle() -> bool {
-    telemetry::drives_fitted() || fitted()
+    telemetry::gauges_fitted() || telemetry::drives_fitted() || fitted()
 }
 
 pub fn is_vehicle(node: &Node) -> bool {

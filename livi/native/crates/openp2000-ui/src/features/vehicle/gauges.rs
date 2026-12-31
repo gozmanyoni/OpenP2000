@@ -62,10 +62,10 @@
 use std::cell::OnceCell;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::cardata::{Readings, at};
+use crate::cardata::{Gear, Readings, at};
 use crate::timers::{Board, Stage, tenths as shown_tenths};
 use livi_ui_model::settings::drives::recording;
 use livi_ui_model::settings::telemetry::{Blower, Side, blower as fitted_blower, demo as made_up, engine as chosen_engine};
@@ -80,23 +80,26 @@ const LOG_EVERY: u32 = 30 * HZ;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Values {
-    rpm: Option<f32>,
-    oil: Option<f32>,
-    coolant: Option<f32>,
-    power: Option<f32>,
-    torque: Option<f32>,
-    outside: Option<f32>,
-    battery: Option<f32>,
-    throttle: Option<f32>,
-    fuel: Option<f32>,
-    range: Option<f32>,
+    pub rpm: Option<f32>,
+    pub oil: Option<f32>,
+    pub coolant: Option<f32>,
+    pub power: Option<f32>,
+    pub torque: Option<f32>,
+    /// The oil's, bar.
+    pub pressure: Option<f32>,
+    pub gear: Option<Gear>,
+    pub outside: Option<f32>,
+    pub battery: Option<f32>,
+    pub throttle: Option<f32>,
+    pub fuel: Option<f32>,
+    pub range: Option<f32>,
     /// Estimated; only with a compressor.
-    boost: Option<f32>,
+    pub boost: Option<f32>,
     /// The car says that its engine stands still.
-    off: bool,
+    pub off: bool,
     /// The car says that a tyre is flat. Which one it does not say.
-    flat: bool,
-    board: Board,
+    pub flat: bool,
+    pub board: Board,
 }
 
 impl Values {
@@ -112,6 +115,8 @@ impl Values {
             coolant: engine(car.coolant),
             power: rpm.zip(torque).map(|(rpm, torque)| power(rpm, torque)),
             torque,
+            pressure: engine(car.pressure),
+            gear: at(car.gear, now),
             outside: at(car.outside, now),
             battery: at(car.battery, now),
             throttle: engine(car.throttle),
@@ -237,10 +242,14 @@ fn boost((blower, most): (Blower, u8), red: f32, rpm: f32, throttle: f32, torque
 const USUAL_RED: f32 = 7000.0;
 
 impl Values {
-    fn with_boost(mut self, look: Look) -> Self {
-        let red = look.red.map_or(USUAL_RED, f32::from);
-        self.boost = look
-            .blower
+    fn with_boost(self, look: Look) -> Self {
+        self.boosted(look.blower, look.red)
+    }
+
+    /// With the boost of the supercharger, if there is one.
+    pub fn boosted(mut self, blower: Option<(Blower, u8)>, red: Option<u16>) -> Self {
+        let red = red.map_or(USUAL_RED, f32::from);
+        self.boost = blower
             .zip(self.rpm)
             .zip(self.throttle.zip(self.torque))
             .map(|((blower, rpm), (throttle, torque))| boost(blower, red, rpm, throttle, torque));
@@ -258,7 +267,11 @@ type Heard = Arc<Mutex<Option<(Readings, Board)>>>;
 
 /// What to show: whether it is the car's, and the values.
 fn shown(heard: &Mutex<Option<(Readings, Board)>>, now: Instant, demo_time: Option<f32>) -> (bool, Values) {
-    match (*heard.lock().unwrap_or_else(|e| e.into_inner()), demo_time) {
+    shown_of(*heard.lock().unwrap_or_else(|e| e.into_inner()), now, demo_time)
+}
+
+pub fn shown_of(heard: Option<(Readings, Board)>, now: Instant, demo_time: Option<f32>) -> (bool, Values) {
+    match (heard, demo_time) {
         (None, Some(t)) => (false, demo(t)),
         (car, _) => (true, car.map_or_else(Values::default, |(car, board)| Values { board, ..Values::of(&car, now) })),
     }
@@ -281,6 +294,8 @@ fn demo(t: f32) -> Values {
         coolant: Some(88.0 + 2.5 * (t / 13.0).sin()),
         power: Some(power(rpm, torque)),
         torque: Some(torque),
+        pressure: None,
+        gear: None,
         outside: Some(21.0 + 3.0 * (t / 17.0).sin()),
         battery: Some(14.1 + 0.2 * (t / 5.0).sin()),
         throttle: Some(throttle),
@@ -492,11 +507,11 @@ fn timing(board: &Board) -> Shown {
     }
 }
 
-fn whole(v: Option<f32>) -> String {
+pub fn whole(v: Option<f32>) -> String {
     v.map_or_else(|| "--".into(), |v| format!("{}", v.round() as i32))
 }
 
-fn tenths(v: Option<f32>) -> String {
+pub fn tenths(v: Option<f32>) -> String {
     v.map_or_else(|| "--".into(), |v| format!("{v:.1}"))
 }
 
@@ -1042,67 +1057,6 @@ pub struct Panel {
     heard: Heard,
 }
 
-/// What the car said last, for the pages that Slint draws.
-static LAST: Mutex<Option<(Readings, Board)>> = Mutex::new(None);
-
-/// The gauges as a page of the UI, where the panel has no place beside the phone
-/// (ui/gauges.slint): a label, a number and a unit each.
-pub struct Sheet {
-    pub main: (&'static str, String, &'static str),
-    /// How far its bar reaches, if it has one.
-    pub share: Option<f32>,
-    pub values: Vec<(&'static str, String, &'static str)>,
-    pub note: &'static str,
-}
-
-/// The checks': what the car says.
-pub fn pretend(car: &Readings) {
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((*car, Board::default()));
-}
-
-/// How many pages of them there are; `wide`: the first has Engine and Performance in one.
-pub fn sheets(wide: bool) -> usize {
-    if wide { 2 } else { 3 }
-}
-
-pub fn sheet(at: usize, wide: bool, now: Instant) -> Sheet {
-    static BEGUN: OnceLock<Instant> = OnceLock::new();
-    let time = made_up().then(|| now.saturating_duration_since(*BEGUN.get_or_init(|| now)).as_secs_f32());
-    let (live, values) = shown(&LAST, now, time);
-    let look = Look::chosen(View::Performance, Side::Right);
-    sheet_of(at, wide, look, live, &values.with_boost(look))
-}
-
-fn sheet_of(at: usize, wide: bool, look: Look, live: bool, v: &Values) -> Sheet {
-    const DEGREES: &str = "\u{b0}C";
-    let (coolant, oil) = (("Coolant", whole(v.coolant), DEGREES), ("Oil", whole(v.oil), DEGREES));
-    let (battery, outside) = (("Battery", tenths(v.battery), "V"), ("Outside", tenths(v.outside), DEGREES));
-    let (power, torque) = (("Power est.", whole(v.power), "hp"), ("Torque", whole(v.torque), "Nm"));
-    let pedal = ("Pedal", whole(v.throttle), "%");
-    let part = |v: Option<f32>, all: f32| Some((v.unwrap_or(0.0) / all).clamp(0.0, 1.0));
-    // As the panel: boost leads where there is a compressor, else power, with the pedal's bar.
-    let (lead, share) = match look.blower {
-        Some((_, most)) => (("Boost est.", tenths(v.boost), "psi"), part(v.boost, f32::from(most))),
-        None => (power.clone(), part(v.throttle, 100.0)),
-    };
-    let boosted = look.blower.is_some();
-    let (main, share, values) = match (at, wide) {
-        (0, true) => (lead, share, vec![torque, oil, if boosted { power } else { pedal }, coolant, battery, outside]),
-        (0, false) => (coolant, part(v.coolant.map(|c| c - 40.0), 90.0), vec![oil, battery, outside]),
-        (1, false) => (lead, share, vec![if boosted { power } else { torque.clone() }, if boosted { torque } else { pedal }, oil]),
-        _ => (("Range", whole(v.range), "km"), None, vec![("Fuel", whole(v.fuel), "L"), outside, battery]),
-    };
-    let nothing = Values { board: Board::default(), ..*v } == Values::default();
-    let note = match () {
-        () if v.flat => "Flat tyre",
-        () if !live => "Demo",
-        () if v.off => "Engine off",
-        () if nothing => "No car data",
-        () => "",
-    };
-    Sheet { main, share, values, note }
-}
-
 /// The chosen engine's redline, 1/min, if one is known.
 pub fn redline() -> Option<f32> {
     chosen_engine().and_then(|e| e.red).map(f32::from)
@@ -1111,7 +1065,6 @@ pub fn redline() -> Option<f32> {
 impl Panel {
     /// Car data; the panel's thread shows it at its next step.
     pub fn hear(&mut self, car: Readings, board: Board) {
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((car, board));
         *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Some((car, board));
     }
 
@@ -1631,6 +1584,7 @@ mod tests {
             range: known(307.0, 25, t),
             outside: known(26.0, 12, t),
             flat: None,
+            ..Readings::default()
         };
         let rest = Values { battery: Some(12.65), fuel: Some(47.0), range: Some(307.0), outside: Some(26.0), off: true, ..Values::default() };
         assert_eq!(v(&off), rest, "only what is not the engine's");

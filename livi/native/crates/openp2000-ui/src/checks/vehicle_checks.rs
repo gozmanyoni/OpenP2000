@@ -4,6 +4,74 @@
 
 use crate::*;
 
+/// A car that has gauges and nothing else, a Porsche's: Vehicle is there once the MCU has named
+/// it, and leads straight to them. The car's own time is the clock's.
+pub(crate) fn gauges_only_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut car = openp2000_cars::by_platform("porsche-pcm30").ok_or("no such car")?;
+    let was = (telemetry_setting::mcu_ready(), telemetry_setting::offers(), ui.get_clock(), c.borrow().vehicle);
+    let faults = faults_setting::fitted();
+    let g = ui.global::<GaugesState>();
+    let stop = || ui.global::<Focus>().get_main_index();
+    c.borrow_mut().vehicle = vehicle::State::default();
+    faults_setting::set_fitted(false);
+    telemetry_setting::set_mcu(telemetry_setting::Mcu::Silent);
+    c.borrow_mut().telemetry_fitted(ui);
+    tap(ui, "Home")?;
+    let tiles = ui.get_home_tiles().row_count();
+    assert!(!ui.get_home_vehicle(), "no entry without such an MCU");
+    telemetry_setting::set_offers(car.offers());
+    telemetry_setting::set_mcu(telemetry_setting::Mcu::Ready);
+    c.borrow_mut().telemetry_fitted(ui);
+    assert_eq!((ui.get_home_vehicle(), ui.get_home_tiles().row_count()), (true, tiles + 1));
+    assert!(telemetry_setting::nodes().is_empty(), "nothing of it to set");
+    turn_to(ui, HomeTile::Vehicle)?;
+    capture("gauges-only-home")?;
+    tap(ui, "Enter")?;
+    assert_eq!((ui.global::<DrivesState>().get_page(), stop(), g.get_pages()), (DrivesPage::Gauges, 1, 2));
+    assert_eq!((g.get_main().number.as_str(), g.get_note().as_str()), ("--", "No car data"));
+    let now = std::time::Instant::now();
+    let mut later = now;
+    let mut hear = |id: u32, d: [u8; 8]| {
+        later += GAUGES_STEP;
+        let line = json!({"signal": "can", "bus": 0, "id": id, "age": 0, "d": d});
+        let message = cardata::Message::read(&line, now).flatten().expect("a message");
+        car.hear(&message, now);
+        c.borrow_mut().vehicle_hears(ui, car.readings(), timers::Board::default(), car.clock(), later)
+    };
+    let engine = |oil: u8| [0, 0x80, 113, 128, 0, oil + 60, 85, 40];
+    assert!(hear(0x311, engine(95)) && !hear(0x311, engine(95)), "a frame for news only");
+    assert!(hear(0x211, [0xbc, 0x10, 0x80, 0, 0x58, 0xd0, 0xa3, 0]) && hear(0x372, [0, 0, 180, 0, 0, 0, 0, 0]));
+    assert!(hear(0x301, [0x96, 3, 0, 0, 13, 58, 4, 0]) && ui.get_clock() == "13:58", "the car's time");
+    let numbers = || g.get_values().iter().map(|v| v.number.to_string()).collect::<Vec<_>>();
+    assert_eq!((g.get_main().number.as_str(), numbers()), ("95", vec!["3.4".into(), "87".into(), "D3".into()]));
+    capture("gauges-only-oil")?;
+    assert!(hear(0x311, engine(125)) && g.get_note() == "Oil is hot");
+    capture("gauges-only-hot")?;
+    tap(ui, "Down")?;
+    assert_eq!((stop(), g.get_main().number.as_str(), numbers()), (2, "3.4", vec!["125".into(), "14.2".into(), "D3".into()]));
+    capture("gauges-only-pressure")?;
+    tap(ui, "Escape")?;
+    assert_eq!(ui.get_page(), Page::Home, "no list with one row on the way");
+    assert!(!hear(0x311, engine(95)), "nothing to draw on Home");
+    c.borrow_mut().open_tile(ui, HomeTile::Vehicle);
+    assert_eq!((stop(), g.get_values().row_data(0).map(|v| v.number)), (2, Some("95".into())), "the page it was left with, and what came meanwhile");
+    tap(ui, "Enter")?;
+    assert_eq!(ui.get_page(), Page::Home, "a push leads on");
+    // As before for the checks after this one.
+    telemetry_setting::set_offers(was.1);
+    telemetry_setting::set_mcu(if was.0 { telemetry_setting::Mcu::Ready } else { telemetry_setting::Mcu::Silent });
+    faults_setting::set_fitted(faults);
+    c.borrow_mut().vehicle = was.3;
+    c.borrow_mut().telemetry_fitted(ui);
+    ui.set_clock(was.2);
+    tap(ui, "Home")?;
+    Ok(())
+}
+
 /// A car without a touch panel (CIC): touch lines do nothing, a resting finger opens no
 /// calibration and Settings > System has no page for it.
 /// The drive recorder (drives_ui.rs): Home's entry, the live view, the three other pages with the
@@ -56,13 +124,14 @@ pub(crate) fn drives_checks(
     if gauges {
         // A page of each, the knob's stops; a push leads on, here to Home, and the page is kept.
         let g = || ui.global::<GaugesState>();
-        let pages = telemetry::sheets(wide);
+        let pages = if wide { 2 } else { 3 };
         open("Gauges")?;
         assert_eq!((state().get_page(), stop(), g().get_pages(), g().get_note().as_str()), (DrivesPage::Gauges, 1, pages as i32, "No car data"));
-        telemetry::pretend(&drives::pretended(std::time::Instant::now()));
+        let now = std::time::Instant::now();
+        assert!(c.borrow_mut().vehicle_hears(ui, drives::pretended(now), timers::Board::default(), None, now));
         for page in 0..pages {
             assert_eq!((stop(), g().get_page()), (page as i32 + 1, page as i32));
-            assert!(c.borrow_mut().gauges_live(ui, std::time::Instant::now() + GAUGES_STEP * (page as u32 + 1)));
+            assert!(!c.borrow_mut().gauges_live(ui, std::time::Instant::now() + GAUGES_STEP * (page as u32 + 1)), "no frame without news");
             assert_eq!(g().get_note(), "");
             capture(&format!("gauges-{page}"))?;
             turn("Down", 1)?;

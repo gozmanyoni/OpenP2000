@@ -37,8 +37,8 @@ impl Controller {
         f.set_editing(false);
         f.set_top_home(false);
         // (the recorder's pages begin with their first row, as there is something to see of it)
+        let gauge = self.on_gauges(ui).then_some(self.vehicle.page + 1);
         let drives = self.on_drives(ui) && self.drive_pages.stops() > 0;
-        let gauge = self.drive_pages.gauge_stop().filter(|_| drives);
         // The small panel's pages begin with their first item too, if they have one; Back and
         // Home are before it.
         let first = self.small_order(ui) && ui.get_page() != Page::Home && self.target_count(ui) > 1;
@@ -75,7 +75,6 @@ impl Controller {
         if page == Page::Media {
             self.media_enter(ui);
         }
-        self.porsche_shows(ui, std::time::Instant::now());
     }
 
     /// A Home tile, pushed or touched.
@@ -93,14 +92,12 @@ impl Controller {
 
     pub(crate) fn target_count(&self, ui: &AppWindow) -> i32 {
         match ui.get_page() {
-            // (the Car page's button after the tiles)
-            Page::Home => ui.get_home_tiles().row_count() as i32 + i32::from(ui.global::<CarState>().get_fitted()),
+            Page::Home => ui.get_home_tiles().row_count() as i32,
             // Back, previous, play/pause, next (the cover is not a stop: `media-art-stop`).
             Page::Media if self.media_own(ui) => self.media.menu.count() as i32,
             Page::Media => MEDIA_STOPS,
             // The back chevron while no phone streams (the phone has the keys then).
             Page::Projection if ui.get_phone() != PhoneState::Streaming => 1,
-            Page::Car => 1,
             Page::Settings => {
                 let s = ui.global::<SettingsState>();
                 let base = i32::from(s.get_can_back());
@@ -113,6 +110,7 @@ impl Controller {
                     ScreenKind::Text | ScreenKind::Color | ScreenKind::Slider => 1,
                     // Preset, Reset and the bands (Back is the base).
                     ScreenKind::Equalizer => dsp_eq::STOPS as i32 - 1,
+                    ScreenKind::Drives if self.drive_pages.gauges() => self.vehicle.pages(&Env::at(std::time::Instant::now())) as i32,
                     ScreenKind::Drives => self.drive_pages.stops() as i32,
                     _ => 0,
                 }
@@ -146,8 +144,6 @@ impl Controller {
             Page::Home => {
                 if let Some(tile) = home_tile(ui, index as i32) {
                     self.open_tile(ui, tile);
-                } else if ui.global::<CarState>().get_fitted() && index == ui.get_home_tiles().row_count() {
-                    self.open_page(ui, Page::Car);
                 }
             }
             Page::Settings => {
@@ -212,7 +208,6 @@ impl Controller {
                 _ => {}
             },
             Page::Projection if index == 0 && ui.get_phone() != PhoneState::Streaming => self.back(ui),
-            Page::Car => self.back(ui),
             _ => {
                 self.unavailable_actions += 1;
             }
@@ -225,10 +220,9 @@ impl Controller {
         let f = ui.global::<Focus>();
         let on = f.get_top_home();
         f.set_top_home(false);
-        // (the Car page's only stop is Home already)
         let there = self.small_order(ui)
             && !ui.get_nav_hidden()
-            && !matches!(ui.get_page(), Page::Home | Page::Interaction | Page::Car)
+            && !matches!(ui.get_page(), Page::Home | Page::Interaction)
             && !self.on_drives(ui)
             && f.get_zone() == FocusZone::Main
             && !f.get_editing();
@@ -407,14 +401,7 @@ impl Controller {
                 let count = self.target_count(ui);
                 if count > 0 {
                     let at = f.get_main_index();
-                    let to = if ui.get_page() == Page::Home && ui.global::<CarState>().get_fitted() {
-                        // The Car page's button, the last one, is at the top left: before the first tile.
-                        let car = count - 1;
-                        let to = (if at == car { -1 } else { at } + d).clamp(-1, car - 1);
-                        if to < 0 { car } else { to }
-                    } else {
-                        (at + d).clamp(0, count - 1)
-                    };
+                    let to = (at + d).clamp(0, count - 1);
                     f.set_main_index(to);
                     self.drives_moved(ui);
                     if self.media_own(ui) {

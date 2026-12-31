@@ -6,6 +6,12 @@
 
 /// `--core`: the demo gauges on a display layer of their own.
 pub mod gauges;
+/// The gauges as a page: what is known, what can happen.
+pub mod state;
+/// What that page shows.
+pub mod view_model;
+/// That page and Slint.
+pub mod bind;
 pub mod drives;
 pub mod drives_bind;
 pub mod timers;

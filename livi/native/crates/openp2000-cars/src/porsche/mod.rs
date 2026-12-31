@@ -7,3 +7,5 @@
 pub mod can;
 pub mod engines;
 pub mod pcm30;
+
+pub use can::{PLATFORM, Porsche};

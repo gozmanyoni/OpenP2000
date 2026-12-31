@@ -21,8 +21,9 @@ use decoder::Decoder;
 
 /// By the name the MCU gives itself: maker, then head unit.
 pub fn by_platform(platform: &str) -> Option<Box<dyn Decoder>> {
-    match platform.split_once('-')?.0 {
-        "bmw" => Some(Box::new(bmw::Bmw::default())),
+    match platform {
+        bmw if bmw.starts_with("bmw-") => Some(Box::new(bmw::Bmw::default())),
+        porsche::PLATFORM => Some(Box::new(porsche::Porsche::default())),
         _ => None,
     }
 }

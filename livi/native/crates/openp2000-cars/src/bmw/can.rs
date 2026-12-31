@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use livi_core_proto::vss::paths as p;
 use serde_json::{Map, Value, json};
 
-use crate::decoder::{Button, Holds, Decoder, Entry, For, Knock, Message, Motion, News, Position, Readings, Told, at, of_car};
+use crate::decoder::{self, Button, Holds, Offers, Decoder, Entry, For, Knock, Message, Motion, News, Position, Readings, Told, at, of_car};
 use crate::calendar::{date, days};
 use super::engine_log::Engine;
 
@@ -140,6 +140,10 @@ impl Bmw {
 }
 
 impl Decoder for Bmw {
+    fn offers(&self) -> &'static Offers {
+        &decoder::ALL
+    }
+
     fn list(&self, for_: For, now: Instant) -> Vec<Entry> {
         let quick = if for_.drives { 1 } else if for_.gauges { 2 } else { 10 };
         // (the MCU has room for 40 messages a second; the recorder needs 37)

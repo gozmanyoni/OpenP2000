@@ -98,6 +98,9 @@ pub struct Readings {
     pub coolant: Option<Timed<f32>>,
     pub oil: Option<Timed<f32>>,
     pub outside: Option<Timed<f32>>,
+    /// The oil's, bar.
+    pub pressure: Option<Timed<f32>>,
+    pub gear: Option<Timed<Gear>>,
     /// V.
     pub battery: Option<Timed<f32>>,
     /// l.
@@ -106,6 +109,60 @@ pub struct Readings {
     pub range: Option<Timed<f32>>,
     /// A tyre is flat, by the car's own monitor.
     pub flat: Option<Timed<bool>>,
+}
+
+/// The selector lever, with the gear where the car says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gear {
+    Park,
+    Reverse,
+    Neutral,
+    Drive(Option<u8>),
+    /// Not known: the car's own byte, so that it can be read off.
+    Other(u8),
+}
+
+impl std::fmt::Display for Gear {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Park => f.write_str("P"),
+            Self::Reverse => f.write_str("R"),
+            Self::Neutral => f.write_str("N"),
+            Self::Drive(None) => f.write_str("D"),
+            Self::Drive(Some(gear)) => write!(f, "D{gear}"),
+            Self::Other(byte) => write!(f, "x{byte:02X}"),
+        }
+    }
+}
+
+/// The time of day as the car said it once; it goes on by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarClock {
+    of_day: Duration,
+    then: Instant,
+}
+
+impl CarClock {
+    /// `seconds` of the day at `then`.
+    pub fn new(seconds: u64, then: Instant) -> Self {
+        Self { of_day: Duration::from_secs(seconds), then }
+    }
+
+    fn at(self, now: Instant) -> Duration {
+        self.of_day + now.saturating_duration_since(self.then)
+    }
+
+    /// "HH:MM"
+    pub fn text(self, now: Instant) -> String {
+        let of_day = self.at(now).as_secs() % 86_400;
+        format!("{:02}:{:02}", of_day / 3600, of_day / 60 % 60)
+    }
+
+    /// Until its next minute, and a little more.
+    pub fn next_minute(self, now: Instant) -> Duration {
+        let into = self.at(now).as_millis() as u64 % 60_000;
+        Duration::from_millis(60_000 - into + 20)
+    }
 }
 
 /// The value, unless it is too old.
@@ -248,29 +305,103 @@ pub struct For {
     pub drives: bool,
 }
 
-/// What the messages of one family of cars mean.
+/// A value of the gauges' pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gauge {
+    Oil,
+    OilPressure,
+    Coolant,
+    Gear,
+    Battery,
+    Outside,
+    Power,
+    Torque,
+    Pedal,
+    /// Estimated; only with a supercharger.
+    Boost,
+    Range,
+    Fuel,
+}
+
+/// One large value with a bar, the others beside it: three, or six on a wide screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GaugePage {
+    pub main: Gauge,
+    pub others: &'static [Gauge],
+}
+
+/// What a car has of what the interface can show: its pages and rows follow from this.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Offers {
+    /// The gauges' pages; empty: the interface's own, which need nearly all [`Readings`].
+    pub pages: &'static [GaugePage],
+    /// Those whose place in the messages is a guess; the page says so.
+    pub guesses: &'static [Gauge],
+    /// The oil is called cold below the first, hot from the second on, °C.
+    pub oil: Option<(f32, f32)>,
+    /// Engine speed, torque and pedal: the engine and a supercharger can be chosen.
+    pub engine: bool,
+    /// Its motion: drive recorder and timers.
+    pub drives: bool,
+    /// It can be asked for its fault codes, and this build knows them.
+    pub faults: bool,
+    pub warnings: bool,
+    /// The steering wheel's buttons, or the controller's.
+    pub buttons: bool,
+    /// Its values may go to the phone.
+    pub phone: bool,
+}
+
+/// All there is.
+pub const ALL: Offers =
+    Offers { pages: &[], guesses: &[], oil: None, engine: true, drives: true, faults: true, warnings: true, buttons: true, phone: true };
+
+/// Gauges and no more: a car names what it has besides.
+pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, ..ALL };
+
+/// What the messages of one family of cars mean. A car has to say what it offers, what it
+/// needs and what it reads; the rest it leaves out if it does not have it.
 pub trait Decoder {
+    fn offers(&self) -> &'static Offers;
     /// Which messages it needs now, [`Mcu`]'s slots at most.
     fn list(&self, for_: For, now: Instant) -> Vec<Entry>;
     fn hear(&mut self, message: &Message, now: Instant) -> News;
     /// What the drive recorder uses of it, after [`Decoder::hear`].
-    fn drive(&self, message: &Message) -> Option<Told>;
+    fn drive(&self, _message: &Message) -> Option<Told> {
+        None
+    }
     /// The messages with the steering wheel's buttons, a bit each that is set while
     /// it is down, on the car's own bus and without a checksum (`wheel.rs`).
-    fn wheel(&self) -> &'static [u32];
+    fn wheel(&self) -> &'static [u32] {
+        &[]
+    }
     /// Every bit of those that can be a button: all that are not set at rest. With an
     /// MCU that can hold the controller's back ([`Holds::Controller`]) those as well.
-    fn button_bits(&self, holds: Holds) -> &'static [Button];
+    fn button_bits(&self, _holds: Holds) -> &'static [Button] {
+        &[]
+    }
     /// What a message of the controller says; `None`: it is another message.
-    fn controller(&self, message: &Message) -> Option<Knock>;
+    fn controller(&self, _message: &Message) -> Option<Knock> {
+        None
+    }
     fn readings(&self) -> Readings;
+    /// The time of day, once the car has said it.
+    fn clock(&self) -> Option<CarClock> {
+        None
+    }
     /// How much fuel the tank holds, in l.
-    fn tank(&self) -> f32;
+    fn tank(&self) -> f32 {
+        f32::INFINITY
+    }
     /// The numbers of the warnings the car shows now; `None` while that is not known.
-    fn warnings(&self, now: Instant) -> Option<Vec<u16>>;
+    fn warnings(&self, _now: Instant) -> Option<Vec<u16>> {
+        None
+    }
     /// What the phone can use besides the readings, as core's signals; null: not
     /// known. `clock`: the time in ms since 1970, if the phone has set it.
-    fn phone(&self, now: Instant, clock: Option<i64>) -> Map<String, Value>;
+    fn phone(&self, _now: Instant, _clock: Option<i64>) -> Map<String, Value> {
+        Map::new()
+    }
 }
 
 /// What the MCU says it can do, if the line is that.
@@ -346,6 +477,7 @@ mod tests {
         let said = |line: Value| mcu(&line).map(|(mcu, decoder)| (mcu, decoder.is_some()));
         assert_eq!(said(json!({"signal": "mcu", "format": 2, "minor": 7, "build": 4, "slots": 32, "platform": "bmw-cic"})), Some((Mcu::Ready, true)));
         assert_eq!(said(json!({"signal": "mcu", "format": 2, "platform": "porsche-pcm31"})), Some((Mcu::OtherCar, false)));
+        assert_eq!(said(json!({"signal": "mcu", "format": 2, "minor": 0, "build": 2, "slots": 9, "platform": "porsche-pcm30"})), Some((Mcu::Ready, true)));
         assert_eq!(said(json!({"signal": "mcu", "format": 2})), Some((Mcu::OtherCar, false)));
         assert_eq!(said(json!({"signal": "mcu", "format": 1})), Some((Mcu::TooOld, false)));
         assert_eq!(said(json!({"signal": "mcu", "car": 255, "relay": true})), Some((Mcu::TooOld, false)), "an earlier kernel image");

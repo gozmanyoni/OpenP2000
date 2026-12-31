@@ -6,9 +6,6 @@
 
 use crate::*;
 
-/// The gauges' page is drawn at most this often.
-pub(crate) const GAUGES_STEP: Duration = Duration::from_millis(100);
-
 /// A button of the steering wheel or the controller, as the driver chose it.
 pub(crate) fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gauges: &telemetry::Panel, act: Act) {
     println!("[ui] wheel buttons: {act:?}");
@@ -46,7 +43,7 @@ pub(crate) fn ask_car(asker: &mut mcu::Asker, car: &Option<Box<dyn cardata::Deco
     }
     if let Some(car) = car {
         // (the page of them is settings', and stays open under what lies over it)
-        let up = gauges.wanted() || c.drive_pages.gauge_stop().is_some();
+        let up = gauges.wanted() || c.drive_pages.gauges();
         let (chosen, drives) = (telemetry_setting::wheel_buttons(), c.drives.listens());
         let now = std::time::Instant::now();
         asker.follow(mcu::Wish {
@@ -122,15 +119,54 @@ impl Controller {
     pub(crate) fn drives_moved(&mut self, ui: &AppWindow) {
         if self.on_drives(ui) {
             let stop = ui.global::<Focus>().get_main_index().max(0) as usize;
-            self.drive_pages.show(ui, stop, &mut self.drives, std::time::Instant::now());
+            self.show_drives(ui, stop);
         }
+    }
+
+    /// One of these pages, with the knob at `stop`.
+    pub(crate) fn show_drives(&mut self, ui: &AppWindow, stop: usize) {
+        let now = std::time::Instant::now();
+        self.drive_pages.show(ui, stop, &mut self.drives, now);
+        if self.drive_pages.gauges() {
+            if let Some(page) = stop.checked_sub(1) {
+                self.step_vehicle(Event::At(page), now);
+            }
+            self.show_gauges(ui, now);
+        }
+    }
+
+    /// The gauges' state takes a step; what is to follow from it is the caller's.
+    pub(crate) fn step_vehicle(&mut self, event: Event, now: std::time::Instant) -> Option<Effect> {
+        self.vehicle.reduce(event, &Env::at(now))
+    }
+
+    pub(crate) fn on_gauges(&self, ui: &AppWindow) -> bool {
+        self.on_drives(ui) && self.drive_pages.gauges()
+    }
+
+    /// Whether something on their page is another than before.
+    pub(crate) fn show_gauges(&self, ui: &AppWindow, now: std::time::Instant) -> bool {
+        bind::show(ui, &view_model::Sheet::of(&self.vehicle, &Env::at(now)))
+    }
+
+    /// The car's decoder has news; whether something on the screen follows it.
+    pub(crate) fn vehicle_hears(&mut self, ui: &AppWindow, readings: cardata::Readings, board: timers::Board, clock: Option<cardata::CarClock>, now: std::time::Instant) -> bool {
+        self.step_vehicle(Event::Heard { readings, board, clock }, now);
+        let minute = clock.is_some() && self.tick_clock(ui);
+        self.gauges_live(ui, now) || minute
+    }
+
+    /// A finger on the gauges.
+    pub(crate) fn tap_gauges(&mut self, ui: &AppWindow) {
+        self.step_vehicle(Event::Tapped, std::time::Instant::now());
+        self.enter_main(ui);
     }
 
     /// A push or a touch on one of their stops.
     pub(crate) fn drives_push(&mut self, ui: &AppWindow, stop: usize) {
         if self.on_drives(ui) {
             // (the gauges have nothing to push: on to the phone)
-            if stop > 0 && self.drive_pages.gauge_stop().is_some() {
+            if stop > 0 && self.drive_pages.gauges() {
                 return self.to_phone(ui);
             }
             let f = ui.global::<Focus>();
@@ -180,33 +216,28 @@ impl Controller {
     /// The gauges where they are a page: opened from wherever the driver is, the next one or the
     /// one before, and past the last of them the phone.
     pub(crate) fn turn_gauges(&mut self, ui: &AppWindow, on: bool) {
-        if !self.on_drives(ui) || self.drive_pages.gauge_stop().is_none() {
+        let now = std::time::Instant::now();
+        if !self.on_gauges(ui) {
             // (without the car's data there are none)
-            if faults_setting::has_vehicle() && self.open_vehicle(ui, Some(drives_setting::GAUGES)) {
-                self.drive_pages.gauges_from(on);
+            if telemetry_setting::gauges_fitted() && self.open_vehicle(ui, Some(drives_setting::GAUGES)) {
+                self.step_vehicle(Event::From { first: on }, now);
                 self.enter_main(ui);
             }
             return;
         }
-        match self.drive_pages.turn_gauges(on) {
-            Some(stop) => {
-                ui.global::<Focus>().set_main_index(stop as i32);
+        match self.step_vehicle(Event::Turned { on }, now) {
+            Some(Effect::Page(page)) => {
+                ui.global::<Focus>().set_main_index(page as i32 + 1);
                 self.drives_moved(ui);
             }
-            None => self.to_phone(ui),
+            _ => self.to_phone(ui),
         }
     }
 
     /// The gauges' page, if it is up, as the car has it now: ten times a second at most.
     /// Whether there is something to draw.
     pub(crate) fn gauges_live(&mut self, ui: &AppWindow, now: std::time::Instant) -> bool {
-        let up = self.on_drives(ui) && self.drive_pages.gauge_stop().is_some();
-        let due = up && self.gauges_drawn.is_none_or(|at| now.saturating_duration_since(at) >= GAUGES_STEP);
-        if due {
-            self.gauges_drawn = Some(now);
-            self.drive_pages.live(ui, &mut self.drives, now);
-        }
-        due
+        self.on_gauges(ui) && self.step_vehicle(Event::Due, now).is_some() && self.show_gauges(ui, now)
     }
 
     /// A step of the live view, if that is up: true for something to draw.
@@ -232,7 +263,7 @@ impl Controller {
 
     /// The live view is drawn again after so long without a word from the car.
     pub(crate) fn drives_wait(&self, ui: &AppWindow) -> Option<Duration> {
-        if self.on_drives(ui) && self.drive_pages.gauge_stop().is_some() {
+        if self.on_gauges(ui) {
             return Some(if telemetry_setting::demo() { GAUGES_STEP } else { Duration::from_secs(1) });
         }
         let up = self.on_drives(ui) && self.drive_pages.listens() == drives::Open::Live;
@@ -251,56 +282,17 @@ impl Controller {
         self.route = vec![at];
         self.trail.clear();
         self.entry = 1;
-        let is = |n: &livi_ui_model::settings::node::Node| page.is_some() && n.route_key() == page;
-        if let Some(row) = self.settings().node(&self.route).and_then(|v| v.children().iter().position(is)) {
+        let keys: Vec<_> = self.settings().node(&self.route).map(|v| v.children().iter().map(|n| n.route_key()).collect()).unwrap_or_default();
+        // The gauges are all there is: no list with one row.
+        let only = keys == [Some(drives_setting::GAUGES)];
+        let page = if only { Some(drives_setting::GAUGES) } else { page };
+        if let Some(row) = keys.iter().position(|key| page.is_some() && *key == page) {
             self.route.push(row);
+            self.entry += usize::from(only);
         }
         self.settings_screen(ui);
         self.enter_main(ui);
         true
-    }
-
-    /// The MCU passes on the messages of a Porsche: Home has the Car page's button.
-    /// Whether that is news.
-    pub(crate) fn porsche_fitted(&mut self, ui: &AppWindow) -> bool {
-        let new = self.porsche.is_none();
-        self.porsche.get_or_insert_default();
-        ui.global::<CarState>().set_fitted(true);
-        new
-    }
-
-    /// A message of the car; whether something on the screen follows it.
-    pub(crate) fn porsche_hears(&mut self, ui: &AppWindow, message: &cardata::Message, now: std::time::Instant) -> bool {
-        if let Some(car) = &mut self.porsche {
-            car.hear(message);
-        }
-        let clock = self.tick_clock(ui);
-        self.porsche_shows(ui, now) || clock
-    }
-
-    /// The Car page's values, if it is up; whether one is another than before.
-    pub(crate) fn porsche_shows(&mut self, ui: &AppWindow, now: std::time::Instant) -> bool {
-        let Some(car) = self.porsche.as_ref().filter(|_| ui.get_page() == Page::Car) else {
-            return false;
-        };
-        let page = car.page(now);
-        if page == self.porsche_page {
-            return false;
-        }
-        let state = ui.global::<CarState>();
-        let bars = page.bars.iter().map(|b| CarBar { label: b.label.into(), note: b.note.into(), value: b.value.as_str().into(), level: b.level, hot: b.hot });
-        state.set_bars(ModelRc::new(VecModel::from_iter(bars)));
-        let values = page.values.iter().map(|(label, value)| CarValue { label: (*label).into(), value: value.as_str().into() });
-        state.set_values(ModelRc::new(VecModel::from_iter(values)));
-        self.porsche_page = page;
-        true
-    }
-
-    /// When to look again without a message: a value grows old, the car's next minute.
-    pub(crate) fn porsche_wait(&self, ui: &AppWindow) -> Option<Duration> {
-        let minute = self.porsche.as_ref().and_then(|car| car.next_minute(std::time::Instant::now()));
-        let page = (ui.get_page() == Page::Car).then_some(Duration::from_secs(2));
-        minute.into_iter().chain(page).min()
     }
 
     /// The MCU has said what it can do: used once the driver has accepted that

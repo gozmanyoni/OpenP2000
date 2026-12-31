@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
+use crate::settings::telemetry;
 use crate::settings::node::{Kind, Label, Node, text_choice};
 
 /// The config object of the rows (never sent to core).
@@ -44,11 +45,11 @@ pub fn gauges_page() -> bool {
     GAUGES_PAGE.load(Ordering::Relaxed)
 }
 
-/// Home > Vehicle > Gauges (if they are a page), Record, Timers and Drives.
+/// Home > Vehicle > Gauges, Record, Timers and Drives, as far as the car has them.
 pub fn pages() -> Vec<Node> {
     [(GAUGES, "Gauges", "telemetry"), (RECORD, "Record", "telemetry"), (TIMERS, "Timers", "car"), (DRIVES, "Drives", "car")]
         .into_iter()
-        .filter(|page| page.0 != GAUGES || gauges_page())
+        .filter(|page| if page.0 == GAUGES { telemetry::gauges_fitted() } else { telemetry::drives_fitted() })
         .map(|(route, title, icon)| Node::route(route, Label::plain(title), Vec::new()).icon(icon))
         .collect()
 }

@@ -40,6 +40,7 @@ use std::sync::Mutex;
 
 use livi_core_proto::message::Action;
 pub use openp2000_cars::decoder::Mcu;
+use openp2000_cars::decoder::{ALL, Offers};
 use serde_json::{Value, json};
 
 use crate::settings::buttons::{self, Buttons};
@@ -269,6 +270,18 @@ pub fn mcu_ready() -> bool {
     with(|s| s.mcu == Mcu::Ready)
 }
 
+/// What the car behind it has: the rows and pages follow from this.
+static OFFERS: Mutex<&'static Offers> = Mutex::new(&ALL);
+
+/// Said once the MCU has named its car.
+pub fn set_offers(offers: &'static Offers) {
+    *OFFERS.lock().unwrap_or_else(|e| e.into_inner()) = offers;
+}
+
+pub fn offers() -> &'static Offers {
+    if demo() { &ALL } else { *OFFERS.lock().unwrap_or_else(|e| e.into_inner()) }
+}
+
 /// Which buttons it can keep from the radio; whether that is news.
 pub fn set_holds(holds: buttons::Holds) -> bool {
     with(|s| std::mem::replace(&mut s.holds, holds) != holds)
@@ -309,7 +322,18 @@ pub fn warnings() -> bool {
 
 /// The car says enough for the drive recorder.
 pub fn drives_fitted() -> bool {
-    with(|s| fitted(s))
+    with(|s| fitted(s)) && offers().drives
+}
+
+/// The gauges are a page of Vehicle: the screen has no room for them beside the phone, or
+/// the car has pages of its own.
+pub fn gauges_fitted() -> bool {
+    with(|s| fitted(s)) && !panel()
+}
+
+/// The panel beside the phone is what shows the gauges.
+fn panel() -> bool {
+    !drives::gauges_page() && offers().pages.is_empty()
 }
 
 /// The engine in the car, if the driver chose one.
@@ -356,7 +380,7 @@ pub fn wished() -> bool {
 
 /// The gauges are to be shown.
 pub fn on() -> bool {
-    with(|s| s.wish && fitted(s) && !drives::gauges_page())
+    with(|s| s.wish && fitted(s) && panel())
 }
 
 /// Where core's configuration has room for the panel.
@@ -382,7 +406,7 @@ pub fn arrange(config: &Value) -> Vec<Change> {
         return Vec::new();
     }
     with(|s| {
-        let want = (s.wish && fitted(s) && !drives::gauges_page()).then(|| if config["hand"].as_u64() == Some(1) { Side::Right } else { Side::Left });
+        let want = (s.wish && fitted(s) && panel()).then(|| if config["hand"].as_u64() == Some(1) { Side::Right } else { Side::Left });
         if s.beside != want || s.old {
             (s.beside, s.old) = (want, false);
             save(s);
@@ -412,13 +436,19 @@ fn rows(state: &State) -> Vec<Node> {
     if !fitted(state) {
         return why_not(state.mcu).map(|_| note_row()).into_iter().collect();
     }
-    let mut out = vec![engine_row(), blower_row(), boost_row()];
+    let (has, ready) = (offers(), state.mcu == Mcu::Ready);
+    let mut out = Vec::new();
     // (the switch is for the panel beside the phone; elsewhere the gauges are a page)
-    if !drives::gauges_page() {
-        out.insert(0, row());
+    if panel() {
+        out.push(row());
     }
-    if state.mcu == Mcu::Ready {
+    if has.engine {
+        out.extend([engine_row(), blower_row(), boost_row()]);
+    }
+    if ready && has.buttons {
         out.push(buttons::node(state.holds));
+    }
+    if ready && has.warnings {
         out.push(warnings_row());
     }
     out

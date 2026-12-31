@@ -21,9 +21,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use livi_ui_model::settings::drives as rows;
 
 use crate::drives::{Live, Open, Point, Recorder, Results, Summary, date};
-use crate::telemetry;
 use crate::timers::{TESTS, tenths};
-use crate::{AppWindow, DrivesFigure, DrivesLayout, DrivesPage, DrivesRow, DrivesRun, DrivesState, GaugesState, LiveState, Ui};
+use crate::{AppWindow, DrivesFigure, DrivesLayout, DrivesPage, DrivesRow, DrivesRun, DrivesState, LiveState, Ui};
 
 const NAMES: [&str; TESTS] = ["0-100 km/h", "100-200 km/h", "80-120 km/h", "0-60 mph", "Quarter mile"];
 /// Places along one drive, and points of the line from one to the next.
@@ -121,8 +120,6 @@ pub struct Pages {
     second: bool,
     /// The timer that is open, of the list.
     test: usize,
-    /// The page of the gauges.
-    gauge: usize,
 }
 
 impl Pages {
@@ -134,8 +131,7 @@ impl Pages {
             rows::GAUGES => Page::Gauges,
             _ => Page::Drives,
         };
-        // (the gauges come back with the page they went with)
-        *self = Self { page, key, layout: Layout::of(ui), gauge: self.gauge, ..Self::default() };
+        *self = Self { page, key, layout: Layout::of(ui), ..Self::default() };
         self.read(recorder, now);
     }
 
@@ -178,23 +174,9 @@ impl Pages {
         self.second = self.layout.halves() && !self.second;
     }
 
-    /// The gauges are up: the stop their page is at.
-    pub fn gauge_stop(&self) -> Option<usize> {
-        (self.page == Page::Gauges).then_some(self.gauge + 1)
-    }
-
-    /// The gauges' next page or the one before; `None` past the last, and before the first.
-    pub fn turn_gauges(&mut self, on: bool) -> Option<usize> {
-        let to = if on { self.gauge + 1 } else { self.gauge.checked_sub(1)? };
-        (to < self.stops()).then(|| {
-            self.gauge = to;
-            to + 1
-        })
-    }
-
-    /// From which end the gauges begin.
-    pub fn gauges_from(&mut self, first: bool) {
-        self.gauge = if first { 0 } else { self.stops() - 1 };
+    /// The gauges are up. What they show is not known here (state.rs, view_model.rs).
+    pub fn gauges(&self) -> bool {
+        self.page == Page::Gauges
     }
 
     /// The knob's stops besides the way back.
@@ -203,8 +185,7 @@ impl Pages {
             Page::Drives => self.drives.len(),
             Page::One => if self.trace_of_one().is_some() { PLACES } else { 0 },
             Page::Timers => TESTS,
-            Page::Timer => 0,
-            Page::Gauges => telemetry::sheets(self.layout.wide),
+            Page::Timer | Page::Gauges => 0,
             Page::Live => if self.offered.is_some() { OFFERS.len() } else { 1 },
         }
     }
@@ -326,11 +307,8 @@ impl Pages {
             Page::Gauges => DrivesPage::Gauges,
         });
         if self.page == Page::Gauges {
-            s.set_at(if stop == 0 { -1 } else { 0 });
-            if stop > 0 {
-                self.gauge = chosen;
-            }
-            return self.show_gauges(ui, now);
+            s.set_title("Gauges".into());
+            return s.set_at(if stop == 0 { -1 } else { 0 });
         }
         if self.page == Page::Live {
             self.offered = self.offered.map(|_| now);
@@ -379,10 +357,6 @@ impl Pages {
     /// Every so often while the page is open: ten times a second with each word on the car's
     /// motion, or without one for a second. The stop to go on from, if that changed.
     pub fn live(&mut self, ui: &AppWindow, recorder: &mut Recorder, now: Instant) -> Option<usize> {
-        if self.page == Page::Gauges {
-            self.show_gauges(ui, now);
-            return None;
-        }
         if matches!(self.page, Page::Timers | Page::Timer) && recorder.timed() {
             self.results = recorder.results();
             return Some(ui.global::<crate::Focus>().get_main_index().max(0) as usize);
@@ -442,29 +416,6 @@ impl Pages {
             Some(n) => format!("GPS: {n} per second").into(),
         });
         l.set_talks(live.speed.is_some());
-    }
-
-    /// The gauges' values as they are now; only what changed is drawn.
-    fn show_gauges(&self, ui: &AppWindow, now: Instant) {
-        ui.global::<DrivesState>().set_title("Gauges".into());
-        let g = ui.global::<GaugesState>();
-        let sheet = telemetry::sheet(self.gauge, self.layout.wide, now);
-        let figure = |(label, number, unit): (&str, String, &str)| DrivesFigure { label: label.into(), number: number.into(), unit: unit.into() };
-        g.set_page(self.gauge as i32);
-        g.set_pages(telemetry::sheets(self.layout.wide) as i32);
-        g.set_main(figure(sheet.main));
-        g.set_share(sheet.share.unwrap_or(-1.0));
-        g.set_note(sheet.note.into());
-        let new: Vec<_> = sheet.values.into_iter().map(figure).collect();
-        let old = g.get_values();
-        if old.row_count() != new.len() {
-            return g.set_values(model(new));
-        }
-        for (at, value) in new.into_iter().enumerate() {
-            if old.row_data(at).as_ref() != Some(&value) {
-                old.set_row_data(at, value);
-            }
-        }
     }
 
     fn show_laps(&self, l: &LiveState, live: &Live) {

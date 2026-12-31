@@ -71,9 +71,8 @@ pub(crate) struct Controller {
     pub(crate) faults_ask: Option<faults_setting::Ask>,
     /// The drive recorder and its pages.
     pub(crate) drives: drives::Recorder,
-    /// The small panel: the car's values, once the MCU has said that it passes them on.
-    pub(crate) porsche: Option<porsche::Porsche>,
-    pub(crate) porsche_page: porsche::Page,
+    /// The gauges as a page (state.rs), and the car's clock.
+    pub(crate) vehicle: vehicle::State,
     pub(crate) drive_pages: drives_ui::Pages,
     /// The setup was put off: it does not open again in this start.
     pub(crate) setup_later: bool,
@@ -112,8 +111,6 @@ pub(crate) struct Controller {
     pub(crate) touch_ask: Option<touch_panel::Ask>,
     /// Another car or other tyres were chosen; Home's picture is not changed yet.
     pub(crate) picture_new: bool,
-    /// When the gauges' page was drawn last.
-    pub(crate) gauges_drawn: Option<std::time::Instant>,
     /// Since when a wheel button's row waits for its press.
     pub(crate) learn_since: Option<std::time::Instant>,
     pub(crate) touch_matrix: Option<Option<[f64; 6]>>,
@@ -175,8 +172,7 @@ impl Controller {
             faults_built: (0, ""),
             faults_ask: None,
             drives: drives::Recorder::default(),
-            porsche: None,
-            porsche_page: porsche::Page::default(),
+            vehicle: vehicle::State::default(),
             drive_pages: drives_ui::Pages::default(),
             setup_later: false,
             setup_again: false,
@@ -196,7 +192,6 @@ impl Controller {
             calibration: None,
             touch_ask: None,
             picture_new: false,
-            gauges_drawn: None,
             learn_since: None,
             touch_matrix: None,
             held: HashSet::new(),
@@ -377,7 +372,7 @@ impl Controller {
             self.drives.offset = Some(offset);
         }
         // The car's own time first: it is there without a phone.
-        let of_car = self.porsche.as_ref().and_then(|car| car.clock(std::time::Instant::now()));
+        let of_car = self.vehicle.clock.map(|clock| clock.text(std::time::Instant::now()));
         let text = of_car.or_else(|| clock::text(clock::now_ms() / 1000, self.clock.1)).unwrap_or_default();
         if text == self.clock.0 {
             return false;
