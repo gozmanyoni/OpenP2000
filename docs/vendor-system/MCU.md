@@ -204,7 +204,8 @@ an update package, not from a dump of the installed firmware. This unit's
 ## Touch and panel profile (PCM 3.x, static analysis, 2026-12-21)
 
 Static analysis of the vendor's PCM 3.x packages (MCU v3.3, system of
-2025-11-21). Offline only: neither frame has been captured on a unit.
+2025-11-21). What was later seen on one unit, a PCM 3.0 with PDK (Thomas Hack, 2026-12-23 to 30), is marked
+**seen**.
 
 **Touch, 13/20.** Five bytes: state, X and Y as big-endian 16-bit values. For
 states below 3 the MCU sends coordinates; from 3 (released) on it sends zeros.
@@ -213,10 +214,12 @@ is sent only while the ready flag is 1. The values
 run from 0 to 65025 in steps of 255, because the car delivers 8 bits per axis,
 and one axis is inverted. The frame is the same on PCM 3.0 and 3.1. A reader
 has to calibrate. That state 1 is a press and 2 a move is inferred from
-the key states. `p2000-mculisten` forwards 13/20 as a `touch` signal line,
+the key states, and seen. Every value that came was a multiple of 255, and a release always carries
+zeros, so the last position before it is the one to use (seen). `p2000-mculisten` forwards 13/20 as a `touch` signal line,
 which the UI's small-panel layout reads and calibrates.
 
 **Buttons, 13/21, PCM 3.0 PDK.** Found offline with the MCU firmware in an emulator.
+Knob, Back, previous, next and voice work on the unit (seen).
 The numbers are the panel's; which printed button has which is not known. The
 key codes are those of the iDrive controller above, so the default key map
 fits. Press and release are sent together.
@@ -229,7 +232,8 @@ fits. Press and release are sent together.
 | Buttons 01 and 02 | `08` and `09` (previous, next) |
 | Steering wheel, CAN 0x512 byte 0 = 02 | `17` (voice) |
 | Buttons 09 and 0a | `0b`, and the PCM's own picture |
-| Buttons 0b, 0c, 11 to 14, 19, 1b, 1c; CAN 0x512 byte 0 = 01 | none, and the PCM's own picture |
+| Buttons 0b, 0c, 11 to 14, 19, 1b, 1c | none, and the PCM's own picture |
+| CAN 0x512 byte 0 = 01, the diamond on the steering wheel | none; switches between the unit's picture and the PCM's, but only after button 13 has chosen the unit's (seen) |
 | Button 13 while the PCM's picture shows | `0a`, and the unit's picture |
 
 There is no code for tilting or Home. `k612/tools/p2000-mcu-sim.py` plays this
@@ -246,7 +250,23 @@ PCM firmware chooses between two, by input pins read at start:
 
 The kernel in this package is byte-identical to the 2022-11-21 one the stick
 tool knows. The device tree (`k612/ark1668-p2000-spike.dts`) has the 400x240
-values; not yet seen on a unit.
+values and runs on that unit (seen).
+
+**The rest of the PCM 3.0's MCU** (v3.3; found with the firmware in an emulator unless marked):
+
+- **The car's bus is set to listen only,** in all three PCM variants, at 500 kbit/s. No message from Linux
+  was found that makes it send. The filter lets in five ids: `111`, `211`, `304`, `370` and `512`. What the
+  car's messages mean is in [porsche-997-can.md](../cars/porsche-997-can.md).
+- **The MCU sits between the PCM's panel and the PCM,** so it can keep touch and keys from the PCM while our
+  picture is shown. The steering wheel is on the bus, and the PCM hears it by itself.
+- **Reverse:** 13/13 is `0c` normally and `0e` in reverse (seen). 16/8A = 1 (wire) and 2 (gear on the bus)
+  work. 0 (park key) never reacts.
+- **Parking sensors:** the firmware has no code that reads any. Its 16/10 is always eight zeros, which on a BMW
+  means "nothing near". Here it is missing data, not a free path.
+- **The car settings are kept only while the MCU has power.** Without power they fall back to no camera and
+  park key, so Linux has to send them at every start.
+- **Volume, 11/58:** 0 to 32, one step is 1 dB, 30 is 0 dB and the default.
+- The PCM's MCU ignores 11/53, 11/55, 11/57 and 13/53, which the original system also sends.
 
 ## CAN messages
 

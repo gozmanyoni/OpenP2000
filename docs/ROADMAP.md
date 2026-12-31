@@ -39,8 +39,8 @@ No dates and no promises. Roughly in order:
 
 - Other vehicle platforms, as testers come forward.
 - Touch input: built for the PCM 3.0 profile only, which is not in the
-  releases. Confirm an image built here on a unit, then other touchscreen
-  cars.
+  versioned releases. An image built from this repository runs on one unit;
+  next the one CI builds, then other touchscreen cars.
 - Explore CarPlay Ultra. The phone offers it when it connects to the unit,
   but OpenP2000 runs standard CarPlay today. The useful part on a
   single-screen unit would be car information such as speed and fuel, if

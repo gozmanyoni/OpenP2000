@@ -12,8 +12,9 @@ works on the car is in [STATUS.md](STATUS.md).
 
 Home, Vehicle and the settings are the same on every screen; they differ in size, and in look by car. Only
 1280x480 (BMW CIC) and 400x240 (Porsche PCM 3.0) have a car profile; the other two show that the layout
-fits. The gauges and the recorder need [the MCU extension](https://github.com/ygoz88/openp2000-mcu), which exists
-for the BMW CIC only: **a PCM 3.0 does not show Vehicle today**, its pictures here were made with it switched on.
+fits. The gauges and the recorder need [the MCU extension](https://github.com/ygoz88/openp2000-mcu), which has
+run in one BMW and, for the PCM 3.0, is still an experiment: **without it a PCM 3.0 does not show Vehicle**, its
+pictures here were made with it switched on.
 All values are made up.
 
 **1280x480**

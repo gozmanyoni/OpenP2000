@@ -5,7 +5,7 @@
 //! What the messages of a Porsche with PCM 3.0 mean (997.2, PDK). See `decoder.rs` for how
 //! they get here; nothing is ever sent to the car. None of it goes to the phone.
 //!
-//! The bus is the one the PCM is on. Found on a 997.2 Carrera 4S:
+//! The bus is the one the PCM is on. Found on a 997.2 with PDK:
 //!
 //! * `311` the engine: byte 5 oil temperature + 60, byte 6 oil pressure in 0.04 bar.
 //!   The layout of the drive bus's `441`, checked against the car's gauge;

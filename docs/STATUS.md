@@ -90,7 +90,7 @@ a release's notes say otherwise, that exact image has not been run on a car
 | DAB+ radio with a USB stick (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's driver for Raontech sticks (USB 16c0:05dc). Unit tests only; no stick is known to have been tried. RTL-SDR sticks are not offered: DAB+ in software needs an estimated 280 to 380 % of the processor. |
 | AirPlay sound and mirroring (0.8.0) | Built, not yet confirmed on the car | In 0.7.3-alpha.media1, which works well on the car by the owner's report (2026-12-24); the report does not say whether this part was tried. LIVI's receiver, off by default (Settings > Media). Unit tests only; no phone is known to have been tried. |
 | Android Auto | Built, not yet confirmed on the car | By cable and wireless, both on; Settings has a switch for wireless. By Thomas Hack. A 0.9.0 test image worked well on the car by the owner's report (2026-12-25); the report does not say whether this part was tried. On his PCM 3.0, Thomas reports wireless sessions with sound (one drop, reconnected), and cable sessions before 0.8.0. |
-| Touch input | Offline only | Only with the car profile `pcm30`; the CIC has no touchscreen and its profile ignores touch. By Thomas Hack, who reports touch and calibration working on his PCM 3.0. |
+| Touch input | Works on one PCM 3.0 | Only with the car profile `pcm30`; the CIC has no touchscreen and its profile ignores touch. By Thomas Hack, on whose unit touch and calibration have worked since 2026-12-23. |
 
 ## Known gaps and risks
 
@@ -156,7 +156,7 @@ a release's notes say otherwise, that exact image has not been run on a car
   and pairing again, and "Forget all phones", worked on the car with a test
   build; forgetting one phone and the automatic radio reset are tested offline
   only.
-- Touch input: not tried by me; the PCM 3.0 image (`CAR=pcm30`) has only been built, and is not in the releases.
+- Touch input: not tried by me. The PCM 3.0 image (`CAR=pcm30`) runs on Thomas Hack's unit, built by him; it is not in the versioned releases.
 - The live reverse camera picture is confirmed on one car only, and not for
   each camera format, size and shape.
 - The U-Boot boot logo and over-the-air updates have never run on a unit.
