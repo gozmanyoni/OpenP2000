@@ -383,7 +383,7 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                             if r.kind == RowKind.progress: Rectangle {
-                                background: Ui.compact ? Theme.track : Theme.primary.with-alpha(0.3);
+                                background: Theme.flat ? Theme.track : Theme.primary.with-alpha(0.3);
                                 Rectangle {
                                     x: 0;
                                     width: parent.width * r.level;

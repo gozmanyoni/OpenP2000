@@ -63,16 +63,16 @@ export component RoundButton inherits Rectangle {
         property <float> s: root.down && !root.focused ? 0.94 : 1;
         width: root.size * s;
         height: root.size * s;
-        border-radius: Ui.compact ? 0px : root.size * 0.13;
-        background: !Ui.compact && (root.hover || root.down || root.focused) ? Theme.selection : transparent;
+        border-radius: Theme.flat ? 0px : root.size * 0.13;
+        background: !Theme.flat && (root.hover || root.down || root.focused) ? Theme.selection : transparent;
         animate width, height { duration: Theme.motion ? 96ms : 0ms; easing: ease; }
-        if Ui.compact: TileFace {
+        if Theme.flat: TileFace {
             lit: (root.focused && !root.switches) || root.hover;
             outlined: root.focused && root.switches;
             pressed: root.down;
             edge: root.edge;
         }
-        if !Ui.compact: Rectangle {
+        if !Theme.flat: Rectangle {
             border-radius: root.size * 0.13;
             border-width: 2px;
             border-color: root.focused || root.down || root.hover ? Theme.selection-edge : transparent;
@@ -81,7 +81,7 @@ export component RoundButton inherits Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icon;
-            colorize: root.hover || root.down || (root.focused && !(Ui.compact && root.switches)) ? #ffffff : root.icon-color;
+            colorize: root.hover || root.down || (root.focused && !(Theme.flat && root.switches)) ? #ffffff : root.icon-color;
         }
     }
     touch := TouchArea {
@@ -230,7 +230,7 @@ export component Transport inherits Rectangle {
                 // The small panel: on is the tile's red line, not a red icon.
                 edge: root.shuffle;
                 switches: true;
-                icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
+                icon-color: !root.shuffle ? Theme.text.with-alpha(0.55) : Theme.flat ? Theme.text : Theme.primary;
                 clicked => { root.shuffle-toggle(); }
             }
         }
@@ -270,7 +270,7 @@ export component Transport inherits Rectangle {
                 icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
                 edge: root.repeat > 0;
                 switches: true;
-                icon-color: root.repeat <= 0 ? Theme.text.with-alpha(0.55) : Ui.compact ? Theme.text : Theme.primary;
+                icon-color: root.repeat <= 0 ? Theme.text.with-alpha(0.55) : Theme.flat ? Theme.text : Theme.primary;
                 clicked => { root.repeat-cycle(); }
             }
         }

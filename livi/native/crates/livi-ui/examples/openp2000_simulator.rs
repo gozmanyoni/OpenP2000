@@ -820,7 +820,7 @@ fn picture(image: &image::RgbaImage, side: Option<u32>) -> slint::Image {
     slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::clone_from_slice(image.as_raw(), width, height))
 }
 
-/// The small panel's weights (`ui/assets/theme.conf`), and the local font in place
+/// The flat look's weights (`ui/assets/theme.conf`), and the local font in place
 /// of Roboto, where the build has one.
 /// Characters it lacks come from the other fonts, as Roboto's do.
 fn set_font(ui: &AppWindow) {
@@ -1154,7 +1154,7 @@ impl Controller {
     fn telemetry_fitted(&mut self, ui: &AppWindow) {
         // Home's Vehicle comes and goes with the car's fault codes and the drive recorder; the focus
         // stays on its entry.
-        let says = if ui.window().size().width == 1280 { faults_setting::vehicle_says() } else { None };
+        let says = if ui.global::<Ui>().get_vehicle_pages() { faults_setting::vehicle_says() } else { None };
         let (had, has) = (ui.get_home_vehicle(), says.is_some());
         ui.set_home_vehicle_text(says.unwrap_or_default().into());
         if had != has {
@@ -2462,8 +2462,8 @@ impl Controller {
     fn use_mcu(&mut self, ui: &AppWindow) -> bool {
         use telemetry_setting::Mcu;
         let mcu = if self.mcu == Mcu::Ready && !first_setup::mcu_accepted(&self.mcu_build) { Mcu::NotAccepted } else { self.mcu };
-        // (the panel is drawn for the wide screen only)
-        let wide = ui.window().size().width == 1280;
+        // (only where its pages have a layout)
+        let wide = ui.global::<Ui>().get_vehicle_pages();
         let asks = faults_setting::set_fitted(wide && self.mcu_asks && mcu == Mcu::Ready);
         let new = wide && telemetry_setting::set_mcu(mcu);
         if new {
@@ -6410,7 +6410,7 @@ fn setup_checks(
     telemetry_setting::choose(telemetry_setting::BLOWER, "off");
     telemetry_setting::choose(telemetry_setting::BOOST, "6");
     // (the gauges are for the wide screen: another one never uses such an MCU)
-    let wide = ui.window().size().width == 1280;
+    let wide = ui.global::<Ui>().get_vehicle_pages();
     let speak_as = |mcu, build: &str| {
         c.borrow_mut().mcu_heard(ui, mcu, build);
         c.borrow_mut().setup_vehicle(ui);
@@ -7216,9 +7216,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A car's touch panel is read by the MCU and wants a calibration.
     touch_panel::set_available(car::current().touch());
     tyres::set_available(size.get_compact() && logos::HOME_SUMMER.is_some() && logos::HOME_WINTER.is_some());
+    // The look is the car's, whatever the size.
+    if car::current().flat() {
+        theme.set_flat(true);
+        set_font(&ui);
+        theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
+        if theme.get_primary_override().alpha() == 0 {
+            let red = slint::Color::from_rgb_u8(0xf0, 0x38, 0x32);
+            theme.set_primary_override(red);
+            theme.set_highlight_override(red);
+        }
+    }
     if size.get_compact() {
         set_logos(&ui);
-        set_font(&ui);
         // Those of these icons that Home shows; the others: `set_late_icons`.
         let icons = ui.global::<Icons>();
         icons.set_settings(icon("SettingsOutlined"));
@@ -7234,12 +7244,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             art.set_carplay_bar(icon("bar-carplay"));
             art.set_android_auto_bar(icon("bar-android-auto"));
             art.set_bar_lines(true);
-        }
-        theme.set_background_override(slint::Color::from_rgb_u8(0x0e, 0x0e, 0x12));
-        if theme.get_primary_override().alpha() == 0 {
-            let red = slint::Color::from_rgb_u8(0xf0, 0x38, 0x32);
-            theme.set_primary_override(red);
-            theme.set_highlight_override(red);
         }
     }
     ui.set_product_name("OpenP2000".into());
@@ -8565,7 +8569,7 @@ fn telemetry_wanted(ui: &AppWindow, c: &Controller, reversing: bool) -> Option<t
 /// while something lies over it. Only on the wide screen.
 fn make_room(ui: &AppWindow, usable: bool) {
     let window = ui.window();
-    let on = usable && telemetry_setting::on() && window.size().width == 1280;
+    let on = usable && telemetry_setting::on() && ui.global::<Ui>().get_gauges_beside();
     let room = if on { telemetry_setting::WIDTH as f32 / window.scale_factor() } else { 0.0 };
     if ui.get_home_gauges() != room {
         ui.set_home_gauges(room);

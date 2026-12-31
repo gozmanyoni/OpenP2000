@@ -205,7 +205,7 @@ component MenuList inherits Rectangle {
                 r.icon == MediaMenuIcon.film ? Icons.film :
                 r.icon == MediaMenuIcon.scan ? @image-url("icons/AutorenewOutlined.svg") :
                 Icons.music;
-            icon-tint: Ui.compact ? Theme.text : r.on ? Theme.primary : Theme.icon-dim;
+            icon-tint: Theme.flat ? Theme.text : r.on ? Theme.primary : Theme.icon-dim;
             // Two small lines take about 80 letters; a longer name gets one that ends in dots.
             two-lines: Ui.compact && r.label.character-count > (r.detail == "" ? 34 : 24) && r.label.character-count < 80;
             has-badge: r.has-badge;
@@ -220,11 +220,11 @@ component MenuList inherits Rectangle {
                 width: Metrics.row-icon;
                 height: Metrics.row-icon;
                 source: @image-url("icons/StarRounded.svg");
-                colorize: Ui.compact ? Theme.text : Theme.primary;
+                colorize: Theme.flat ? Theme.text : Theme.primary;
             }
             if r.detail != "": Text {
                 text: r.detail;
-                color: !r.on ? Theme.text-secondary : Ui.compact ? Theme.text : Theme.primary;
+                color: !r.on ? Theme.text-secondary : Theme.flat ? Theme.text : Theme.primary;
                 font-size: Metrics.row-font * 0.85;
                 vertical-alignment: center;
                 horizontal-alignment: right;
@@ -232,7 +232,7 @@ component MenuList inherits Rectangle {
             if r.opens: Chevron { active: row.lit; }
         }
         // The small panel marks what plays with the red line of a lit tile.
-        if Ui.compact: Rectangle {
+        if Theme.flat: Rectangle {
             for r[i] in MediaMenu.rows: Rectangle {
                 x: Metrics.row-pad;
                 y: (i + 1) * list.row-h + (i > 0 ? list.gap : 0px) - 2px;

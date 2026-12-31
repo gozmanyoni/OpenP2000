@@ -54,10 +54,10 @@ export component Progress inherits Rectangle {
             Rectangle {
                 y: (parent.height - root.bar-height) / 2;
                 height: root.bar-height;
-                border-radius: Ui.compact ? 0px : root.bar-height / 1.6;
+                border-radius: Theme.flat ? 0px : root.bar-height / 1.6;
                 clip: true;
                 background: Theme.track;
-                drop-shadow-blur: Ui.compact ? 0 : 8px;
+                drop-shadow-blur: Theme.flat ? 0 : 8px;
                 drop-shadow-color: root.focused ? Theme.highlight.with-alpha(0.35) : transparent;
                 Rectangle {
                     x: 0;
@@ -66,14 +66,14 @@ export component Progress inherits Rectangle {
                 }
             }
             // The small panel: a square handle like the volumes' (controls.slint).
-            if root.can-seek && Ui.compact: Rectangle {
+            if root.can-seek && Theme.flat: Rectangle {
                 width: 10px;
                 height: 20px;
                 y: (parent.height - self.height) / 2;
                 x: root.shown * (parent.width - self.width);
                 background: root.focused || root.dragging ? #ffffff : #a8a8aa;
             }
-            if root.can-seek && !Ui.compact: Rectangle {
+            if root.can-seek && !Theme.flat: Rectangle {
                 width: root.knob-w + 16px;
                 height: root.knob-h + 16px;
                 y: (parent.height - self.height) / 2;
@@ -83,7 +83,7 @@ export component Progress inherits Rectangle {
                 opacity: root.focused ? 1 : 0;
                 animate opacity, background { duration: 140ms; }
             }
-            if root.can-seek && !Ui.compact: Rectangle {
+            if root.can-seek && !Theme.flat: Rectangle {
                 width: root.knob-w;
                 height: root.knob-h;
                 y: (parent.height - self.height) / 2;

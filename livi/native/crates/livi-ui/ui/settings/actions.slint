@@ -24,17 +24,17 @@ export component RowButton inherits Rectangle {
     height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
     border-radius: 0px;
     opacity: root.enabled ? 1 : 0.45;
-    background: Ui.compact ? transparent : root.lit ? Theme.selection : Theme.panel;
-    border-width: Ui.compact ? 0px : 1px;
+    background: Theme.flat ? transparent : root.lit ? Theme.selection : Theme.panel;
+    border-width: Theme.flat ? 0px : 1px;
     border-color: root.lit ? Theme.selection-edge : #555555;
     drop-shadow-blur: 0;
-    drop-shadow-color: Ui.compact ? transparent : Theme.highlight.with-alpha(0.55);
+    drop-shadow-color: Theme.flat ? transparent : Theme.highlight.with-alpha(0.55);
     Rectangle {
         border-radius: 0px;
         border-width: 0;
         border-color: Theme.highlight.with-alpha(root.focused ? 0.85 : 0.65);
     }
-    if Ui.compact: TileFace {
+    if Theme.flat: TileFace {
         lit: root.lit;
         pressed: touch.pressed;
     }

@@ -50,6 +50,12 @@ impl Car {
         }
     }
 
+    /// The interface's look: flat grey tiles and red, after Porsche's newer PCM; else amber.
+    /// How big things are and where they lie follows the screen's size, not the car.
+    pub fn flat(self) -> bool {
+        self == Self::Pcm30
+    }
+
     /// The gauges are made for its screen and engines, so the first-start setup asks for the engine.
     pub fn gauges(self) -> bool {
         self == Self::Cic
@@ -103,6 +109,7 @@ mod tests {
     fn the_cic_has_parking_sensors_and_no_touch() {
         assert!(!Car::Cic.touch() && Car::Cic.parking_sensors());
         assert!(Car::Pcm30.touch() && !Car::Pcm30.parking_sensors());
+        assert!(!Car::Cic.flat() && Car::Pcm30.flat());
         assert!(Car::Cic.gauges() && !Car::Pcm30.gauges());
     }
 }

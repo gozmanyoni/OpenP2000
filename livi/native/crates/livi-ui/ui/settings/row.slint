@@ -98,7 +98,7 @@ export component RowFrame inherits Rectangle {
     in property <length> lead: 0px;
     in property <bool> dot;
     property <length> inset: root.lead + (root.icon-slot ? Metrics.row-inset : Metrics.row-pad);
-    in property <color> icon-tint: Ui.compact ? Theme.text : Theme.icon-dim;
+    in property <color> icon-tint: Theme.flat ? Theme.text : Theme.icon-dim;
     in property <bool> has-badge;
     in property <string> badge-initials;
     in property <color> badge-color;
@@ -123,7 +123,7 @@ export component RowFrame inherits Rectangle {
 
     Rectangle {
         // Only the small panel's: the wide one's tint is in Theme.row-pressed.
-        background: Ui.compact && root.lit && touch.pressed ? Theme.lit-pressed : transparent;
+        background: Theme.flat && root.lit && touch.pressed ? Theme.lit-pressed : transparent;
         border-top-left-radius: root.border-top-left-radius;
         border-top-right-radius: root.border-top-right-radius;
         border-bottom-left-radius: root.border-bottom-left-radius;
@@ -221,7 +221,7 @@ export component SettingsRow inherits RowFrame {
 
     icon: root.data.icon;
     has-icon: root.data.has-icon;
-    icon-tint: root.data.icon-active ? Theme.highlight : Ui.compact ? Theme.text : Theme.icon-dim;
+    icon-tint: root.data.icon-active ? Theme.highlight : Theme.flat ? Theme.text : Theme.icon-dim;
     has-badge: root.data.has-badge;
     badge-initials: root.data.badge-initials;
     badge-color: root.data.badge-color;
