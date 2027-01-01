@@ -108,6 +108,30 @@ fn a_knob_step_in_a_folder_of_thousands_repaints_two_rows() {
 }
 
 #[test]
+fn the_phones_song_has_its_time_and_length() {
+    let (window, ui) = window();
+    let mut c = Controller::new();
+    let mut pixels = vec![PremultipliedRgbaColor::default(); W * H];
+    let mut say = |c: &mut Controller, ms: u32| {
+        c.media.fed = State::filled(json!({"nowPlaying": {"title": "Song", "player": "phone", "playing": false,
+            "elapsedMs": ms, "durationMs": 200_000}}));
+        c.media_changed(&ui);
+        frame(&window, &mut pixels)
+    };
+    say(&mut c, 50_000);
+    assert_eq!(ui.get_total_ms(), 0.0, "the page is closed");
+    c.open_page(&ui, Page::Media);
+    assert_eq!((ui.get_elapsed_ms(), ui.get_total_ms(), ui.get_progress()), (50_000.0, 200_000.0, 0.25));
+    // Until the page has come to rest.
+    for _ in 0..40 {
+        say(&mut c, 50_000);
+    }
+    let drawn = say(&mut c, 51_000);
+    assert!(drawn > 0 && drawn < W as u32 * 60, "a second draws its line only: {drawn} px");
+    assert_eq!(say(&mut c, 51_000), 0, "and nothing without news");
+}
+
+#[test]
 fn the_film_shows_through_every_pixel_the_controls_leave() {
     let (window, ui) = window();
     let mut c = Controller::new();

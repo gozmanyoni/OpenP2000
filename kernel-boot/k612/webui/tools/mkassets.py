@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 Yoni Gozman
-"""Build-time only: inline ui/tune.js, ui/replay.js and ui/replay.css into ui/index.html, hash every inline
+"""Build-time only: inline ui/tune.js, ui/replay.js, ui/picture.js and ui/replay.css into ui/index.html, hash every inline
 <script>/<style> for the Content-Security-Policy, and write a C header with
 the page bytes. usage: mkassets.py UI_DIR OUT_HEADER"""
 import base64
@@ -13,6 +13,7 @@ ui, out = sys.argv[1], sys.argv[2]
 page = open(f"{ui}/index.html", encoding="utf-8").read()
 for name, marker, tag in [("tune.js", '<script src="tune.js"></script>', "script"),
                           ("replay.js", '<script src="replay.js"></script>', "script"),
+                          ("picture.js", '<script src="picture.js"></script>', "script"),
                           ("replay.css", '<link rel="stylesheet" href="replay.css">', "style")]:
     text = open(f"{ui}/{name}", encoding="utf-8").read()
     assert page.count(marker) == 1, f"index.html lost the {name} marker"
