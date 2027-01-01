@@ -31,6 +31,8 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 - For developers: the interface is a crate of its own (`openp2000-ui`, no longer an example of `livi-ui`), and what differs between the cars is in `openp2000-cars`, a folder for each brand.
 - Front and side camera: when the MCU switches to one of them, OpenP2000 now shows its picture, without the guide lines and parking sensors, which are for the rear camera. Before, the view closed when you left reverse. With Settings > Car > Front camera time out, the MCU shows the front camera for that long after a shift into Drive (an added camera, reverse by the gear). Found through a question by [@legomanx51v](https://github.com/legomanx51v) ([issue 52](https://github.com/ygoz88/OpenP2000/issues/52)). *Offline, not confirmed on the car.*
 - Reverse camera: a phone that connects while you are in reverse no longer puts CarPlay over the camera. The camera driver now looks for the phone's picture with every camera frame, not only at the start of reverse. *Offline, not confirmed on the car.*
+- Reverse camera: less of a black moment before the picture. What was on the screen stays until the camera has a picture, for 0.8 s at most, and the camera driver notices the picture sooner. The camera itself still needs a moment, as it gets power only in reverse. *Offline, not confirmed on the car.*
+- Setting the camera's picture with the knob: one more push after Saturation closes the bar. It still closes by itself after 4 seconds.
 
 ## 0.14.3 (2026-12-31)
 

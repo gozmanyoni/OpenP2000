@@ -309,6 +309,7 @@ struct revcam {
 	bool prio_set;			/* layer order (LCDC 0x60, 0x64) set by us; the saved values restore it */
 	u32 prio0_saved, prio1_saved;
 	unsigned long last_shown;	/* jiffies of the last frame put on the layer */
+	unsigned long started;		/* jiffies of the last capture start */
 	unsigned long n_shows, n_hides, n_lost_timeout, n_lost_decoder, n_v2_rehide, n_v2_left;
 	struct timer_list watch_timer;	/* frozen-frame watchdog */
 	struct delayed_work status_work;/* decoder status poll */
@@ -468,6 +469,8 @@ static int dec_set_format(struct revcam *rc, int fmt)
 	return 0;
 }
 
+static void video_state(struct revcam *rc, int st, bool quiet);
+
 /*
  * Format of the signal the decoder sees, or FMT_NONE. Stock
  * rn6752v1_input_signal_check (0x8030deec): status bit 4 low on five reads
@@ -483,6 +486,8 @@ static int dec_detect(struct revcam *rc)
 		st = dec_read(rc, RN_STATUS);
 		if (st < 0 || (st & 0x10))
 			return FMT_NONE;
+		/* status_work cannot tell meanwhile: our caller holds rc->mlock */
+		video_state(rc, st, false);
 		if (i < 4)
 			msleep(50);
 	}
@@ -863,6 +868,18 @@ out:
 	spin_unlock_irqrestore(&rc->lock, f);
 }
 
+/*
+ * Until the camera, which has power only in reverse, first gives a picture the decoder is
+ * asked more often: at status_ms the picture came up to that much later.
+ */
+#define START_STATUS_MS	40
+static unsigned long status_wait(struct revcam *rc)
+{
+	bool starting = rc->no_video && time_before(jiffies, rc->started + 3 * HZ);
+
+	return msecs_to_jiffies(starting ? min(status_ms, START_STATUS_MS) : status_ms);
+}
+
 /* stock dvr_start: pad_select, reg_init, enable (channel 1, BT.656) */
 static void capture_start(struct revcam *rc)
 {
@@ -904,13 +921,14 @@ static void capture_start(struct revcam *rc)
 	rc->sys_cfg1_saved = rd(rc->sys, SYS_DEV_CLK_CFG1) & 1;
 	sys_rmw(rc, SYS_DEV_CLK_CFG1, 1, 1);
 	rc->running = true;
+	rc->started = jiffies;
 	/* the line-count interrupt may not come if the signal was stable already */
 	mod_timer(&rc->measure_timer, jiffies + msecs_to_jiffies(60));
 	if (mode == 2)
 		mod_timer(&rc->watch_timer, jiffies + msecs_to_jiffies(50));
 	spin_unlock_irqrestore(&rc->lock, f);
 	if (status_ms > 0)
-		mod_delayed_work(system_unbound_wq, &rc->status_work, msecs_to_jiffies(status_ms));
+		mod_delayed_work(system_unbound_wq, &rc->status_work, status_wait(rc));
 	dev_info(rc->dev, "capture started (%s, %s)\n", fmt_name[rc->dec_fmt],
 		 rc->interlaced ? "interlaced" : "progressive");
 }
@@ -1036,7 +1054,7 @@ static void status_work(struct work_struct *w)
 	} else if (!READ_ONCE(rc->running)) {
 		return;
 	}
-	queue_delayed_work(system_unbound_wq, &rc->status_work, msecs_to_jiffies(status_ms));
+	queue_delayed_work(system_unbound_wq, &rc->status_work, status_wait(rc));
 }
 
 /* Frozen-frame watchdog (mode 2): no new frame for frame_timeout_ms hides the picture. */

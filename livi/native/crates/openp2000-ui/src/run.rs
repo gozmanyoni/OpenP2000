@@ -242,7 +242,7 @@ pub(crate) fn run_with_core(
             }
             // Animate only the menu. Input preempts each wait, and the
             // connecting overlay above keeps its independent 100 ms cadence.
-            None if !reversing.on()
+            None if !reversing.wanted()
                 && matches!(ui.get_page(), Page::Home | Page::Settings | Page::Media)
                 && (ui.window().has_active_animations() || picture_due(ui)) =>
             {
@@ -262,15 +262,19 @@ pub(crate) fn run_with_core(
             // Reversing with a camera driver: its flag every POLL_MS; a
             // frame only when it changed (or for the clock's next minute, or
             // what the touch calibration waits for).
-            None if reversing.on() && camera.enabled() => {
+            None if reversing.wanted() && camera.enabled() => {
                 let tick = calibration_wait(&controller.borrow(), &touch, waited_from)
                     .into_iter()
                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min);
-                let poll = Duration::from_millis(reverse::Camera::POLL_MS);
+                let poll = Duration::from_millis(if reversing.waiting() {
+                    reverse::Camera::START_POLL_MS
+                } else {
+                    reverse::Camera::POLL_MS
+                });
                 match rx.recv_timeout(tick.min(poll)) {
                     Ok(msg) => msg,
                     Err(RecvTimeoutError::Timeout) => {
-                        if tick > poll && !camera.update(true) && !camera_bar.is_due(camera.live(), std::time::Instant::now()) {
+                        if tick > poll && !camera.update(true) && !reversing.waited(std::time::Instant::now()) && !camera_bar.is_due(camera.live(), std::time::Instant::now()) {
                             continue;
                         }
                         frame_log::reason("camera");
@@ -553,9 +557,11 @@ pub(crate) fn run_with_core(
                     // Reversing: a frame only when the view changes (never
                     // while reverse is off).
                     reversing.set_auto(reverse_auto(&controller.borrow()));
+                    let wanted = reversing.wanted();
                     reversing.heard(signal);
+                    reversing.wait(camera.enabled(), camera.live(), std::time::Instant::now());
                     tell_reverse_volume(client.as_ref().filter(|_| welcomed), reversing.gear(), &mut reverse_told);
-                    if !apply_reverse(ui, &mut reversing) {
+                    if !apply_reverse(ui, &mut reversing) && reversing.wanted() == wanted {
                         continue;
                     }
                 } else {
@@ -579,7 +585,7 @@ pub(crate) fn run_with_core(
                     // Reversing, the knob is the camera picture's: never the page's or the
                     // phone's below, which the driver does not see.
                     let ui_key = core_link::ui_key(&name.to_ascii_lowercase());
-                    let taken = match camera_bar.key(name, ui_key, pressed, reversing.on(), camera.live(), std::time::Instant::now()) {
+                    let taken = match camera_bar.key(name, ui_key, pressed, reversing.wanted(), camera.live(), std::time::Instant::now()) {
                         camera_bar::Heard::Pass => false,
                         camera_bar::Heard::Nothing => continue,
                         heard => {
@@ -608,7 +614,7 @@ pub(crate) fn run_with_core(
                     match route {
                         // The reverse view covers the UI: no presses to the
                         // page under it (releases still pass, to stay paired).
-                        Route::Ui(_) if pressed && reversing.on() => continue,
+                        Route::Ui(_) if pressed && reversing.wanted() => continue,
                         Route::Ui(key) => {
                             if let Err(e) = dispatch(ui, key, pressed) {
                                 eprintln!("openp2000-ui: {e}");
@@ -653,6 +659,8 @@ pub(crate) fn run_with_core(
             c.art_step(ui);
         }
         reversing.set_auto(reverse_auto(&controller.borrow()));
+        camera.update(reversing.wanted());
+        reversing.wait(camera.enabled(), camera.live(), std::time::Instant::now());
         apply_reverse(ui, &mut reversing);
         // The driver follows the reverse input, which may be off for the front camera. (Also at
         // the start: a UI that ended during its view left the switch on.)
@@ -697,7 +705,7 @@ pub(crate) fn run_with_core(
         // The camera area is see-through with --reverse-see-through, or
         // while the camera driver shows a live picture (read again here: the
         // reverse view may just have come up or gone down).
-        camera.update(reversing.on());
+        camera.update(reversing.wanted());
         if camera_bar.is_due(camera.live(), std::time::Instant::now()) {
             camera_bar.close();
             show_camera_bar(ui, &camera_bar);

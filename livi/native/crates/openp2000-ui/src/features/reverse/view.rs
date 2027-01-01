@@ -33,6 +33,7 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -258,6 +259,8 @@ pub struct Camera {
 impl Camera {
     /// How often the core loop reads the file while reversing.
     pub const POLL_MS: u64 = 100;
+    /// The same while the view waits for its first picture.
+    pub const START_POLL_MS: u64 = 30;
 
     pub fn new(path: Option<PathBuf>) -> Self {
         Self { path, ..Self::default() }
@@ -391,6 +394,10 @@ impl Changes {
     }
 }
 
+/// How long the page before stays up at most while the camera starts (0.25 to 0.65 s from the
+/// reverse input to its first picture on the car, 2026-12-31); then the view comes without it.
+pub const CAMERA_WAIT: Duration = Duration::from_millis(800);
+
 /// What was heard, and what the UI was last told.
 #[derive(Debug, Default)]
 pub struct Reverse {
@@ -399,6 +406,9 @@ pub struct Reverse {
     gear: bool,
     /// The front or side camera is up (the listener's last `othercam` line).
     other: bool,
+    /// Since when the view is wanted, and whether it still waits for the camera's picture.
+    since: Option<Instant>,
+    waiting: bool,
     /// "Automatic on reverse gear" (core's `autoSwitchOnReverse`) is off:
     /// reverse gear does not bring the view up.
     auto_off: bool,
@@ -459,15 +469,41 @@ impl Reverse {
         self.gear
     }
 
-    /// The view is to be shown: reverse gear or another camera, and the automatic switch on.
-    pub fn on(&self) -> bool {
+    /// The view is asked for: reverse gear or another camera, and the automatic switch on.
+    pub fn wanted(&self) -> bool {
         (self.gear || self.other) && !self.auto_off
+    }
+
+    /// The view is to be shown: it is asked for, and does not wait for the camera.
+    pub fn on(&self) -> bool {
+        self.wanted() && !self.waiting
+    }
+
+    /// Lets the view wait for the camera's first picture, [`CAMERA_WAIT`] at most, so that
+    /// no black screen comes before it. `camera`: there is a driver; `live`: it has a picture.
+    /// A view that is up stays up.
+    pub fn wait(&mut self, camera: bool, live: bool, now: Instant) {
+        if !self.wanted() {
+            (self.since, self.waiting) = (None, false);
+            return;
+        }
+        let since = *self.since.get_or_insert(now);
+        self.waiting = camera && !live && !self.told_shown && now.saturating_duration_since(since) < CAMERA_WAIT;
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// It has waited long enough.
+    pub fn waited(&self, now: Instant) -> bool {
+        self.waiting && self.since.is_some_and(|since| now.saturating_duration_since(since) >= CAMERA_WAIT)
     }
 
     /// The view is up for the front or side camera: its picture alone. The lines, the
     /// obstacles and the sensor display are for what is behind the car.
     pub fn other(&self) -> bool {
-        self.on() && !self.gear
+        self.wanted() && !self.gear
     }
 
     /// The sensor display is drawn.
@@ -1119,6 +1155,35 @@ mod tests {
         assert!(r.changes().is_empty(), "nothing old comes back");
         r.heard(wall);
         assert!(r.changes().zones.is_some());
+    }
+
+    #[test]
+    fn the_view_waits_for_the_first_picture() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        let mut r = Reverse::new(Config::default());
+        r.heard(Signal::Reverse(true));
+        r.wait(true, false, t);
+        assert!(r.wanted() && !r.on() && r.changes().is_empty(), "the page before stays");
+        r.wait(true, false, t + ms(300));
+        assert!(!r.on() && !r.waited(t + ms(300)));
+        r.wait(true, true, t + ms(330));
+        assert_eq!(r.changes().shown, Some(true));
+        r.wait(true, false, t + ms(5000));
+        assert!(r.on(), "a picture lost later: the view stays");
+        // Let go and again, and no picture at all.
+        r.heard(Signal::Reverse(false));
+        r.wait(true, false, t + ms(6000));
+        assert_eq!(r.changes().shown, Some(false));
+        r.heard(Signal::Reverse(true));
+        r.wait(true, false, t + ms(7000));
+        assert!(!r.on() && r.waited(t + ms(7800)));
+        r.wait(true, false, t + ms(7800));
+        assert_eq!(r.changes().shown, Some(true));
+        // Without a camera driver nothing waits.
+        let mut r = Reverse::new(Config::default());
+        r.heard(Signal::Reverse(true));
+        r.wait(false, false, t);
+        assert!(r.on());
     }
 
     #[test]
