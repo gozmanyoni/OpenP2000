@@ -490,13 +490,13 @@ mod tests {
         let car = openp2000_cars::porsche::Porsche::default();
         let has = car.offers();
         let page = super::node(Holds::Wheel, has);
-        assert_eq!(page.children().iter().map(|c| c.path).collect::<Vec<_>>(), [KEYS[0].act[1], KEYS[1].act[1], KEYS[2].act[1], KEYS[0].radio[1]]);
+        assert_eq!(page.children().iter().map(|c| c.path).collect::<Vec<_>>(), [KEYS[0].act[1], KEYS[0].radio[1]], "not those for calls");
         assert!(page.children().iter().all(|c| press(c).is_none() && !learns(c) && opened(c, &Buttons::default()).is_none()), "none waits for a press");
         // What a file of the four rows says goes to its button; what is not this car's goes.
-        let mut b = read("button1=1d6:1:10:home\nbutton4=512:0:08:next-track").fitted(has.named);
-        assert_eq!(["act1", "act2", "act3"].map(|k| b.value(Holds::Wheel, true)[k].clone()), ["nothing", "nothing", "next-track"]);
-        assert!(b.change(&json!({"act1": "play-pause", "act3": "nothing"})));
-        assert_eq!(b.lines(), "button1=512:0:01:play-pause\nbutton2=512:0:02:nothing\nbutton3=512:0:08:nothing\n");
+        let mut b = read("button1=1d6:1:10:home\nbutton2=512:0:08:home\nbutton4=512:0:01:next-track").fitted(has.named);
+        assert_eq!(b.lines(), "button1=512:0:01:next-track\n", "nor what was set for one of those");
+        assert!(b.change(&json!({"act1": "play-pause"})));
+        assert_eq!(b.lines(), "button1=512:0:01:play-pause\n");
         assert_eq!(read(&b.lines()).fitted(has.named), b);
         assert_eq!(b.fitted(&[]), b, "any other car's stay as they are");
     }

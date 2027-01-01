@@ -39,7 +39,7 @@ pub(crate) fn gauges_only_checks(
         c.borrow_mut().open_touch(ui, node);
     }
     let labels: Vec<_> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
-    assert_eq!(labels, ["Programmable button", "Accept call", "End call", "Original radio"]);
+    assert_eq!(labels, ["Programmable button", "Original radio"]);
     capture("named-buttons")?;
     telemetry_setting::set_holds(Holds::None);
     c.borrow_mut().home(ui);

@@ -5822,6 +5822,7 @@ dependencies = [
  "i-slint-core",
  "image",
  "libc 1.0.0-alpha.5",
+ "livi-base",
  "livi-core-client",
  "livi-core-proto",
  "livi-ui-model",

@@ -160,8 +160,19 @@ uploading them when their `SHA256SUMS` match the local build (`mods_612`).
   `done <number of failed steps>`. Module files are kept when anything failed.
 - No stick root: nothing starts. LCD failure: no UI, the rest runs. No carry archive: no config, no
   LIVI. A module group that does not appear within 10 s is reported.
-- The UI and LIVI are not supervised (no restart loop) [design choice: a crash loop on one core would
-  cost more than it saves; unit.sh restarts them]. Settings errors never stop the boot: unknown keys
+- The UI and LIVI's core are started again if they end (since 2027-01-01, only with the root in NAND: `keep` in
+  `install/p2000-autostart-nand`; with a stick root they are not supervised). Bounded, because a crash loop
+  on one core would cost more than it saves: at most 3 times, with pauses of 0, 10 and 30 s, and the count
+  starts again after 10 minutes without a crash. Core only while `openp2000-carplay` wants it
+  (`/run/openp2000-carplay.want`, gone after `stop`). Status lines `ui-restart` and `livi-restart`; the logs of
+  the first crash are in the dump as `ui-crash.log` and `livi-core-crash.log`. An add-on root that needed a
+  restart does not count as a healthy start.
+- From 60 s of uptime the same keeper lets the kernel restart the unit 10 s after a panic (status line `panic`).
+  Before that a panic stays on the screen, so a unit that fails in its start does not restart in circles.
+- The keeper also caps core's log, which is in RAM: over 1 MiB it becomes `livi-core.log.1` and starts empty.
+- Off: a file `p2000-keep.off` in the stick's top directory, or `/run/p2000-keep.off` until the next start
+  (`unit.sh` makes it when it ends the UI to try another one). Tests: `install/keep-test.sh`.
+- Settings errors never stop the boot: unknown keys
   and bad values are reported by key name and ignored.
 - init itself is unchanged in what it does and still goes quiet; the autostart is a child process
   (init reaps it).

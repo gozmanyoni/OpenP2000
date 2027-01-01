@@ -14,6 +14,8 @@
 //!   byte 4 alone in 0.75 °C from -48 on;
 //! * `240` byte 2 the fuel in 0.5 l, byte 3 outside in 0.5 °C from -50 on;
 //! * `300` byte 6 the battery in 0.1 V;
+//! * `270` the clock with a date: hours, minutes, seconds, year less 2000, month, day. 2007-05-17 on
+//!   2026-12-31 in the car this was found in, whose date was probably not set;
 //! * `301` the clock: bytes 4 to 6 hours, minutes, seconds. No date;
 //! * `311` byte 5 oil temperature + 60, byte 6 oil pressure in 0.04 bar;
 //! * `512` the steering wheel: byte 0 its buttons, a bit each. Bytes 1 and 2 are its knobs,
@@ -23,6 +25,7 @@
 
 use std::time::Instant;
 
+use crate::calendar::days;
 use crate::decoder::{Button, CarClock, Decoder, Entry, For, GAUGES, Gauge, GaugePage, Gear, Holds, Message, News, Offers, Readings, of_car};
 
 /// What the MCU calls itself.
@@ -44,6 +47,7 @@ const OFFERS: Offers = Offers {
     tank: 67.0,
     buttons: true,
     named: NAMED,
+    calls: Some([ACCEPT, END]),
     radio_hears: true,
     ..GAUGES
 };
@@ -54,9 +58,10 @@ const WHEEL: u32 = 0x512;
 const NAMED: &[(Button, &str)] = &[
     // (a diamond is on it; the driver gives it a function in the PCM)
     (Button { id: WHEEL, byte: 0, bit: 0x01 }, "Programmable button"),
-    (Button { id: WHEEL, byte: 0, bit: 0x02 }, "Accept call"),
-    (Button { id: WHEEL, byte: 0, bit: 0x08 }, "End call"),
 ];
+
+const ACCEPT: Button = Button { id: WHEEL, byte: 0, bit: 0x02 };
+const END: Button = Button { id: WHEEL, byte: 0, bit: 0x08 };
 
 pub fn button_name(button: Button) -> Option<String> {
     NAMED.iter().find(|(b, _)| *b == button).map(|(_, name)| (*name).into())
@@ -66,6 +71,7 @@ pub fn button_name(button: Button) -> Option<String> {
 pub struct Porsche {
     readings: Readings,
     clock: Option<CarClock>,
+    calendar: Option<(i64, Instant)>,
 }
 
 impl Decoder for Porsche {
@@ -74,10 +80,11 @@ impl Decoder for Porsche {
     }
 
     fn list(&self, for_: For, _now: Instant) -> Vec<Entry> {
-        let mut list = vec![of_car(0x211, 3), of_car(0x311, 10), of_car(0x300, 20), of_car(0x240, 50), of_car(0x66d, 50), of_car(0x301, 50)];
+        let mut list = Vec::new();
         if for_.buttons != Holds::None {
             list.push(of_car(WHEEL, 1));
         }
+        list.extend([of_car(0x211, 3), of_car(0x311, 10), of_car(0x300, 20), of_car(0x240, 50), of_car(0x66d, 50), of_car(0x301, 50), of_car(0x270, 50)]);
         list
     }
 
@@ -118,6 +125,11 @@ impl Decoder for Porsche {
             (0, 0x301, 8) if d[4] < 24 && d[5] < 60 && d[6] < 60 => {
                 self.clock = Some(CarClock::new(u64::from(d[4]) * 3600 + u64::from(d[5]) * 60 + u64::from(d[6]), m.sent));
             }
+            (0, 0x270, 8) if d[0] < 24 && d[1] < 60 && d[2] < 60 && (1..=12).contains(&d[4]) && (1..=31).contains(&d[5]) => {
+                let [hour, minute, second, year, month, day] = [d[0], d[1], d[2], d[3], d[4], d[5]].map(i64::from);
+                self.calendar = Some((days(2000 + year, month, day) * 86_400 + hour * 3600 + minute * 60 + second, m.sent));
+                return News::Nothing;
+            }
             _ => return News::Nothing,
         }
         News::Gauges
@@ -129,6 +141,10 @@ impl Decoder for Porsche {
 
     fn clock(&self) -> Option<CarClock> {
         self.clock
+    }
+
+    fn calendar(&self) -> Option<(i64, Instant)> {
+        self.calendar
     }
 }
 
@@ -251,17 +267,31 @@ mod tests {
     }
 
     #[test]
+    fn the_date_it_counts() {
+        let t = Instant::now() + Duration::from_secs(1000);
+        let mut car = Porsche::default();
+        assert_eq!(car.hear(&message(0, 0x270, 0, "10 13 20 07 05 11 10 ff", t), t), News::Nothing);
+        assert_eq!(car.calendar(), Some((1_179_418_772, t)), "2007-05-17 16:19:32, recorded on 2026-12-31");
+        for bad in ["18 13 20 07 05 11 10 ff", "10 13 20 07 00 11 10 ff", "ff ff ff ff ff ff ff ff"] {
+            let mut car = Porsche::default();
+            car.hear(&message(0, 0x270, 0, bad, t), t);
+            assert_eq!(car.calendar(), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn the_wheels_buttons() {
         let (t, car) = (Instant::now(), Porsche::default());
         let of = |buttons| car.list(For { buttons, ..For::default() }, t);
-        assert!(of(Holds::Wheel).starts_with(&of(Holds::None)), "the others keep their places");
-        assert_eq!(of(Holds::Wheel).last().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)));
+        assert!(of(Holds::Wheel).ends_with(&of(Holds::None)));
+        assert_eq!(of(Holds::Wheel).first().map(|e| (e.bus, e.id, e.every)), Some((0, WHEEL, 1)), "never what is cut off");
         assert!(of(Holds::Controller).len() <= 9, "the MCU's places");
         assert!(car.button_bits(Holds::None).is_empty() && car.button_bits(Holds::Wheel).iter().all(|b| b.bit & 0x04 == 0), "never Back");
-        let bits = car.offers().named.iter().fold(0, |bits, (b, _)| bits | b.bit);
-        assert_eq!(bits, car.button_bits(Holds::Wheel)[0].bit, "each that can be a button has a row");
+        let has = car.offers();
+        let bits = has.named.iter().map(|(b, _)| b).chain(has.calls.iter().flatten()).fold(0, |bits, b| bits | b.bit);
+        assert_eq!(bits, car.button_bits(Holds::Wheel)[0].bit, "each that can be a button has a row or is one for calls");
         let name = |bit| Button { id: WHEEL, byte: 0, bit }.name();
-        assert_eq!([0x01, 0x02, 0x08, 0x10].map(name), ["Programmable button", "Accept call", "End call", "Button 512-0-10"]);
+        assert_eq!([0x01, 0x10].map(name), ["Programmable button", "Button 512-0-10"]);
     }
 
     /// Gauges and buttons only: nothing for the phone, no warnings, and room in the MCU.

@@ -169,8 +169,9 @@ In order, after power-on with the install stick (and the kernel already flashed)
 | when the stick mounts | `stick: first write done`, `kernel log saved`, `logging to …` | The boot log is in `p2000-diag/runN/kmsg.log` on the stick; at the end of start-up `snap-quiet.txt` (`init:237-292`). |
 | with a stick root | LCD driver starts, UI | autostart (`p2000-autostart`); with `p2000-autostart.off` the console stays. |
 
-A panic or oops stays on the screen (`oops=panic`, `PANIC_TIMEOUT=0`, soft-lockup
-panic). Nothing restarts the unit by itself.
+A panic or oops in the first minute stays on the screen (`oops=panic`,
+`PANIC_TIMEOUT=0`, soft-lockup panic). With the root in NAND the kernel restarts the
+unit 10 s after a later one (`research/autostart.md`, section 6).
 
 **Fallback when the stick or its root is missing.** Today init keeps printing
 heartbeats ("stick not mounted") for two minutes and then writes one "init

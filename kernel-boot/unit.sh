@@ -269,7 +269,7 @@ carplay_ui_612() {
   R 'pidof livi-core >/dev/null' || die "livi-core is not running; run carplay-612 first"
   UI=${OPENP2000_UI:-$(dirname "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)")/.local/mrlivi-build/artifacts/openp2000-ui-armv7}
   [ -f "$UI" ] || die "OpenP2000 UI binary not found at $UI (set OPENP2000_UI)"
-  R 'killall openp2000-ui 2>/dev/null; mkdir -p /tmp/openp2000-ui; rm -f /tmp/openp2000-ui/openp2000-ui'
+  R ': > /run/p2000-keep.off; killall openp2000-ui 2>/dev/null; mkdir -p /tmp/openp2000-ui; rm -f /tmp/openp2000-ui/openp2000-ui'
   want=$(shasum -a 256 "$UI" | cut -d' ' -f1)
   # The image's copy costs no RAM; an uploaded one holds its size in tmpfs. Upload only when
   # the image has none or another build (UI_UPLOAD=1 forces it).
@@ -601,7 +601,7 @@ case "${1:-}" in
     UI=${OPENP2000_UI:-$(dirname "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)")/.local/mrlivi-build/artifacts/openp2000-ui-armv7}
     [ -f "$UI" ] || die "OpenP2000 UI binary not found at $UI (set OPENP2000_UI)"
     case "$(R 'cat /sys/class/graphics/fb0/name')" in *lcd*) ;; *) die "fb0 is not the ARK LCD driver; run lcd-612 first";; esac
-    R 'killall openp2000-ui 2>/dev/null; mkdir -p /tmp/openp2000-ui; rm -f /tmp/openp2000-ui/openp2000-ui'
+    R ': > /run/p2000-keep.off; killall openp2000-ui 2>/dev/null; mkdir -p /tmp/openp2000-ui; rm -f /tmp/openp2000-ui/openp2000-ui'
     UP 'cat > /tmp/openp2000-ui/openp2000-ui && chmod 700 /tmp/openp2000-ui/openp2000-ui' < "$UI"
     want=$(shasum -a 256 "$UI" | cut -d' ' -f1)
     got=$(R 'cat /tmp/openp2000-ui/openp2000-ui' | shasum -a 256 | cut -d' ' -f1)
@@ -756,7 +756,7 @@ case "${1:-}" in
   carplay-ui-stop-612)
     # Back to headless CarPlay: stop the UI, clear fb0, start the key bridge again.
     case "$(R 'uname -r')" in 6.12.*) ;; *) die "the unit is not running the 6.12 spike";; esac
-    R 'killall openp2000-ui 2>/dev/null; sleep 1; dd if=/dev/zero of=/dev/fb0 bs=5120 count=480 2>/dev/null; true'
+    R ': > /run/p2000-keep.off; killall openp2000-ui 2>/dev/null; sleep 1; dd if=/dev/zero of=/dev/fb0 bs=5120 count=480 2>/dev/null; true'
     RT 60 'p2000-root openp2000-carplay start' | tail -n 3
     ;;
   up-612)

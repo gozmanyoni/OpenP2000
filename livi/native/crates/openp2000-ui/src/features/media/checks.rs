@@ -113,6 +113,14 @@ impl Bench<'_> {
         std::mem::take(&mut self.c.borrow_mut().media.sent)
     }
 
+    /// The knob rests on the seek bar: nothing was asked before, this is all after.
+    fn rested(&self) -> Vec<Action> {
+        assert!(self.sent().is_empty(), "core is asked when the knob rests");
+        std::thread::sleep(crate::media::SEEK_REST);
+        self.c.borrow_mut().media_tick(self.ui);
+        self.sent()
+    }
+
     fn to(&self, stop: i32) -> Result<(), String> {
         while self.at() < stop {
             tap(self.ui, "Right")?;
@@ -364,7 +372,7 @@ fn drive(b: &Bench, capture: Capture) -> Check {
     tap(b.ui, "Right")?;
     tap(b.ui, "Right")?;
     tap(b.ui, "Left")?;
-    assert_eq!(b.sent().last(), Some(&Action::FilesSeek { ms: 83_000 }));
+    assert_eq!(b.rested(), [Action::FilesSeek { ms: 83_000 }], "one for the three steps");
     capture("media-usb-seek")?;
     tap(b.ui, "Enter")?;
     assert!(!Focus::get(b.ui).get_editing());
@@ -516,7 +524,7 @@ fn video(b: &Bench, capture: Capture) -> Check {
     capture("media-video-paused")?;
     b.push(4)?;
     tap(b.ui, "Right")?;
-    assert_eq!(b.sent(), [Action::FilesSeek { ms: 23_000 }]);
+    assert_eq!(b.rested(), [Action::FilesSeek { ms: 23_000 }]);
     capture("media-video-seek")?;
     tap(b.ui, "Enter")?;
     b.push(3)?;

@@ -435,6 +435,8 @@ pub(crate) fn run_with_core(
                         telemetry_setting::set_offers(offers);
                     }
                     holds = cardata::holds(&event);
+                    wheel.calls = offers.and_then(|has| has.calls).filter(|_| holds != Holds::None);
+                    asker.slots = cardata::slots(&event);
                     let cameras = cardata::cameras(&event) && offers.is_some_and(|has| has.camera);
                     let new = telemetry_setting::set_holds(holds) | telemetry_setting::set_cameras(cameras);
                     switch.able(telemetry_setting::front_fitted());
@@ -491,6 +493,7 @@ pub(crate) fn run_with_core(
                             wheel::Heard::Press(Act::FrontCamera) => switch.button(now),
                             wheel::Heard::Press(act) if reversing.on() && act != Act::Call => {}
                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
+                            wheel::Heard::Call { end } => call_button(controller, end),
                         }
                         ask_car(&mut asker, &car, &wheel, &gauges, holds, &switch, &controller.borrow());
                         continue;
@@ -503,6 +506,9 @@ pub(crate) fn run_with_core(
                     }
                     switch.tick(now);
                     let news = decoder.hear(&message, now);
+                    if let Some(said) = decoder.calendar() {
+                        clock::from_car(said);
+                    }
                     // (not before core has spoken: what the unit keeps is not in place then)
                     let on = welcomed && controller.borrow().drives.listens();
                     let told = decoder.drive(&message).filter(|_| on);
@@ -596,6 +602,7 @@ pub(crate) fn run_with_core(
                         let local = media::wheel(&c.mirror().json, forward);
                         if let Some(action) = local {
                             if pressed {
+                                controller.borrow_mut().media_ask_seek();
                                 c.act(action);
                             }
                             emit_pass(core_time);

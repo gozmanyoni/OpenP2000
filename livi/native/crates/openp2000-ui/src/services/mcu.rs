@@ -48,6 +48,8 @@ pub struct Asker {
     shared: Option<Arc<(Mutex<Wish>, Condvar)>>,
     /// The buttons the MCU was last told to hold back.
     held: Arc<Mutex<Vec<Button>>>,
+    /// How many messages the MCU can pass on, once it has said so.
+    pub slots: Option<usize>,
 }
 
 impl Asker {
@@ -64,6 +66,7 @@ impl Asker {
     }
 
     pub fn follow(&mut self, wish: Wish) {
+        let wish = fitted(wish, self.slots);
         let Some(shared) = &self.shared else {
             let shared = Arc::new((Mutex::new(wish), Condvar::new()));
             let theirs = shared.clone();
@@ -80,6 +83,12 @@ impl Asker {
             shared.1.notify_one();
         }
     }
+}
+
+/// No more than the MCU has room for: it would refuse all of it.
+fn fitted(mut wish: Wish, slots: Option<usize>) -> Wish {
+    wish.list.truncate(slots.unwrap_or(usize::MAX));
+    wish
 }
 
 /// The list as `p2000-mcu-ready --listen` takes it.
@@ -197,6 +206,9 @@ mod tests {
         let part = Entry { bus: 0, id: 0x336, every: 1, mask: 0x0f, value: 2 };
         assert_eq!(words(&[of_car(0xaa, 2), part, Entry { bus: 1, ..of_car(0x34a, 10) }]), "000000aa020000,00000336010f02,2000034a0a0000");
         assert_eq!(words(&[]), "");
+        let wish = Wish { list: (0..12).map(|id| of_car(id, 1)).collect(), ..Wish::default() };
+        let length = |slots| fitted(wish.clone(), slots).list.len();
+        assert_eq!([None, Some(9), Some(32)].map(length), [12, 9, 12], "a longer list would be refused as a whole");
     }
 
     #[test]

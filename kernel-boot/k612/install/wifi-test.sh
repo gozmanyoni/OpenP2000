@@ -145,6 +145,7 @@ say() { tr_ "SAY \$*"; }
 dmesg() { tr_ "DMESG \$CLOCK"; echo "[ 1.0] usb 2-1: fake kernel line at \$CLOCK"; cat "\$R/kmsg" 2>/dev/null; }
 kill() { case \$1 in -0) [ -f "\$R/ps/\$2" ] ;; -9) rm -f "\$R/ps/\$2" ;; *) rm -f "\$R/ps/\$1" ;; esac; }
 pidof() { r=; for f in "\$R"/ps/*; do [ -f "\$f" ] && [ "\$(cat "\$f")" = "\$1" ] && r="\$r \${f##*/}"; done; [ -n "\$r" ] && echo \$r; }
+renice() { tr_ "RENICE \$*"; }
 ifconfig() { tr_ "IFCONFIG \$*"; [ -e "\$S/class/net/wlan0" ] || return 1; [ ! -f "\$R/latched" ] || { latch_lines; return 1; }; }
 udhcpd() { tr_ "UDHCPD \$*"; spawn udhcpd > /dev/null; }
 hostapd() {
@@ -438,6 +439,26 @@ a=$(grep ' wifi: action 1/' "$EV" | cut -d' ' -f1)
 world; good; { cp_bt; echo 'echo "50: wlan0: AP-STA-CONNECTED 11:22:33:44:55:66" >> "$R/logs/hostapd.log"'
 	echo 'echo "[06:49:45.000] [uptime 52.300] [CpManager] control connection from fe80::1c2b:3cff:fe00:1%wlan0" >> "$R/newroot/tmp/livi-core.log"'; } > "$R/ev.sh"; at 50; LIMIT=230; watch
 [ "$(acts)" = 0 ] && seen && ok "wifi: StartSession, then a station and a control connection: no step" || bad "wifi: deaf cp ok $(dump)"
+
+# what is counted in core's log: read piece by piece, the same counts as from the whole
+cat > "$T/cc.sh" <<EOF
+. "$T/ww.sh"
+WW_ROOT=$T/cc; L=\$WW_ROOT/tmp/livi-core.log; rm -rf "\$WW_ROOT"; mkdir -p "\$WW_ROOT/tmp"
+see() { ww_core_counts; printf '%s/%s/%s/%s ' "\$ww_cp" "\$ww_cs" "\$ww_cst" "\$ww_cst_at"; }
+see; echo "[uptime 20.1] phone connected" > "\$L"; see; see
+echo "[uptime 21.4] bt: CarPlayStartSession sent" >> "\$L"; printf '[uptime 22.3] control conn' >> "\$L"; see
+echo "ection from fe80::1" >> "\$L"; echo other >> "\$L"; see
+echo "[uptime 30.0] phone connected" >> "\$L"; cp "\$L" "\$L.1"; : > "\$L"; see
+echo "[uptime 31.0] RECORD (session started)" >> "\$L"; see
+echo "[uptime 32.0] bt: CarPlayStartSession sent" >> "\$L"; mv "\$L" "\$L.1"; echo "[uptime 40.0] phone connected" > "\$L"; see; see
+EOF
+r=$(sh "$T/cc.sh" 2>&1)
+[ "$r" = "0/0/0/ 1/0/0/ 1/0/0/ 1/0/1/21 1/1/1/21 2/1/1/21 2/2/1/21 3/2/2/32 3/2/2/32 " ] &&
+	ok "wifi: core's log is read on from the last look: a line in two pieces once, nothing lost or twice when it is emptied or rotated" || bad "wifi: core counts: $r"
+# the checks run at a lower priority, the steps and what they start do not
+world; good; mkdir -p "$R/proc/self"; echo "4242 (sh) S" > "$R/proc/self/stat"; EV_AT=60 EV_CMD='rm -f "$R/ps/$(cat "$R/varrun/hostapd.pid")"'; LIMIT=150; watch
+[ "$(grep -E '^RENICE|^HOSTAPD' "$R/trace" | cut -d' ' -f1,2 | tr '\n' ' ')" = "RENICE 10 RENICE 0 HOSTAPD -B RENICE 10 " ] &&
+	ok "wifi: the watcher checks at nice 10 and starts hostapd at nice 0" || bad "wifi: nice $(grep -E 'RENICE|HOSTAPD' "$R/trace" | tr '\n' '|')"
 
 # hostapd, udhcpd: oom_score_adj -1000
 world; good; for p in $(cat "$R/varrun/hostapd.pid") $(cd "$R/ps" && grep -l udhcpd *); do mkdir -p "$R/proc/$p"; echo 0 > "$R/proc/$p/oom_score_adj"; done; LIMIT=80; watch

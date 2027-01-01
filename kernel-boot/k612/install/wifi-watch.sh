@@ -193,8 +193,16 @@ WW_SIG_RE=${WW_SIG_RE:-'failed to download firmware|failed to leave ips state|ma
 
 ww_actions=0 ww_usb=0 ww_step=0 ww_gave_up= ww_last= ww_livi_done= ww_retry_at=0 ww_net_before=0
 ww_netwait_at= ww_unstuck= ww_pers= ww_before=0 ww_sess_done=
-ww_sig_seen= ww_sig_why= ww_nact=0 ww_act_at=0 ww_gave_at=0 ww_rx_last=0 ww_rx_up=0 ww_bt_n= ww_bt_rxp= ww_bt_at= ww_bt_sta=0 ww_bt_ses=0 ww_sta_prev=0 ww_ses_prev=0 ww_self= ww_core_size= ww_cp=0 ww_cs=0
-ww_k_fresh= ww_k_rx=0 ww_k_ts=0 ww_k_sig= ww_sig_noted= ww_sig_nlog=0 ww_boot_bad_at= ww_cst=0 ww_cst_at= ww_cst_prev=0 ww_bt_cst=0 ww_clock_done= ww_sig_cur= ww_sig_rxp= ww_sig_n=0
+ww_sig_seen= ww_sig_why= ww_nact=0 ww_act_at=0 ww_gave_at=0 ww_rx_last=0 ww_rx_up=0 ww_bt_n= ww_bt_rxp= ww_bt_at= ww_bt_sta=0 ww_bt_ses=0 ww_sta_prev=0 ww_ses_prev=0 ww_self= ww_core_ino= ww_core_off=0 ww_cp=0 ww_cs=0
+ww_k_fresh= ww_k_text= ww_k_rx=0 ww_k_ts=0 ww_k_sig= ww_sig_noted= ww_sig_nlog=0 ww_boot_bad_at= ww_cst=0 ww_cst_at= ww_cst_prev=0 ww_bt_cst=0 ww_clock_done= ww_sig_cur= ww_sig_rxp= ww_sig_n=0
+
+WW_NL='
+'
+# The checks run below music, video and the UI (WW_NICE), the steps and everything that is
+# started from here (hostapd, udhcpd, Dropbear, LIVI) at the normal priority.
+WW_NICE=${WW_NICE:-10}
+# (without -n: BusyBox adds a -n value to the present one)
+ww_nice() { [ -z "$ww_self" ] || renice "$1" -p "$ww_self" > /dev/null 2>&1; }
 
 ww_up() { wv_u=; read -r wv_u _ 2>/dev/null < /proc/uptime; echo "${wv_u%%.*}"; }
 ww_log() { diag_note "wifi: $*"; }
@@ -235,19 +243,23 @@ ww_bound() { [ "$(readlink "$WW_SYS/bus/usb/devices/$ww_if/driver" 2>/dev/null |
 # rtw88 lines of WW_SIG_RE for a device on usb1's bus; lines for usb0 never
 # count), and ww_k_fresh (the next ww_latched uses this read, not a new one).
 # grep first, for the plain words every such line has: awk alone needs seconds of the
-# one processor for a full kernel log, at every check.
+# one processor for a full kernel log, at every check. The same lines as last time: awk
+# is not run again.
 ww_kscan() {
 	wv_b=$(ww_bus) || wv_b=none
 	wv_m=$(ww_musb) || wv_m=none
 	wv_d="$WW_DRV $wv_b-[0-9.]+:[0-9.]+: "
-	ww_k=$(dmesg 2>/dev/null | grep -F -e "$WW_DRV $wv_b-" -e 'three-strikes error' | awk -v sig="$wv_d($WW_SIG_RE)" -v rx="${wv_d}rx: urb error [-0-9]+, submitted again [(][0-9]+ so far[)]" -v ts="$wv_m: ep[0-9]* [RT]X three-strikes error" '
+	ww_k_fresh=1
+	wv_k="$wv_b $wv_m $(dmesg 2>/dev/null | grep -F -e "$WW_DRV $wv_b-" -e 'three-strikes error')"
+	[ "$wv_k" != "$ww_k_text" ] || return 0
+	ww_k_text=$wv_k
+	ww_k=$(printf '%s\n' "${wv_k#* * }" | awk -v sig="$wv_d($WW_SIG_RE)" -v rx="${wv_d}rx: urb error [-0-9]+, submitted again [(][0-9]+ so far[)]" -v ts="$wv_m: ep[0-9]* [RT]X three-strikes error" '
 		$0 ~ rx { s = $0; sub(/.*submitted again \(/, "", s); sub(/ so far\).*/, "", s); r = s + 0 }
 		$0 ~ sig { n++; l = $0 }
 		$0 ~ ts { t++ }
 		END { print r + 0, t + 0, n + 0, l }')
 	ww_k_rx=${ww_k%% *}; ww_k=${ww_k#* }
 	ww_k_ts=${ww_k%% *}; ww_k_sig=${ww_k#* }
-	ww_k_fresh=1
 }
 # ww_sig: "COUNT LAST" of those lines now (ww_act keeps it at each step)
 ww_sig() { ww_kscan; echo "$ww_k_sig"; }
@@ -409,6 +421,12 @@ ww_persist() {
 # started)"). Not "active session": core prints that at the Bluetooth stage,
 # before the phone is on the Wi-Fi.
 WW_SESSION_RE='control connection from|RECORD [(]session started[)]'
+# ww_core_new: does $1 (new text of core's log) have any line ww_core_counts counts? The same
+# words as its grep, for the shell alone.
+ww_core_new() {
+	case $1 in *'phone connected'* | *'CarPlayStartSession sent'* | *'control connection from'* | *'RECORD (session started)'*) return 0 ;; esac
+	return 1
+}
 # LIVI's core log holds a line matching $1
 ww_core_has() { cat "$WW_ROOT/tmp/livi-core.log.1" "$WW_ROOT/tmp/livi-core.log" 2>/dev/null | grep -q -a -E "$1"; }
 # a station joined the access point at some time this boot
@@ -442,18 +460,38 @@ ww_session_check() {
 # ww_core_counts: sets ww_cp ("phone connected" lines), ww_cs (WW_SESSION_RE
 # lines: a CarPlay session on the Wi-Fi or USB), ww_cst ("CarPlayStartSession
 # sent" lines) and ww_cst_at (the uptime in the newest of those, whole seconds)
-# from LIVI's core log, in one pass, and only when the log's size changed (it
-# is only rotated when core starts, so it grows during a drive); grep first, as in ww_kscan
+# from LIVI's core log. Only what was written since the last look is read: the
+# log grows during a drive, and reading all of it at every check cost more the
+# longer the drive was. The counts only ever go up. When the log is shorter than
+# what was read, or another file, it was rotated (core started again) or
+# emptied (the keeper's cap): the rest of it is in .1, then the new one from its start.
 ww_core_counts() {
-	wv_z=$(ls -l "$WW_ROOT/tmp/livi-core.log.1" "$WW_ROOT/tmp/livi-core.log" 2>/dev/null | awk '{ n += $5 } END { print n + 0 }')
-	[ "$wv_z" = "$ww_core_size" ] && return 0
-	ww_core_size=$wv_z
-	set -- $(cat "$WW_ROOT/tmp/livi-core.log.1" "$WW_ROOT/tmp/livi-core.log" 2>/dev/null |
-		grep -E "phone connected|CarPlayStartSession sent|$WW_SESSION_RE" |
+	set -- $(ls -i -l "$WW_ROOT/tmp/livi-core.log" 2>/dev/null)
+	wv_z=${6:-0} wv_n=${1:-}
+	case $wv_z in *[!0-9]*) return 0 ;; esac
+	if [ "$wv_n" != "$ww_core_ino" ] || [ "$wv_z" -lt "$ww_core_off" ]; then
+		ww_core_read "$WW_ROOT/tmp/livi-core.log.1" ""
+		ww_core_ino=$wv_n ww_core_off=0
+	fi
+	[ "$wv_z" -gt "$ww_core_off" ] || return 0
+	ww_core_read "$WW_ROOT/tmp/livi-core.log" "$wv_z"
+}
+# ww_core_read FILE SIZE: counts the whole lines of FILE from ww_core_off on, up to SIZE
+# (empty: to its end), and moves ww_core_off behind the last of them
+ww_core_read() {
+	[ -f "$1" ] || return 0
+	wv_x=$(tail -c "+$((ww_core_off + 1))" "$1" 2>/dev/null | if [ -n "$2" ]; then head -c $(($2 - ww_core_off)); else cat; fi; echo x)
+	wv_x=${wv_x%x}
+	# a line core is still writing is left for the next look
+	wv_r=${wv_x##*"$WW_NL"}
+	[ -z "$2" ] || ww_core_off=$(($2 - ${#wv_r}))
+	ww_core_new "$wv_x" || return 0
+	set -- $(printf '%s' "${wv_x%"$wv_r"}" | grep -a -E "phone connected|CarPlayStartSession sent|$WW_SESSION_RE" |
 		awk -v se="$WW_SESSION_RE" '/phone connected/ { p++ } $0 ~ se { s++ }
 			/CarPlayStartSession sent/ { c++; a = ""; if (match($0, /\[uptime [0-9]+/)) a = substr($0, RSTART + 8, RLENGTH - 8) }
 			END { print p + 0, s + 0, c + 0, a }')
-	ww_cp=${1:-0} ww_cs=${2:-0} ww_cst=${3:-0} ww_cst_at=${4:-}
+	ww_cp=$((ww_cp + ${1:-0})) ww_cs=$((ww_cs + ${2:-0}))
+	[ "${3:-0}" = 0 ] || { ww_cst=$((ww_cst + $3)); ww_cst_at=${4:-}; }
 }
 ww_sta_count() { wv_c=$(grep -c 'AP-STA-CONNECTED' "$WW_LOGS/hostapd.log" 2>/dev/null); echo "${wv_c:-0}"; }
 # a station that joined and has not left
@@ -726,6 +764,7 @@ ww_act() {
 	diag_snap "before-step-$ww_nact-$1"
 	ww_log "action $ww_actions/$WW_MAX_ACTIONS at $(ww_up) s: step $1 for '$ww_cause' ($ww_why)"
 	say "wifi: $ww_why; recovery step $1 ($ww_actions of at most $WW_MAX_ACTIONS)"
+	ww_nice 0
 	case $1 in
 	1) if [ "$ww_cause" = netstuck ]; then ww_step_unstick; else ww_step_hostapd; fi ;;
 	2) ww_step_net ;;
@@ -733,6 +772,7 @@ ww_act() {
 	4) ww_step_usb ;;
 	esac
 	wv_r=$?
+	ww_nice "$WW_NICE"
 	ww_log "step $1 returned $wv_r"
 	return $wv_r
 }
@@ -786,8 +826,10 @@ ww_livi() {
 	grep -q -E '^[0-9.]* (config skipped|livi not started)' "$WW_RUN/p2000-autostart.status" 2>/dev/null || return 0
 	ww_livi_done=1
 	ww_log "the autostart skipped LIVI (no carry then): starting it late"
+	ww_nice 0
 	p2000-autostart livi-late >> "$WW_LOGS/p2000-autostart.log" 2>&1 < /dev/null
 	ww_log "livi-late returned $?"
+	ww_nice "$WW_NICE"
 }
 
 # ww_note_state: record a change of the classification (once per change).
@@ -850,6 +892,7 @@ wifi_watch() {
 			ww_persist_round "$ww_before"
 		fi
 	fi
+	ww_nice "$WW_NICE"
 	[ "$ww_cause" = ok ] && ww_livi
 	wv_bad=0
 	while :; do

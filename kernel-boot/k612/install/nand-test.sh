@@ -1008,6 +1008,18 @@ rm -rf "$SL/state" "$SL/dab"; slow; [ -f "$SD/state/sdr.json" ] && ok "media sou
 grep -q '^NAND_STATE_SLOW_S=${NAND_STATE_SLOW_S:-180}$' "$K/install/nand-root.sh" && (. "$K/install/nand-root.sh"; for p in $NAND_STATE_SLOW_DIRS; do state_path_ok "$p" || exit 1; done) &&
 	ok "media sources: every 180 s, directories state_path_ok allows" || bad "slow sync: period or paths"
 rm -rf "$R/newroot"
+# saving that fails is said once in the kernel log: a file that cannot be copied, and a flash state
+# that UBIFS has turned read-only after a failed write
+stfake; rm -rf "$R/newroot"; f1=$(. "$K/install/nand-root.sh" > /dev/null 2>&1; set -- $NAND_STATE_COPY; echo "$1")
+mkdir -p "$R/newroot/${f1%/*}" "$R/r/state/root"; echo x > "$R/newroot/$f1"; rm -rf "$R/r/state/root/${f1%%/*}"; echo "in the way" > "$R/r/state/root/${f1%%/*}"
+echo "ubi2:p2000-state $R/r/state ubifs rw,sync,relatime 0 0" > "$T/smounts"; rm -f "$T/skmsg.all"
+(NEWROOT=$R/newroot NAND_STATE_FLASH_DIR=$R/r/state NAND_STATE_SYNC_S=1 P2000_STATE_KMSG=$T/skmsg.all P2000_NAND_ROOT_LIB=$K/install/nand-root.sh \
+	P2000_HYGIENE_LIB=$K/install/stick-hygiene.sh sh "$T/p2000-state-sync" flash-sync; echo "rc $?" > "$T/syncrc") > /dev/null 2>&1 &
+sp=$!; sleep 3; echo "ubi2:p2000-state $R/r/state ubifs ro,sync,relatime 0 0" > "$T/smounts"; wait $sp
+[ "$(grep -c "^p2000-state: copying $f1 to the flash state FAILED$" "$T/skmsg.all")" = 1 ] &&
+	[ "$(grep -c "^p2000-state: the flash state is not writable any more: nothing is saved until the next start$" "$T/skmsg.all")" = 1 ] &&
+	[ "$(wc -l < "$T/skmsg.all" | tr -d ' ')" = 2 ] && [ "$(cat "$T/syncrc")" = "rc 1" ] &&
+	ok "state: a copy that fails and a flash state gone read-only are each said once in the kernel log" || bad "state messages: $(cat "$T/skmsg.all" "$T/syncrc")"
 # the round trip: the web interface writes the file in the root, p2000-state flash-sync copies it to
 # the flash state, the next start's flash carry reads it, carplay-config.sh describes it to LIVI
 apfake; stfake; mkdir -p "$R/newroot/var/lib/openp2000"; printf 'country=US\n' > "$R/newroot/var/lib/openp2000/wifi-country.conf"

@@ -11,7 +11,7 @@ about the **drive bus**, which the unit does not see. The two tables must not be
 
 | Label | Meaning |
 | --- | --- |
-| **measured** | Recorded on one car, a 997.2 with PDK, on 2026-12-30 and on a drive of half an hour on 2026-12-31, and it fits what the car showed. |
+| **measured** | Recorded on one car, a 997.2 with PDK, on 2026-12-30, on a drive of half an hour on 2026-12-31 and parked, one action at a time, on 2027-01-01, and it fits what the car showed or what was done. |
 | **likely** | Recorded on that car, but the meaning or the scale was not checked against the car. |
 | **forum** | From owners' posts (sources below), not checked by us. |
 
@@ -25,22 +25,25 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `512` | 1 | volume knob: `01` pressed, `04` a step up | measured |
 | `512` | 1 | `06` and `0e`: probably steps down | likely |
 | `512` | 2 | right knob: `01` pressed, `04` a step up | measured |
-| `512` | 2 | `06`: probably a step down | likely |
-| `301` | 4, 5, 6 | the car's clock: hours, minutes, seconds. No date is known | measured |
+| `512` | 2 | right knob: `06` a step down | measured |
+| `301` | 4, 5, 6 | the car's clock: hours, minutes, seconds | measured |
 | `211` | 0, 1 | engine speed, / 4; 0 when it stands still | measured |
-| `211` | 2, upper half | selector lever: `5` D, `7` R, `8` P, `D` a shift by hand for a short time | measured |
-| `211` | 2, upper half | `6` N, `E` lever in manual, as in `440` on the drive bus | forum |
+| `211` | 2, upper half | selector lever: `5` D, `6` N, `7` R, `8` P, `E` manual, `D` a shift by hand for a short time; the codes of `440` on the drive bus | measured |
 | `211` | 2, lower half | gear: 1 to 5, `8` sixth, `9` seventh | measured: the lever; likely: the gears |
 | `211` | 4, and the upper half of 5 | coolant: byte 4 x 0.75 - 48 °C, the half byte its sixteenths | measured, at 45, 63 and 84 °C |
-| `211` | 6 | the lever again: `70` P, `80` R, `A0` D, `20` manual | measured |
+| `211` | 6 | the lever again: `70` P, `80` R, `90` N, `A0` D, `10` or `20` manual | measured |
+| `240` | 6 | the lever once more: `00` P, `02` N, `03` D and manual; `01` on the way back to P, probably R | measured; `01` likely |
 | `110` | 1, bits 3 and 4 | brake pedal pressed, as in `14A` byte 1: 14 readings, only at a standstill, at the lever or while slowing down | measured |
-| `110` | 1, bits 5 and 7 | PSM off, handbrake, if the rest of `14A` byte 1 holds too | not seen yet |
+| `110` | 1, bit 5 | PSM is switched off | measured |
+| `110` | 1, bit 7 | handbrake on | measured |
 | `110` | 3 | acceleration to the side, `80` is none, about 0.01 g a step, as `14A` byte 7 | measured: fits speed x yaw rate (correlation 0.94) |
 | `110` | 4, 5 | yaw rate: byte 4 and bit 0 of byte 5 x 0.0021326 rad/s, bit 1 of byte 5 the side, as `44B` bytes 2, 3 | measured, the same way |
 | `212` | 0 to 7 | speed of the four wheels, two bytes each, / 100 km/h | measured; the order is probably that of `24A`: front left, front right, rear left, rear right; the first two and the last two go together in bends |
+| `212` | 4, bit 0 | parked, this bit was set whenever Sport or Sport Plus was on, 6 changes of 6: a flag in a number that is a speed? | likely |
 | `240` | 2 | fuel in the tank, / 2 l | measured, against the gauge |
 | `240` | 3 | outside temperature, / 2 - 50 °C; also `304` byte 0 | measured |
-| `270` | 0, 1, 2 | the clock again | likely |
+| `270` | 0, 1, 2 | the clock again | measured |
+| `270` | 3, 4, 5 | the date: year, month, day. It was set wrong in this car, 2007-05-16, and went on by one day on each of the next two. The PCM has no setting for it, a tester does | likely |
 | `300` | 6 | battery, / 10 V: 9.3 while starting, 14.8 with the engine running | measured, and forum |
 | `301` | 0, 1 | trip counter, / 10 km | measured |
 | `311` | 6 | oil pressure, x 0.04 bar: 0 with the engine off, 1.6 to 2.2 bar just after a cold start | measured |
@@ -49,26 +52,36 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `311` | 1, bit 7 | the engine runs | measured |
 | `311` | 2, 3 | two counters of the fuel used | likely |
 | `311` | 7 | engine compartment, see `441` below; read `28` cold | likely |
-| `503` | 2, upper half | `9` Sport is on, `0` off; not the PASM, which was switched back at once | measured once, and forum |
-| `503` | 2, bits 0 and 2 | driver's door, passenger's door open | forum |
+| `503` | 0, 1 | window of the driver, of the passenger: `00` closed, `C5` open. The glass drops a little when the door opens: `0D` with the closed one | measured |
+| `503` | 2, upper half | `9` Sport or Sport Plus is on, `0` off | measured, and forum |
+| `503` | 3 | `32` Sport Plus is on, `02` off. So Sport alone is byte 2 `9x` with byte 3 `02` | measured |
+| `503` | 2, bits 0 and 2 | driver's door, passenger's door open | measured, and forum |
 | `503` | 2, bits 1 and 3 | came on together when the car drove off: doors locked? | likely, seen once |
-| `240` | 4 | lights: `00` off; on `B0` to `B6` here, `8C` on a 997.1 | measured, and forum |
+| `240` | 4 | lights, side lights too: `00` off; on `B0` to `C6` here, `8C` on a 997.1 | measured, and forum |
 | `66c` | 0 to 7 | the same as `66d` over the long term | measured: consumption |
 | `66d` | 0, 1 | since the start, consumption: the lower 14 bits / 100 l/100 km; all set: none yet | likely |
 | `66d` | 1, 2 | since the start, minutes: byte 2 x 4 + the upper two bits of byte 1 | likely |
-| `66d` | 4, 5 | since the start, way, / 80 km | likely |
+| `66d` | 4, 5 | since the start, way, / 80 km | measured: 32.3 km, as by the trip counter |
 | `66d` | 6, 7 | since the start, average speed, / 20 km/h | likely |
-| `372` | 0, 1 | speed, / 50 km/h | likely |
-| `371` | 4 to 6 | odometer in km, low byte first | likely |
+| `372` | 0, 1 | speed, / 50 km/h; 1 to 2 % below the wheels' in `212` from 97 to 132 km/h | measured |
+| `371` | 4 to 6 | odometer in km, low byte first | measured, against the instruments |
 | `370` | 2 | steering angle | from the original MCU firmware |
+| `370` | 6, bit 3 | PASM: `58` on (Sport), `50` off | measured |
 | `370` | 3, bits 3 to 5 | gear of a Tiptronic; always 0 with PDK | forum |
-| `310` | 0 to 7 | four numbers that count on while the car drives, one a wheel?, with a message counter in the upper bits. The forum also names it for the PASM; not seen in it here | likely |
-| `304` | 3 | lights and turn signals: `00` off, `78` lights on; bits 0 and 1 came on for a second or so while driving, the two turn signals | lights measured; turn signals likely |
+| `310` | 0 to 7 | four numbers that count on while the car drives, one a wheel?, with a message counter in the upper bits. The forum also names it for the PASM, which is in `370` here | likely |
+| `304` | 3, bits 3 to 6 | lights: `48` side lights, `78` low beam, `00` off | measured |
+| `304` | 3, bit 0 | turn signal left, flashes with the lamp | measured |
+| `304` | 3, bit 1 | turn signal right | likely: seen, but not with the action noted |
+| `304` | 3, bit 7 | set while parked with the engine off, not on the drive | unknown |
+| `304` | 4, bit 0 | side lights or low beam on | measured |
 | `503` | 4 | light sensor on the dashboard, 0 to 188; it is on the bus | forum |
 
 `311` has the same layout as `441` on the drive bus, which is how its fields were found.
 
-**Not found yet:** the range that is left, the PASM. `603` byte 0 rose from 27 to 53 in half an hour's drive and never fell; it was 50 the day
+**How Sport and PASM go together** (997.2, seen in the messages too): Sport and Sport Plus end each other, and Sport Plus off ends Sport as well.
+Both switch the PASM on. Switched off by hand, it stays off when changing between them.
+
+**Not found yet:** the range that is left; the spoiler button, although it was held while the spoiler moved (32 of the 38 ids were recorded then). `603` byte 0 rose from 27 to 53 in half an hour's drive and never fell; it was 50 the day
 before with a cold engine, so it is no temperature.
 
 The gateway builds many of these messages from pieces of the drive bus: where a layout there is known, look for it here.

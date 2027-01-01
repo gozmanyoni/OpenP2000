@@ -598,6 +598,10 @@ if [ "$VARIANT" = nand ]; then
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: nand: NAND root first" && printf '%s\n' "$t" | grep -q "^ok: nand: flash carry: cold start" &&
     printf '%s\n' "$t" | grep -q "^ok: nand: flash carry: none of the fake secrets" && ok "nand: NAND init, flash carry and autostart offline checks pass" ||
     bad "nand: NAND init and autostart offline checks: $rc failed"
+  t=$(sh "$K612/install/keep-test.sh" "$K612" 2>&1); rc=$?
+  printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
+  [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: keep: both run" &&
+    ok "nand: the keeper (UI and LIVI started again, panic, core's log) offline checks pass" || bad "nand: keeper offline checks: $rc failed"
   t=$(sh "$K612/install/wifi-country-test.sh" "$K612" 2>&1); rc=$?
   printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: 5 GHz only for AU, NZ, US" && printf '%s\n' "$t" | grep -q "^ok: the install and NAND kernels start in the worldwide domain 00" &&

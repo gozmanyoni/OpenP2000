@@ -30,6 +30,7 @@ required-features = ["preview"]
 base64.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 libc.workspace = true
+livi-base.workspace = true
 livi-core-client.workspace = true
 livi-core-proto.workspace = true
 livi-ui-model.workspace = true
