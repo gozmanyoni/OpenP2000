@@ -15,6 +15,9 @@ To release, add bullets under "Unreleased" and run
 
 - If the interface or the phone connection crashes, it starts again by itself, at most three times with growing pauses. After a kernel crash the unit restarts after 10 seconds instead of standing still until the power is cut; in the first minute after a start the crash stays on the screen. *Offline, not confirmed on the car.*
 - The Wi-Fi watcher reads only what is new in the phone connection's log and runs below music and video, and that log no longer grows without a limit. *Offline, not confirmed on the car.*
+- Reversing camera: if the picture processing once gives no answer, it starts again and the picture goes on. Before, the picture stayed away until the next time in reverse. *Offline, never seen on a unit.*
+- Settings and pairings: a few weak bits in the unit's memory no longer stop saving until the next start, and the kernel log says when something could not be saved. *Offline, never seen on a unit.*
+- Media: turning the knob on the seek bar jumps once, when the knob rests, instead of at every click. With two USB drives of similar names, only the one that plays says "Playing". *Offline, not confirmed on the car.*
 
 ## 0.15.0 (2027-01-01)
 

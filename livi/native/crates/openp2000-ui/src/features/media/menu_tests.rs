@@ -218,3 +218,33 @@ fn on_the_small_panel_a_source_opens_on_its_list_and_starts_nothing() {
         assert_eq!(m.view, View::Sources);
     }
 }
+
+#[test]
+fn a_turn_on_the_seek_bar_is_one_seek_once_the_knob_rests() {
+    let song = |file: &str, ms: u32| {
+        drive(json!({"active": true, "playing": true, "file": format!("{ROOT}/{file}"), "elapsedMs": ms, "durationMs": 200_000}))
+    };
+    let mut m = opened(&song("a.mp3", 50_000));
+    assert_eq!((m.view, m.kind), (View::Player, Some(Kind::Usb)));
+    let t = Instant::now();
+    m.seek_steps(1, t);
+    // Core's second goes on meanwhile: the bar stays with the knob, the next step counts from there.
+    m.follow(&song("a.mp3", 51_000), 6, t);
+    assert_eq!(m.files.elapsed_ms, 60_000);
+    let last = t + SEEK_REST / 2;
+    m.seek_steps(2, last);
+    assert_eq!(m.seek_due(t + SEEK_REST), None, "each step begins the rest again");
+    assert_eq!(m.seek_wait(t + SEEK_REST), Some(SEEK_REST / 2));
+    assert_eq!(m.seek_due(last + SEEK_REST), Some(Action::FilesSeek { ms: 80_000 }));
+    assert_eq!((m.seek_due(last + SEEK_REST), m.seek_wait(t)), (None, None), "once");
+    m.follow(&song("a.mp3", 81_000), 6, t);
+    assert_eq!(m.files.elapsed_ms, 81_000, "core's again");
+    // A touch is at once, and in place of the knob's.
+    m.seek_steps(1, t);
+    assert_eq!(m.seek_share(0.5), Some(Action::FilesSeek { ms: 100_000 }));
+    assert_eq!(m.take_seek(), None);
+    // The next song came first: it is not the one that was turned.
+    m.seek_steps(1, t);
+    m.follow(&song("b.mp3", 0), 6, t);
+    assert_eq!((m.take_seek(), m.files.elapsed_ms), (None, 0));
+}

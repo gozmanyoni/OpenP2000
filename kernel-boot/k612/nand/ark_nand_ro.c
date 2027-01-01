@@ -532,6 +532,8 @@ static void ark_wg_oob_ecc(unsigned char *oob, const unsigned char ecc[2][16])
 #define ARK_RT_TR_MAX_US	25	/* the longest ONFI tR accepted */
 /* a fast read whose worst step corrected this many bits is read again at stock */
 #define ARK_RT_FLIP_RECHECK	2
+/* a programmed page may read back with this many corrected bits in its worst step (the code corrects 7) */
+#define ARK_RT_VERIFY_FLIPS	3
 #define ARK_RT_REQ		0x10000u	/* a run-time read_timing request: | trp << 8 | treh */
 static const u8 ark_rt_delay_id[4] = { 0x01, 0xf1, 0x80, 0x1d };	/* Spansion S34ML01G2 */
 
@@ -1182,12 +1184,13 @@ static int ark_rt_read_stock(struct ark_rt *rt, u8 *buf, u8 *oob, int page, stru
 
 /*
  * The verdict on a programmed page read back (ark_rt_read_stock): it decodes
- * clean (no uncorrectable step, at most one corrected bit) and equals what
- * was sent.
+ * (no uncorrectable step, at most ARK_RT_VERIFY_FLIPS corrected bits in one)
+ * and equals what was sent. A wrong format does not get that far; a few weak
+ * bits are wear, which the code is there for, and UBI moves such data in time.
  */
 static bool ark_rt_verify_ok(int ret, const struct ark_page_res *r, const u8 *got, const u8 *sent)
 {
-	return ret >= 0 && !r->failed && !r->timeout && r->bitflips <= 1 &&
+	return ret >= 0 && !r->failed && !r->timeout && r->max_bitflips <= ARK_RT_VERIFY_FLIPS &&
 	       !memcmp(got, sent, ARK_PAGE_SIZE);
 }
 
@@ -2269,8 +2272,8 @@ static void ark_state_switch_off(struct ark_nfc *nfc, const char *why, int page)
 
 /*
  * Read the page just programmed back through the decoder: it must decode
- * clean (no uncorrectable step, at most one corrected bit) and equal what
- * was sent. Anything else points at the write path itself (wrong format),
+ * (no uncorrectable step, at most ARK_RT_VERIFY_FLIPS corrected bits in one)
+ * and equal what was sent. Anything else points at the write path itself (wrong format),
  * not at a worn block: the write fails and writing stops for this boot, so
  * that UBI cannot go on to mark good blocks bad. The read-back always runs
  * at the stock timing (ark_rt_read_stock), so that the read timing can

@@ -577,6 +577,7 @@ pub(crate) fn run_with_core(
                         let local = media::wheel(&c.mirror().json, forward);
                         if let Some(action) = local {
                             if pressed {
+                                controller.borrow_mut().media_ask_seek();
                                 c.act(action);
                             }
                             emit_pass(core_time);

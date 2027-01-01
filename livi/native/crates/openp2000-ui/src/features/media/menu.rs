@@ -37,6 +37,9 @@ const LOOKING: Duration = Duration::from_secs(6);
 const FM: bool = false;
 /// One knob step on the seek bar.
 pub const SEEK_STEP_MS: i64 = 10_000;
+/// How long the knob rests on the seek bar before core is asked: it opens a song
+/// again for each seek, so a turn of several steps is one.
+pub const SEEK_REST: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
@@ -237,6 +240,8 @@ pub struct Menu {
     /// The video's controls: shown, and until when (`None`: they stay).
     pub overlay: bool,
     until: Option<Instant>,
+    /// Where the knob went on the seek bar, and when core is asked for it.
+    seek: Option<(u32, Instant)>,
     /// The small panel: the sources begin with "Now playing", and a drive or the radio
     /// always opens on its list, which starts nothing.
     pub short_way: bool,
@@ -284,7 +289,7 @@ fn dir_of(path: &str) -> &str {
 }
 
 /// Whether `path` is `root` or lies below it.
-fn below(path: &str, root: &str) -> bool {
+pub fn below(path: &str, root: &str) -> bool {
     !root.is_empty()
         && path
             .strip_prefix(root.trim_end_matches('/'))
@@ -480,7 +485,12 @@ impl Menu {
     fn read(&mut self, state: &Value) {
         self.sources = present(state);
         let files = &state["files"];
-        self.files = files_of(files);
+        let file = std::mem::replace(&mut self.files, files_of(files)).file;
+        // Until core is asked, the bar stays where the knob put it; another file ends that.
+        self.seek = self.seek.filter(|_| self.files.active && self.files.file == file);
+        if let Some((ms, _)) = self.seek {
+            self.files.elapsed_ms = ms;
+        }
         if !same_folder(&self.folder, &files["folder"]) {
             self.folder = folder_of(&files["folder"]);
         }
@@ -620,6 +630,7 @@ impl Menu {
     /// Another core: it has to be asked again.
     pub fn new_core(&mut self) {
         self.asked = None;
+        self.seek = None;
     }
 
     /// Core was just asked for drives and has none yet.
@@ -1194,23 +1205,42 @@ impl Menu {
         self.files.video || entries.iter().any(|e| e.video && Some(e.path.as_str()) == file)
     }
 
-    /// The seek bar, by the knob (`steps`) or a touch (`share` of the length).
-    pub fn seek_steps(&mut self, steps: i32) -> Vec<Action> {
-        self.seek_ms(i64::from(self.files.elapsed_ms) + i64::from(steps) * SEEK_STEP_MS)
+    /// The seek bar, by the knob: core is asked when it rests (`seek_due`).
+    pub fn seek_steps(&mut self, steps: i32, now: Instant) {
+        let to = self.seek_ms(i64::from(self.files.elapsed_ms) + i64::from(steps) * SEEK_STEP_MS);
+        self.seek = to.map(|ms| (ms, now + SEEK_REST));
     }
 
-    pub fn seek_share(&mut self, share: f32) -> Vec<Action> {
-        self.seek_ms((f64::from(self.files.duration_ms) * f64::from(share)) as i64)
+    /// The same by a touch (`share` of the length), at once.
+    pub fn seek_share(&mut self, share: f32) -> Option<Action> {
+        self.seek = None;
+        let ms = self.seek_ms((f64::from(self.files.duration_ms) * f64::from(share)) as i64)?;
+        Some(Action::FilesSeek { ms })
     }
 
-    fn seek_ms(&mut self, ms: i64) -> Vec<Action> {
+    fn seek_ms(&mut self, ms: i64) -> Option<u32> {
         if self.kind != Some(Kind::Usb) || self.files.duration_ms == 0 {
-            return Vec::new();
+            return None;
         }
         let ms = ms.clamp(0, i64::from(self.files.duration_ms)) as u32;
         // Shown at once; core's next state has the real one.
         self.files.elapsed_ms = ms;
-        vec![Action::FilesSeek { ms }]
+        Some(ms)
+    }
+
+    /// The knob's seek that core was not asked for yet; taken, so that it is asked once.
+    pub fn take_seek(&mut self) -> Option<Action> {
+        self.seek.take().map(|(ms, _)| Action::FilesSeek { ms })
+    }
+
+    /// How long until the knob has rested.
+    pub fn seek_wait(&self, now: Instant) -> Option<Duration> {
+        self.seek.map(|(_, until)| until.saturating_duration_since(now))
+    }
+
+    /// The same once the knob has rested.
+    pub fn seek_due(&mut self, now: Instant) -> Option<Action> {
+        self.seek_wait(now).filter(Duration::is_zero).and_then(|_| self.take_seek())
     }
 
     pub fn back(&mut self) -> Step {
