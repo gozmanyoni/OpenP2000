@@ -68,6 +68,7 @@ ADDON_RUNNING_S=${ADDON_RUNNING_S:-30}
 ADDON_WATCH_MAX_S=${ADDON_WATCH_MAX_S:-600}
 ADDON_STATE_WAIT_S=${ADDON_STATE_WAIT_S:-180}
 ADDON_STATUS=${ADDON_STATUS:-/run/p2000-autostart.status}
+ADDON_RESTARTED=${ADDON_RESTARTED:-/run/p2000-keep.restarted}
 ADDON_STATE_MTD=${ADDON_STATE_MTD:-p2000-state}
 ADDON_STATE_VOL=${ADDON_STATE_VOL:-p2000-state}
 ADDON_STATE_DIR=${ADDON_STATE_DIR:-${NAND_STATE_FLASH_DIR:-/r/state}}
@@ -245,6 +246,8 @@ addon_watch() {
 	alive=1
 	if grep -q -E '^[0-9.]* ui (started|already running)' "$ADDON_STATUS"; then pidof openp2000-ui > /dev/null || alive=; fi
 	if grep -q '^[0-9.]* livi started' "$ADDON_STATUS"; then pidof livi-core > /dev/null || alive=; fi
+	# the keeper (p2000-autostart-nand) had to start one of them again: that is no healthy start
+	[ ! -e "$ADDON_RESTARTED" ] || alive=
 	if [ -n "$alive" ]; then
 		echo "$v 0" > "$f.tmp" && mv "$f.tmp" "$f" && sync
 		say "addon: running reached: failure counter back to 0"

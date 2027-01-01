@@ -34,7 +34,10 @@
 # "p2000-autostart usbfs" (the USB drive mounter, install/p2000-usbmedia.c, runs
 # it when it meets the first exFAT drive): loads the usbfs group (exFAT), which
 # costs nothing until then. Status line "usbfs ...".
-# P2000_NAND_LIB=1 only defines the functions (install/autostart-test.sh).
+# After "done" the run goes on as the keeper (keep below): it starts the UI and LIVI's core
+# again if they end, a few times at most, lets the kernel restart the unit after a panic, and
+# caps core's log. research/autostart.md section 6.
+# P2000_NAND_LIB=1 only defines the functions (install/autostart-test.sh, install/keep-test.sh).
 set -u
 P2000_INSTALL_LIB=1
 . "${P2000_INSTALL_AUTOSTART:-/lib/p2000/p2000-autostart-install.sh}"
@@ -137,11 +140,116 @@ usbfs_load() {
 	mark usbfs loaded
 }
 
+# ---- the keeper: what runs after "done" ------------------------------------------------------
+# One shell that looks every KEEP_S seconds, with the shell's own reads (only sleep is a program):
+#   UI, core  gone (crashed, or killed for memory): started again, at most KEEP_MAX times, with a
+#             longer pause each time; a part that then ran for KEEP_GOOD_S counts from 0 again.
+#             The log of the first crash is kept (ui log.crash, livi-core.log.crash) for the
+#             dump. core only while openp2000-carplay wants it (its "want" file: gone after
+#             `openp2000-carplay stop`) and only after two looks, as its restart has a gap.
+#   panic     until KEEP_PANIC_AT_S of uptime a kernel panic stays on the screen, as configured
+#             (oops=panic, PANIC_TIMEOUT 0): a unit that fails in its start does not restart in
+#             circles. From then on the kernel restarts the unit KEEP_PANIC_S seconds after one.
+#   core log  over KEEP_LOG_MAX bytes it becomes .1 and starts empty (core appends to it)
+# Off: a file p2000-keep.off in the stick's top directory, or /run/p2000-keep.off (kernel-boot/unit.sh,
+# when it ends the UI to try another one); looked for at each step.
+KEEP_S=${KEEP_S:-5} KEEP_MAX=${KEEP_MAX:-3} KEEP_GOOD_S=${KEEP_GOOD_S:-600}
+KEEP_PANIC_AT_S=${KEEP_PANIC_AT_S:-60} KEEP_PANIC_S=${KEEP_PANIC_S:-10}
+KEEP_LOG_MAX=${KEEP_LOG_MAX:-1048576} KEEP_LOG_EVERY=${KEEP_LOG_EVERY:-12}
+KEEP_PROC=${KEEP_PROC:-/proc} KEEP_PANIC=${KEEP_PANIC:-/proc/sys/kernel/panic}
+KEEP_RESTARTED=${KEEP_RESTARTED:-/run/p2000-keep.restarted}	# there: something had to be started again (addon-root.sh)
+KEEP_LOCK=${KEEP_LOCK:-/run/p2000-keep.lock}	# one keeper per start
+KEEP_OFF=${KEEP_OFF:-/run/p2000-keep.off}
+KEEP_WANT=${KEEP_WANT:-$ROOT/run/openp2000-carplay.want}
+KEEP_UI_LOG=${KEEP_UI_LOG:-/tmp/openp2000-ui/log}
+# keep_up: whole seconds of uptime
+keep_up() { u_=$(now); echo "${u_%%.*}"; }
+# keep_alive NAME PID: PID is still NAME, and no zombie
+keep_alive() {
+	a_= z_=; { read -r _ a_ z_ _ < "$KEEP_PROC/$2/stat"; } 2>/dev/null
+	[ "$a_" = "($1)" ] && [ "$z_" != Z ] && [ "$z_" != X ]
+}
+# keep_find NAME: sets keep_p to the pid of a living NAME, 1 if there is none
+keep_find() {
+	for d_ in "$KEEP_PROC"/[0-9]*; do
+		keep_alive "$1" "${d_##*/}" && { keep_p=${d_##*/}; return 0; }
+	done
+	keep_p=; return 1
+}
+# keep_may N AT: another start after N of them, the last at AT? The pause before it: 0, 10, 30 s
+keep_may() {
+	case $1 in 0) return 0 ;; 1) w_=10 ;; *) w_=30 ;; esac
+	[ $(($(keep_up) - $2)) -ge "$w_" ]
+}
+keep_off() { [ -e "$STICK/p2000-keep.off" ] || [ -e "$KEEP_OFF" ]; }
+keep_ui_step() {
+	if [ -n "$ui_p" ] && keep_alive openp2000-ui "$ui_p" || { keep_find openp2000-ui; ui_p=$keep_p; [ -n "$ui_p" ]; }; then
+		[ "$ui_n" = 0 ] || [ $(($(keep_up) - ui_at)) -lt "$KEEP_GOOD_S" ] || ui_n=0
+		return 0
+	fi
+	[ -z "$ui_up" ] && ! keep_off || return 0
+	if [ "$ui_n" -ge "$KEEP_MAX" ]; then ui_up=1; mark ui-restart "given up after $ui_n"; return 0; fi
+	keep_may "$ui_n" "$ui_at" || return 0
+	[ -e "$KEEP_UI_LOG.crash" ] || mv -f "$KEEP_UI_LOG" "$KEEP_UI_LOG.crash" 2>/dev/null
+	ui_n=$((ui_n + 1)) ui_at=$(keep_up)
+	: > "$KEEP_RESTARTED"
+	if ui_start; then mark ui-restart "$ui_n of $KEEP_MAX (the UI had ended)"; else mark ui-restart "$ui_n of $KEEP_MAX did not start"; fi
+}
+keep_core_step() {
+	if [ -n "$core_p" ] && keep_alive livi-core "$core_p" || { keep_find livi-core; core_p=$keep_p; [ -n "$core_p" ]; }; then
+		core_gone=0
+		[ "$core_n" = 0 ] || [ $(($(keep_up) - core_at)) -lt "$KEEP_GOOD_S" ] || core_n=0
+		return 0
+	fi
+	[ -e "$KEEP_WANT" ] || { core_gone=0; return 0; }
+	core_gone=$((core_gone + 1))
+	[ "$core_gone" -ge 2 ] && [ -z "$core_up" ] && ! keep_off || return 0
+	# without a UI openp2000-carplay starts the key bridge, a second reader of the keys: the UI first
+	[ -n "$ui_p" ] || [ -z "$keep_ui" ] || [ -n "$ui_up" ] || return 0
+	if [ "$core_n" -ge "$KEEP_MAX" ]; then core_up=1; mark livi-restart "given up after $core_n"; return 0; fi
+	keep_may "$core_n" "$core_at" || return 0
+	[ -e "$CORE_LOG.crash" ] || tail -n 400 "$CORE_LOG" > "$CORE_LOG.crash" 2>/dev/null
+	core_n=$((core_n + 1)) core_at=$(keep_up) core_gone=0
+	: > "$KEEP_RESTARTED"
+	# restart, not start: what core left running (helper, media host) goes first
+	if in_root openp2000-carplay restart > /dev/null 2>&1; then mark livi-restart "$core_n of $KEEP_MAX (livi-core had ended)"
+	else : > "$KEEP_WANT"; mark livi-restart "$core_n of $KEEP_MAX did not start"; fi
+}
+keep_panic_step() {
+	[ -z "$panic_set" ] && [ "$(keep_up)" -ge "$KEEP_PANIC_AT_S" ] || return 0
+	panic_set=1
+	keep_off && return 0
+	if { echo "$KEEP_PANIC_S" > "$KEEP_PANIC"; } 2>/dev/null; then mark panic "restarts the unit after $KEEP_PANIC_S s from now on"
+	else mark panic "stays on the screen (cannot write $KEEP_PANIC)"; fi
+}
+keep_log_step() {
+	log_i=$((log_i + 1)); [ "$log_i" -ge "$KEEP_LOG_EVERY" ] || return 0
+	log_i=0
+	set -- $(ls -l "$CORE_LOG" 2>/dev/null)
+	case ${5:-} in '' | *[!0-9]*) return 0 ;; esac
+	[ "$5" -gt "$KEEP_LOG_MAX" ] || return 0
+	# a copy, then empty: core keeps its open file, and appends
+	cp "$CORE_LOG" "$CORE_LOG.1" 2>/dev/null && : > "$CORE_LOG"
+}
+keep() {
+	ui_p= ui_n=0 ui_at=0 ui_up= core_p= core_n=0 core_at=0 core_up= core_gone=0 panic_set= log_i=0
+	keep_ui=; grep -q -E '^[0-9.]* ui (started|already running)' "$STATUS" 2>/dev/null && keep_ui=1
+	while :; do
+		[ -z "$keep_ui" ] || keep_ui_step
+		keep_core_step
+		keep_panic_step
+		keep_log_step
+		pause "$KEEP_S"
+	done
+}
+
 if [ "${P2000_NAND_LIB:-0}" != 1 ]; then
 	case ${1:-} in
 	livi-late) livi_late ;;
 	revcam-stick) revcam_stick "${2:-}" ;;
 	usbfs) usbfs_load ;;
-	*) main "$@" ;;
+	*)
+		main "$@"
+		[ -f "$ROOT/etc/p2000-root" ] && mkdir "$KEEP_LOCK" 2>/dev/null && keep < /dev/null > /dev/null 2>&1 ;;
 	esac
 fi

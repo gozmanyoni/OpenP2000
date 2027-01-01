@@ -13,7 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- If the interface or the phone connection crashes, it starts again by itself, at most three times with growing pauses. After a kernel crash the unit restarts after 10 seconds instead of standing still until the power is cut; in the first minute after a start the crash stays on the screen. *Offline, not confirmed on the car.*
+- The Wi-Fi watcher reads only what is new in the phone connection's log and runs below music and video, and that log no longer grows without a limit. *Offline, not confirmed on the car.*
 
 ## 0.15.0 (2027-01-01)
 
