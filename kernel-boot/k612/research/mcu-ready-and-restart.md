@@ -305,6 +305,9 @@ Nothing has run on the unit.
 - **Kernel log.** Every open and close is logged by the driver. Examples:
   - `p2000 tx gate open: budget 9 bytes, 0 stale bytes discarded`
   - `p2000 tx gate closed (request|timeout|remove): 9 bytes sent, 0 dropped, transmitter idle`
+  - Kernels built after 2027-01-01 write them only when something was wrong (stale or dropped bytes,
+    a busy transmitter, closed by anything but the request): car messages open the gate every few
+    seconds, and the lines pushed the start out of the kernel log. The counts are in `p2000_tx_gate`.
 - **Budget.** `sent` counts bytes written to UARTDR while the gate is open.
   Once `sent` reaches N, the rest is discarded and counted in `dropped`.
   At most N bytes can leave per opening.

@@ -723,6 +723,9 @@ diag_save() {
 	diag_flash 2>&1 | diag_put flash-reads.txt
 	diag_tail "$DIAG_LOGS/mcu.log" 200 | diag_put mcu.log
 	diag_tail "$DIAG_TMPROOT/openp2000-ui/log" 400 | diag_put ui.log livi
+	# only after a crash: the log of the first one (the keeper, p2000-autostart-nand)
+	[ ! -f "$DIAG_TMPROOT/openp2000-ui/log.crash" ] || diag_tail "$DIAG_TMPROOT/openp2000-ui/log.crash" 400 | diag_put ui-crash.log livi
+	[ ! -f "$DIAG_ROOT/tmp/livi-core.log.crash" ] || diag_tail "$DIAG_ROOT/tmp/livi-core.log.crash" 400 | diag_put livi-core-crash.log livi bt
 	# the whole core log and the previous generation (up to 1.5 MiB): the helper's [bt] lines are in it
 	{ diag_tailc "$DIAG_ROOT/tmp/livi-core.log.1" 524288; diag_tailc "$DIAG_ROOT/tmp/livi-core.log" 1048576; } | diag_put livi-core.log livi bt
 	# bluetoothd's own output (openp2000-services start bt: bluetoothd -n, stdout and stderr into

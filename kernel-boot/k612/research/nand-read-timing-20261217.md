@@ -86,8 +86,8 @@ above; the section was written before the car run at the end of this note.
   [V]. OOB reads (bad-block scan), raw reads, status/ID/reset, program, erase and the read-back
   after a program stay at the stock timing [V]. Why: OOB has no ECC, so a misread bad-block
   marker could not be detected; the program/erase sequence and the read-back must not depend on
-  a timing that has not been measured for them (the read-back requires at most one corrected
-  bit, so a fast read could switch state writing off for a reason that is not the write path).
+  a timing that has not been measured for them (the read-back allows only a few corrected
+  bits, at first one, three per step since 2027-01-01, so a fast read could switch state writing off for a reason that is not the write path).
   The bad-block scan reads 64 bytes per block, so it would gain almost nothing anyway [I].
 - Self-check at probe, after the core's scan and before the rootfs split decision (848 page
   reads) and UBI: 4 non-blank pages of mtd5 (kernel) and mtd1 (U-Boot) read at stock and at 5,4,

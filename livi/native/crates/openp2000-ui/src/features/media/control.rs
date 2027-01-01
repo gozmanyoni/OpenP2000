@@ -44,6 +44,7 @@ impl Controller {
     /// active CarPlay session. Without a core it is counted as not available.
     pub(crate) fn media(&mut self, control: MediaControl) {
         self.media_sent.push(control);
+        self.media_ask_seek();
         let local = match (&self.core, control) {
             (Some(core), MediaControl::Next) => media::wheel(&core.mirror().json, true),
             (Some(core), MediaControl::Prev) => media::wheel(&core.mirror().json, false),

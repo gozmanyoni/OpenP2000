@@ -128,6 +128,12 @@ module_param(hide_video2, bool, 0444);
 MODULE_PARM_DESC(hide_video2, "layer 3 only: from the first picture until reverse ends, VIDEO2 (CarPlay) is hidden, "
 		 "so nothing of the phone can show in the camera area (default 1)");
 
+/*
+ * A deinterlace is done before the next is due, 33 or 40 ms later (none was ever
+ * skipped on the unit). One whose interrupt has not come after this long is given
+ * up, before frame_timeout_ms hides the picture.
+ */
+#define DEIN_LOST_MS	100
 static int frame_timeout_ms = 250;
 module_param(frame_timeout_ms, int, 0444);
 MODULE_PARM_DESC(frame_timeout_ms, "mode 2: no new frame for this long hides the picture (never a frozen frame; default 250)");
@@ -288,6 +294,7 @@ struct revcam {
 	int cur_field, wr_frame, last_frame, last_field, discard, captured;
 	u32 lines, pixels, width, height;
 	u32 sys_cfg1_saved;
+	unsigned long dein_start;	/* jiffies, while dein_busy */
 	unsigned long n_fields, n_frames, n_dein_err, n_dein_skip, n_restart;
 	struct timer_list measure_timer;
 
@@ -790,10 +797,18 @@ static irqreturn_t itu_irq(int irq, void *data)
 	if (field)		/* odd: only even fields make frames (30/s) */
 		goto out;
 	if (rc->dein_busy) {
-		rc->n_dein_skip++;
-		goto out;
+		if (time_before(jiffies, rc->dein_start + msecs_to_jiffies(DEIN_LOST_MS))) {
+			rc->n_dein_skip++;
+			goto out;
+		}
+		/* else no frame would come until the next reverse */
+		dein_reset(rc);
+		rc->n_dein_err++;
+		dev_warn_ratelimited(rc->dev, "deinterlacer gave no interrupt for %u ms: reset\n",
+				     jiffies_to_msecs(jiffies - rc->dein_start));
 	}
 	rc->dein_busy = true;
+	rc->dein_start = jiffies;
 	dein_run(rc, 1, rc->field[c], rc->field[(c + 1) % NFIELDS], rc->field[(c + 2) % NFIELDS],
 		 rc->frame[rc->wr_frame]);
 out:

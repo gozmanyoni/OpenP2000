@@ -24,7 +24,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::artwork::{ArtKey, decode_scaled};
-use crate::media::{self, Answer, Item, Kind, Menu, View};
+use crate::media::{self, Answer, Item, Kind, Menu, View, below};
 use crate::media_demo;
 use super::phone_time::{PhoneTime, Told};
 use crate::{
@@ -150,7 +150,16 @@ impl Controller {
         self.media.demo_changed
     }
 
+    /// The knob's seek that still waits is asked for before what the driver does next.
+    pub fn media_ask_seek(&mut self) {
+        let seek = self.media.menu.take_seek();
+        self.media_send(seek.into_iter().collect());
+    }
+
     fn media_send(&mut self, actions: Vec<Action>) {
+        if !actions.is_empty() {
+            self.media_ask_seek();
+        }
         for action in actions {
             match &self.core {
                 Some(core) => core.act(action.clone()),
@@ -326,15 +335,14 @@ impl Controller {
     }
 
     pub fn media_seek(&mut self, ui: &AppWindow, steps: i32) {
-        let actions = self.media.menu.seek_steps(steps);
-        self.media_send(actions);
+        self.media.menu.seek_steps(steps, Instant::now());
         self.media_show(ui);
     }
 
     pub fn media_seek_to(&mut self, ui: &AppWindow, share: f32) {
         self.media.menu.wake(Instant::now());
-        let actions = self.media.menu.seek_share(share);
-        self.media_send(actions);
+        let seek = self.media.menu.seek_share(share);
+        self.media_send(seek.into_iter().collect());
         self.media_show(ui);
     }
 
@@ -366,7 +374,7 @@ impl Controller {
     pub fn media_wait(&self) -> Option<Duration> {
         let now = Instant::now();
         let song = self.media_shows_phone().then(|| self.media.phone_time.wait(now)).flatten();
-        self.media.menu.wait(now).into_iter().chain(song).min()
+        self.media.menu.wait(now).into_iter().chain(self.media.menu.seek_wait(now)).chain(song).min()
     }
 
     fn media_shows_phone(&self) -> bool {
@@ -386,6 +394,9 @@ impl Controller {
             crate::DEMO_PHONE_PAUSED.store(!media_demo::phone_plays(&self.media.fed), Ordering::Relaxed);
             self.follow_core_state(ui);
             self.media_changed(ui);
+        }
+        if let Some(seek) = self.media.menu.seek_due(Instant::now()) {
+            self.media_send(vec![seek]);
         }
         if self.media.menu.tick(Instant::now()) {
             ui.global::<Focus>().set_editing(false);
@@ -679,7 +690,7 @@ fn row(menu: &Menu, logos: &mut HashMap<u32, (ArtKey, Option<slint::Image>)>, it
                 Kind::Fm => ("FM radio", MediaMenuIcon::Radio, menu.fm.playing),
                 Kind::AirPlay => ("AirPlay", MediaMenuIcon::Airplay, menu.air.active),
             };
-            let on = on || (usb && menu.files.playing && file.starts_with(src.root.as_str()));
+            let on = on || (usb && menu.files.playing && below(file, &src.root));
             if menu.short_way {
                 // One source at a time.
                 let plays = on && menu.now() == Some((src.kind, true));
@@ -807,4 +818,23 @@ pub fn wire(ui: &AppWindow, c: &Rc<std::cell::RefCell<Controller>>) {
             c1.borrow_mut().media_picture_touched(&ui);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_drive_that_plays_says_so() {
+        let drive = |name: &str| serde_json::json!({"kind": "removable", "name": name, "path": format!("/media/usb/{name}"), "tracks": 0});
+        let state = livi_core_proto::state::State::filled(serde_json::json!({
+            "library": {"volumes": [drive("MUSIC"), drive("MUSIC2")]},
+            "files": {"active": true, "playing": true, "file": "/media/usb/MUSIC2/a.mp3"},
+        }));
+        let mut menu = Menu::default();
+        menu.fit = 6;
+        menu.open(&state);
+        let on: Vec<_> = (0..menu.sources.len()).map(|i| row(&menu, &mut HashMap::new(), Item::Source(i))).filter(|r| r.on).map(|r| r.label.to_string()).collect();
+        assert_eq!(on, ["MUSIC2"]);
+    }
 }

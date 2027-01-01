@@ -37,7 +37,9 @@
 # needs, so it does not check or restart it.
 # Idempotent: what already runs is left alone. Optional environment for core from
 # /etc/openp2000/carplay.env (NAME=value lines; see carplay.env.example). Logs: /tmp/livi-core.log,
-# /tmp/openp2000-keys.log (the previous run's as .1). `status` and `logs` mask IP and MAC
+# /tmp/openp2000-keys.log (the previous run's as .1; core appends, because the NAND autostart's
+# keeper empties its log when it gets too long). /run/openp2000-carplay.want is there from core's
+# start until `stop`: with it the keeper starts core again if it ends by itself. `status` and `logs` mask IP and MAC
 # addresses and drop lines that look like they carry a passphrase or key.
 # LIVI_AUDIO_PREWARM_DELAY_MS=8000 (fork patch 0046; older cores ignore it): the microphone and
 # Opus prewarms start 8 s after the first media output, not beside the first seconds of video; Siri
@@ -111,6 +113,7 @@ NAMEF=${OPENP2000_CAR_NAME_FILE:-/var/lib/openp2000/car-name.conf}
 # listener reports the headlight state); leave it out on a car without that signal.
 KEYS_ARGS=${OPENP2000_KEYS_ARGS:---bind-rotation --headlight-night}
 FIFO=${OPENP2000_KEYS_FIFO:-/run/p2000-keys}
+WANT=${OPENP2000_CORE_WANT:-/run/openp2000-carplay.want}
 WAIT=${OPENP2000_CORE_WAIT:-20}
 UI_NAME=${OPENP2000_UI_NAME:-openp2000-ui}
 RT=/run/user/0
@@ -261,6 +264,7 @@ start() {
 		[ -z "$model" ] || set -- "LIVI_CAR_MODEL=$model" "$@"
 		[ -z "$make" ] || set -- "LIVI_CAR_MAKE=$make" "$@"
 		rotate "$CLOG"
+		: > "$WANT"
 		stamp "core start"
 		(
 			cd /
@@ -278,7 +282,7 @@ start() {
 				LIVI_HELPER_FIRST=1 LIVI_WIFI_AP_EXTERNAL=1 LIVI_BT_PAGE_AT_ONCE=1 LIVI_LOG_UPTIME=1 \
 				LIVI_AUDIO_DEVICE_MONITOR=0 LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=60 LIVI_WIREPLUMBER_ROLES_SHIPPED=1 LIVI_GST_CODECS="$GST_CODECS" \
 				TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 LIVI_AUDIO_PROMOTE_THREADS=0 "$@" \
-				setsid "$APP/livi-core" > "$CLOG" 2>&1 < /dev/null &
+				setsid "$APP/livi-core" >> "$CLOG" 2>&1 < /dev/null &
 		)
 		# up to 2 s (the former fixed wait): over as soon as core's socket is there
 		i=0
@@ -364,6 +368,7 @@ stopone() {
 }
 
 stop() {
+	rm -f "$WANT"
 	stopone openp2000-keys
 	stopone livi-core
 	stopone livi-helperd

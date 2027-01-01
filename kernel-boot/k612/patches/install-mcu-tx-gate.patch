@@ -19,7 +19,9 @@ CAP_SYS_ADMIN is checked):
                                   stale=.. idle=.." (the last session)
 
 The gate is closed at every boot and closes by itself 1 s after opening.
-Each open and close is logged with the byte counts. The checks sit in
+The kernel log gets a line only when something was wrong: stale bytes at
+opening, a timeout, dropped bytes or a busy transmitter at closing (the
+attribute has the counts of every session). The checks sit in
 pl011_start_tx and pl011_tx_chars, the only SBSA paths that write UARTDR
 (no DMA, no console, no break on this port), so nothing written while the
 gate is closed can be left queued to leave later, and no more than the
@@ -154,7 +156,7 @@ index 0bd5167..de73d12 100644
  		if (!pl011_tx_char(uap, c, from_irq))
  			break;
  
-@@ -2901,6 +2963,143 @@ static void qpdf2400_erratum44_workaround(struct device *dev,
+@@ -2901,6 +2963,146 @@ static void qpdf2400_erratum44_workaround(struct device *dev,
  { /* empty */ }
  #endif
  
@@ -199,8 +201,10 @@ index 0bd5167..de73d12 100644
 +	for (i = 0; i < 20 && !pl011_line_idle(uap); i++)
 +		usleep_range(500, 1000);
 +	uap->gate_idle = pl011_line_idle(uap);
-+	dev_info(uap->port.dev, "p2000 tx gate closed (%s): %u bytes sent, %u dropped, transmitter %s\n",
-+		 why, sent, dropped, uap->gate_idle ? "idle" : "BUSY");
++	/* One session per question to the MCU: only what went wrong is for the log. */
++	if (dropped || !uap->gate_idle || strcmp(why, "request"))
++		dev_warn(uap->port.dev, "p2000 tx gate closed (%s): %u bytes sent, %u dropped, transmitter %s\n",
++			 why, sent, dropped, uap->gate_idle ? "idle" : "BUSY");
 +}
 +
 +static void pl011_gate_timeout(struct work_struct *work)
@@ -279,8 +283,9 @@ index 0bd5167..de73d12 100644
 +	uap->gate_open = true;
 +	uart_port_unlock_irqrestore(&uap->port, flags);
 +	schedule_delayed_work(&uap->gate_timeout, msecs_to_jiffies(P2000_GATE_TIMEOUT_MS));
-+	dev_info(uap->port.dev, "p2000 tx gate open: budget %u bytes, %u stale bytes discarded\n",
-+		 budget, stale);
++	if (stale)
++		dev_info(uap->port.dev, "p2000 tx gate open: budget %u bytes, %u stale bytes discarded\n",
++			 budget, stale);
 +	return count;
 +}
 +static DEVICE_ATTR_ADMIN_RW(p2000_tx_gate);
@@ -298,7 +303,7 @@ index 0bd5167..de73d12 100644
  static int sbsa_uart_probe(struct platform_device *pdev)
  {
  	struct uart_amba_port *uap;
-@@ -2945,7 +3144,13 @@ static int sbsa_uart_probe(struct platform_device *pdev)
+@@ -2945,7 +3147,13 @@ static int sbsa_uart_probe(struct platform_device *pdev)
  	uap->port.ops	= &sbsa_uart_pops;
  	uap->fixed_baud = baudrate;
  	uap->rx_only = device_property_read_bool(&pdev->dev, "p2000,rx-only");
@@ -313,7 +318,7 @@ index 0bd5167..de73d12 100644
  		dev_info(&pdev->dev, "receive-only: transmit data is discarded\n");
  
  	snprintf(uap->type, sizeof(uap->type), "SBSA");
-@@ -2965,6 +3170,11 @@ static void sbsa_uart_remove(struct platform_device *pdev)
+@@ -2965,6 +3173,11 @@ static void sbsa_uart_remove(struct platform_device *pdev)
  {
  	struct uart_amba_port *uap = platform_get_drvdata(pdev);
  
