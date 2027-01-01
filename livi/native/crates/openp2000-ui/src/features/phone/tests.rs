@@ -217,3 +217,38 @@ fn home_or_a_pairing_request_drops_an_open_question_without_forgetting() {
     assert!(c.on_phones());
     assert!(c.phone_actions.is_empty());
 }
+
+#[test]
+fn a_button_brings_the_phone_s_page_up_with_what_it_opens() {
+    use livi_core_proto::message::PhoneApp;
+    let ui = ui();
+    let mut c = Controller::new();
+    let session = |active: Value| json!({"sessions": {"active": active}, "devices": []});
+    // Without a phone, and with AirPlay's sound only: nothing, the page stays.
+    for none in [Value::Null, json!("airplay")] {
+        c.open_page(&ui, Page::Settings);
+        feed(&ui, &mut c, &session(none));
+        c.open_on_phone(&ui, PhoneApp::Home);
+        assert!(ui.get_page() == Page::Settings && c.phone_actions.is_empty());
+    }
+    for phone in ["carplay", "androidauto"] {
+        for (act, app) in [(Act::PhoneHome, PhoneApp::Home), (Act::Maps, PhoneApp::Maps), (Act::Phone, PhoneApp::Phone), (Act::Music, PhoneApp::Music)] {
+            // (a page that opens without a core takes the state it has: fed after it)
+            c.open_page(&ui, Page::Settings);
+            feed(&ui, &mut c, &session(json!(phone)));
+            c.phone_actions.clear();
+            let cell = RefCell::new(c);
+            wheel_press(&ui, &cell, &telemetry::Panel::default(), act);
+            c = cell.into_inner();
+            assert_eq!(c.phone_actions, [Action::OpenOnPhone { app }]);
+            assert_eq!(ui.get_page(), Page::Projection);
+        }
+    }
+    // Not over a question that waits for its answer.
+    c.open_page(&ui, Page::Settings);
+    feed(&ui, &mut c, &session(json!("carplay")));
+    c.phone_actions.clear();
+    c.ask(&ui, phones::Confirm::restart());
+    c.open_on_phone(&ui, PhoneApp::Maps);
+    assert!(ui.get_page() == Page::Interaction && c.phone_actions.is_empty());
+}

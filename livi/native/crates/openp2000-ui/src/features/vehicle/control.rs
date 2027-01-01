@@ -4,6 +4,8 @@
 
 //! The controller: gauges, drive recorder and the MCU with car data.
 
+use livi_core_proto::message::PhoneApp;
+
 use crate::*;
 
 /// A button of the steering wheel or the controller, as the driver chose it.
@@ -23,6 +25,10 @@ pub(crate) fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gaug
             }
         }
         Act::Lap => controller.borrow_mut().drives.lap(std::time::Instant::now()),
+        Act::PhoneHome => controller.borrow_mut().open_on_phone(ui, PhoneApp::Home),
+        Act::Maps => controller.borrow_mut().open_on_phone(ui, PhoneApp::Maps),
+        Act::Phone => controller.borrow_mut().open_on_phone(ui, PhoneApp::Phone),
+        Act::Music => controller.borrow_mut().open_on_phone(ui, PhoneApp::Music),
         // (as the knob's own Home: what is open there decides)
         Act::Home => {
             if let Err(e) = tap(ui, "Home") {

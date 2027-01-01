@@ -297,6 +297,20 @@ impl Controller {
         self.pairing_outcome(ui, outcome);
     }
 
+    /// A button for the phone's home screen or one of its apps: the phone's page comes up, and core
+    /// asks the phone. Nothing without CarPlay or Android Auto, or over a question that waits for
+    /// its answer. (A call that rings is core's to know; the page is then the phone's already.)
+    pub(crate) fn open_on_phone(&mut self, ui: &AppWindow, app: livi_core_proto::message::PhoneApp) {
+        let phone = matches!(self.status.session.as_str(), "carplay" | "androidauto");
+        if !phone || ui.get_page() == Page::Interaction || self.calibration.is_some() {
+            return;
+        }
+        self.phone_act(Action::OpenOnPhone { app });
+        if ui.get_page() != Page::Projection {
+            self.open_page(ui, Page::Projection);
+        }
+    }
+
     /// To the phone, or without one Home, where the gauges may be.
     pub(crate) fn to_phone(&mut self, ui: &AppWindow) {
         match self.status.session.as_str() {

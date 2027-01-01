@@ -72,3 +72,45 @@ pressed just after going from CarPlay to OpenP2000's own pages, and the CIC's pi
 Build 07 is 1799 bytes and needs one 2 KB page more than the vendor's application. It ends at
 `0x08019078`; the chip's flash (GD32F105RBT6, 128 KB) ends at `0x08020000`. `patch.py` checks
 both the end and the number of pages. The boot loader of one unit took it (2026-12-30).
+
+## CarPlay's home screen and its apps (2027-01-01)
+
+State: **offline only**, tests and simulator. Asked for in issue 42. New actions: "CarPlay home", "Maps app",
+"Phone app", "Music app"; eight buttons instead of four (the MCU and its tool take eight rules).
+
+| Action | CarPlay | Android Auto |
+| --- | --- | --- |
+| CarPlay home | the knob's Home key (HID "AC Home"), pressed and let go | key Home |
+| Maps app | `requestUI` with `maps:` | key Navigation |
+| Phone app | `requestUI` with `mobilephone:` | key Tel |
+| Music app | `requestUI` with `music:` (Apple Music) | key Media |
+
+What is known to work:
+
+- **Home key:** seen on the car on 2026-12-07. Core sent it each time CarPlay was opened from our Home, and the phone
+  went to its home screen (`reverse-camera.md`); it has been off on the P2000 since.
+- **The three names** are in LIVI's own table of pages (`livi-core-proto/src/api_doc.rs`, `/projection/<app>`).
+  LIVI's code sends them like this. No log or note here shows one of them on a phone.
+- **Android Auto:** the keys are in LIVI's code. Which of them a phone follows was not tried.
+
+What they do besides:
+
+- The phone's picture comes to the front first, in core, in one step. Otherwise LIVI's "home screen when shown"
+  could come after the app and replace it.
+- Nothing without CarPlay or Android Auto (also with AirPlay only), over a question on the screen, in reverse, and
+  while a call rings, as it is not known what the phone would do with the call. During a call they work, and the
+  phone's picture then stays when the call ends.
+
+### NAV, TEL, CD and RADIO beside the knob
+
+| MCU | On OpenP2000's picture |
+| --- | --- |
+| original, or a build before 07 | a short press shows the CIC's picture; Linux hears nothing, so the button cannot be chosen |
+| build 07 and later | a chosen button is held back: no switch to the CIC, and OpenP2000 does its action |
+
+- On the CIC's own picture they always stay the CIC's: the MCU then neither holds them back nor tells Linux. So
+  NAV there opens the CIC's navigation, not CarPlay's maps.
+- The MCU can hold bits 04 to 80 of byte 5. Menu (01) and Back (02) cannot be chosen.
+- That NAV and TEL are a bit of their own there, as CD (10) is, is assumed and was not checked in a car. If one is not,
+  its page says "None heard" when it is to be learned.
+- No new MCU build is needed for this. One would be needed for NAV to lead from the CIC's picture to CarPlay.
