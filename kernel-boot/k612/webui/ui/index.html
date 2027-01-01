@@ -60,6 +60,7 @@ ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
 ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 #pair{max-width:420px;margin:40px auto;text-align:center}
 .icons img{width:60px;height:60px;border-radius:14px;border:1px solid var(--line);background:var(--bg)}
+.icons.wide img{width:200px;height:93px;border-radius:8px;object-fit:contain}
 .icons figure{margin:0;text-align:center}.icons figcaption{font-size:12px;color:var(--dim)}
 </style>
 <link rel="stylesheet" href="replay.css">
@@ -134,6 +135,15 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
   <section data-p="car" class="hide">
     <div class="grid">
       <div class="card"><h2>Car signals (MCU)</h2><dl class="kv" id="mcu"></dl><p class="muted">From the MCU listener's log; the key line to the UI is never read here.</p></div>
+    </div>
+    <div class="card">
+      <h2>Car on Home</h2>
+      <p class="muted">Your own pictures of the car, one for each set of tyres. Settings &gt; Car &gt; Tyres on the unit's own screen chooses between them; both belong to "Sports car" in Settings &gt; Car &gt; Home picture. Without your own, Home shows the pictures this image was built with.</p>
+      <div class="row icons wide" id="hpnow"></div>
+      <div class="row"><label class="muted">Tyres <select id="hpwhich"><option value="summer">Summer</option><option value="winter">Winter</option></select></label><label class="muted">Picture <input id="hpfile" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+      <div class="row icons wide" id="hpnew"></div>
+      <div class="row"><button class="b" id="hpsave" disabled>Save</button><button class="b sec" id="hpdel" disabled>Remove your own</button><span class="muted" id="hpstat">Loading...</span></div>
+      <p class="muted">The picture is made in the size the unit shows (<span id="hpsize"></span> pixels) and small enough to be kept, here in the browser: any size will do, and a very detailed one gets fewer colours. A photo or a car on a ground of its own is cut to that shape from the centre; a car on a transparent ground is fitted in whole. The unit shows it as soon as Home is opened again. Use only a picture you have the right to use.</p>
     </div>
   </section>
   <section data-p="drives" class="hide">
@@ -214,6 +224,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 
 <script src="tune.js"></script>
 <script src="replay.js"></script>
+<script src="picture.js"></script>
 <script>
 (function(){
 'use strict';
@@ -270,6 +281,7 @@ $('tabs').addEventListener('click',function(e){
   if(t==='sound')loadDsp();
   if(t==='wifi')loadWifi();
   if(t==='drives')loadDrives();
+  if(t==='car')loadHome();
   if(t==='carplay'){loadSide();loadCarName();loadButton();}
 });
 
@@ -723,6 +735,52 @@ $('cbreset').addEventListener('click',function(){
     cbRender(j);$('cbstat').textContent='Back to the defaults at the next start of the unit.';
   });
 });
+
+/* ---- the car on Home (picture.js makes what the unit gets) ---- */
+var hp=null,hpPic=null,hpTurn=0;
+function hpFigure(p,text){return'<figure><img alt="" src="data:image/'+p.type+';base64,'+p.image+'"><figcaption>'+esc(text)+'</figcaption></figure>';}
+function hpRender(j){
+  hp=j;hpPic=null;hpTurn++;$('hpfile').value='';$('hpnew').innerHTML='';
+  $('hpsize').textContent=j.sizes[0].join(' x ');
+  $('hpnow').innerHTML=(j.summer?hpFigure(j.summer,'Summer, yours'):'')+(j.winter?hpFigure(j.winter,'Winter, yours'):'');
+  $('hpstat').textContent=(j.summer||j.winter?'':'No pictures of your own yet.')+(j.kept?'':' This unit keeps nothing without power: a picture is gone after the next power-off.');
+  hpCheck();
+}
+function hpCheck(){$('hpsave').disabled=!hp||!hpPic;$('hpdel').disabled=!hp||!hp[$('hpwhich').value];}
+function loadHome(){api('GET','/api/home-picture').then(function(j){if(j._status===200)hpRender(j);else $('hpstat').textContent='Not available: '+errText(j);});}
+$('hpwhich').addEventListener('change',hpCheck);
+$('hpfile').addEventListener('change',function(){
+  var f=this.files&&this.files[0],turn=++hpTurn;hpPic=null;$('hpnew').innerHTML='';$('hpstat').textContent='';hpCheck();
+  if(!f||!hp)return;
+  function unread(){if(turn===hpTurn)$('hpstat').textContent='The picture could not be read.';}
+  $('hpstat').textContent='Making the picture...';
+  var rd=new FileReader();
+  rd.onload=function(){
+    var img=new Image();
+    img.onload=function(){
+      if(turn!==hpTurn)return;	/* another one was chosen meanwhile */
+      if(!img.naturalWidth){unread();return;}
+      Picture.make(img,hp.sizes,hp.max_bytes).then(function(made){
+        if(turn!==hpTurn)return;
+        hpPic=made;$('hpstat').textContent='';
+        $('hpnew').innerHTML=hpFigure(made,'New, '+made.width+' x '+made.height+', '+Math.ceil(made.bytes/1024)+' KB');
+        hpCheck();
+      }).catch(unread);
+    };
+    img.onerror=unread;
+    img.src=rd.result;
+  };
+  rd.readAsDataURL(f);
+});
+function hpSend(image,done){
+  $('hpsave').disabled=$('hpdel').disabled=true;
+  api('POST','/api/home-picture',{which:$('hpwhich').value,image:image}).then(function(j){
+    if(j._status!==200){$('hpstat').textContent='Not saved: '+errText(j);hpCheck();return;}
+    hpRender(j);$('hpstat').textContent=done+$('hpstat').textContent;
+  }).catch(function(){$('hpstat').textContent='The unit did not answer.';hpCheck();});
+}
+$('hpsave').addEventListener('click',function(){hpSend(hpPic.image,'Saved. The unit shows it when Home is opened again. ');});
+$('hpdel').addEventListener('click',function(){hpSend(null,'Removed. ');});
 
 start();
 })();

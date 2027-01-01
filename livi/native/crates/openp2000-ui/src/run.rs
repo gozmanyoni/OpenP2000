@@ -403,6 +403,7 @@ pub(crate) fn run_with_core(
                     let mut c = controller.borrow_mut();
                     c.use_mcu(ui);
                     c.setup_vehicle(ui);
+                    c.home_picture_again(ui);
                 }
                 welcomed = true;
                 follow_core(ui, controller, &mut seen, &mut phone, now);

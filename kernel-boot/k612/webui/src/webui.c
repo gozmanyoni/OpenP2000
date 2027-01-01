@@ -49,8 +49,8 @@
 
 #define MAX_CLIENTS 6
 #define HDR_MAX 4096
-#define BODY_MAX 8192	/* every route but one: */
-#define BIG_BODY_MAX CARPLAY_BUTTON_BODY_MAX	/* POST /api/carplay-brand (three pictures) */
+#define BODY_MAX 8192	/* every route but two: */
+#define BIG_BODY_MAX CARPLAY_BUTTON_BODY_MAX	/* POST /api/carplay-brand (three pictures) and /api/home-picture (one) */
 #define REQ_DEADLINE_S 5.0
 #define MAX_SESSIONS 4
 #define SESSION_IDLE_S (8 * 3600)
@@ -170,6 +170,7 @@ static const char *reason(int code)
 	case 403: return "Forbidden"; case 404: return "Not Found"; case 405: return "Method Not Allowed";
 	case 408: return "Request Timeout"; case 409: return "Conflict"; case 413: return "Payload Too Large";
 	case 415: return "Unsupported Media Type"; case 421: return "Misdirected Request"; case 429: return "Too Many Requests";
+	case 507: return "Insufficient Storage";
 	case 501: return "Not Implemented"; case 502: return "Bad Gateway"; case 503: return "Service Unavailable"; case 504: return "Gateway Timeout";
 	default: return "Internal Server Error";
 	}
@@ -483,6 +484,16 @@ static void route(struct client *c, struct req *r, double now)
 		if (rc != 200) { json_error(c, rc, err); return; }
 		struct sb b; sb_init(&b); car_name_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
 	}
+	/* the car on Home: files the UI reads when Home opens */
+	if (get && !strcmp(r->path, "/api/home-picture")) {
+		struct sb b; sb_init(&b); home_pictures_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (post && !strcmp(r->path, "/api/home-picture")) {
+		char err[200] = "";
+		int rc = home_picture_set(r->body, r->body_len, err, sizeof err);
+		if (rc != 200) { json_error(c, rc, err); return; }
+		struct sb b; sb_init(&b); home_pictures_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
 	/* the drive recorder (research/drive-recorder-20261229.md) */
 	if (get && !strcmp(r->path, "/api/drives")) {
 		struct sb b; sb_init(&b); drives_list(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
@@ -552,7 +563,8 @@ static int try_request(struct client *c, double now)
 	const char *cl = hdr(c->buf, "Content-Length");
 	if (hdr(c->buf, "Transfer-Encoding")) { json_error(c, 400, "chunked bodies not accepted"); return 1; }
 	long blen = cl ? strtol(cl, NULL, 10) : 0;
-	long bmax = !strcmp(r.method, "POST") && !strcmp(r.path, "/api/carplay-brand") ? BIG_BODY_MAX : BODY_MAX;
+	int big = !strcmp(r.path, "/api/carplay-brand") || !strcmp(r.path, "/api/home-picture");
+	long bmax = !strcmp(r.method, "POST") && big ? BIG_BODY_MAX : BODY_MAX;
 	if (blen < 0 || blen > bmax) { json_error(c, 413, "body too large"); return 1; }
 	if (c->len < hlen + (size_t)blen) { *eoh = '\r'; return 0; }
 	r.body = c->buf + hlen;

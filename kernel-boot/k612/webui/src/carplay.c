@@ -22,6 +22,12 @@
  * that start LIVI read it, carplay-config.sh for the name a phone lists, openp2000-carplay
  * for the make and model it is told.
  *
+ * The owner's pictures of the car on Home (home-summer.img, home-winter.img: the sports car
+ * on its two sets of wheels), a PNG or JPEG of a size in HOME_SIZES, at most HOME_MAX
+ * bytes. The UI shows them in place of the built-in ones (openp2000-ui, display/home_picture.rs).
+ * Checked like the button's: the header, not the picture. The page makes size and format
+ * (ui/picture.js).
+ *
  * All the files are kept in the NAND state (nand-root.sh NAND_STATE_COPY). Nothing
  * here talks to the phone, LIVI or the MCU.
  * SPDX-License-Identifier: GPL-2.0
@@ -35,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #define DIR_PATH "/var/lib/openp2000"
@@ -46,6 +53,9 @@
 #define LABEL_MAX 20
 #define NAME_MAX_CHARS 24
 #define ICON_MAX 24576	/* carplay-config.sh's limit too */
+#define HOME_MAX 49152	/* home_picture.rs's limit too */
+#define STATE "/r/state"	/* the flash state, and what a picture must leave free there */
+#define STATE_SPARE 16384
 static const int SIZES[3] = { 120, 180, 256 };
 
 static void path_of(char *buf, size_t n, const char *file) { snprintf(buf, n, "%s%s%s%s", g_prefix, g_root, DIR_PATH, file); }
@@ -167,12 +177,15 @@ static void label_saved(char out[LABEL_MAX + 1])
 
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
-/* what carplay-config.sh takes as a picture of SIZE: a PNG header with that width and height */
-static int png_ok(const unsigned char *d, size_t n, int size)
+/* a PNG header with that width and height */
+static int png_is(const unsigned char *d, size_t n, uint32_t w, uint32_t h)
 {
 	static const unsigned char head[16] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R' };
-	return n >= 33 && n <= ICON_MAX && !memcmp(d, head, 16) && be32(d + 16) == (uint32_t)size && be32(d + 20) == (uint32_t)size;
+	return n >= 33 && !memcmp(d, head, 16) && be32(d + 16) == w && be32(d + 20) == h;
 }
+
+/* what carplay-config.sh takes as a picture of SIZE */
+static int png_ok(const unsigned char *d, size_t n, int size) { return n <= ICON_MAX && png_is(d, n, size, size); }
 
 /* the saved picture of SIZE into buf (ICON_MAX + 1): its length, 0 when there is none usable */
 static long icon_saved(int size, unsigned char *buf)
@@ -219,13 +232,16 @@ static long b64_decode(const char *s, unsigned char *out, size_t cap)
 	return (long)o;
 }
 
-/* the button's name without the owner's: LIVI's default for this car (livi-core-proto, config.rs) */
-static const char *default_label(void)
+/* this image is for the PCM 3.0 (else the BMW CIC) */
+static int is_pcm30(void)
 {
 	char path[512], car[32];
 	snprintf(path, sizeof path, "%s%s%s", g_prefix, g_root, PROFILE);
-	return small_file(path, car, sizeof car) > 0 && !strcmp(car, "pcm30\n") ? "Porsche PCM" : "OpenP2000";
+	return small_file(path, car, sizeof car) > 0 && !strcmp(car, "pcm30\n");
 }
+
+/* the button's name without the owner's: LIVI's default for this car (livi-core-proto, config.rs) */
+static const char *default_label(void) { return is_pcm30() ? "Porsche PCM" : "OpenP2000"; }
 
 void carplay_button_get(struct sb *b)
 {
@@ -307,6 +323,120 @@ int carplay_button_set(const char *body, size_t len, char *err, size_t errcap)
 out:
 	free(text);
 	for (int i = 0; i < 3; i++) free(png[i]);
+	return rc;
+}
+
+/* ---- the owner's pictures of the car on Home ----------------------------------- */
+
+static const char *const HOME[2] = { "summer", "winter" };
+
+/* the sizes taken, the best first: as Home draws it on the BMW CIC (Art.home-width in theme.slint),
+ * and on the PCM 3.0, which the CIC takes too for a picture that does not fit in HOME_MAX */
+static const uint32_t HOME_SIZES[2][2] = { { 650, 302 }, { 400, 186 } };
+static int home_first(void) { return is_pcm30() ? 1 : 0; }
+
+static void home_path(char *buf, size_t n, int i) { char f[32]; snprintf(f, sizeof f, "/home-%s.img", HOME[i]); path_of(buf, n, f); }
+
+/* a JPEG whose frame header has that width and height */
+static int jpeg_is(const unsigned char *d, size_t n, uint32_t w, uint32_t h)
+{
+	if (n < 4 || d[0] != 0xff || d[1] != 0xd8) return 0;
+	for (size_t i = 2; i + 9 <= n && d[i] == 0xff;) {
+		int m = d[i + 1];
+		if (m == 0xff) { i++; continue; }	/* fill */
+		if (m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc)
+			return (uint32_t)(d[i + 5] << 8 | d[i + 6]) == h && (uint32_t)(d[i + 7] << 8 | d[i + 8]) == w;
+		if (m == 0xd8 || m == 0xd9 || m == 0xda) return 0;	/* the picture itself, and no frame yet */
+		size_t len = (size_t)d[i + 2] << 8 | d[i + 3];
+		if (len < 2) return 0;
+		i += 2 + len;
+	}
+	return 0;
+}
+
+/* "png" or "jpeg" for a picture of a size this car takes, NULL for anything else */
+static const char *home_kind(const unsigned char *d, size_t n)
+{
+	if (n > HOME_MAX) return NULL;
+	for (int i = home_first(); i < 2; i++) {
+		if (png_is(d, n, HOME_SIZES[i][0], HOME_SIZES[i][1])) return "png";
+		if (jpeg_is(d, n, HOME_SIZES[i][0], HOME_SIZES[i][1])) return "jpeg";
+	}
+	return NULL;
+}
+
+/* what is free in the flash state, bytes; -1 without one: then all of this is gone with the power */
+static long long state_free(void)
+{
+	char path[512];
+	struct statvfs v;
+	snprintf(path, sizeof path, "%s%s/.p2000-state", g_prefix, STATE);
+	if (access(path, F_OK) || statvfs(path, &v)) return -1;
+	return (long long)v.f_bavail * (long long)v.f_frsize;
+}
+
+void home_pictures_get(struct sb *b)
+{
+	unsigned char *buf = malloc(HOME_MAX + 1);
+	sb_puts(b, "{\"sizes\":[");
+	for (int i = home_first(); i < 2; i++) sb_printf(b, "[%u,%u]%s", HOME_SIZES[i][0], HOME_SIZES[i][1], i < 1 ? "," : "");
+	sb_printf(b, "],\"max_bytes\":%d,\"kept\":%s", HOME_MAX, state_free() >= 0 ? "true" : "false");
+	for (int i = 0; i < 2; i++) {
+		char path[512];
+		home_path(path, sizeof path, i);
+		long n = buf ? small_file(path, (char *)buf, HOME_MAX + 1) : -1;
+		const char *kind = n > 0 ? home_kind(buf, n) : NULL;
+		sb_printf(b, ",\"%s\":", HOME[i]);
+		if (!kind) { sb_puts(b, "null"); continue; }
+		sb_printf(b, "{\"type\":\"%s\",\"image\":\"", kind);
+		b64_put(b, buf, n);
+		sb_puts(b, "\"}");
+	}
+	sb_puts(b, "}");
+	free(buf);
+}
+
+int home_picture_set(const char *body, size_t len, char *err, size_t errcap)
+{
+	const char *end = body + len, *ve, *v = json_member(body, end, "which", &ve);
+	char which[8] = "", path[512];
+	int i = 0, rc = 500;
+	if (!v || json_str(v, ve, which, sizeof which)) which[0] = 0;
+	while (i < 2 && strcmp(which, HOME[i])) i++;
+	if (i == 2 || !(v = json_member(body, end, "image", &ve))) {
+		snprintf(err, errcap, "expected {\"which\":\"summer\"|\"winter\",\"image\":base64 or null}");
+		return 400;
+	}
+	home_path(path, sizeof path, i);
+	if (ve - v == 4 && !memcmp(v, "null", 4)) {
+		if (!remove_file(path)) return 200;
+		snprintf(err, errcap, "cannot remove the picture");
+		return 500;
+	}
+	size_t cap = HOME_MAX / 3 * 4 + 8;
+	char *text = malloc(cap);
+	unsigned char *pic = malloc(HOME_MAX + 1);
+	long n;
+	long long room;
+	if (!text || !pic) { snprintf(err, errcap, "out of memory"); goto out; }
+	if (json_str(v, ve, text, cap) || (n = b64_decode(text, pic, HOME_MAX)) < 0 || !home_kind(pic, n)) {
+		const uint32_t *size = HOME_SIZES[home_first()];
+		snprintf(err, errcap, "the picture must be a base64 PNG or JPEG of %u x %u pixels, at most %d bytes", size[0], size[1], HOME_MAX);
+		rc = 400;
+		goto out;
+	}
+	/* p2000-state copies it there beside the old one; the phones' pairings need room too */
+	room = state_free();
+	if (room >= 0 && room < n + STATE_SPARE) {
+		snprintf(err, errcap, "not enough room on the unit: %lld KB free, %ld KB needed", room / 1024, (n + STATE_SPARE + 1023) / 1024);
+		rc = 507;
+		goto out;
+	}
+	if (write_atomic(path, pic, n)) snprintf(err, errcap, "cannot write the picture");
+	else rc = 200;
+out:
+	free(text);
+	free(pic);
 	return rc;
 }
 

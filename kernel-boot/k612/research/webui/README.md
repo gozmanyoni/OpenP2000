@@ -141,7 +141,8 @@ DNS rebinding).
 | `POST /api/dsp/test` (write) | test-signal helper `--json pink\|sweep\|lrsweep\|stop --level-dbfs N --seconds N [--record]` | clamped server-side (4.5); `"record":true` only with `lrsweep` (6.5) |
 | `GET /api/dsp/recording` | `<run>/openp2000-testsignal.wav`, ≤ 1 MiB | the unit microphone's recording of the last `lrsweep` with `record`; 404 until complete (6.5) |
 | `GET`/`POST /api/driving-side` `{"side":"lhd"\|"rhd"\|"default"}` | `/newroot/var/lib/openp2000/ui-settings.conf`: rewrites only its `hand=` line (read, other lines kept, `.new` + rename, ≤ 1024 bytes) | for the next start; no write switch needed (as the Wi-Fi country); `../carplay-hand-and-button-20261216.md` |
-| `GET`/`POST /api/carplay-brand` `{"label"}`, `{"icons":{"120","180","256"}}` (base64 PNG) or `{"reset":true}` | `/newroot/var/lib/openp2000/carplay-label.conf`, `carplay-icon-{120,180,256}.png` | body up to 100 KiB on this route only (8 KiB elsewhere); each picture's PNG header and size checked, ≤ 24 KB, not decoded; same note |
+| `GET`/`POST /api/carplay-brand` `{"label"}`, `{"icons":{"120","180","256"}}` (base64 PNG) or `{"reset":true}` | `/newroot/var/lib/openp2000/carplay-label.conf`, `carplay-icon-{120,180,256}.png` | body up to 100 KiB on this route and `/api/home-picture` (8 KiB elsewhere); each picture's PNG header and size checked, ≤ 24 KB, not decoded; same note |
+| `GET`/`POST /api/home-picture` `{"which":"summer"\|"winter","image":base64 or null}` | `/newroot/var/lib/openp2000/home-summer.img`, `home-winter.img` | the owner's pictures of the car on Home: PNG or JPEG of 650x302 or 400x186 (PCM 3.0: only 400x186), ≤ 48 KB as the flash state has about 244 KB for everything; header and size checked, not decoded; 507 when the state is too full. `ui/picture.js` makes any picture fit: JPEG, or a PNG with a palette of 256 to 64 colours, at last 16 at 400x186. Body up to 100 KiB as above. Offline only |
 | `GET /api/drives` | `/run/openp2000-drives/*.log`, `/newroot/var/lib/openp2000/drives.dat` | the drive recorder's drives, each summary as 40 bytes in hex; `../drive-recorder-20261229.md` |
 | `GET /api/drives/<id>?from=<second>` | that log | raw bytes: the summary, then at most 512 records of 144 bytes, with the car's position (72 KB); 404 without a log |
 | `POST /api/drives/delete` | unlinks the logs and `drives.dat` | session and CSRF token; no write switch needed |
@@ -372,6 +373,7 @@ On the unit (each step only with the user's approval, per the standing rule; not
 | `kernel-boot/k612/webui/src/webui.c` | HTTP, sessions, pairing, guards, routes, main loop |
 | `src/status.c`, `src/core.c`, `src/dsp.c`, `src/mdns.c`, `src/util.c` (+ headers) | unit data; livi-core hello/welcome; DSP/test-signal exec; mDNS A responder; strings, JSON scanning, files |
 | `ui/index.html`, `ui/tune.js` | the page; auto-tune analysis (pure, node-testable) |
+| `ui/picture.js`, `tests/test_picture.mjs` | the owner's picture of the car, packed to fit the flash state (2026-12-31); its host test |
 | `tools/mkassets.py` | inlines `tune.js`, CSP hashes, emits `build/assets.h` |
 | `mock/mktree.py`, `mock/core.py`, `mock/openp2000-dsp`, `mock/openp2000-testsignal` | mock unit tree, livi-core socket, EQ tool (dsp-eq contract), signal helper |
 | `tests/test_webui.py`, `tests/test_tune.mjs` | host tests |

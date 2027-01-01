@@ -9,7 +9,7 @@ SRC = src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c src/wi
 
 all: $(B)/openp2000-webui $(B)/openp2000-testsignal
 
-build/assets.h: ui/index.html ui/tune.js ui/replay.js ui/replay.css tools/mkassets.py
+build/assets.h: ui/index.html ui/tune.js ui/replay.js ui/picture.js ui/replay.css tools/mkassets.py
 	@mkdir -p build
 	python3 tools/mkassets.py ui $@
 
@@ -24,6 +24,7 @@ $(B)/openp2000-testsignal: src/testsignal.c
 test: all
 	node tests/test_tune.mjs
 	node tests/test_replay.mjs
+	node tests/test_picture.mjs
 	python3 -I tests/test_webui.py -v
 	python3 -I tests/test_testsignal.py -v
 
