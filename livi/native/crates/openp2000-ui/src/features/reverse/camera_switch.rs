@@ -74,7 +74,12 @@ pub struct Switch {
 }
 
 impl Switch {
-    /// The MCU has said what it can do.
+    /// Whether there is a second camera to ask for.
+    pub fn is_able(&self) -> bool {
+        self.able
+    }
+
+    /// The MCU has said what it can do, or the driver whether the car has a front camera.
     pub fn able(&mut self, able: bool) {
         *self = Self { able, starts: self.starts.wrapping_add(1), speed: self.speed, parked: self.parked, ..Self::default() };
     }

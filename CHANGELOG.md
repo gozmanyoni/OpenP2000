@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-- BMW CIC with a front and a rear camera: OpenP2000 can switch between them. Needs build 08 of [the MCU extension](https://github.com/ygoz88/openp2000-mcu); with any other MCU nothing changes and nothing of this is offered. *Offline, not confirmed on the car: simulator only, neither build has been on a unit.*
+- BMW CIC with a front and a rear camera: OpenP2000 can switch between them. Needs build 08 of [the MCU extension](https://github.com/ygoz88/openp2000-mcu); with any other MCU nothing changes and nothing of this is offered. Switch on Settings > Car > Front camera fitted first: it is off at first, and while it is off nothing else of this is there. *Offline, not confirmed on the car: simulator only, neither build has been on a unit.*
   - In the camera view, turn the knob to change between rear and front. Reverse always starts with the rear camera. Setting the picture is as before: push the knob first. While the front camera shows, the top line says so.
   - Settings > Car > Wheel and controller buttons: a button can have the new action "Front camera". It opens the front camera when you are not in reverse, and closes it again.
   - Settings > Car > Front camera after reverse (off at first): shows the front camera when you go from reverse to Drive.

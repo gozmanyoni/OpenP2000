@@ -436,9 +436,10 @@ pub(crate) fn run_with_core(
                     }
                     holds = cardata::holds(&event);
                     let cameras = cardata::cameras(&event) && offers.is_some_and(|has| has.camera);
-                    switch.able(cameras);
+                    let new = telemetry_setting::set_holds(holds) | telemetry_setting::set_cameras(cameras);
+                    switch.able(telemetry_setting::front_fitted());
                     reversing.forget_camera();
-                    if telemetry_setting::set_holds(holds) | telemetry_setting::set_cameras(cameras) && mcu == telemetry_setting::Mcu::Ready {
+                    if new && mcu == telemetry_setting::Mcu::Ready {
                         controller.borrow_mut().telemetry_fitted(ui);
                     }
                     {
@@ -687,6 +688,12 @@ pub(crate) fn run_with_core(
             let mut c = controller.borrow_mut();
             c.art_hold = phone.pending();
             c.art_step(ui);
+        }
+        // "Front camera fitted" was changed: its other rows come and go with it.
+        if switch.is_able() != telemetry_setting::front_fitted() {
+            switch.able(!switch.is_able());
+            reversing.forget_camera();
+            controller.borrow_mut().telemetry_fitted(ui);
         }
         switch.tick(std::time::Instant::now());
         reversing.set_auto(reverse_auto(&controller.borrow()));
