@@ -1029,9 +1029,16 @@ pub(crate) fn car_rows_checks(
     open("Button 2")?;
     telemetry_setting::learned(livi_ui_model::settings::buttons::Button { id: 0x267, byte: 5, bit: 8 });
     c.borrow_mut().redraw_settings(ui);
-    choose("Action", 7)?;
+    choose("Action", 11)?;
     assert_eq!((value_of("Button").as_deref(), value_of("Action").as_deref()), (Some("Controller button 08"), Some("Answer or end call")));
     capture("controller-button-call")?;
+    // (further down the list: what opens on the phone)
+    open("Action")?;
+    for _ in 0..11 {
+        tap(ui, "Down")?;
+    }
+    capture("controller-button-actions")?;
+    tap(ui, "Escape")?;
     assert!(saved()?.contains("button2=267:5:08:call\n"));
     tap(ui, "Escape")?;
     capture("controller-buttons")?;

@@ -30,7 +30,7 @@
 //     boost=N                  its most, in psi
 //     warnings=on|off          Car warnings, the banner over the phone's picture;
 //                              without the line: on
-//     button1= to button4=     the wheel's buttons (buttons.rs)
+//     button1= to button8=     the wheel's buttons (buttons.rs)
 //     telemetry=on|off         the switch; without the file: off
 //
 // The file's path can be moved: OPENP2000_TELEMETRY_FILE.

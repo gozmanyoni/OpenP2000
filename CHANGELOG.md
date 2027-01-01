@@ -13,7 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- Settings > Car > Wheel buttons: four new actions. CarPlay home opens CarPlay's own home screen; Maps app, Phone app and Music app open those in CarPlay (Music is Apple Music). They bring the phone's picture to the front first. With Android Auto they open its home screen, navigation, phone and media. Without a phone, while a call rings and in reverse they do nothing. Idea from a user in [issue 42](https://github.com/ygoz88/OpenP2000/issues/42). *Offline, not confirmed on the car.*
+- Settings > Car > Wheel buttons: up to eight buttons, not four, so that NAV, TEL and RADIO beside the iDrive knob fit too. Those need build 07 of the [MCU extension](https://github.com/ygoz88/openp2000-mcu). The buttons you have set stay. *Offline, not confirmed on the car.*
 
 ## 0.15.0 (2027-01-01)
 

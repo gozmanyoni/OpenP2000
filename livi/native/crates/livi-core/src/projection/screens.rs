@@ -104,14 +104,7 @@ impl Projection {
     }
 
     pub(super) fn open_navigation(&mut self) {
-        // UI commands and the wants watch are independent channels. Record the
-        // same intent in both places so a delayed watch update cannot send Home
-        // after the maps request and replace the requested navigation screen.
-        self.attention = None;
-        self.wants.main = Front::Projection;
-        self.asked.main = Front::Projection;
-        self.publish();
-        self.keyframe();
+        self.come_forward();
         self.open_app("maps:");
     }
 
