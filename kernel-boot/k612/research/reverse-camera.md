@@ -439,6 +439,14 @@ report). Test image knob1: the owner changed the live picture with the knob whil
 passes the knob on in reverse (`camera_bar.rs`). The saved MCU log starts after that reverse, so the
 frames themselves are not recorded. Camera driver: 821 frames, no deinterlace errors, none skipped.
 
+**2027-01-01 (offline): front and side camera.** From the original MCU application v3.8 in the simulator, with
+16/83 = 1 and 16/8A = 2: a shift into drive shows the front camera for 16/84 seconds (MCU pins PB0 PB1 = 0 1;
+rear 0 0, side 1 0). Leaving drive ends it; a new 16/84 meanwhile does not change it. No command was found that
+shows it at will. Meanwhile 13/13 bit 1 is 0, so our view closed. The MCU sends 16/16 `00` at the start and every
+8.1 s instead of 13/13, and at the end one 13/13 as it was before. The listener makes `othercam` lines of that, the
+UI shows the picture alone and sets the driver's `force`, as GPIO 5 may be high then. Not known: GPIO 5 during that
+view, and whether the picture comes through the same decoder input (inferred: the MCU's switch is before it).
+
 ## 10. Reverse view on the unit (2026-12-07, kernel 58b5e468…, root 164baf13…)
 
 - Boot: 13/59 then the six settings from `/newroot/etc/openp2000/car-settings.conf` (7 gate sessions,

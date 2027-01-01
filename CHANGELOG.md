@@ -29,6 +29,7 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 - PCM 3.0: Settings > Car > Wheel buttons, with a row for each: the programmable button (marked with a diamond), Accept call and End call. The actions are the BMW's; with "Original function" a button works as with the original firmware. The PCM hears every press as well. Needs build 4 of the PCM 3.0's [MCU application](https://github.com/ygoz88/openp2000-mcu). *Offline, neither has been on a unit.*
 - Settings > Car > Reverse camera: "After loading Track", a wrong translation in the original firmware, is now "Aftermarket camera".
 - For developers: the interface is a crate of its own (`openp2000-ui`, no longer an example of `livi-ui`), and what differs between the cars is in `openp2000-cars`, a folder for each brand.
+- Front and side camera: when the MCU switches to one of them, OpenP2000 now shows its picture, without the guide lines and parking sensors, which are for the rear camera. Before, the view closed when you left reverse. With Settings > Car > Front camera time out, the MCU shows the front camera for that long after a shift into Drive (an added camera, reverse by the gear). Found through a question by [@legomanx51v](https://github.com/legomanx51v) ([issue 52](https://github.com/ygoz88/OpenP2000/issues/52)). *Offline, not confirmed on the car.*
 
 ## 0.14.3 (2026-12-31)
 

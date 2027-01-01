@@ -166,6 +166,8 @@ pub(crate) fn run_with_core(
     let mut holds = Holds::None;
     let mut wheel = wheel::Wheel::default();
     let mut camera_bar = camera_bar::Bar::default();
+    // Whether the camera's driver was last told to show the front or side camera.
+    let mut other_shown = None;
     let mut warnings = notice::Notice::default();
     // The MCU says what it can do when the unit starts, and the listener again to
     // each UI; one that has not by then has no car data.
@@ -652,6 +654,12 @@ pub(crate) fn run_with_core(
         }
         reversing.set_auto(reverse_auto(&controller.borrow()));
         apply_reverse(ui, &mut reversing);
+        // The driver follows the reverse input, which may be off for the front camera. (Also at
+        // the start: a UI that ended during its view left the switch on.)
+        if other_shown != Some(reversing.other()) {
+            other_shown = Some(reversing.other());
+            livi_ui_model::settings::camera_view::show_other(reversing.other());
+        }
         tell_reverse_volume(client.as_ref().filter(|_| welcomed), reversing.gear(), &mut reverse_told);
         if reversing.on() {
             controller.borrow_mut().media_covered(ui);

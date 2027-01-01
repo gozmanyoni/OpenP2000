@@ -42,6 +42,9 @@ pub const DRIVER_ENV: &str = "OPENP2000_REVCAM_VIEW";
 /// The driver's sharpening, percent.
 pub const DRIVER_SHARPNESS: &str = "/sys/devices/platform/p2000-revcam/sharpness";
 pub const DRIVER_SHARPNESS_ENV: &str = "OPENP2000_REVCAM_SHARPNESS";
+/// Shows the picture also without the reverse input.
+pub const DRIVER_FORCE: &str = "/sys/devices/platform/p2000-revcam/force";
+pub const DRIVER_FORCE_ENV: &str = "OPENP2000_REVCAM_FORCE";
 /// The config object of the rows (never sent to core).
 pub const CONFIG_KEY: &str = "openp2000CameraView";
 const SIZE: &str = "size";
@@ -246,6 +249,11 @@ pub fn take(changes: Vec<Change>) -> Vec<Change> {
         }
     }
     rest
+}
+
+/// The front or side camera is (no longer) to be shown.
+pub fn show_other(on: bool) {
+    tell_driver(DRIVER_FORCE_ENV, DRIVER_FORCE, if on { "1\n" } else { "0\n" });
 }
 
 /// No driver (off, or not loaded): the file counts at the next start.

@@ -59,7 +59,9 @@ pub(crate) fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> b
         // As Settings > Car has them now; its pages are out of reach while the view is up.
         let (guides, radar) = livi_ui_model::settings::car_setting::reverse_drawn();
         reverse.set_drawn(guides, radar);
-        state.set_radar(radar);
+    }
+    if reverse.on() && state.get_radar() != reverse.radar() {
+        state.set_radar(reverse.radar());
     }
     let changes = reverse.changes();
     if let Some(guides) = &changes.guides {

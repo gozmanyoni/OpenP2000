@@ -54,6 +54,8 @@ pub const PX_PER_M: f64 = 58.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {
     Reverse(bool),
+    /// The MCU shows a camera other than the rear one: the front or the side one.
+    Other(bool),
     /// `side` as the MCU reports it (which one is left is [`Config::left_side`]).
     Steering { side: u8, step: u8 },
     Radar([u8; 8]),
@@ -63,6 +65,7 @@ pub enum Signal {
 pub fn signal(line: &Value) -> Option<Signal> {
     match line["signal"].as_str()? {
         "reverse" => line["on"].as_bool().map(Signal::Reverse),
+        "othercam" => line["on"].as_bool().map(Signal::Other),
         "steering" => {
             let side = line["side"].as_u64().filter(|s| *s <= 1)? as u8;
             let step = line["step"].as_u64()?.min(u64::from(STEER_STEPS)) as u8;
@@ -394,6 +397,8 @@ pub struct Reverse {
     pub cfg: Config,
     /// The gear is in reverse (the listener's last `reverse` line).
     gear: bool,
+    /// The front or side camera is up (the listener's last `othercam` line).
+    other: bool,
     /// "Automatic on reverse gear" (core's `autoSwitchOnReverse`) is off:
     /// reverse gear does not bring the view up.
     auto_off: bool,
@@ -422,6 +427,7 @@ impl Reverse {
     pub fn heard(&mut self, signal: Signal) {
         match signal {
             Signal::Reverse(on) => self.gear = on,
+            Signal::Other(on) => self.other = on,
             Signal::Steering { side, step } => {
                 let step = i32::from(step.min(STEER_STEPS));
                 self.steer = if side == self.cfg.left_side { step } else { -step };
@@ -453,9 +459,20 @@ impl Reverse {
         self.gear
     }
 
-    /// The view is to be shown: reverse gear, and the automatic switch on.
+    /// The view is to be shown: reverse gear or another camera, and the automatic switch on.
     pub fn on(&self) -> bool {
-        self.gear && !self.auto_off
+        (self.gear || self.other) && !self.auto_off
+    }
+
+    /// The view is up for the front or side camera: its picture alone. The lines, the
+    /// obstacles and the sensor display are for what is behind the car.
+    pub fn other(&self) -> bool {
+        self.on() && !self.gear
+    }
+
+    /// The sensor display is drawn.
+    pub fn radar(&self) -> bool {
+        !self.no_radar && !self.other()
     }
 
     /// Signed steering step, positive = left.
@@ -477,7 +494,7 @@ impl Reverse {
         if !on {
             return out;
         }
-        let steer = (!self.no_guides).then_some(self.steer);
+        let steer = (!self.no_guides && !self.other()).then_some(self.steer);
         if self.told_steer != Some(steer) {
             out.guides = Some(steer.map(guides).unwrap_or_default());
             self.told_steer = Some(steer);
@@ -485,7 +502,7 @@ impl Reverse {
         if !self.cfg.sensors {
             return out;
         }
-        let zones = self.cfg.radar.zones(&self.raw);
+        let zones = self.cfg.radar.zones(if self.other() { &[0; 8] } else { &self.raw });
         if self.told_levels != Some(zones.levels()) {
             out.zones = Some(zone_shapes(&zones.levels()));
             self.told_levels = Some(zones.levels());
@@ -1102,6 +1119,32 @@ mod tests {
         assert!(r.changes().is_empty(), "nothing old comes back");
         r.heard(wall);
         assert!(r.changes().zones.is_some());
+    }
+
+    #[test]
+    fn another_camera_is_shown_without_what_is_for_the_rear_one() {
+        let mut r = Reverse::new(Config { sensors: true, ..Config::default() });
+        r.heard(Signal::Radar([0, 0, 0, 0, 2, 2, 2, 2]));
+        r.heard(Signal::Reverse(true));
+        let rear = r.changes();
+        assert!(!rear.guides.unwrap().red.is_empty() && r.radar() && !r.other());
+        r.heard(Signal::Reverse(false));
+        assert_eq!(r.changes().shown, Some(false));
+        r.heard(signal(&json!({"signal":"othercam","on":true})).unwrap());
+        let front = r.changes();
+        assert!(front.shown == Some(true) && r.other() && !r.radar() && !r.gear(), "the music stays as loud");
+        assert!(front.guides.unwrap().red.is_empty());
+        assert!(front.zones.unwrap().iter().all(|z| z.level == 0) && front.obstacles.unwrap().iter().all(|o| o.level == 0));
+        // Reverse again while it is up: the rear view, whole.
+        r.heard(Signal::Reverse(true));
+        let back = r.changes();
+        assert!(back.shown.is_none() && !back.guides.unwrap().red.is_empty() && back.zones.is_some() && !r.other());
+        r.heard(Signal::Other(false));
+        r.heard(Signal::Reverse(false));
+        assert_eq!(r.changes().shown, Some(false));
+        r.heard(Signal::Other(true));
+        r.set_auto(false);
+        assert!(!r.on() && !r.other());
     }
 
     #[test]

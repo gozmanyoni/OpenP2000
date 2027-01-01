@@ -199,6 +199,30 @@ def main():
     got = feed(frame(0x16, 0x11, [0, 0, 9]))
     check(got == [st(0, 9)], "stream recovers after a bad frame (%s)" % got)
 
+    # the front or side camera: 16/16 00 starts it, 13/13 as it was ends it
+    C = lambda on: {"signal": "othercam", "on": on}
+    rear, other, status = (lambda: frame(0x16, 0x16, [1])), (lambda: frame(0x16, 0x16, [0])), (lambda b: frame(0x13, 0x13, [b]))
+    feed(status(0x0e))
+    check(feed(rear()) == [], "16/16 01: the rear camera is told by 13/13")
+    got = feed(status(0x0c), other())
+    check(got == [H(False), S(False), C(True)], "reverse to drive: the front camera (%s)" % got)
+    got = feed(other())
+    check(got == [], "16/16 00 again: not repeated (%s)" % got)
+    got = feed(status(0x0d))
+    check(got == [H(True)], "lamps on meanwhile: it stays (%s)" % got)
+    got = feed(status(0x0d))
+    check(got == [H(True), C(False)], "13/13 as it was: its end (%s)" % got)
+    got = feed(other(), status(0x0f))
+    check(got == [C(True), H(True), C(False), S(True)], "reverse ends it (%s)" % got)
+    got = feed(other(), rear())
+    check(got == [C(True), C(False)], "so does the rear camera (%s)" % got)
+    got = feed(other())
+    time.sleep(12.5)
+    got += feed()
+    check(got == [C(True), C(False)], "an end that was missed: 12 s (%s)" % got)
+    got = feed(status(0x0e), status(0x0c), frame(0x16, 0x16, []))
+    check(got == [H(False), H(False), S(False)], "no payload: nothing (%s)" % got)
+
     # A reader that comes later (the UI starts after the MCU's one 13/13 at its
     # start, car log 2026-12-22 run33) or again (a restarted UI) gets the whole
     # last state at once: headlight, steering, radar, then reverse.
@@ -220,6 +244,12 @@ def main():
     rd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     got = feed()
     check(got == snap, "reader again (UI restart in reverse): the state again (%s)" % got)
+    got = feed(status(0x0c), other())
+    os.close(rd)
+    time.sleep(0.6)
+    rd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    got = feed()
+    check(got == snap[:-1] + [S(False), C(True)], "a reader during the front camera's view hears of it (%s)" % got)
 
     p.terminate()
     out, _ = p.communicate(timeout=5)
