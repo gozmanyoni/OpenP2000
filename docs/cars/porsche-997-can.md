@@ -25,7 +25,7 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `512` | 1 | volume knob: `01` pressed, `04` a step up | measured |
 | `512` | 1 | `06` and `0e`: probably steps down | likely |
 | `512` | 2 | right knob: `01` pressed, `04` a step up | measured |
-| `512` | 2 | `06`: probably a step down | likely |
+| `512` | 2 | right knob: `06` a step down | measured |
 | `301` | 4, 5, 6 | the car's clock: hours, minutes, seconds | measured |
 | `211` | 0, 1 | engine speed, / 4; 0 when it stands still | measured |
 | `211` | 2, upper half | selector lever: `5` D, `6` N, `7` R, `8` P, `E` manual, `D` a shift by hand for a short time; the codes of `440` on the drive bus | measured |
@@ -61,10 +61,10 @@ Ids are hexadecimal, bytes count from 0. Numbers of two bytes have the low one f
 | `66c` | 0 to 7 | the same as `66d` over the long term | measured: consumption |
 | `66d` | 0, 1 | since the start, consumption: the lower 14 bits / 100 l/100 km; all set: none yet | likely |
 | `66d` | 1, 2 | since the start, minutes: byte 2 x 4 + the upper two bits of byte 1 | likely |
-| `66d` | 4, 5 | since the start, way, / 80 km | likely |
+| `66d` | 4, 5 | since the start, way, / 80 km | measured: 32.3 km, as by the trip counter |
 | `66d` | 6, 7 | since the start, average speed, / 20 km/h | likely |
-| `372` | 0, 1 | speed, / 50 km/h | likely |
-| `371` | 4 to 6 | odometer in km, low byte first | likely |
+| `372` | 0, 1 | speed, / 50 km/h; 1 to 2 % below the wheels' in `212` from 97 to 132 km/h | measured |
+| `371` | 4 to 6 | odometer in km, low byte first | measured, against the instruments |
 | `370` | 2 | steering angle | from the original MCU firmware |
 | `370` | 6, bit 3 | PASM: `58` on (Sport), `50` off | measured |
 | `370` | 3, bits 3 to 5 | gear of a Tiptronic; always 0 with PDK | forum |
