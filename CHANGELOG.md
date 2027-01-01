@@ -13,7 +13,11 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-One interface for every screen. All of it is *offline*: it ran in the simulator, not on a unit. The design of Home is Thomas Hack's ([@ThomasHack](https://github.com/ThomasHack)), from the PCM 3.0.
+Nothing yet.
+
+## 0.15.0 (2027-01-01)
+
+One interface for every screen. A test image with it *worked well on the car* in a BMW with a CIC (2027-01-01, owner's report; not each point was tried). On a PCM 3.0 it is *offline*: simulator only. The design of Home is Thomas Hack's ([@ThomasHack](https://github.com/ThomasHack)), from the PCM 3.0.
 
 - Home is the same on the BMW and the Porsche: a car, and a bar at the bottom with Phone, Media, Vehicle and Settings. On the BMW's wide screen it also shows what is playing, or the gauges when they are on.
 - The phone has one entry. It is called Phone, and CarPlay or Android Auto while one of them runs. On the PCM 3.0 these were two entries.
@@ -32,9 +36,9 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 - Settings > Car > Reverse camera: "After loading Track", a wrong translation in the original firmware, is now "Aftermarket camera".
 - For developers: the interface is a crate of its own (`openp2000-ui`, no longer an example of `livi-ui`), and what differs between the cars is in `openp2000-cars`, a folder for each brand.
 - Front and side camera: when the MCU switches to one of them, OpenP2000 now shows its picture, without the guide lines and parking sensors, which are for the rear camera. Before, the view closed when you left reverse. With Settings > Car > Front camera time out, the MCU shows the front camera for that long after a shift into Drive (an added camera, reverse by the gear). Found through a question by [@legomanx51v](https://github.com/legomanx51v) ([issue 52](https://github.com/ygoz88/OpenP2000/issues/52)). *Offline, not confirmed on the car.*
-- Reverse camera: a phone that connects while you are in reverse no longer puts CarPlay over the camera. The camera driver now looks for the phone's picture with every camera frame, not only at the start of reverse. *Offline, not confirmed on the car.*
-- Reverse camera: less of a black moment before the picture. What was on the screen stays until the camera has a picture, for 0.8 s at most, and the camera driver notices the picture sooner. The camera itself still needs a moment, as it gets power only in reverse. *Offline, not confirmed on the car.*
-- Setting the camera's picture with the knob: one more push after Saturation closes the bar. It still closes by itself after 4 seconds.
+- Reverse camera: a phone that connects while you are in reverse no longer puts CarPlay over the camera. The camera driver now looks for the phone's picture with every camera frame, not only at the start of reverse. *Worked on the car* (2027-01-01, owner's report).
+- Reverse camera: less of a black moment before the picture. What was on the screen stays until the camera has a picture, for 0.8 s at most, and the camera driver notices the picture sooner. The camera itself still needs a moment, as it gets power only in reverse. *Worked on the car* (2027-01-01, owner's report).
+- Setting the camera's picture with the knob: one more push after Saturation closes the bar. It still closes by itself after 4 seconds. In a test image that *worked well on the car* (2027-01-01); this was not reported on separately.
 
 ## 0.14.3 (2026-12-31)
 
