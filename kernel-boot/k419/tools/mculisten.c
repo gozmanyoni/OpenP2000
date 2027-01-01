@@ -11,6 +11,7 @@
  * same with false on a release ("hold" frames are not forwarded). The same
  * FIFO carries car signals: {"signal":"headlight","on":true} with every status
  * frame, and on change only {"signal":"reverse","on":true} (13/13 bit 1),
+ * {"signal":"othercam","on":true} (16/16 00: a camera other than the rear one),
  * {"signal":"steering","side":0,"step":0..20} (16/11) and
  * {"signal":"radar","d":[8 raw bytes]} (16/10), and, from cars with a
  * touchscreen, {"signal":"touch","pressed":true,"x":0..65535,"y":0..65535} and
@@ -18,7 +19,7 @@
  * hex digits. The FIFO is opened for each key without blocking, so keys
  * pressed while nothing reads it are dropped. The car signals are not: the
  * last known state (what the MCU can do, {"signal":"mcu","format":2,...} from
- * 16/41, then headlight, steering, radar, reverse) is written again
+ * 16/41, then headlight, steering, radar, reverse, other camera) is written again
  * whenever a reader appears (polled every 0.1 s, 0.25 s while one reads), so
  * a UI that starts or restarts in reverse shows its reverse view at once (the
  * MCU reports reverse only on a change). Before the first 13/13 the reverse
@@ -455,6 +456,35 @@ static void forward_reverse(unsigned on)
 	}
 }
 
+/*
+ * The front or the side camera's view. The MCU says 16/16 00 when it comes up and every 8.1 s
+ * while it stays, and does not send 13/13 then; 13/13 as it was before is its end (original
+ * application v3.8 in the simulator, 2027-01-01; not seen on a unit). A lamp switched meanwhile
+ * sends 13/13 too, with only bit 0 changed. OTHER_STAYS: an end that was missed.
+ */
+#define OTHER_STAYS	12
+static int sig_other = -1, last_status = -1;
+static double other_at;
+
+static void forward_other(unsigned on)
+{
+	char line[64];
+
+	if (on)
+		other_at = now();
+	if (sig_other != (int)on && (on || sig_other > 0)) {
+		sig_other = on;
+		forward_line(line, line_signal(line, sizeof line, "othercam", on));
+	}
+}
+
+static void other_status(unsigned status)
+{
+	if (sig_other > 0 && (status ^ last_status) != 1)
+		forward_other(0);
+	last_status = status;
+}
+
 /* 16/11: byte 0 side (0/1), byte 2 step 0..20 */
 static void forward_steering(const uint8_t *p)
 {
@@ -507,6 +537,8 @@ static void sync_reader(double t, double t0)
 			n += line_radar(all + n, sizeof all - n);
 		if (sig_rev >= 0)
 			n += line_signal(all + n, sizeof all - n, "reverse", sig_rev);
+		if (sig_other > 0)
+			n += line_signal(all + n, sizeof all - n, "othercam", 1);
 		if (n > 0 && write(fd, all, n) != n)
 			printf("%9.3f (state not delivered: %s)\n", t - t0, strerror(errno));
 		else {
@@ -649,6 +681,7 @@ static void decode(const uint8_t *f, unsigned len)
 		       !!(p[0] & 8), !!(p[0] & 4), !!(p[0] & 2), p[0] & 1);
 		forward_headlight(p[0] & 1);
 		rev_mcu = 1;
+		other_status(p[0]);
 		forward_reverse(!!(p[0] & 2));
 	}
 	else if (grp == 0x13 && cmd == 0x32) {
@@ -656,9 +689,10 @@ static void decode(const uint8_t *f, unsigned len)
 		for (i = 0; i < n; i++)
 			putchar(p[i] >= 0x20 && p[i] < 0x7f ? p[i] : '.');
 		putchar('"');
-	} else if (grp == 0x16 && cmd == 0x16 && n >= 1)
+	} else if (grp == 0x16 && cmd == 0x16 && n >= 1) {
 		printf("  camera overlay %s", p[0] == 1 ? "rear" : "timed/side");
-	else if (grp == 0x16 && cmd == 0x10) {
+		forward_other(p[0] == 0);
+	} else if (grp == 0x16 && cmd == 0x10) {
 		printf("  radar");
 		if (n >= 8)
 			forward_radar(p);
@@ -770,6 +804,8 @@ int main(int argc, char **argv)
 					forward_reverse(v);
 			}
 		}
+		if (sig_other > 0 && now() - other_at > OTHER_STAYS)
+			forward_other(0);
 		sync_reader(now(), t0);
 		if (now() - last_stats >= 60) {
 			printf("%9.3f stats bytes=%lu frames=%lu bad=%lu skipped=%lu\n",

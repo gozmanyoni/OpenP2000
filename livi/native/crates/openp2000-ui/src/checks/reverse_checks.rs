@@ -218,6 +218,25 @@ pub(crate) fn camera_view_checks(
     for (i, a) in seen.iter().enumerate() {
         assert!(!seen[..i].contains(a), "every view is drawn differently");
     }
+    // The front camera, after reverse: its picture alone.
+    let mut rev = reverse::Reverse::new(cfg);
+    std::fs::write(&file, "")?;
+    place_picture(ui, Some([0, 0, 848, 480]));
+    for line in [json!({"signal":"reverse","on":true}), json!({"signal":"reverse","on":false}), json!({"signal":"othercam","on":true})] {
+        rev.heard(reverse::signal(&line).ok_or("signal")?);
+        apply_reverse(ui, &mut rev);
+    }
+    assert!(state.get_shown() && !state.get_radar() && state.get_red().commands.is_empty());
+    let front = capture("camera-view-front")?["frame_fingerprint"].clone();
+    assert!(!seen.contains(&front));
+    rev.heard(reverse::Signal::Reverse(true));
+    apply_reverse(ui, &mut rev);
+    assert!(state.get_radar() && !state.get_red().commands.is_empty(), "the rear view again");
+    for signal in [reverse::Signal::Reverse(false), reverse::Signal::Other(false)] {
+        rev.heard(signal);
+        apply_reverse(ui, &mut rev);
+    }
+    assert!(!state.get_shown());
     // The knob sets the picture: the bar over it, and the file only once it closes.
     let mut rev = reverse::Reverse::new(cfg);
     place_picture(ui, Some([0, 0, 848, 480]));

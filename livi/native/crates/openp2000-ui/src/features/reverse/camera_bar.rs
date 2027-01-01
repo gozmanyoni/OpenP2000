@@ -3,9 +3,9 @@
 // Additional terms: see NOTICE
 
 //! The reverse camera's picture set with the knob while reversing: a push opens a bar with
-//! its brightness, further pushes go on to contrast and saturation, a turn changes the one
-//! shown at once. It closes by itself, with Back and with the end of reverse, and only then
-//! is anything saved. Without a push first a turn does nothing.
+//! its brightness, further pushes go on to contrast and saturation and then close it, a turn
+//! changes the one shown at once. It also closes by itself and with the end of reverse, and
+//! only then is anything saved. (Back closes it too, but the MCU may leave the camera on it.) Without a push first a turn does nothing.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -57,8 +57,8 @@ impl Bar {
                 self.open = Some((0, now));
                 Heard::Bar
             }
-            ("Enter", Some((at, _))) => {
-                self.open = Some(((at + 1) % picture::CAMERA_ROWS, now));
+            ("Enter", Some((at, _))) if at + 1 < picture::CAMERA_ROWS => {
+                self.open = Some((at + 1, now));
                 Heard::Bar
             }
             ("Left" | "Right", Some((at, _))) => {
@@ -69,7 +69,7 @@ impl Bar {
                 self.changed = true;
                 Heard::Picture(self.picture)
             }
-            ("Back", Some(_)) => {
+            ("Enter" | "Back", Some(_)) => {
                 self.close();
                 Heard::Bar
             }
@@ -121,12 +121,24 @@ mod tests {
             push(&mut bar, "Left", 4);
         }
         assert_eq!((push(&mut bar, "Left", 5), bar.shown()), (Heard::Nothing, Some(("Brightness", -50))), "the end");
-        for name in ["Contrast", "Saturation", "Brightness"] {
+        for name in ["Contrast", "Saturation"] {
             push(&mut bar, "Enter", 6);
             assert_eq!(bar.shown().map(|b| b.0), Some(name));
         }
         assert!(!bar.is_due(true, t + s(9)) && bar.is_due(true, t + s(10)) && bar.is_due(false, t + s(7)));
         assert!(bar.changed);
+    }
+
+    #[test]
+    fn a_push_after_the_last_closes_it() {
+        let t = Instant::now();
+        let mut bar = Bar::default();
+        let mut names = Vec::new();
+        for _ in 0..5 {
+            assert_eq!(bar.key("Push", Some("Enter"), true, true, true, t), Heard::Bar);
+            names.push(bar.shown().map(|b| b.0));
+        }
+        assert_eq!(names, [Some("Brightness"), Some("Contrast"), Some("Saturation"), None, Some("Brightness")]);
     }
 
     #[test]
