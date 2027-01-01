@@ -569,8 +569,26 @@ static void prio_write(struct revcam *rc, u32 p0, u32 p1)
 }
 
 /*
+ * CarPlay's layer (VIDEO2) may be over everything in the camera's layer order, so it is
+ * hidden before that order is set and looked at again with every camera frame: a phone
+ * that connects during reverse shows its layer itself. Called with rc->lock held.
+ */
+static void phone_hide(struct revcam *rc)
+{
+	if (layer != 3 || !hide_video2 || !(rd(rc->lcdc, LCDC_CONTROL) & CTL_VIDEO2))
+		return;
+	ark168vin_set_display(4, VIN_HIDE_WINDOW, NULL);
+	if (rc->v2_hidden) {
+		rc->n_v2_rehide++;
+		return;
+	}
+	rc->v2_hidden = true;
+	dev_info(rc->dev, "VIDEO2 (CarPlay) hidden until reverse ends\n");
+}
+
+/*
  * Before the first picture of a reverse (layer 3 only): VIDEO1 under the UI's
- * layer (prio=1) and VIDEO2 hidden (hide_video2).
+ * layer (prio=1). VIDEO2 is hidden by then (phone_hide).
  *
  * The five fields of 0x60 and 0x64 are a permutation of 0..4. That each is its
  * layer's height is not so: this driver first only swapped VIDEO1 and OSD1 of
@@ -593,11 +611,6 @@ static void display_take(struct revcam *rc)
 		dev_info(rc->dev, "layer order: VIDEO1 under the UI (0x60 %08x -> %08x, 0x64 %08x -> %08x)\n",
 			 rc->prio0_saved, rd(rc->lcdc, LCDC_PRIO0), rc->prio1_saved, rd(rc->lcdc, LCDC_PRIO1));
 	}
-	if (hide_video2 && !rc->v2_hidden && (rd(rc->lcdc, LCDC_CONTROL) & CTL_VIDEO2)) {
-		ark168vin_set_display(4, VIN_HIDE_WINDOW, NULL);
-		rc->v2_hidden = true;
-		dev_info(rc->dev, "VIDEO2 (CarPlay) hidden until reverse ends\n");
-	}
 }
 
 static void layer_show(struct revcam *rc, dma_addr_t a)
@@ -615,12 +628,10 @@ static void layer_show(struct revcam *rc, dma_addr_t a)
 			return;
 		}
 		layer_setup(rc);
-		display_take(rc);
-	} else if (rc->v2_hidden && (rd(rc->lcdc, LCDC_CONTROL) & CTL_VIDEO2)) {
-		/* CarPlay showed its layer again (a session started): hide it again */
-		ark168vin_set_display(4, VIN_HIDE_WINDOW, NULL);
-		rc->n_v2_rehide++;
 	}
+	phone_hide(rc);
+	if (!rc->showing)
+		display_take(rc);
 	ark168vin_set_display(layer, VIN_SET_WINDOW_ADDR, &addr);
 	rc->last_shown = jiffies;
 	/*
