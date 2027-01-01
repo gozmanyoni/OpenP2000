@@ -237,6 +237,28 @@ pub(crate) fn camera_view_checks(
         apply_reverse(ui, &mut rev);
     }
     assert!(!state.get_shown());
+    // The knob's: the front camera while still in reverse, with its name, and without what is
+    // drawn on the ground behind the car. The sensor display stays.
+    let mut rev = reverse::Reverse::new(cfg);
+    let radar = json!({"signal":"radar","d":[4,3,3,0,6,4,0,3]});
+    for line in [radar, json!({"signal":"reverse","on":true}), json!({"signal":"camera","shown":1,"own":1,"round":1,"gear":1})] {
+        rev.heard(reverse::signal(&line).ok_or("signal")?);
+    }
+    apply_reverse(ui, &mut rev);
+    let rear = capture("camera-view-rear")?["frame_fingerprint"].clone();
+    for (own, name) in [(1, "camera-view-front-in-reverse"), (0, "camera-view-front-opened")] {
+        rev.heard(reverse::signal(&json!({"signal":"camera","shown":2,"own":own,"round":1,"gear":1})).ok_or("signal")?);
+        assert!(apply_reverse(ui, &mut rev));
+        assert!(state.get_front() && state.get_red().commands.is_empty() && state.get_radar() == (own == 1));
+        assert!(state.get_obstacles().iter().all(|o| o.path.commands.is_empty()));
+        assert!(![&rear, &front].contains(&&capture(name)?["frame_fingerprint"]), "{name}");
+    }
+    rev.heard(reverse::signal(&json!({"signal":"camera","shown":1,"own":1,"round":2,"gear":1})).ok_or("signal")?);
+    apply_reverse(ui, &mut rev);
+    assert_eq!(capture("camera-view-rear-again")?["frame_fingerprint"], rear);
+    rev.heard(reverse::signal(&json!({"signal":"camera","shown":0,"own":0,"round":2,"gear":2})).ok_or("signal")?);
+    apply_reverse(ui, &mut rev);
+    assert!(!state.get_shown(), "though the MCU still has to say that reverse is over");
     // The knob sets the picture: the bar over it, and the file only once it closes.
     let mut rev = reverse::Reverse::new(cfg);
     place_picture(ui, Some([0, 0, 848, 480]));

@@ -50,7 +50,7 @@ use display::{artwork, home_picture, notice, picture_mark, spinner, touch};
 use services::{clock, core_link, core_state, frame_log, night, night_wire, env, mcu, trace};
 use features::media::{bind as media_ui, checks as media_checks, demo as media_demo, menu as media};
 use features::phone::{connecting, pairing, phones};
-use features::reverse::{camera_bar, view as reverse};
+use features::reverse::{camera_bar, camera_switch, view as reverse};
 use features::setup::{calibrate, flow as setup};
 use env::Env;
 use features::vehicle::state::{self as vehicle, Effect, Event, GAUGES_STEP};

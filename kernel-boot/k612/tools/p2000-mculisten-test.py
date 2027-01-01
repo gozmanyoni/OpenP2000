@@ -150,8 +150,8 @@ def main():
     check(got == [], "16/04 panel profile: console only (%s)" % got)
 
     # 16/41: what the modified MCU application can do (format 2 of the openp2000-mcu project)
-    MCU = {"signal": "mcu", "format": 2, "minor": 3, "build": 260, "slots": 32, "platform": "bmw-cic"}
-    hello = lambda name=b"bmw-cic", form=2: frame(0x16, 0x41, bytes([form, 3, 1, 4, 32, 2, 0, 0]) + name)
+    MCU = {"signal": "mcu", "format": 2, "minor": 3, "build": 260, "slots": 32, "flags": 263, "platform": "bmw-cic"}
+    hello = lambda name=b"bmw-cic", form=2: frame(0x16, 0x41, bytes([form, 3, 1, 4, 32, 2, 1, 7]) + name)
     got = feed(frame(0x16, 0x41, []))
     check(got == [], "16/41 with nothing in it: nothing (%s)" % got)
     got = feed(frame(0x16, 0x41, [1, 5, 255, 0]), hello(form=3), frame(0x16, 0x41, [2, 0, 0]))
@@ -160,6 +160,17 @@ def main():
     check(got == [{**MCU, "platform": "a" + "x" * 23}], "16/41: only plain letters of the name, 24 at most (%s)" % got)
     got = feed(hello())
     check(got == [MCU], "16/41: format, build, slots and platform (%s)" % got)
+
+    # 16/45: which camera shows, when it changes
+    cam = lambda *b: frame(0x16, 0x45, bytes(b))
+    CAM = lambda *v: {"signal": "camera", **dict(zip(("shown", "own", "round", "gear"), v))}
+    got = feed(cam(2, 1, 1, 1, 1), cam(2, 1, 1, 1, 1), cam(2, 2, 1, 1, 1), cam(2, 2, 0, 255, 2))
+    check(got == [CAM(1, 1, 1, 1), CAM(2, 1, 1, 1), CAM(2, 0, 255, 2)], "16/45: the camera, when it changes (%s)" % got)
+    got = feed(cam(1, 0, 0, 1, 0), cam(2, 0, 0, 1), cam(2, 0, 0, 1, 0, 0), frame(0x16, 0x45, []))
+    check(got == [], "16/45 of another format or length: nothing (%s)" % got)
+    got = feed(hello(), cam(2, 2, 0, 255, 2))
+    check(got == [MCU, CAM(2, 0, 255, 2)], "16/45 after a new 16/41: told again (%s)" % got)
+    got = feed(hello())
 
     # 16/42: messages of the car, passed on as they are
     CIC, LONG = 1 << 29, 1 << 31
@@ -250,6 +261,12 @@ def main():
     rd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     got = feed()
     check(got == snap[:-1] + [S(False), C(True)], "a reader during the front camera's view hears of it (%s)" % got)
+    feed(cam(2, 2, 0, 3, 2))
+    os.close(rd)
+    time.sleep(0.6)
+    rd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    got = feed()
+    check(got == snap[:-1] + [S(False), C(True), CAM(2, 0, 3, 2)], "a reader that comes later hears which camera shows, last (%s)" % got)
 
     p.terminate()
     out, _ = p.communicate(timeout=5)

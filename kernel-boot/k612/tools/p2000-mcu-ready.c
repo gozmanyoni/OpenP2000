@@ -40,6 +40,14 @@
  *       driver asks for it, never by itself, and only with an MCU whose 16/41 says
  *       minor number 2 or more (openp2000-mcu, build 06: simulator only).
  *
+ *   p2000-mcu-ready --camera rear|front --round N [--send]   only 16/c5, nothing else: the
+ *       MCU shows that camera for 3 s, so the asker repeats it; then it goes back by
+ *       itself to what it would show. N (0..255) is the round of its last 16/45: each
+ *       time reverse is engaged it goes up, which ends every earlier wish. --camera off
+ *       (no round) ends it at once, and is how to ask for a 16/45. Nothing goes to the
+ *       car's bus. Only for an MCU whose 16/41 has flag bit 2 (openp2000-mcu, build 08:
+ *       simulator only).
+ *
  * After a cold start the MCU reports keys (13/21) and its other events only
  * once its RAM ready flag is set, and only a 13/59, a 16/70 or (in a
  * strap-change window) an 11/58 from the SoC sets it (docs/vendor-system/MCU.md, "What the
@@ -135,7 +143,8 @@ static void usage(void)
 			"       p2000-mcu-ready --settings-only [--send] [same options]\n"
 			"       p2000-mcu-ready --car-data 0..255 [--listen HEX14,...] [--send] [--tty PATH] [--gate-file PATH]\n"
 			"       p2000-mcu-ready --hold 0..10 [--rules HEX14,...] [--send] [--tty PATH] [--gate-file PATH]\n"
-			"       p2000-mcu-ready --fault-codes read|clear --unit HH [--send] [--tty PATH] [--gate-file PATH]\n");
+			"       p2000-mcu-ready --fault-codes read|clear --unit HH [--send] [--tty PATH] [--gate-file PATH]\n"
+			"       p2000-mcu-ready --camera off|rear|front [--round 0..255] [--send] [--tty PATH] [--gate-file PATH]\n");
 }
 
 /*
@@ -266,6 +275,7 @@ static int load_settings(const char *path)
 #define ENTRIES		32
 #define RULES		8		/* --rules: buttons */
 #define LONGEST_HOLD	10
+#define CAMERA_STAYS	3		/* --camera, seconds */
 /*
  * A frame of at most 24 bytes. The kernel's driver takes the UART's FIFO for 32
  * bytes deep and refills it 16 at a time without looking; what was seen on the
@@ -510,7 +520,7 @@ int main(int argc, char **argv)
 	const char *tty = NULL, *gate = NULL, *sfile = NULL;
 	struct termios tio;
 	size_t len, i;
-	int send = 0, fd, r, node, nset, rc, sent_ready = 0, only = 0, sent_any = 0, car = -1, hold = -1, nentries = -1, nrules = -1, nlist = 0, codes = 0, unit = -1;
+	int send = 0, fd, r, node, nset, rc, sent_ready = 0, only = 0, sent_any = 0, car = -1, hold = -1, nentries = -1, nrules = -1, nlist = 0, codes = 0, unit = -1, camera = -1, round = -1;
 
 	for (r = 1; r < argc; r++) {
 		if (!strcmp(argv[r], "--send"))
@@ -560,6 +570,22 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			unit = strtoul(argv[r], NULL, 16);
+		} else if (!strcmp(argv[r], "--camera") && r + 1 < argc) {
+			r++;
+			camera = !strcmp(argv[r], "off") ? 0 : !strcmp(argv[r], "rear") ? 1 : !strcmp(argv[r], "front") ? 2 : -1;
+			if (camera < 0) {
+				usage();
+				return 2;
+			}
+		} else if (!strcmp(argv[r], "--round") && r + 1 < argc) {
+			char *end;
+			long v = strtol(argv[++r], &end, 10);
+
+			if (end == argv[r] || *end || v < 0 || v > 255) {
+				usage();
+				return 2;
+			}
+			round = v;
 		} else if (!strcmp(argv[r], "--dry-run") || !strcmp(argv[r], "-n"))
 			send = 0;
 		else if (!strcmp(argv[r], "--tty") && r + 1 < argc)
@@ -589,6 +615,11 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	if (!codes != (unit < 0) || (codes && (car >= 0 || hold >= 0 || only))) {
+		usage();
+		return 2;
+	}
+	/* A camera needs its round; off has none. */
+	if ((camera > 0) != (round >= 0) || (camera >= 0 && (car >= 0 || hold >= 0 || codes || only || nentries >= 0))) {
 		usage();
 		return 2;
 	}
@@ -629,14 +660,19 @@ int main(int argc, char **argv)
 
 		len = frame(f, 0x00, 0x16, 0xc4, p, 3);
 		print_frame("16/c4 fault codes", f, len);
+	} else if (camera >= 0) {	/* likewise */
+		unsigned char p[4] = { CAR_FORMAT, camera, camera ? CAMERA_STAYS : 0, camera ? round : 0 };
+
+		len = frame(f, 0x00, 0x16, 0xc5, p, 4);
+		print_frame("16/c5 camera", f, len);
 	} else if (!only)
 		print_frame("13/59 ready", f, len);
 
 	/* The settings: validated before anything is opened or sent. */
 	if (!sfile)
 		sfile = access(SETTINGS_VAR, F_OK) == 0 ? SETTINGS_VAR : SETTINGS_ETC;
-	nset = car >= 0 || hold >= 0 || codes ? 0 : load_settings(sfile);
-	if (car >= 0 || hold >= 0 || codes)
+	nset = car >= 0 || hold >= 0 || codes || camera >= 0 ? 0 : load_settings(sfile);
+	if (car >= 0 || hold >= 0 || codes || camera >= 0)
 		;
 	else if (nset < 0)
 		printf("car settings: %s invalid or unreadable: none will be sent\n", sfile);

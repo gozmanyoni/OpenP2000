@@ -48,6 +48,8 @@ export global ReverseState {
     // "Reverse radar" is on. Off, the sensor panel's place stays, empty: the
     // camera picture does not reach there.
     in property <bool> radar: true;
+    // The picture is the front camera's.
+    in property <bool> front;
     // The knob sets the camera's picture: what, and -50 to 50 percent.
     in property <bool> bar-shown;
     in property <string> bar-name;
@@ -172,7 +174,7 @@ export component ReverseView inherits Rectangle {
         Text {
             x: 24 * root.u;
             y: 18 * root.u;
-            text: "Check the surroundings";
+            text: ReverseState.front ? "Front camera. Check the surroundings" : "Check the surroundings";
             color: #ffffff;
             font-size: Ui.compact ? 14px : 21 * root.u;
             font-weight: 300;
