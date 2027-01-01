@@ -26,7 +26,8 @@ const FILES: &[&str] = &[
 pub fn start() -> Value {
     let stick = json!([{"kind": "removable", "name": "MUSIC", "path": ROOT, "tracks": 0}]);
     full(json!({
-        "nowPlaying": {"player": "phone", "playing": true, "title": "A Rather Long Title of a Song"},
+        "nowPlaying": {"player": "phone", "playing": true, "title": "A Rather Long Title of a Song",
+            "elapsedMs": 73_000, "durationMs": 244_000},
         "library": {"volumes": stick},
         "dab": {"receiver": "DAB stick", "stations": stations()},
         "config": {"airplayEnabled": true, "carName": "OpenP2000"},

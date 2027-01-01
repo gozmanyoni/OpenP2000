@@ -22,6 +22,7 @@ One interface for every screen. All of it is *offline*: it ran in the simulator,
 - Drive recorder: with a touch panel, New lap and Stop have a button each while it records.
 - All pages have the same top row: Back and the title, the clock, and Home.
 - Media: with the knob on shuffle or repeat, the icon now shows whether it is on.
+- Media shows how far the phone's song is and how long it is, for CarPlay and Android Auto. *Offline, not confirmed on the car.*
 - For builders: the simulator also runs its checks at 800x480, 640x240 and 480x240. Your own sedan is `home-sedan.png` in `ASSETS`.
 - PCM 3.0 screen: the knob goes through a page in the order of the screen: Back, Home, then the page's items. A page opens on its first item, and the knob now also reaches Home. Going back in Settings leads to the row and scroll position you left. Back and Home turn red under the knob. *Offline, not confirmed on the car.*
 - PCM 3.0 screen: the equalizer clearly shows which band the knob is setting, and its value. *Offline, not confirmed on the car.*
