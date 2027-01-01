@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+use livi_aa_stack::channels::audio::AudioChannelType;
 use livi_core_proto::aa_events::AaHelperEvent;
 use livi_core_proto::ids::same_mac;
 use livi_core_proto::state::Repeat;
@@ -73,6 +74,9 @@ impl Projection {
             AaEvent::Audio {
                 id, stream, active, ..
             } => {
+                if stream == AudioChannelType::Speech {
+                    self.call_signs(Link::Aa(id), |c| c.speaks = active);
+                }
                 if active && self.is_active(Link::Aa(id)) {
                     self.push_level(cp_kind(AaKind::of(stream)), 0);
                 }
@@ -94,6 +98,9 @@ impl Projection {
                 }
             }
             AaEvent::VideoCodec { .. } => {}
+            AaEvent::VoiceSession { id, active } => {
+                self.call_signs(Link::Aa(id), |c| c.assistant(active));
+            }
             AaEvent::Calls { id, calls } => {
                 let now = call::of_android(calls.iter().map(|c| c.state));
                 self.call_signs(Link::Aa(id), |c| c.said = now);

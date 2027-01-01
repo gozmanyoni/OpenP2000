@@ -104,6 +104,11 @@ pub enum Action {
     },
     // OpenP2000: a call that rings is answered, one that goes on is ended; without a call nothing
     AnswerOrEndCall,
+    // OpenP2000: a wheel with a button for each: one answers a call that rings and starts the
+    // assistant without a call, the other (`end`) ends a call, rings or not, or the assistant
+    CallButton {
+        end: bool,
+    },
     // OpenP2000: every phone the unit knows (its list and its Bluetooth bonds)
     ForgetAllDevices,
     ConnectDevice {

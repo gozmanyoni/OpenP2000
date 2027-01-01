@@ -433,6 +433,8 @@ pub(crate) fn run_with_core(
                         telemetry_setting::set_offers(offers);
                     }
                     holds = cardata::holds(&event);
+                    wheel.calls = offers.and_then(|has| has.calls).filter(|_| holds != Holds::None);
+                    asker.slots = cardata::slots(&event);
                     if telemetry_setting::set_holds(holds) && mcu == telemetry_setting::Mcu::Ready {
                         controller.borrow_mut().telemetry_fitted(ui);
                     }
@@ -483,6 +485,7 @@ pub(crate) fn run_with_core(
                             // but a call is heard)
                             wheel::Heard::Press(act) if reversing.on() && act != Act::Call => {}
                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
+                            wheel::Heard::Call { end } => call_button(controller, end),
                         }
                         ask_car(&mut asker, &car, &wheel, &gauges, holds, &controller.borrow());
                         continue;
