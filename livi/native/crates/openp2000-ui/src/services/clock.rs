@@ -12,12 +12,16 @@
 //! from UTC as `system.utcOffsetMinutes` (no zone is set on the unit: there
 //! is no `livi-set-time.sh`). This UI used to show a fixed "11:05".
 //!
+//! A car that says its date and time sets the system clock too, until an iPhone
+//! does ([`from_car`]): as the car has them, right or wrong, and in its own zone.
+//!
 //! Shown: the phone's local time (UTC plus that offset), once the system
 //! clock is plausible and an offset is known; until then nothing, rather than
 //! a wrong time. The text changes once a minute; the caller wakes for it at
 //! [`until_next_minute`].
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// 2026-01-01T00:00:00Z: a system clock before this has not been set.
 pub const PLAUSIBLE: i64 = 1_767_225_600;
@@ -49,6 +53,18 @@ pub fn offset_of(state: &serde_json::Value) -> Option<i32> {
     state["system"]["utcOffsetMinutes"]
         .as_i64()
         .and_then(|m| i32::try_from(m).ok())
+}
+
+/// Sets a system clock that nobody has set to the car's date and time (`Decoder::calendar`):
+/// `said`, in s since 1970 by the car's own calendar, at an instant. Once a start: what an
+/// iPhone sets afterwards stays.
+pub fn from_car(said: (i64, Instant)) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) || now_ms() / 1000 >= PLAUSIBLE {
+        return;
+    }
+    let set = livi_base::time::set_clock(said.0 + said.1.elapsed().as_secs() as i64);
+    println!("[ui] the system clock from the car's: {set:?}");
 }
 
 #[cfg(test)]

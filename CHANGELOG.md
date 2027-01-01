@@ -18,6 +18,7 @@ To release, add bullets under "Unreleased" and run
 - Reversing camera: if the picture processing once gives no answer, it starts again and the picture goes on. Before, the picture stayed away until the next time in reverse. *Offline, never seen on a unit.*
 - Settings and pairings: a few weak bits in the unit's memory no longer stop saving until the next start, and the kernel log says when something could not be saved. *Offline, never seen on a unit.*
 - Media: turning the knob on the seek bar jumps once, when the knob rests, instead of at every click. With two USB drives of similar names, only the one that plays says "Playing". *Offline, not confirmed on the car.*
+- PCM 3.0: without a phone the unit's clock takes the car's date and time, once a start and only if nothing has set it. An iPhone that connects sets it again. The date has to be right in the car; the PCM has no setting for it. Needs the PCM 3.0's [MCU application](https://github.com/ygoz88/openp2000-mcu). The time is right *on the car* (2027-01-01); a right date is not confirmed yet.
 
 ## 0.15.0 (2027-01-01)
 
