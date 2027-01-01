@@ -5,7 +5,8 @@
 //! The reverse camera's picture set with the knob while reversing: a push opens a bar with
 //! its brightness, further pushes go on to contrast and saturation and then close it, a turn
 //! changes the one shown at once. It also closes by itself and with the end of reverse, and
-//! only then is anything saved. (Back closes it too, but the MCU may leave the camera on it.) Without a push first a turn does nothing.
+//! only then is anything saved. (Back closes it too, but the MCU may leave the camera on it.)
+//! Without the bar a turn is for the other camera (`camera_switch`), if there is one.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -22,6 +23,9 @@ pub enum Heard {
     Pass,
     /// The knob's, and nothing came of it.
     Nothing,
+    /// A turn, and Back, without the bar.
+    Turn,
+    Back,
     /// The bar opened, changed or closed.
     Bar,
     /// The picture to show, with the bar.
@@ -73,6 +77,8 @@ impl Bar {
                 self.close();
                 Heard::Bar
             }
+            ("Left" | "Right", None) => Heard::Turn,
+            ("Back", None) => Heard::Back,
             _ => Heard::Nothing,
         }
     }
@@ -111,7 +117,8 @@ mod tests {
             assert_eq!(bar.key(key, Some(key), false, true, true, t + s(at)), Heard::Nothing, "its release");
             heard
         };
-        assert_eq!((push(&mut bar, "Right", 0), bar.shown()), (Heard::Nothing, None), "a turn alone");
+        assert_eq!((push(&mut bar, "Right", 0), bar.shown()), (Heard::Turn, None), "a turn alone");
+        assert_eq!((push(&mut bar, "Back", 0), bar.shown()), (Heard::Back, None));
         assert_eq!(push(&mut bar, "Home", 0), Heard::Nothing, "never the page's below, nor the phone's");
         assert_eq!((push(&mut bar, "Enter", 1), bar.shown()), (Heard::Bar, Some(("Brightness", 0))));
         assert!(matches!(push(&mut bar, "Right", 2), Heard::Picture(_)));

@@ -12,6 +12,8 @@
  * FIFO carries car signals: {"signal":"headlight","on":true} with every status
  * frame, and on change only {"signal":"reverse","on":true} (13/13 bit 1),
  * {"signal":"othercam","on":true} (16/16 00: a camera other than the rear one),
+ * {"signal":"camera","shown":2,"own":1,"round":1,"gear":1} (16/45, an MCU that shows a
+ * camera on request),
  * {"signal":"steering","side":0,"step":0..20} (16/11) and
  * {"signal":"radar","d":[8 raw bytes]} (16/10), and, from cars with a
  * touchscreen, {"signal":"touch","pressed":true,"x":0..65535,"y":0..65535} and
@@ -19,7 +21,7 @@
  * hex digits. The FIFO is opened for each key without blocking, so keys
  * pressed while nothing reads it are dropped. The car signals are not: the
  * last known state (what the MCU can do, {"signal":"mcu","format":2,...} from
- * 16/41, then headlight, steering, radar, reverse, other camera) is written again
+ * 16/41, then headlight, steering, radar, reverse, other camera, camera) is written again
  * whenever a reader appears (polled every 0.1 s, 0.25 s while one reads), so
  * a UI that starts or restarts in reverse shows its reverse view at once (the
  * MCU reports reverse only on a change). Before the first 13/13 the reverse
@@ -368,7 +370,8 @@ static int reader;			/* a reader had the FIFO at the last look */
 static int sig_light = -1, sig_rev = -1, rev_mcu, sig_side = -1, sig_step = -1;
 static uint8_t sig_radar[8];
 static int sig_radar_have;
-static char sig_mcu[128];		/* the line on what the MCU can do (16/41), "": nothing said */
+static char sig_camera[80];		/* the line on the camera (16/45), "": nothing said */
+static char sig_mcu[144];		/* the line on what the MCU can do (16/41), "": nothing said */
 
 static int forward_line(const char *line, int n)
 {
@@ -429,9 +432,10 @@ static void forward_mcu(const uint8_t *p, unsigned n)
 				name[k++] = p[i];
 		name[k] = 0;
 		snprintf(sig_mcu, sizeof sig_mcu,
-			 "{\"signal\":\"mcu\",\"format\":%u,\"minor\":%u,\"build\":%u,\"slots\":%u,\"platform\":\"%s\"}\n",
-			 p[0], p[1], (unsigned)(p[2] << 8 | p[3]), p[4], name);
+			 "{\"signal\":\"mcu\",\"format\":%u,\"minor\":%u,\"build\":%u,\"slots\":%u,\"flags\":%u,\"platform\":\"%s\"}\n",
+			 p[0], p[1], (unsigned)(p[2] << 8 | p[3]), p[4], (unsigned)(p[6] << 8 | p[7]), name);
 	}
+	sig_camera[0] = 0;	/* a new start: it tells again once it is asked */
 	printf("  this MCU can report car data, format %u", p[0]);
 	forward_line(sig_mcu, strlen(sig_mcu));
 }
@@ -485,6 +489,24 @@ static void other_status(unsigned status)
 	last_status = status;
 }
 
+/* 16/45: which camera shows (0 none, 1 rear, 2 front), which one the MCU itself wants (1:
+ * reverse), the round a wish has to name, the gear (1 reverse, 2 drive). Only from an MCU
+ * that was asked (16/c5, openp2000-mcu project). */
+static void forward_camera(const uint8_t *p, unsigned n)
+{
+	char line[sizeof sig_camera];
+
+	if (n != 5 || p[0] != CAR_FORMAT)
+		return;
+	snprintf(line, sizeof line, "{\"signal\":\"camera\",\"shown\":%u,\"own\":%u,\"round\":%u,\"gear\":%u}\n",
+		 p[1], p[2], p[3], p[4]);
+	if (!strcmp(line, sig_camera))
+		return;
+	strcpy(sig_camera, line);
+	printf("  camera shown=%u own=%u round=%u gear=%u", p[1], p[2], p[3], p[4]);
+	forward_line(line, strlen(line));
+}
+
 /* 16/11: byte 0 side (0/1), byte 2 step 0..20 */
 static void forward_steering(const uint8_t *p)
 {
@@ -516,7 +538,7 @@ static void forward_radar(const uint8_t *p)
 static void sync_reader(double t, double t0)
 {
 	static double next;
-	char all[448];
+	char all[544];
 	int fd, n = 0;
 
 	if (!key_fifo || t < next)
@@ -539,6 +561,7 @@ static void sync_reader(double t, double t0)
 			n += line_signal(all + n, sizeof all - n, "reverse", sig_rev);
 		if (sig_other > 0)
 			n += line_signal(all + n, sizeof all - n, "othercam", 1);
+		n += snprintf(all + n, sizeof all - n, "%s", sig_camera);
 		if (n > 0 && write(fd, all, n) != n)
 			printf("%9.3f (state not delivered: %s)\n", t - t0, strerror(errno));
 		else {
@@ -705,6 +728,8 @@ static void decode(const uint8_t *f, unsigned len)
 		forward_mcu(p, n);
 	else if (grp == 0x16 && cmd == 0x44)
 		forward_faults(p, n);
+	else if (grp == 0x16 && cmd == 0x45)
+		forward_camera(p, n);
 	else if (grp == 0x13 && cmd == 0x20 && n >= 5) {
 		printf("  touch state=%u x=%u y=%u", p[0], p[1] << 8 | p[2], p[3] << 8 | p[4]);
 		forward_touch(p);

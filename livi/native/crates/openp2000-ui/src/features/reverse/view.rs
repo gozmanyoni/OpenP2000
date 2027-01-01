@@ -12,6 +12,7 @@
 //! {"signal":"reverse","on":true}
 //! {"signal":"steering","side":0,"step":12}   side 0|1, step 0..=20 (full lock)
 //! {"signal":"radar","d":[0,0,0,0,6,6,0,0]}  the 8 raw bytes of MCU frame 16/10
+//! {"signal":"camera","shown":2,"own":1,"round":1,"gear":1}   see `camera_switch.rs`
 //! ```
 //!
 //! Nothing here draws. [`Reverse`] keeps what was heard and hands out only
@@ -37,6 +38,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::camera_switch::{FRONT, Told};
+
 /// Full lock in the listener's steering step.
 pub const STEER_STEPS: u8 = 20;
 /// Sensor zone levels: 0 nothing, 1 far (green), 2 yellow, 3 orange, 4 near
@@ -57,6 +60,8 @@ pub enum Signal {
     Reverse(bool),
     /// The MCU shows a camera other than the rear one: the front or the side one.
     Other(bool),
+    /// Which camera shows, from an MCU that can be asked for one.
+    Camera(Told),
     /// `side` as the MCU reports it (which one is left is [`Config::left_side`]).
     Steering { side: u8, step: u8 },
     Radar([u8; 8]),
@@ -67,6 +72,10 @@ pub fn signal(line: &Value) -> Option<Signal> {
     match line["signal"].as_str()? {
         "reverse" => line["on"].as_bool().map(Signal::Reverse),
         "othercam" => line["on"].as_bool().map(Signal::Other),
+        "camera" => {
+            let byte = |key: &str| line[key].as_u64().and_then(|n| u8::try_from(n).ok());
+            Some(Signal::Camera(Told { shown: byte("shown")?, own: byte("own")?, round: byte("round")?, gear: byte("gear")? }))
+        }
         "steering" => {
             let side = line["side"].as_u64().filter(|s| *s <= 1)? as u8;
             let step = line["step"].as_u64()?.min(u64::from(STEER_STEPS)) as u8;
@@ -378,6 +387,8 @@ pub struct Shape {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changes {
     pub shown: Option<bool>,
+    /// The picture is the front camera's.
+    pub front: Option<bool>,
     pub guides: Option<Guides>,
     /// The lit bands of each zone by panel slot (front 0..3, rear 4..7).
     pub zones: Option<[Shape; 8]>,
@@ -388,6 +399,7 @@ pub struct Changes {
 impl Changes {
     pub fn is_empty(&self) -> bool {
         self.shown.is_none()
+            && self.front.is_none()
             && self.guides.is_none()
             && self.zones.is_none()
             && self.obstacles.is_none()
@@ -406,6 +418,11 @@ pub struct Reverse {
     gear: bool,
     /// The front or side camera is up (the listener's last `othercam` line).
     other: bool,
+    /// What an MCU said that can be asked for a camera. It goes before the two above: while the
+    /// front camera stays on after reverse, `reverse` ends only with it.
+    camera: Option<Told>,
+    /// The other camera was asked for while the view was up.
+    swapped: bool,
     /// Since when the view is wanted, and whether it still waits for the camera's picture.
     since: Option<Instant>,
     waiting: bool,
@@ -420,6 +437,7 @@ pub struct Reverse {
     steer: i32,
     raw: [u8; 8],
     told_shown: bool,
+    told_front: bool,
     /// The step the lines were drawn for; inside, `None`: no lines.
     told_steer: Option<Option<i32>>,
     told_levels: Option<[u8; 8]>,
@@ -438,6 +456,7 @@ impl Reverse {
         match signal {
             Signal::Reverse(on) => self.gear = on,
             Signal::Other(on) => self.other = on,
+            Signal::Camera(told) => self.camera = Some(told),
             Signal::Steering { side, step } => {
                 let step = i32::from(step.min(STEER_STEPS));
                 self.steer = if side == self.cfg.left_side { step } else { -step };
@@ -464,14 +483,27 @@ impl Reverse {
         }
     }
 
-    /// The car is in reverse, whether the view is shown or not.
-    pub fn gear(&self) -> bool {
-        self.gear
+    /// The MCU starts anew: what it said of its cameras is over.
+    pub fn forget_camera(&mut self) {
+        self.camera = None;
     }
 
-    /// The view is asked for: reverse gear or another camera, and the automatic switch on.
+    /// The other camera is asked for.
+    pub fn swap(&mut self) {
+        self.swapped = true;
+    }
+
+    /// The car is in reverse, whether the view is shown or not.
+    pub fn gear(&self) -> bool {
+        self.camera.map_or(self.gear, |c| c.reverse())
+    }
+
+    /// The view is asked for: reverse gear or another camera, and the automatic switch on, or
+    /// a camera the driver opened.
     pub fn wanted(&self) -> bool {
-        (self.gear || self.other) && !self.auto_off
+        let opened = self.camera.is_some_and(|c| c.shown != 0 && c.own == 0);
+        let up = self.camera.map_or(self.gear, |c| c.shown != 0);
+        opened || (up || self.other) && !self.auto_off
     }
 
     /// The view is to be shown: it is asked for, and does not wait for the camera.
@@ -484,7 +516,7 @@ impl Reverse {
     /// A view that is up stays up.
     pub fn wait(&mut self, camera: bool, live: bool, now: Instant) {
         if !self.wanted() {
-            (self.since, self.waiting) = (None, false);
+            (self.since, self.waiting, self.swapped) = (None, false, false);
             return;
         }
         let since = *self.since.get_or_insert(now);
@@ -503,12 +535,17 @@ impl Reverse {
     /// The view is up for the front or side camera: its picture alone. The lines, the
     /// obstacles and the sensor display are for what is behind the car.
     pub fn other(&self) -> bool {
-        self.wanted() && !self.gear
+        self.wanted() && self.camera.filter(|c| c.shown != 0).map_or(!self.gear(), |c| c.shown == FRONT)
     }
 
-    /// The sensor display is drawn.
+    /// The camera's driver is to show the picture also without the reverse input.
+    pub fn force(&self) -> bool {
+        self.wanted() && (self.other() || !self.gear() || self.swapped)
+    }
+
+    /// The sensor display is drawn: in reverse also beside the front camera's picture.
     pub fn radar(&self) -> bool {
-        !self.no_radar && !self.other()
+        !self.no_radar && (!self.other() || self.gear())
     }
 
     /// Signed steering step, positive = left.
@@ -530,6 +567,11 @@ impl Reverse {
         if !on {
             return out;
         }
+        let front = self.other() && self.camera.is_some_and(|c| c.shown == FRONT);
+        if front != self.told_front {
+            out.front = Some(front);
+            self.told_front = front;
+        }
         let steer = (!self.no_guides && !self.other()).then_some(self.steer);
         if self.told_steer != Some(steer) {
             out.guides = Some(steer.map(guides).unwrap_or_default());
@@ -538,11 +580,13 @@ impl Reverse {
         if !self.cfg.sensors {
             return out;
         }
-        let zones = self.cfg.radar.zones(if self.other() { &[0; 8] } else { &self.raw });
+        let zones = self.cfg.radar.zones(if !self.radar() { &[0; 8] } else { &self.raw });
         if self.told_levels != Some(zones.levels()) {
             out.zones = Some(zone_shapes(&zones.levels()));
             self.told_levels = Some(zones.levels());
         }
+        // (on the ground of the rear camera's picture)
+        let zones = if self.other() { self.cfg.radar.zones(&[0; 8]) } else { zones };
         if self.told_rear != Some(zones.rear_steps) {
             out.obstacles = Some(obstacles(&self.cfg.radar, &zones));
             self.told_rear = Some(zones.rear_steps);
@@ -1210,6 +1254,44 @@ mod tests {
         r.heard(Signal::Other(true));
         r.set_auto(false);
         assert!(!r.on() && !r.other());
+    }
+
+    /// An MCU that can be asked for a camera: its word goes before the two other lines.
+    #[test]
+    fn the_camera_asked_for() {
+        let mut r = Reverse::default();
+        let camera = |shown: u8, own: u8| signal(&json!({"signal":"camera","shown":shown,"own":own,"round":1,"gear":0})).unwrap();
+        r.heard(Signal::Reverse(true));
+        r.heard(camera(1, 1));
+        let rear = r.changes();
+        assert!(rear.shown == Some(true) && rear.front.is_none() && !r.force() && r.gear());
+        r.swap();
+        assert!(r.force(), "before the reverse input goes");
+        r.heard(camera(2, 1));
+        let front = r.changes();
+        assert!(front.front == Some(true) && front.guides.unwrap().red.is_empty() && r.radar() && r.gear() && r.other());
+        r.heard(camera(1, 1));
+        assert!(r.changes().front == Some(false) && r.force(), "no gap while the input comes back");
+        r.heard(camera(2, 0));
+        assert!(!r.gear() && !r.radar() && r.wanted(), "reverse is over, though its line has not come");
+        r.heard(camera(0, 0));
+        assert_eq!((r.changes().shown, r.force()), (Some(false), false));
+        // Opened by the driver: also with the automatic switch off, which is for reverse.
+        r.set_auto(false);
+        r.heard(camera(1, 1));
+        assert!(!r.wanted() && !r.force());
+        for shown in [1, 2] {
+            r.heard(camera(shown, 0));
+            assert!(r.wanted() && r.force() && r.other() == (shown == 2));
+        }
+        r.heard(camera(0, 0));
+        r.set_auto(true);
+        r.heard(Signal::Other(true));
+        assert!(r.other(), "the side camera");
+        r.heard(Signal::Other(false));
+        r.forget_camera();
+        assert!(r.wanted(), "the older lines count again");
+        assert_eq!(signal(&json!({"signal":"camera","shown":300,"own":0,"round":1,"gear":0})), None);
     }
 
     #[test]

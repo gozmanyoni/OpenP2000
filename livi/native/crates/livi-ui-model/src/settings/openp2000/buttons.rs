@@ -46,9 +46,11 @@ pub enum Act {
     Call,
     /// Of the drive recorder, while it records.
     Lap,
+    /// Shows and closes it; only with an MCU that can switch ([`Offers::camera`]).
+    FrontCamera,
 }
 
-const ACTS: [(Act, &str, &str); 9] = [
+const ACTS: [(Act, &str, &str); 10] = [
     (Act::Nothing, "nothing", "Nothing"),
     (Act::NextPage, "next-page", "Next telemetry page"),
     (Act::PreviousPage, "previous-page", "Previous telemetry page"),
@@ -58,6 +60,7 @@ const ACTS: [(Act, &str, &str); 9] = [
     (Act::Home, "home", "Home screen"),
     (Act::Call, "call", "Answer or end call"),
     (Act::Lap, "lap", "Lap, while recording"),
+    (Act::FrontCamera, "front-camera", "Front camera"),
 ];
 
 impl Act {
@@ -272,7 +275,7 @@ pub fn node(holds: Holds, has: &Offers) -> Node {
     if !has.named.is_empty() {
         // (without an action the unit does with it what it did before)
         let acts = || {
-            let there = ACTS.iter().filter(|a| a.0 != Act::Lap || has.drives);
+            let there = ACTS.iter().filter(|a| (a.0 != Act::Lap || has.drives) && (a.0 != Act::FrontCamera || has.camera));
             there.map(|a| text_choice(if a.0 == Act::Nothing { "Original function" } else { a.2 }, a.1)).collect()
         };
         let mut rows: Vec<Node> = KEYS.iter().zip(has.named).map(|(keys, (_, name))| row(name, keys.act[1], acts())).collect();
@@ -284,7 +287,7 @@ pub fn node(holds: Holds, has: &Offers) -> Node {
     let page = |keys: &Keys| {
         // (without choices: a push on it waits for the press, see `press`)
         let button = Node::select(Label::plain("Button"), keys.button[1], Vec::new()).icon("steering").display_value();
-        let acts = ACTS.iter().map(|a| text_choice(a.2, a.1)).collect();
+        let acts = ACTS.iter().filter(|a| a.0 != Act::FrontCamera || has.camera).map(|a| text_choice(a.2, a.1)).collect();
         let clear = Node::select(Label::plain("Clear this button"), keys.clear[1], Vec::new()).icon("steering").hidden(keys.nothing);
         let mut rows = vec![button, row("Action", keys.act[1], acts)];
         if holds == Holds::None || hears {

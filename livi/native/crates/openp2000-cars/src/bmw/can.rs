@@ -17,7 +17,9 @@
 //! * `1D6` the steering wheel's buttons, a bit each, while one has a purpose here or is
 //!   to get one (`wheel.rs`). Seen on an E90 M3: at rest C0 0C;
 //! * `1A0` the car's speed and acceleration, `2F8` its clock: only with the drive recorder on
-//!   (`drives.rs`), which also counts `1D0`'s fuel. Read in a recording of an M3;
+//!   (`drives.rs`), which also counts `1D0`'s fuel. Read in a recording of an M3. The speed
+//!   also closes the front camera (`camera_switch.rs`), as does Park in `1D2`, the lever of an
+//!   automatic gearbox: the low half of its first byte, from public lists, not checked on a car;
 //! * `34A` from the CIC, where the car is: the phone, and a recording the driver started
 //!   (`drives.rs`). Never in a printed line.
 //!
@@ -171,6 +173,9 @@ impl Decoder for Bmw {
         if for_.drives {
             list.extend([of_car(0x1a0, 1), of_car(0x2f8, 10)]);
         }
+        if for_.camera {
+            list.extend([of_car(0x1a0, 5), of_car(0x1d2, 10)].into_iter().skip(usize::from(for_.drives)));
+        }
         if for_.buttons >= Holds::Wheel {
             list.extend(self.wheel().iter().map(|id| of_car(*id, 1)));
         }
@@ -238,6 +243,11 @@ impl Decoder for Bmw {
             (1, 0x34a, 8) => position(&d).filter(|_| m.sent == m.heard).map(|(lat, lng)| Told::Place(Position(lat, lng))),
             _ => None,
         }
+    }
+
+    fn parked(&self, m: &Message) -> Option<bool> {
+        // (a bit each for P, R, N and D)
+        ((m.bus, m.id) == (0, 0x1d2) && m.len > 0 && matches!(m.d[0] & 15, 1 | 2 | 4 | 8)).then_some(m.d[0] & 15 == 1)
     }
 
     fn wheel(&self) -> &'static [u32] {
@@ -489,13 +499,13 @@ mod tests {
         r.hear(&message(0, 0x0a8, 0, "01800c", t), t);
         r.hear(&message(0, 0x0aa, 0, "010203fe70170000", t), t);
         assert!(r.engine.wants(t), "full throttle");
-        let all = r.list(For { gauges: true, buttons: Holds::Controller, drives: true }, t);
+        let all = r.list(For { gauges: true, buttons: Holds::Controller, drives: true, camera: true }, t);
         let every = |id: u32| all.iter().find(|e| e.id == id).unwrap().every;
         assert_eq!([0x1a0, 0x0aa, 0x0a8, 0x1d0, 0x2f8].map(every), [1, 1, 1, 10, 10]);
         // (the slow ones: what the car sends, at least every 5 s by the MCU)
         let fast: f32 = [0x1a0, 0x0aa, 0x0a8, 0x1d0, 0x2ca, 0x34a, 0x1d6, 0x267].iter().map(|id| 10.0 / f32::from(every(*id).max(if matches!(*id, 0x1d6 | 0x267) { 10 } else { 1 }))).sum();
-        assert!(all.len() <= 19 && fast + 0.2 * (all.len() - 8) as f32 <= 40.0, "{} {fast}", all.len());
-        assert!(!r.list(For { gauges: true, buttons: Holds::Controller, drives: false }, t).iter().any(|e| matches!(e.id, 0x1a0 | 0x2f8)), "not when it is off");
+        assert!(all.iter().filter(|e| e.id == 0x1a0).count() == 1 && all.len() <= 20 && fast + 0.2 * (all.len() - 8) as f32 <= 40.0, "{} {fast}", all.len());
+        assert!(!r.list(For { gauges: true, buttons: Holds::Controller, drives: false, camera: false }, t).iter().any(|e| matches!(e.id, 0x1a0 | 0x2f8)), "not when it is off");
     }
 
     #[test]
@@ -558,15 +568,25 @@ mod tests {
     }
 
     #[test]
+    fn speed_and_park_for_the_front_camera() {
+        let (t, r) = start();
+        let ids: Vec<_> = r.list(For { camera: true, ..For::default() }, t).iter().skip(r.list(For::default(), t).len()).map(|e| (e.id, e.every)).collect();
+        assert_eq!(ids, [(0x1a0, 5), (0x1d2, 10)]);
+        let lever = |first: &str| r.parked(&message(0, 0x1d2, 0, &format!("{first}0CFFFF"), t));
+        assert_eq!(["E1", "D2", "B4", "78", "FF"].map(lever), [Some(true), Some(false), Some(false), Some(false), None]);
+        assert_eq!(r.parked(&message(0, 0x1a0, 0, "01", t)), None);
+    }
+
+    #[test]
     fn what_is_asked_for() {
         let (t, mut r) = start();
-        let every = |r: &Bmw, gauges: bool, id: u32| r.list(For { gauges, buttons: Holds::Controller, drives: false }, t).iter().find(|e| e.id == id).unwrap().every;
-        assert!(r.list(For { gauges: true, buttons: Holds::Controller, drives: true }, t).len() <= 32, "as many as the MCU has room for");
+        let every = |r: &Bmw, gauges: bool, id: u32| r.list(For { gauges, buttons: Holds::Controller, drives: false, camera: false }, t).iter().find(|e| e.id == id).unwrap().every;
+        assert!(r.list(For { gauges: true, buttons: Holds::Controller, drives: true, camera: true }, t).len() <= 32, "as many as the MCU has room for");
         assert_eq!((every(&r, true, 0x0aa), every(&r, false, 0x0aa), every(&r, true, 0x1d0)), (2, 10, 10));
         r.hear(&message(0, 0x0a8, 0, "01800c0000000000", t), t);
         r.hear(&message(0, 0x0aa, 0, "010203fe70170000", t), t);
         assert_eq!(every(&r, true, 0x1d0), 1, "full throttle: the fuel is logged");
-        assert!(!r.list(For { gauges: true, buttons: Holds::Controller, drives: true }, t).iter().any(|e| e.id == 0x380), "never the chassis number");
+        assert!(!r.list(For { gauges: true, buttons: Holds::Controller, drives: true, camera: true }, t).iter().any(|e| e.id == 0x380), "never the chassis number");
     }
 
     #[test]

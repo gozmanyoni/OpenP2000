@@ -1035,8 +1035,25 @@ pub(crate) fn car_rows_checks(
     assert!(saved()?.contains("button2=267:5:08:call\n"));
     tap(ui, "Escape")?;
     capture("controller-buttons")?;
+    // The front camera: with an MCU that can switch the cameras, and not before.
+    assert!(value_of("Front camera after reverse").is_none());
+    assert!(telemetry_setting::set_cameras(true));
+    c.borrow_mut().telemetry_fitted(ui);
+    open("Button 2")?;
+    choose("Action", 9)?;
+    assert_eq!(value_of("Action").as_deref(), Some("Front camera"));
+    capture("controller-button-front-camera")?;
+    assert!(saved()?.contains("button2=267:5:08:front-camera\n") && telemetry_setting::front_camera());
+    tap(ui, "Escape")?;
     choose("Clear all buttons", 0)?;
     tap(ui, "Escape")?;
+    assert!(!telemetry_setting::front_camera() && !telemetry_setting::front_after_reverse(), "off without a choice");
+    open("Front camera after reverse")?;
+    assert!(telemetry_setting::front_after_reverse() && saved()?.contains("frontcamera=after-reverse\n"));
+    capture("front-camera-after-reverse")?;
+    open("Front camera after reverse")?;
+    assert!(!telemetry_setting::front_after_reverse() && saved()?.contains("frontcamera=off\n"));
+    telemetry_setting::set_cameras(false);
     telemetry_setting::set_holds(Holds::None);
     c.borrow_mut().telemetry_fitted(ui);
     // The fault codes: only with an MCU that can ask the car, and only when pushed.

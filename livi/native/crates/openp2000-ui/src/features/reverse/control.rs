@@ -60,7 +60,8 @@ pub(crate) fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> b
         let (guides, radar) = livi_ui_model::settings::car_setting::reverse_drawn();
         reverse.set_drawn(guides, radar);
     }
-    if reverse.on() && state.get_radar() != reverse.radar() {
+    let radar = reverse.on() && state.get_radar() != reverse.radar();
+    if radar {
         state.set_radar(reverse.radar());
     }
     let changes = reverse.changes();
@@ -86,6 +87,9 @@ pub(crate) fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> b
     if let Some(obstacles) = &changes.obstacles {
         set_rows(state.get_obstacles(), obstacles);
     }
+    if let Some(front) = changes.front {
+        state.set_front(front);
+    }
     if let Some(shown) = changes.shown {
         if shown {
             // As the settings (or a stick's file) have it now.
@@ -95,7 +99,7 @@ pub(crate) fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> b
         }
         state.set_shown(shown);
     }
-    !changes.is_empty()
+    radar || !changes.is_empty()
 }
 
 /// Where the driver has the camera's picture (panel pixels), for the guide lines.

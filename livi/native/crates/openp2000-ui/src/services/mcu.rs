@@ -17,6 +17,17 @@ const ASK_EVERY: Duration = Duration::from_secs(10);
 /// after this program stops for whatever reason.
 const HOLD: &str = "6";
 const HOLD_EVERY: Duration = Duration::from_secs(3);
+/// A camera: the tool asks for 3 s.
+const CAMERA_EVERY: Duration = Duration::from_secs(1);
+
+/// The camera an MCU that can is asked for (`features/reverse/camera_switch.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Camera {
+    /// Another number with each start of the MCU, which then has to be asked anew what it shows.
+    pub start: u32,
+    /// 1 rear or 2 front, and the round it is for; `None`: none, as the MCU has it itself.
+    pub show: Option<(u8, u8)>,
+}
 
 /// What the MCU is asked for.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,6 +35,8 @@ pub struct Wish {
     pub list: Vec<Entry>,
     /// Held back from the head unit now; only for an MCU that [`holds`].
     pub buttons: Vec<Button>,
+    /// Only for an MCU that can show one.
+    pub camera: Option<Camera>,
     /// Nothing is to be asked (any more): the driver withdrew it. What the MCU
     /// still passes on ends with its lease; buttons are let go at once.
     pub quiet: bool,
@@ -86,6 +99,7 @@ fn rules(buttons: &[Button]) -> String {
 struct Turn {
     asked: Option<(Vec<Entry>, Instant)>,
     held: Option<(Vec<Button>, Instant)>,
+    shown: Option<(Camera, Instant)>,
 }
 
 impl Turn {
@@ -93,6 +107,22 @@ impl Turn {
     fn due(&mut self, wish: &Wish, now: Instant) -> Vec<Vec<String>> {
         let line = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         let mut out = Vec::new();
+        let camera = if wish.quiet { None } else { wish.camera };
+        match (camera, self.shown) {
+            (Some(new), Some((old, at))) if new == old && (new.show.is_none() || now < at + CAMERA_EVERY) => {}
+            (Some(new), _) => {
+                out.push(match new.show {
+                    Some((view, round)) => line(&["--camera", if view == 1 { "rear" } else { "front" }, "--round", &round.to_string(), "--send"]),
+                    None => line(&["--camera", "off", "--send"]),
+                });
+                self.shown = Some((new, now));
+            }
+            (None, _) => {
+                if self.shown.take().is_some_and(|(old, _)| old.show.is_some()) {
+                    out.push(line(&["--camera", "off", "--send"]));
+                }
+            }
+        }
         if wish.quiet {
             self.asked = None;
             if self.held.take().is_some() {
@@ -119,7 +149,8 @@ impl Turn {
     fn rest(&self, now: Instant) -> Duration {
         let ask = self.asked.as_ref().map(|(_, at)| *at + ASK_EVERY);
         let hold = self.held.as_ref().map(|(_, at)| *at + HOLD_EVERY);
-        ask.into_iter().chain(hold).min().map_or(ASK_EVERY, |at| at.saturating_duration_since(now))
+        let camera = self.shown.filter(|(c, _)| c.show.is_some()).map(|(_, at)| at + CAMERA_EVERY);
+        ask.into_iter().chain(hold).chain(camera).min().map_or(ASK_EVERY, |at| at.saturating_duration_since(now))
     }
 }
 
@@ -166,6 +197,30 @@ mod tests {
         let part = Entry { bus: 0, id: 0x336, every: 1, mask: 0x0f, value: 2 };
         assert_eq!(words(&[of_car(0xaa, 2), part, Entry { bus: 1, ..of_car(0x34a, 10) }]), "000000aa020000,00000336010f02,2000034a0a0000");
         assert_eq!(words(&[]), "");
+    }
+
+    #[test]
+    fn a_camera_is_asked_for_every_second_and_let_go_at_once() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        let wish = |start, show| Wish { camera: Some(Camera { start, show }), ..Wish::default() };
+        let mut turn = Turn::default();
+        let mut said = |wish: &Wish, at| {
+            let lines = turn.due(wish, t + ms(at)).iter().map(|l| l.join(" ")).filter(|l| l.starts_with("--camera")).collect::<Vec<_>>();
+            (lines.join("; "), turn.rest(t + ms(at)))
+        };
+        let (off, front) = ("--camera off --send", "--camera front --round 7 --send");
+        assert_eq!(said(&Wish::default(), 0).0, "", "an MCU that cannot hears nothing of it");
+        assert_eq!(said(&wish(1, None), 0), (off.into(), ASK_EVERY), "asked what it shows");
+        assert_eq!(said(&wish(1, None), 5000).0, "", "once");
+        assert_eq!(said(&wish(1, Some((2, 7))), 5100), (front.into(), CAMERA_EVERY));
+        assert_eq!(said(&wish(1, Some((2, 7))), 5900), (String::new(), ms(200)));
+        assert_eq!(said(&wish(1, Some((2, 7))), 6100).0, front);
+        assert_eq!(said(&wish(1, Some((1, 7))), 6200).0, "--camera rear --round 7 --send");
+        assert_eq!(said(&wish(1, None), 6300).0, off);
+        assert_eq!(said(&wish(2, None), 6400).0, off, "the MCU started anew");
+        said(&wish(2, Some((2, 1))), 6500);
+        let quiet = Wish { quiet: true, ..wish(2, Some((2, 1))) };
+        assert_eq!((said(&quiet, 6600).0, said(&quiet, 9000).0), (off.into(), String::new()), "withdrawn");
     }
 
     #[test]

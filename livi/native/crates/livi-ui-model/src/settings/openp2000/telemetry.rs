@@ -30,6 +30,8 @@
 //     boost=N                  its most, in psi
 //     warnings=on|off          Car warnings, the banner over the phone's picture;
 //                              without the line: on
+//     frontcamera=after-reverse|off   Front camera after reverse; without the
+//                              line: off
 //     button1= to button4=     the wheel's buttons (buttons.rs)
 //     telemetry=on|off         the switch; without the file: off
 //
@@ -85,6 +87,8 @@ const NOTE: &str = "note";
 const NOTE_PATH: &str = "openp2000Telemetry.note";
 const WARNINGS: &str = "warnings";
 const WARNINGS_PATH: &str = "openp2000Telemetry.warnings";
+const FRONT: &str = "frontAfterReverse";
+const FRONT_PATH: &str = "openp2000Telemetry.frontAfterReverse";
 /// The panel's width, and what earlier test builds asked CarPlay to leave free.
 pub const WIDTH: u32 = 384;
 /// What CarPlay leaves free. Any other than [`WIDTH`], or core asks for a
@@ -147,6 +151,8 @@ struct State {
     boost: u8,
     /// The car's warnings are not wanted over the phone's picture.
     quiet: bool,
+    /// The front camera is to show when the car leaves reverse.
+    front: bool,
     /// The switch, as the driver left it.
     wish: bool,
     /// What the file says about the room.
@@ -157,6 +163,8 @@ struct State {
     mcu: Mcu,
     /// The MCU can keep a button from the car's own radio.
     holds: buttons::Holds,
+    /// It can show the front or the rear camera on request.
+    cameras: bool,
     /// Asked of core and not yet in its configuration.
     asked: Option<Option<Side>>,
 }
@@ -168,12 +176,14 @@ impl Default for State {
             blower: Blower::None,
             boost: USUAL_BOOST,
             quiet: false,
+            front: false,
             wish: false,
             beside: None,
             old: false,
             buttons: Buttons::default(),
             mcu: Mcu::Silent,
             holds: buttons::Holds::None,
+            cameras: false,
             asked: None,
         }
     }
@@ -204,6 +214,8 @@ fn parse(text: &str) -> State {
                 "telemetry=off" => state.wish = false,
                 "warnings=on" => state.quiet = false,
                 "warnings=off" => state.quiet = true,
+                "frontcamera=after-reverse" => state.front = true,
+                "frontcamera=off" => state.front = false,
                 "beside=left" => state.beside = Some(Side::Left),
                 "beside=right" => state.beside = Some(Side::Right),
                 "beside=none" => state.beside = None,
@@ -232,7 +244,7 @@ fn boost_from(text: &str) -> Option<u8> {
 
 fn render(state: &State) -> String {
     format!(
-        "# Written by Settings > Car > Telemetry.\nbeside={}\npanel=glass\nengine={}\nblower={}\nboost={}\nwarnings={}\n{}telemetry={}\n",
+        "# Written by Settings > Car > Telemetry.\nbeside={}\npanel=glass\nengine={}\nblower={}\nboost={}\nwarnings={}\nfrontcamera={}\n{}telemetry={}\n",
         match state.beside {
             Some(Side::Left) => "left",
             Some(Side::Right) => "right",
@@ -242,6 +254,7 @@ fn render(state: &State) -> String {
         state.blower.key(),
         state.boost,
         if state.quiet { "off" } else { "on" },
+        if state.front { "after-reverse" } else { "off" },
         state.buttons.lines(),
         if state.wish { "on" } else { "off" }
     )
@@ -285,6 +298,21 @@ pub fn offers() -> &'static Offers {
 /// Which buttons it can keep from the radio; whether that is news.
 pub fn set_holds(holds: buttons::Holds) -> bool {
     with(|s| std::mem::replace(&mut s.holds, holds) != holds)
+}
+
+/// Whether it can show the front or the rear camera on request; whether that is news.
+pub fn set_cameras(cameras: bool) -> bool {
+    with(|s| std::mem::replace(&mut s.cameras, cameras) != cameras)
+}
+
+/// Settings > Car > Front camera after reverse.
+pub fn front_after_reverse() -> bool {
+    with(|s| s.front && s.cameras)
+}
+
+/// That, or a button opens the front camera.
+pub fn front_camera() -> bool {
+    front_after_reverse() || wheel_buttons().slots.iter().any(|s| s.act == buttons::Act::FrontCamera && s.button.is_some())
 }
 
 /// The wheel's buttons as the driver set them.
@@ -448,10 +476,13 @@ fn rows(state: &State) -> Vec<Node> {
     }
     // (where the radio hears them by itself, an MCU without rules for them has its own use for them)
     if ready && has.buttons && (state.holds != buttons::Holds::None || !has.radio_hears) {
-        out.push(buttons::node(state.holds, has));
+        out.push(buttons::node(state.holds, &Offers { camera: state.cameras, ..*has }));
     }
     if ready && has.warnings {
         out.push(warnings_row());
+    }
+    if ready && state.cameras {
+        out.push(front_row());
     }
     out
 }
@@ -463,6 +494,10 @@ fn note_row() -> Node {
 
 fn warnings_row() -> Node {
     Node::toggle(Label::plain("Car warnings"), WARNINGS_PATH).icon("telemetry")
+}
+
+fn front_row() -> Node {
+    Node::toggle(Label::plain("Front camera after reverse"), FRONT_PATH).icon("carCameraFormat")
 }
 
 /// The engines of this head unit's cars, a list for each kind.
@@ -510,7 +545,7 @@ fn row() -> Node {
 }
 
 pub fn is_row(node: &Node) -> bool {
-    node.path == PATH || node.path == WARNINGS_PATH
+    node.path == PATH || node.path == WARNINGS_PATH || node.path == FRONT_PATH
 }
 
 /// What the row reads, under `config.<CONFIG_KEY>`.
@@ -525,6 +560,7 @@ pub fn value() -> Value {
         BLOWER: state.blower.key(),
         BOOST: state.boost.to_string(),
         WARNINGS: warnings(),
+        FRONT: state.front,
         NOTE: why_not(state.mcu).unwrap_or(""),
     })
 }
@@ -564,6 +600,7 @@ pub fn take(changes: Vec<Change>) -> Vec<Change> {
             s.engine = picked.engine.unwrap_or(s.engine);
             s.blower = picked.blower.unwrap_or(s.blower);
             s.boost = picked.boost.unwrap_or(s.boost);
+            s.front = picked.front.unwrap_or(s.front);
             s.quiet = picked.warnings.map_or(s.quiet, |on| !on);
             save(s);
         });
@@ -589,6 +626,7 @@ struct Picked {
     blower: Option<Blower>,
     boost: Option<u8>,
     warnings: Option<bool>,
+    front: Option<bool>,
     buttons: Vec<Value>,
 }
 
@@ -627,6 +665,7 @@ fn split(changes: Vec<Change>) -> (Vec<Change>, Picked) {
             picked.blower = ours.get(BLOWER).and_then(Value::as_str).and_then(Blower::from_key).or(picked.blower);
             picked.boost = ours.get(BOOST).and_then(Value::as_str).and_then(boost_from).or(picked.boost);
             picked.warnings = flag(WARNINGS).or(picked.warnings);
+            picked.front = flag(FRONT).or(picked.front);
             false
         })
         .collect();
@@ -644,7 +683,7 @@ mod tests {
                 for (engine, (blower, ..)) in [None, engines::find("s65"), engines::find("n54")].into_iter().zip(BLOWERS) {
                     for boost in BOOSTS.map(|b| b.0) {
                         for quiet in [true, false] {
-                            let state = State { wish, beside, engine, blower, boost, quiet, ..State::default() };
+                            let state = State { wish, beside, engine, blower, boost, quiet, front: quiet, ..State::default() };
                             assert_eq!(parse(&render(&state)), state);
                         }
                     }
@@ -736,6 +775,12 @@ mod tests {
             assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { WARNINGS: on } }))]).is_empty());
             assert_eq!((warnings(), parse(&std::fs::read_to_string(&path).unwrap()).quiet, blower()), (on, !on, Some((Blower::Flat, 7))));
         }
+        // The front camera: a row only with an MCU that can switch.
+        assert!(!labels().contains(&FRONT_PATH) && set_cameras(true) && !set_cameras(true) && labels().ends_with(&[WARNINGS_PATH, FRONT_PATH]));
+        assert!(!front_after_reverse() && !front_camera());
+        assert!(take(vec![Change::Config(json!({ CONFIG_KEY: { FRONT: true } }))]).is_empty());
+        assert!(front_after_reverse() && front_camera() && parse(&std::fs::read_to_string(&path).unwrap()).front);
+        assert!(set_cameras(false) && !front_after_reverse(), "another MCU");
         // A wheel button: written once it was pressed, and by its rows.
         let text = || std::fs::read_to_string(&path).unwrap();
         let pick = |key: &str, value: &str| assert!(take(vec![Change::Config(json!({ buttons::CONFIG_KEY: { key: value } }))]).is_empty());

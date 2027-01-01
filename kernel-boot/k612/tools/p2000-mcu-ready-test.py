@@ -370,6 +370,18 @@ def main():
                  ["--fault-codes", "read", "--unit", "12", "--hold", "0"], ["--fault-codes", "read", "--unit", "12", "--settings-only"]):
         rc, out, err, got = run_reading(tool, args + ["--send", "--tty", name], master)
         check(rc == 2 and got == b"", "refused: %s" % " ".join(args))
+
+    # 5e a camera (flag bit 2)
+    for args, payload in ((["front", "--round", "1"], b"\x02\x02\x03\x01"), (["rear", "--round", "255"], b"\x02\x01\x03\xff"), (["off"], b"\x02\x00\x00\x00")):
+        rc, out, err, got = run_reading(tool, ["--camera", *args, "--send", "--tty", name], master)
+        check(rc == 0 and got == wire(0xc5, payload), "--camera %s: one frame, nothing else (got %s)" % (args[0], got.hex(" ")))
+    rc, out, err, got = run_reading(tool, ["--camera", "front", "--round", "1", "--tty", name], master)
+    check(rc == 0 and got == b"" and "16/c5 camera" in out, "--camera dry run: printed, nothing written")
+    for args in (["--camera", "front"], ["--camera", "off", "--round", "1"], ["--camera", "side", "--round", "1"], ["--round", "1"], ["--camera", "rear", "--round", "256"],
+                 ["--camera", "rear", "--round", "x"], ["--camera", "off", "--car-data", "3"], ["--camera", "off", "--hold", "0"], ["--camera", "off", "--settings-only"],
+                 ["--camera", "off", "--fault-codes", "read", "--unit", "12"]):
+        rc, out, err, got = run_reading(tool, args + ["--send", "--tty", name], master)
+        check(rc == 2 and got == b"", "refused: %s" % " ".join(args))
     os.close(master)
     os.close(slave)
 
