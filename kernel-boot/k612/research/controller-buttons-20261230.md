@@ -75,7 +75,8 @@ both the end and the number of pages. The boot loader of one unit took it (2026-
 
 ## CarPlay's home screen and its apps (2027-01-01)
 
-State: **offline only**, tests and simulator. Asked for in issue 42. New actions: "CarPlay home", "Maps app",
+State: in test image `buttons1` on the car (2027-01-01, MCU build 07): the owner mapped NAV and TEL to CarPlay actions
+and reports that it worked well. CarPlay home, Music app and Android Auto: tests and simulator only. Asked for in issue 42. New actions: "CarPlay home", "Maps app",
 "Phone app", "Music app"; eight buttons instead of four (the MCU and its tool take eight rules).
 
 | Action | CarPlay | Android Auto |
@@ -111,6 +112,6 @@ What they do besides:
 - On the CIC's own picture they always stay the CIC's: the MCU then neither holds them back nor tells Linux. So
   NAV there opens the CIC's navigation, not CarPlay's maps.
 - The MCU can hold bits 04 to 80 of byte 5. Menu (01) and Back (02) cannot be chosen.
-- That NAV and TEL are a bit of their own there, as CD (10) is, is assumed and was not checked in a car. If one is not,
-  its page says "None heard" when it is to be learned.
+- NAV and TEL can be learned (owner, on the car, 2027-01-01). RADIO was not reported. If a button cannot be heard,
+  its page says "None heard".
 - No new MCU build is needed for this. One would be needed for NAV to lead from the CIC's picture to CarPlay.

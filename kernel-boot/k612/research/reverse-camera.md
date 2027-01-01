@@ -494,5 +494,6 @@ and hears which one shows (`16/45`, the listener's `camera` line). Rules and fra
 - The reverse input to the SoC belongs to the rear view. Once the other camera was asked for, the UI sets the driver's
   `force` until the view ends. Whether the picture is without a gap on a unit is open.
 - Park is read from `1D2` and the speed from `1A0`. Both layouts are from public lists and a recording.
-- The listener is part of the kernel image. The kernels in `cars/*/BASE` have the listener from before this, so the
-  cameras are not offered until the kernels are built and pinned anew.
+- The listener is part of the kernel image, so the kernels in `cars/*/BASE` are pinned anew with this.
+- "Front camera fitted" (Settings > Car) is off at first. An MCU that can switch is no sign of a second camera, and
+  without one a turn of the knob in reverse would show a black picture. While it is off no camera is asked for.
