@@ -32,8 +32,12 @@ export component Tether inherits Rectangle {
     width: root.frame-x + 1px - self.x;
     height: round(abs((root.rim-y - root.end) / 1px) + 13) * 1px;
     Path {
-        width: parent.width;
-        height: parent.height;
+        // (a Path is scaled to fit its box less the stroke, which would end the line beside the band)
+        property <length> more: Theme.style.glow ? self.stroke-width : 0px;
+        x: -self.more / 2;
+        y: -self.more / 2;
+        width: parent.width + self.more;
+        height: parent.height + self.more;
         viewbox-width: parent.width / 1px;
         viewbox-height: parent.height / 1px;
         stroke: Theme.primary;
@@ -45,8 +49,10 @@ export component Tether inherits Rectangle {
     }
     // (its bright core)
     if Theme.style.glow: Path {
-        width: parent.width;
-        height: parent.height;
+        x: -0.5px;
+        y: -0.5px;
+        width: parent.width + 1px;
+        height: parent.height + 1px;
         viewbox-width: parent.width / 1px;
         viewbox-height: parent.height / 1px;
         stroke: #ffd2b8;

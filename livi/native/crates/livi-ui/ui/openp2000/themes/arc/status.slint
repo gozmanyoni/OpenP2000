@@ -34,11 +34,12 @@ export component StatusBox inherits Rectangle {
     border-width: Theme.style.glow ? 0px : 1px;
     border-color: Arc.box-edge;
     // A line that comes down from the top, turns under the clock and fades out.
+    // (A Path is scaled to fit its box less the stroke: the box is that much larger than the viewbox.)
     if Theme.style.glow: Path {
-        x: -12px;
-        y: -8px;
-        width: 34px;
-        height: 48px;
+        x: -13px;
+        y: -9px;
+        width: 36px;
+        height: 50px;
         viewbox-width: 34;
         viewbox-height: 48;
         stroke: Arc.silver;
