@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// The CIC look's status box at the right of every header: the clock, what plays (where the
+// original has its source or station), then what is connected.
+
+import { Icons, Theme } from "../../theme.slint";
+import { Cic } from "geometry.slint";
+
+component Link inherits Image {
+    in property <bool> on;
+    y: (Cic.status-h - self.height) / 2;
+    width: 28px;
+    height: 28px;
+    colorize: self.on ? Cic.silver : Cic.silver.with-alpha(0.25);
+}
+
+export component StatusBox inherits Rectangle {
+    in property <string> clock;
+    // What plays; empty: nothing does.
+    in property <string> track;
+    in property <bool> phone;
+    in property <bool> bluetooth;
+    in property <bool> usb;
+    // Narrow beside the gauges.
+    in property <length> room;
+    width: root.room < 1000px ? 250px : Cic.status-w;
+    height: Cic.status-h;
+    background: Cic.box;
+    border-width: 1px;
+    border-color: Cic.box-edge;
+    Text {
+        x: 24px;
+        height: parent.height;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 27px;
+        vertical-alignment: center;
+    }
+    // (no room for it beside the gauges)
+    if root.track != "" && root.room >= 1000px: Text {
+        x: 116px;
+        width: parent.width - self.x - 142px;
+        height: parent.height;
+        text: root.track;
+        color: Cic.silver;
+        font-size: 22px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Link { x: parent.width - 130px; source: Icons.link-phone; on: root.phone; }
+    Link { x: parent.width - 88px; source: Icons.bluetooth; on: root.bluetooth; }
+    Link { x: parent.width - 46px; source: Icons.link-usb; on: root.usb; }
+}

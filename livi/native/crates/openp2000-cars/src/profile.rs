@@ -52,6 +52,8 @@ impl Picture {
 pub struct Style {
     /// Flat grey tiles, after Porsche's newer PCM; else amber with glow.
     pub flat: bool,
+    /// The look of the car's own CIC (livi-ui/ui/openp2000/cic); not with `flat`.
+    pub cic: bool,
     /// The background, and the accent unless the driver chose one; `None`: the theme's.
     pub background: Option<[u8; 3]>,
     pub accent: Option<[u8; 3]>,
@@ -69,7 +71,7 @@ pub struct Profile {
 
 /// What a car has that says nothing else.
 pub const SHARED: Profile = Profile {
-    style: Style { flat: false, background: None, accent: None },
+    style: Style { flat: false, cic: false, background: None, accent: None },
     picture: Picture::Sedan,
     engines: &[],
     asks_engine: false,
@@ -95,6 +97,7 @@ mod tests {
     fn what_differs() {
         let (cic, pcm) = (of(Car::Cic), of(Car::Pcm30));
         assert!(!cic.style.flat && pcm.style.flat);
+        assert!(cic.style.cic && !pcm.style.cic);
         assert!(cic.asks_engine && !pcm.asks_engine);
         assert_eq!((cic.picture, pcm.picture), (Picture::Sedan, Picture::Sports));
     }

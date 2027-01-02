@@ -148,7 +148,7 @@ export component SettingsView inherits Rectangle {
         triggered => { root.picture-now(); }
     }
     // Full width for long values (About's links and credits), active credentials and any page without artwork.
-    property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
+    property <bool> preview-shown: Theme.dark && (!Theme.cic || root.presets) && root.width > 900px && (root.top-menu || root.presets ||
         (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
         (SettingsState.kind == ScreenKind.list && (root.category == "Audio" || root.category == "System" ||
          root.category == "Developer" || root.category == "Devices" ||

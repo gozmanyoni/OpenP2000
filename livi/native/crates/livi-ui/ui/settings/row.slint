@@ -169,7 +169,7 @@ export component RowFrame inherits Rectangle {
                 color: root.highlighted ? Theme.text : root.alert ? #f44336 : Theme.text;
                 font-size: root.two-lines ? 14px : Metrics.row-font;
                 wrap: root.two-lines ? word-wrap : no-wrap;
-                font-weight: root.highlighted ? Theme.weight-bold : Theme.weight-text;
+                font-weight: root.highlighted && !Theme.cic ? Theme.weight-bold : Theme.weight-text;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -192,6 +192,12 @@ export component RowFrame inherits Rectangle {
         width: parent.width - root.inset - Metrics.row-inset-r;
         height: 1px;
         background: Theme.hairline;
+    }
+    // The CIC look: the frame, over a button in the row too.
+    if Theme.cic && root.highlighted: Rectangle {
+        border-width: 3px;
+        border-color: Theme.primary;
+        border-radius: 2px;
     }
 }
 

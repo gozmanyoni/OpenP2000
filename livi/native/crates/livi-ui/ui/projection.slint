@@ -112,7 +112,7 @@ export component ProjectionPage inherits Rectangle {
         }
     }
     if !root.streaming && root.can-back && !Ui.compact: Rectangle {
-        if Theme.dark: Image {
+        if Theme.dark && !Theme.cic: Image {
             x: parent.width * 0.46;
             width: parent.width - self.x;
             height: parent.height;

@@ -22,6 +22,7 @@ import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint
 import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
 import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
 import { HomePage, HomeTile } from "openp2000/home.slint";
+import { CicHome } from "openp2000/cic/home.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "openp2000/reverse.slint";
 import { SetupPage, SetupState, SetupStep, SetupRow } from "openp2000/setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000/media.slint";
@@ -54,8 +55,14 @@ export component AppWindow inherits Window {
     // The car can be asked something, or is recorded: there is a Vehicle entry; and it records now.
     in property <bool> home-vehicle;
     in property <bool> home-recording;
+    // The CIC look's menu has Tone: the unit's equalizer is there.
+    in property <bool> home-audio;
     // The home tiles in screen order; the knob's focus index is a position here.
-    in property <[HomeTile]> home-tiles: root.home-vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
+    in property <[HomeTile]> home-tiles: Theme.cic && root.home-audio ? (root.home-vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.vehicle, HomeTile.audio, HomeTile.settings]
+            : [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.audio, HomeTile.settings])
+        : Theme.cic ? (root.home-vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.vehicle, HomeTile.settings]
+            : [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.settings])
+        : root.home-vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
         : [HomeTile.phone, HomeTile.media, HomeTile.settings];
     // The Settings preview (settings/view.slint) fills the page right of
     // Amber.split; a square picture with image-fit contain gets this side.
@@ -201,15 +208,34 @@ export component AppWindow inherits Window {
 
     // Pages without a title of their own begin below the top row.
     property <length> chrome-height: !root.nav-hidden && (root.page == Page.dashboard || root.page == Page.camera || (root.page == Page.media && !root.media-can-back)) ? Ui.top-row : 0px;
-    HorizontalLayout {
+    // The CIC look: the pages stand right of a rail, but for Home, what fills the screen and the
+    // drive recorder, which is laid out for all of its width.
+    property <length> rail: root.nav-hidden || root.reversing || root.page == Page.home || root.page == Page.camera || root.page == Page.dashboard
+        || (root.page == Page.settings && SettingsState.kind == ScreenKind.drives) ? 0px : Ui.rail;
+    if root.rail > 0px: Image {
         x: 0px;
+        y: 0px;
+        source: Art.cic-rail;
+    }
+    HorizontalLayout {
+        x: root.rail;
         y: root.chrome-height;
-        width: root.width;
+        width: root.width - root.rail;
         height: root.height - root.chrome-height;
         page-area := Rectangle {
             horizontal-stretch: 1;
             visible: !root.reversing;
-            if root.page == Page.home: HomePage {
+            if root.page == Page.home && Theme.cic: CicHome {
+                width: parent.width;
+                height: parent.height;
+                tiles: root.home-tiles;
+                phone-name: root.phone-name;
+                recording: root.home-recording;
+                media-enabled: root.home-media-enabled;
+                gauges: root.home-gauges;
+                open(i) => { root.home-open(i); }
+            }
+            if root.page == Page.home && !Theme.cic: HomePage {
                 width: parent.width;
                 height: parent.height;
                 tiles: root.home-tiles;
@@ -367,6 +393,7 @@ export component AppWindow inherits Window {
         y: 0px;
         width: root.bar-end;
         clock: root.clock;
+        track: root.playing ? root.track-title : "";
         home-focused: Focus.top-home && Focus.main(0);
         home => {
             root.page = Page.home;

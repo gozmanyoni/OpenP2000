@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// The CIC look's main menu: one column of words, the one under the knob in a thin frame that a
+// line joins to the emblem, which shows what it is. Same destinations, focus and callbacks as
+// HomePage (../home.slint); only the drawing differs.
+
+import { Art, Icons, Theme } from "../../theme.slint";
+import { Focus, FocusZone } from "../../focus.slint";
+import { HomeTile } from "../home.slint";
+import { Cic } from "geometry.slint";
+
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> recording;
+    in property <bool> selected;
+    in property <bool> available: true;
+    callback open();
+    property <bool> lit: root.selected || touch.pressed;
+    // How far the emblem reaches into this row: the band begins right of it.
+    property <float> off: max(0, abs((root.y + root.height / 2 - Cic.emblem-y) / 1px) - Cic.row-h / 2px);
+    property <float> rim: Cic.emblem-r / 1px + 6;
+    property <length> band-x: self.off >= self.rim ? Cic.band-x : max(Cic.band-x, Cic.emblem-x + sqrt(self.rim * self.rim - self.off * self.off) * 1px);
+    height: Cic.row-h;
+    opacity: root.available ? 1 : 0.45;
+    if root.lit: Rectangle {
+        x: root.band-x;
+        y: 1px;
+        width: root.width - self.x;
+        height: parent.height - 2px;
+        background: Cic.band;
+    }
+    if root.lit: Rectangle {
+        x: Cic.frame-x;
+        y: 1px;
+        width: root.width - self.x - Cic.frame-end;
+        height: parent.height - 2px;
+        border-width: 3px;
+        border-color: Theme.primary;
+        border-radius: 2px;
+    }
+    Text {
+        x: Cic.text-x;
+        width: root.width - self.x - Cic.frame-end - 12px;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 31px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // The drive recorder records.
+    if root.recording: Rectangle {
+        x: Cic.frame-x + 16px;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #ec3a2e;
+    }
+    touch := TouchArea {
+        x: Cic.band-x;
+        width: parent.width - self.x;
+        enabled: root.available;
+        clicked => { root.open(); }
+    }
+}
+
+// From the emblem's rim to the frame of the row whose middle is at `to`.
+component Connector inherits Rectangle {
+    in property <length> to;
+    property <length> elbow: Cic.frame-x - 16px;
+    property <length> dx: self.elbow - Cic.emblem-x;
+    property <length> dy: root.to - Cic.emblem-y;
+    property <float> far: sqrt((self.dx / 1px) * (self.dx / 1px) + (self.dy / 1px) * (self.dy / 1px));
+    property <length> rim-x: Cic.emblem-x + Cic.emblem-r * (self.dx / 1px) / self.far;
+    property <length> rim-y: Cic.emblem-y + Cic.emblem-r * (self.dy / 1px) / self.far;
+    // (a tight box: the software renderer goes over all of it)
+    x: self.rim-x - 6px;
+    y: min(self.rim-y, root.to) - 6px;
+    width: Cic.frame-x - self.x;
+    height: abs((self.rim-y - root.to) / 1px) * 1px + 12px;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        stroke: Theme.primary;
+        stroke-width: 3px;
+        MoveTo { x: 6; y: (root.rim-y - root.y) / 1px; }
+        LineTo { x: (root.elbow - root.x) / 1px; y: (root.to - root.y) / 1px; }
+        LineTo { x: root.width / 1px; y: (root.to - root.y) / 1px; }
+    }
+    Rectangle {
+        x: 1px;
+        y: root.rim-y - root.y - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.primary;
+    }
+}
+
+export component CicHome inherits Rectangle {
+    in property <[HomeTile]> tiles;
+    in property <string> phone-name;
+    in property <bool> recording;
+    in property <bool> media-enabled: true;
+    // The gauges' panel lies over this much at the right.
+    in property <length> gauges;
+    callback open(HomeTile);
+
+    property <length> room: root.width - root.gauges;
+    property <int> at: Focus.zone == FocusZone.main ? Focus.main-index : -1;
+    property <bool> on: root.at >= 0 && root.at < root.tiles.length;
+    property <HomeTile> tile: root.on ? root.tiles[root.at] : HomeTile.phone;
+
+    pure function label(tile: HomeTile) -> string {
+        return tile == HomeTile.phone ? root.phone-name
+            : tile == HomeTile.media ? "Multimedia"
+            : tile == HomeTile.connections ? "Connections"
+            : tile == HomeTile.vehicle ? (root.recording ? "Recording" : "Vehicle info")
+            : tile == HomeTile.audio ? "Tone"
+            : "Settings";
+    }
+
+    background: Theme.background;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.room;
+        height: root.height;
+        clip: true;
+        Image {
+            x: 0px;
+            y: 0px;
+            source: Art.cic-main;
+        }
+        Rectangle {
+            x: Cic.band-x;
+            y: 8px;
+            width: parent.width - self.x;
+            height: 56px;
+            // (the emblem's arc leans into it at the top)
+            background: @linear-gradient(90deg, Theme.background, #201d1f 12%, #141213);
+            Rectangle {
+                y: parent.height - 2px;
+                height: 2px;
+                background: #4a423d;
+            }
+        }
+        Image {
+            x: Cic.title-x - 44px;
+            y: 20px;
+            width: 32px;
+            height: 32px;
+            source: Art.cic-menu;
+            colorize: Cic.silver;
+        }
+        Text {
+            x: Cic.title-x;
+            y: 8px;
+            height: 56px;
+            text: "Main menu";
+            color: Theme.text;
+            font-size: 29px;
+            vertical-alignment: center;
+        }
+        for tile[i] in root.tiles: MenuRow {
+            x: 0px;
+            y: Cic.row-y + i * Cic.row-h;
+            width: parent.width;
+            label: root.label(tile);
+            recording: root.recording && tile == HomeTile.vehicle;
+            available: tile != HomeTile.media || root.media-enabled;
+            selected: root.at == i;
+            open => { root.open(tile); }
+        }
+        if root.on: Connector {
+            to: Cic.row-y + (root.at + 0.5) * Cic.row-h;
+        }
+        Image {
+            x: Cic.emblem-x - self.width / 2;
+            y: Cic.emblem-y - self.height / 2;
+            width: 68px;
+            height: 68px;
+            source: root.tile == HomeTile.phone ? Icons.phone
+                : root.tile == HomeTile.media ? Icons.music
+                : root.tile == HomeTile.connections ? Icons.bluetooth
+                : root.tile == HomeTile.vehicle ? Icons.car
+                : root.tile == HomeTile.audio ? Art.cic-audio
+                : Icons.settings;
+            colorize: Cic.silver;
+        }
+    }
+}

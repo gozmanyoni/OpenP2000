@@ -7,7 +7,7 @@
 use crate::profile::{Picture, Profile, SHARED, Style};
 
 pub const PROFILE: Profile = Profile {
-    style: Style { flat: true, background: Some([0x0e, 0x0e, 0x12]), accent: Some([0xf0, 0x38, 0x32]) },
+    style: Style { flat: true, cic: false, background: Some([0x0e, 0x0e, 0x12]), accent: Some([0xf0, 0x38, 0x32]) },
     picture: Picture::Sports,
     engines: super::engines::ALL,
     ..SHARED

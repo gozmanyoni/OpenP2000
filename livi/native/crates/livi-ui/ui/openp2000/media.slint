@@ -111,9 +111,9 @@ component CompactNotice inherits Rectangle {
 
 // Larger screens: between the clock and Home.
 component RowNotice inherits Text {
-    x: Ui.width / 2 + 60px;
+    x: Theme.cic ? 300px : Ui.width / 2 + 60px;
     y: 0px;
-    width: Ui.width - Ui.top-right - self.x;
+    width: Theme.cic ? 350px : Ui.width - Ui.top-right - self.x;
     height: Ui.top-row;
     text: MediaMenu.notice;
     color: Theme.primary;
@@ -124,7 +124,7 @@ component RowNotice inherits Text {
 }
 
 component MenuList inherits Rectangle {
-    property <bool> pictured: MediaMenu.picture != "" && Theme.dark && root.width > 900px;
+    property <bool> pictured: !Theme.cic && MediaMenu.picture != "" && Theme.dark && root.width > 900px;
     property <length> list-w: root.pictured ? root.width * Amber.split : root.width;
     background: Theme.backdrop;
 

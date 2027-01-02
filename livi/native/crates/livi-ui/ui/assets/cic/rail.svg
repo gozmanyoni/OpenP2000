@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="480" viewBox="0 0 136 480">
+<defs>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#8d6a3f"/><stop offset=".3" stop-color="#f0d09a"/>
+ <stop offset=".62" stop-color="#c69a62"/><stop offset="1" stop-color="#7d5833"/></linearGradient>
+<linearGradient id="silver" x1=".15" y1="0" x2=".8" y2="1">
+ <stop offset="0" stop-color="#f4f2ee"/><stop offset=".35" stop-color="#8f8c89"/>
+ <stop offset=".6" stop-color="#4a4746"/><stop offset="1" stop-color="#b9b5b0"/></linearGradient>
+<radialGradient id="glass" cx=".5" cy=".12" r=".95">
+ <stop offset="0" stop-color="#4b4848"/><stop offset=".45" stop-color="#1b191a"/>
+ <stop offset="1" stop-color="#050405"/></radialGradient>
+<linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="330" y2="330">
+ <stop offset="0" stop-color="#000"/><stop offset=".45" stop-color="#8a8a8a"/><stop offset="1" stop-color="#fff"/></linearGradient>
+</defs>
+<rect width="136" height="480" fill="#0c0a0b"/>
+<path d="M58 -6 C80 90 90 190 86 290 C83 360 78 424 70 486 L0 486 L0 -6 Z" fill="#100b09"/>
+<path d="M-4 -6 C18 90 28 190 24 290 C21 360 16 424 8 486" fill="none" stroke="#3a2a1d" stroke-width="2"/>
+<path d="M10 -6 C32 90 42 190 38 290 C35 360 30 424 22 486" fill="none" stroke="#1d1512" stroke-width="12"/>
+<path d="M22 -6 C44 90 54 190 50 290 C47 360 42 424 34 486" fill="none" stroke="#5b432c" stroke-width="2"/>
+<path d="M38 -6 C60 90 70 190 66 290 C63 360 58 424 50 486" fill="none" stroke="#241a15" stroke-width="16"/>
+<path d="M50 -6 C72 90 82 190 78 290 C75 360 70 424 62 486" fill="none" stroke="#7c5d3c" stroke-width="2"/>
+<path d="M58 -6 C80 90 90 190 86 290 C83 360 78 424 70 486" fill="none" stroke="url(#gold)" stroke-width="5"/>
+<circle cx="86" cy="268" r="39.6" fill="#070506"/><circle cx="87.8" cy="268" r="37.8" fill="none" stroke="url(#gold)" stroke-width="2.5"/><circle cx="86" cy="268" r="31.7" fill="none" stroke="url(#silver)" stroke-width="7.2"/><circle cx="86" cy="268" r="28.1" fill="url(#glass)" stroke="#000" stroke-width="1.5"/>
+<path d="M68 268 l8 -6 v12 Z" fill="#c9c4bd"/>
+<path d="M104 268 l-8 -6 v12 Z" fill="#c9c4bd"/>
+</svg>

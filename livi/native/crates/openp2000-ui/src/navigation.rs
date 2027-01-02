@@ -12,7 +12,7 @@ pub(crate) fn tile_page(tile: HomeTile) -> Page {
     match tile {
         HomeTile::Phone => Page::Projection,
         HomeTile::Media => Page::Media,
-        HomeTile::Settings | HomeTile::Vehicle => Page::Settings,
+        HomeTile::Settings | HomeTile::Vehicle | HomeTile::Connections | HomeTile::Audio => Page::Settings,
     }
 }
 
@@ -96,6 +96,28 @@ impl Controller {
             // While it records, the live view at once.
             self.open_vehicle(ui, self.drives.recording().then_some(drives_setting::RECORD));
         }
+        match tile {
+            HomeTile::Connections => self.open_entry(ui, &["devices"]),
+            HomeTile::Audio => self.open_entry(ui, &["audio", dsp_eq::ROUTE]),
+            _ => {}
+        }
+    }
+
+    /// A page of Settings straight from the main menu: Back there leads Home, not to Settings.
+    /// Without such a page the list of Settings stays.
+    fn open_entry(&mut self, ui: &AppWindow, keys: &[&str]) {
+        let mut route = Vec::new();
+        for key in keys {
+            let Some(at) = self.settings().node(&route).and_then(|n| n.children().iter().position(|n| n.route_key() == Some(key))) else {
+                return;
+            };
+            route.push(at);
+        }
+        self.entry = route.len();
+        self.route = route;
+        self.trail.clear();
+        self.settings_screen(ui);
+        self.enter_main(ui);
     }
 
     pub(crate) fn home(&mut self, ui: &AppWindow) {

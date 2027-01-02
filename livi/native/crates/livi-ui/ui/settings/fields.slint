@@ -460,7 +460,7 @@ export component SliderBody inherits VerticalLayout {
 
     alignment: center;
     spacing: 8px;
-    if Amber.illustrated(root.title) && Theme.dark && !Ui.compact: Rectangle {
+    if Amber.illustrated(root.title) && Theme.dark && !Theme.cic && !Ui.compact: Rectangle {
         height: Ui.height * 0.24;
         Image {
             width: parent.height * 1.75;

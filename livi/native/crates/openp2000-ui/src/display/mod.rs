@@ -13,6 +13,8 @@ pub mod touch;
 pub mod picture_mark;
 pub mod notice;
 pub mod art;
+/// The car's look, or another by OPENP2000_LOOK.
+pub mod look;
 /// The owner's own pictures of the car, from the web interface.
 pub mod home_picture;
 pub mod banner;

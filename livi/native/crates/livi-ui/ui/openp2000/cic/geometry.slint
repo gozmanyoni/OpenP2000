@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// The CIC look: where things are on 1280x480. The bitmaps (openp2000-ui/art/cic.py) are drawn to
+// the same numbers. Measured on the main menu in BMW UK's 2008 leaflet on the system.
+
+export global Cic {
+    // The main menu: the emblem on the arc, and eight rows right of it.
+    out property <length> emblem-x: 401px;
+    out property <length> emblem-y: 268px;
+    out property <length> emblem-r: 80px;
+    out property <length> row-y: 76px;
+    out property <length> row-h: 48px;
+    out property <length> band-x: 412px;
+    out property <length> frame-x: 522px;
+    out property <length> text-x: 566px;
+    out property <length> title-x: 464px;
+    // The frame ends this far from the right edge, at most this wide.
+    out property <length> frame-end: 82px;
+    // The header: the status box at its right.
+    out property <length> status-w: 424px;
+    out property <length> status-end: 46px;
+    out property <length> status-h: 40px;
+
+    out property <color> silver: #e6e2dc;
+    out property <color> box: #050405;
+    out property <color> box-edge: #2b2729;
+    // The band behind the row under the knob.
+    out property <brush> band: @linear-gradient(180deg, #353133, #1d1a1c 45%, #141213);
+    out property <brush> header: @linear-gradient(180deg, #2a2729, #141213);
+}

@@ -46,7 +46,7 @@ mod run_tests;
 mod services;
 
 use openp2000_cars::{decoder as cardata, profile as car_profile};
-use display::{artwork, home_picture, notice, picture_mark, spinner, touch};
+use display::{artwork, home_picture, look, notice, picture_mark, spinner, touch};
 use services::{clock, core_link, core_state, frame_log, night, night_wire, env, mcu, trace};
 use features::media::{bind as media_ui, checks as media_checks, demo as media_demo, menu as media};
 use features::phone::{connecting, pairing, phones};
@@ -288,11 +288,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Where the gauges have no place beside the phone they are a page of Vehicle.
     drives_setting::set_gauges_page(!size.get_gauges_beside());
     // The look is the car's, whatever the size.
-    let style = car_profile::current().style;
+    let style = look::current();
     let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
     if style.flat {
         theme.set_flat(true);
         set_font(&ui);
+    }
+    if style.cic {
+        look::set_cic(&ui);
     }
     if let Some(background) = style.background {
         theme.set_background_override(colour(background));
@@ -356,6 +359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         touch.set_matrix(touch_panel::load().matrix());
     }
     let controller = Rc::new(RefCell::new(Controller::new()));
+    ui.set_home_audio(dsp_eq::available());
     trace::mark("Controller::new (settings schema)");
     if !checking && Controller::demo_state().is_some() {
         controller.borrow_mut().follow_core_state(&ui);
