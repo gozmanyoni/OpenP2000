@@ -84,6 +84,7 @@ impl Controller {
             engine,
             blower,
             boost,
+            faults: telemetry_setting::offers().faults,
         }
     }
 
