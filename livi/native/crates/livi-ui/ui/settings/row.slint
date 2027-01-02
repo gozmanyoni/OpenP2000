@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { GlowRow } from "../openp2000/themes/arc-modern/glow.slint";
+import { RowGlow } from "../openp2000/pieces.slint";
 import { Icons, Theme, Ui } from "../theme.slint";
 import { Metrics } from "metrics.slint";
 import { Switch, Slider } from "controls.slint";
@@ -125,7 +125,7 @@ export component RowFrame inherits Rectangle {
         background: !root.highlighted ? transparent : touch.pressed ? Theme.row-edge-pressed : Theme.row-edge;
     }
     opacity: root.enabled ? 1 : 0.45;
-    if Theme.style.glow && root.highlighted: GlowRow { }
+    if Theme.style.glow && root.highlighted: RowGlow { }
 
     Rectangle {
         // Only the small panel's: the wide one's tint is in Theme.row-pressed.

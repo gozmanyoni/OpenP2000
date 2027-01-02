@@ -26,7 +26,7 @@ set -- docker run --rm --network none \
     -v "$repo/firmware/extracted/rootfs/1659688843/rootfs:/vendor-root:ro" \
     -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
     -e "OPENP2000_VERSION=$openp2000_version" -e "OPENP2000_BUILD_SHA=$build_sha" -e "OPENP2000_BUILD_DATE=$build_date" \
-    -e "OPENP2000_SOURCE_URL=$openp2000_source_url" \
+    -e "OPENP2000_SOURCE_URL=$openp2000_source_url" -e "OPENP2000_BUILD_CAR=${OPENP2000_BUILD_CAR:-}" \
     -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src
 case "$mode" in
     ui)

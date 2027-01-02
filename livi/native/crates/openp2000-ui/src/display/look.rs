@@ -53,3 +53,55 @@ fn named_accent() -> Option<slint::Color> {
     }
     colour
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Look;
+    use std::path::{Path, PathBuf};
+
+    fn files(dir: &Path, ending: &str, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, ending, found);
+            } else if path.extension().is_some_and(|e| e == ending) {
+                found.push(path);
+            }
+        }
+    }
+
+    /// The lines of `dir`'s files, without comments, that `bad` is true for; not in `but`.
+    fn lines(dir: &str, ending: &str, but: &[&str], bad: impl Fn(&str) -> bool) -> Vec<String> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        let mut all = vec![];
+        files(&dir, ending, &mut all);
+        assert!(all.len() > 10, "{}", dir.display());
+        let mut found = vec![];
+        for path in all {
+            let name = path.strip_prefix(&dir).unwrap().to_str().unwrap();
+            if but.iter().any(|b| name.starts_with(b)) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code = |l: &&str| !l.trim_start().starts_with("//");
+            found.extend(text.lines().filter(code).filter(|l| bad(l)).map(|l| format!("{name}: {}", l.trim())));
+        }
+        found
+    }
+
+    /// Shared code asks `Theme.style` what to draw, never which theme it is. Only the files that
+    /// choose between the themes know them (livi-ui/ui/openp2000/themes/README.md).
+    #[test]
+    fn shared_code_names_no_theme() {
+        let but = ["openp2000/themes/", "openp2000/parts.slint", "openp2000/pieces.slint"];
+        let slint = lines("../livi-ui/ui", "slint", &but, |line| {
+            line.contains("ThemeName.") || line.contains("themes/") && !line.contains("themes/all.slint")
+        });
+        assert!(slint.is_empty(), "{slint:#?}");
+        let but = ["display/look.rs", "display/art.rs", "checks/"];
+        let rust = lines("src", "rs", &but, |line| {
+            Look::ALL.iter().any(|look| line.contains(&format!("Look::{look:?}")) || line.contains(&format!("ThemeName::{look:?}")))
+        });
+        assert!(rust.is_empty(), "{rust:#?}");
+    }
+}

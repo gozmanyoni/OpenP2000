@@ -10,7 +10,7 @@ import { Slider, SliderGrab } from "controls.slint";
 import { ToolButton } from "actions.slint";
 import { Focus, FocusZone } from "../focus.slint";
 import { LevelForm } from "../openp2000/style.slint";
-import { Dial } from "../openp2000/themes/arc/dial.slint";
+import { LevelDial } from "../openp2000/pieces.slint";
 
 export struct PickData {
     label: string,
@@ -472,7 +472,7 @@ export component SliderBody inherits VerticalLayout {
             source: Amber.illustration(root.title);
         }
     }
-    if Theme.style.level == LevelForm.dial: Dial {
+    if Theme.style.level == LevelForm.dial: LevelDial {
         focused: root.focused;
         level: root.level;
         text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;

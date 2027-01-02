@@ -20,6 +20,11 @@ the car's profile (`openp2000-cars`, `look`).
   change in them.
 - `../parts.slint` picks between whole parts (Home, a question, the setup, the left side), for a theme
   that draws its own. They have the same properties and callbacks, so the program does not notice.
+- `../pieces.slint` does the same for small parts (a header's band, the clock's box, a level's dial).
+  These two are the only shared screens that know a theme; a unit test fails if another one names one.
+- What the car has is not the theme's: `Ui.touch` says whether there is a touch panel.
+- A build for one car (`OPENP2000_BUILD_CAR`, set by the release build) has only the baked pictures of
+  themes that fit its screen.
 - `openp2000-cars/src/look.rs` has what the program must know: the name, the colours, the screen sizes it
   is drawn for, and whether pages start on their first row.
 

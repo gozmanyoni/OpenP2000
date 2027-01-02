@@ -141,6 +141,8 @@ export global Ui {
     // The gauges' panel beside the phone and on Home is a layer of the display, which telemetry.rs
     // draws for this size only; elsewhere they are a page (gauges.slint).
     out property <bool> gauges-beside: width == 1280px && height == 480px;
+    // The car has a touch panel.
+    in property <bool> touch;
     // The content's distance from the left and right edge, the top row's height, its text,
     // and what Home takes of it at the right.
     out property <length> margin: compact ? 12px : 24px;

@@ -50,6 +50,8 @@ slint = { workspace = true, features = [
 ] }
 
 [build-dependencies]
+livi-core-proto.workspace = true
+openp2000-cars.workspace = true
 slint-build.workspace = true
 
 [lints]

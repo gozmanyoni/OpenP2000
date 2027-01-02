@@ -462,7 +462,7 @@ LIVISHORT=$SHORT; [ -z "$LIVI_DIR" ] || LIVISHORT=$(printf %.8s "$FORK")
 mkdir -p "$STUB/firmware/extracted/rootfs/1659688843/rootfs"
 export OPENP2000_SOURCE="$L" OPENP2000_P2000_REPO="$STUB" OPENP2000_BUILD="$LB" OPENP2000_VERSION="$FULL" \
 	OPENP2000_BUILD_SHA="$LIVISHORT" OPENP2000_BUILD_DATE="$DATE" OPENP2000_SOURCE_URL="$SOURCE_URL"
-run livi-ui sh "$L/platform/p2000/build.sh" ui
+run livi-ui env OPENP2000_BUILD_CAR="$CAR" sh "$L/platform/p2000/build.sh" ui
 run livi-app env OPENP2000_STICK_ROOT="$WORK/root-pass1/p2000-root.sqsh" sh "$L/platform/p2000/build.sh" app
 LA=$WORK/livi-artifacts
 mkdir -p "$LA/openp2000-app"

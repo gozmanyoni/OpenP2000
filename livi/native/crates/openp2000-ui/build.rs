@@ -105,7 +105,26 @@ fn font_weights(assets: &std::path::Path) -> [i32; 3] {
     weights
 }
 
+/// The themes whose baked pictures go in, as `cfg(theme_art = "KEY")`: with `OPENP2000_BUILD_CAR`
+/// those that fit this car's screen, else all.
+fn theme_art() {
+    const CAR: &str = "OPENP2000_BUILD_CAR";
+    println!("cargo:rerun-if-env-changed={CAR}");
+    println!("cargo::rustc-check-cfg=cfg(theme_art, values(any()))");
+    let name = std::env::var(CAR).unwrap_or_default();
+    let panel = (!name.is_empty()).then(|| {
+        let car = livi_core_proto::car::Car::parse(&name).unwrap_or_else(|| panic!("{CAR}={name}: no such car"));
+        car.panel()
+    });
+    for look in openp2000_cars::look::Look::ALL {
+        if panel.is_none_or(|(w, h)| look.fits(w as u32, h as u32)) {
+            println!("cargo::rustc-cfg=theme_art=\"{}\"", look.key());
+        }
+    }
+}
+
 fn main() {
+    theme_art();
     slint_build::compile("../livi-ui/ui/app.slint").unwrap();
 
     let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../livi-ui/ui/icons");
