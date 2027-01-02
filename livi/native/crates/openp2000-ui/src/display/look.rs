@@ -11,6 +11,7 @@ use livi_ui_model::settings::look::Look;
 const fn weights(look: Look) -> [i32; 3] {
     match look {
         Look::Arc => [500; 3],
+        Look::ArcModern => [400, 400, 500],
         // (theme.slint's; Flat has its font's own)
         Look::Amber | Look::Flat => [500, 600, 700],
     }
@@ -22,6 +23,7 @@ pub(crate) fn apply(ui: &AppWindow, look: Look) {
         Look::Amber => ThemeName::Amber,
         Look::Flat => ThemeName::Flat,
         Look::Arc => ThemeName::Arc,
+        Look::ArcModern => ThemeName::ArcModern,
     });
     if look == Look::Flat {
         set_font(ui);

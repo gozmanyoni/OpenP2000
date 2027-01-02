@@ -4,6 +4,8 @@
 // Arc: where things are on 1280x480. The bitmaps (openp2000-ui/art/arc.py) are drawn to
 // the same numbers. Measured on the main menu in BMW UK's 2008 leaflet on the system.
 
+import { Theme } from "../../../theme.slint";
+
 export global Arc {
     // The main menu: the emblem on the arc, and eight rows right of it.
     out property <length> emblem-x: 401px;
@@ -36,7 +38,7 @@ export global Arc {
     out property <length> status-end: 46px;
     out property <length> status-h: 40px;
 
-    out property <color> silver: #e6e2dc;
+    out property <color> silver: Theme.style.glow ? #dfe1e5 : #e6e2dc;
     out property <color> box: #050405;
     out property <color> box-edge: #2b2729;
     // The band behind the row under the knob.
@@ -59,4 +61,6 @@ export global ArcArt {
     in property <image> dial;
     in property <image> menu;
     in property <image> audio;
+    // The band of the row under the knob, where the theme has one (Theme.style.glow).
+    in property <image> glow;
 }

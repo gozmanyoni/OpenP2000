@@ -10,8 +10,8 @@ export component ArcBand inherits Rectangle {
     // The knob is on Back; how wide that is with the title.
     in property <bool> back-lit;
     in property <length> back-w;
-    background: Arc.header;
-    Rectangle {
+    background: Theme.style.glow ? transparent : Arc.header;
+    if !Theme.style.glow: Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: #4a423d;

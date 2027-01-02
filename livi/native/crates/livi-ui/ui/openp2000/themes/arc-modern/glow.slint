@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// The row under the knob where `Theme.style.glow` is set: a band of light, behind the row's text.
+
+import { ArcArt } from "../arc/geometry.slint";
+
+export component GlowRow inherits Rectangle {
+    Image {
+        width: parent.width;
+        height: parent.height;
+        // (only its middle is stretched: openp2000-ui's `set_theme_art`)
+        source: ArcArt.glow;
+        image-fit: fill;
+    }
+}

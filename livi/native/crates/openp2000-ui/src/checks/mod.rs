@@ -212,7 +212,7 @@ pub(crate) fn check(
     if !car::current().touch() {
         no_touch_checks(ui, c);
     }
-    if look_setting::current() == look_setting::Look::Arc {
+    if look_setting::current().has_arc() {
         arc_checks(ui, c, &mut capture)?;
     }
     phone_name_checks(ui, c, &mut capture)?;

@@ -182,6 +182,12 @@ pub(crate) static BAKED_SVG: &[(&str, &[u8])] = &[
     ("arc-rail-blue", omart!("../../art/svg-arc-rail-blue.omart")),
     ("arc-rail-silver", omart!("../../art/svg-arc-rail-silver.omart")),
     ("arc-dial", omart!("../../art/svg-arc-dial.omart")),
+    ("arc-modern-main-media", omart!("../../art/svg-arc-modern-main-media.omart")),
+    ("arc-modern-main-phone", omart!("../../art/svg-arc-modern-main-phone.omart")),
+    ("arc-modern-main-car", omart!("../../art/svg-arc-modern-main-car.omart")),
+    ("arc-modern-rail", omart!("../../art/svg-arc-modern-rail.omart")),
+    ("arc-modern-dial", omart!("../../art/svg-arc-modern-dial.omart")),
+    ("arc-modern-glow", omart!("../../art/svg-arc-modern-glow.omart")),
 ];
 
 /// Baked art that Home shows: what the start-up reads ahead.
@@ -189,6 +195,7 @@ fn on_home(look: Look) -> &'static [&'static str] {
     match look {
         Look::Amber | Look::Flat => &["emblem"],
         Look::Arc => &["arc-main", "arc-main-blue"],
+        Look::ArcModern => &["arc-modern-main-phone", "arc-modern-main-media", "arc-modern-glow"],
     }
 }
 
@@ -225,6 +232,13 @@ pub(crate) fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
         ArtJob { name: "arc-rail-blue", svg: include_bytes!("../../../livi-ui/ui/assets/arc/rail-blue.svg"), width: 164, height: 480 },
         ArtJob { name: "arc-rail-silver", svg: include_bytes!("../../../livi-ui/ui/assets/arc/rail-silver.svg"), width: 164, height: 480 },
         ArtJob { name: "arc-dial", svg: include_bytes!("../../../livi-ui/ui/assets/arc/dial.svg"), width: 400, height: 360 },
+        // Arc Modern's (art/arc_modern.py).
+        ArtJob { name: "arc-modern-main-media", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/main-media.svg"), width: 560, height: 480 },
+        ArtJob { name: "arc-modern-main-phone", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/main-phone.svg"), width: 560, height: 480 },
+        ArtJob { name: "arc-modern-main-car", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/main-car.svg"), width: 560, height: 480 },
+        ArtJob { name: "arc-modern-rail", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/rail.svg"), width: 164, height: 480 },
+        ArtJob { name: "arc-modern-dial", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/dial.svg"), width: 400, height: 360 },
+        ArtJob { name: "arc-modern-glow", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/glow.svg"), width: 240, height: 46 },
     ]
 }
 
@@ -259,21 +273,36 @@ pub(crate) fn prerender_art(ui: &AppWindow) {
     }
 }
 
-/// The pictures only this theme has.
+/// The pictures only this theme has. Arc Modern's go where Arc's do, as the parts are the same.
 pub(crate) fn set_theme_art(ui: &AppWindow, look: Look) {
-    if look != Look::Arc {
+    if !look.has_arc() {
         return;
     }
     let art = ui.global::<ArcArt>();
     let jobs = art_jobs(ui);
     let image = |name: &str| jobs.iter().find(|j| j.name == name).and_then(art_image).unwrap_or_default();
-    art.set_main(image("arc-main"));
-    art.set_main_blue(image("arc-main-blue"));
-    art.set_main_silver(image("arc-main-silver"));
-    art.set_rail(image("arc-rail"));
-    art.set_rail_blue(image("arc-rail-blue"));
-    art.set_rail_silver(image("arc-rail-silver"));
-    art.set_dial(image("arc-dial"));
+    if look == Look::ArcModern {
+        art.set_main(image("arc-modern-main-media"));
+        art.set_main_blue(image("arc-modern-main-phone"));
+        art.set_main_silver(image("arc-modern-main-car"));
+        let rail = image("arc-modern-rail");
+        art.set_rail(rail.clone());
+        art.set_rail_blue(rail.clone());
+        art.set_rail_silver(rail);
+        art.set_dial(image("arc-modern-dial"));
+        // Its ends and lines stay as they are, whatever the row's size.
+        let mut glow = image("arc-modern-glow");
+        glow.set_nine_slice_edges(3, 92, 3, 72);
+        art.set_glow(glow);
+    } else {
+        art.set_main(image("arc-main"));
+        art.set_main_blue(image("arc-main-blue"));
+        art.set_main_silver(image("arc-main-silver"));
+        art.set_rail(image("arc-rail"));
+        art.set_rail_blue(image("arc-rail-blue"));
+        art.set_rail_silver(image("arc-rail-silver"));
+        art.set_dial(image("arc-dial"));
+    }
     art.set_menu(slint::Image::load_from_svg_data(include_bytes!("../../../livi-ui/ui/assets/arc/menu.svg")).unwrap_or_default());
     art.set_audio(icon("VolumeUpOutlined"));
 }

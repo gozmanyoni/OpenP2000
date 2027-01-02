@@ -10,6 +10,7 @@ import { Focus, FocusZone } from "../../../focus.slint";
 import { HomeTile } from "../../home.slint";
 import { Arc, ArcArt } from "geometry.slint";
 import { Tether } from "tether.slint";
+import { GlowRow } from "../arc-modern/glow.slint";
 
 component MenuRow inherits Rectangle {
     in property <string> label;
@@ -20,21 +21,34 @@ component MenuRow inherits Rectangle {
     property <bool> lit: root.selected || touch.pressed;
     height: Arc.row-h;
     opacity: root.available ? 1 : 0.45;
-    Rectangle {
+    if !Theme.style.glow: Rectangle {
         x: Arc.under;
         y: parent.height - 1px;
         width: root.width - self.x - 24px;
         height: 1px;
         background: Arc.line;
     }
-    if root.lit: Rectangle {
+    if Theme.style.glow: Rectangle {
+        x: Arc.frame-x;
+        y: parent.height - 1px;
+        width: min(380px, root.width - self.x);
+        height: 1px;
+        background: @linear-gradient(90deg, #85888e, #5d6066 55%, #00000000);
+    }
+    if root.lit && Theme.style.glow: GlowRow {
+        x: Arc.frame-x;
+        y: 1px;
+        width: root.width - self.x - 40px;
+        height: parent.height - 2px;
+    }
+    if root.lit && !Theme.style.glow: Rectangle {
         x: Arc.under;
         y: 1px;
         width: root.width - self.x;
         height: parent.height - 2px;
         background: Arc.band;
     }
-    if root.lit: Rectangle {
+    if root.lit && !Theme.style.glow: Rectangle {
         x: Arc.frame-x;
         y: 1px;
         width: root.width - self.x - Arc.frame-end;
@@ -85,6 +99,9 @@ export component ArcHome inherits Rectangle {
     property <bool> on: root.at >= 0 && root.at < root.tiles.length;
     property <HomeTile> tile: root.on ? root.tiles[root.at] : HomeTile.phone;
 
+    property <image> side: root.tile == HomeTile.phone || root.tile == HomeTile.connections ? ArcArt.main-blue
+        : root.tile == HomeTile.vehicle || root.tile == HomeTile.settings ? ArcArt.main-silver : ArcArt.main;
+
     pure function label(tile: HomeTile) -> string {
         return tile == HomeTile.phone ? root.phone-name
             : tile == HomeTile.media ? "Multimedia"
@@ -101,7 +118,13 @@ export component ArcHome inherits Rectangle {
         width: root.room;
         height: root.height;
         clip: true;
-        Rectangle {
+        // (without holes and with nothing running on under it: first, and copied)
+        if Theme.style.glow: Image {
+            x: 0px;
+            y: 0px;
+            source: root.side;
+        }
+        if !Theme.style.glow: Rectangle {
             x: Arc.under;
             y: 0px;
             width: parent.width - self.x;
@@ -142,11 +165,10 @@ export component ArcHome inherits Rectangle {
             open => { root.open(tile); }
         }
         // (over the header and the rows, which run on under the arc)
-        Image {
+        if !Theme.style.glow: Image {
             x: 0px;
             y: 0px;
-            source: root.tile == HomeTile.phone || root.tile == HomeTile.connections ? ArcArt.main-blue
-                : root.tile == HomeTile.vehicle || root.tile == HomeTile.settings ? ArcArt.main-silver : ArcArt.main;
+            source: root.side;
         }
         if root.on: Tether {
             knob-x: Arc.emblem-x;

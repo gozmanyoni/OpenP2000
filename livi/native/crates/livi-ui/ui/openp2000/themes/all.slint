@@ -8,13 +8,15 @@ import { Style } from "../style.slint";
 import { AmberStyle } from "amber/style.slint";
 import { FlatStyle } from "flat/style.slint";
 import { ArcStyle } from "arc/style.slint";
+import { ArcModernStyle } from "arc-modern/style.slint";
 
-export enum ThemeName { amber, flat, arc }
+export enum ThemeName { amber, flat, arc, arc-modern }
 
 export global Themes {
     public pure function style(name: ThemeName) -> Style {
         return name == ThemeName.flat ? FlatStyle.style
             : name == ThemeName.arc ? ArcStyle.style
+            : name == ThemeName.arc-modern ? ArcModernStyle.style
             : AmberStyle.style;
     }
 }

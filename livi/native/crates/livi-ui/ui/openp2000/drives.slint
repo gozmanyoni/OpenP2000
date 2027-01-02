@@ -10,6 +10,7 @@
 // the places it needs from `DrivesLayout`.
 import { Theme, Ui } from "../theme.slint";
 import { KnobRow } from "style.slint";
+import { GlowRow } from "themes/arc-modern/glow.slint";
 import { PageHeader } from "top_bar.slint";
 import { TileFace } from "tile.slint";
 import { GaugesView } from "gauges.slint";
@@ -162,7 +163,8 @@ component DriveList inherits Rectangle {
         height: DrivesLayout.row-h;
         background: self.chosen && !Theme.flat && !Theme.framed ? @linear-gradient(90deg, Colours.fade, Theme.background) : transparent;
         if item.chosen && Theme.flat: TileFace { lit: true; line: Ui.compact ? 2px : 3px; }
-        if item.chosen && Theme.framed: Rectangle { border-width: Theme.style.frame; border-color: Theme.primary; border-radius: Theme.corner(0px); }
+        if item.chosen && Theme.style.glow: GlowRow { }
+        if item.chosen && Theme.framed && !Theme.style.glow: Rectangle { border-width: Theme.style.frame; border-color: Theme.primary; border-radius: Theme.corner(0px); }
         if item.chosen && !Theme.flat && !Theme.framed: Rectangle { x: 0px; y: 2px; width: Ui.compact ? 3px : 5px; height: parent.height - 4px; background: Theme.primary; }
         Line { x: root.pad; width: parent.width * 0.66 - self.x; base: item.base; size: root.size; text: row.label; font-weight: item.chosen && Theme.style.bold ? 700 : 500; }
         Line { x: parent.width * 0.66; width: parent.width - self.x - (Ui.compact ? 22px : Theme.style.arrows ? 44px : 16px); base: item.base; size: root.size * 0.92; text: row.value; color: item.chosen ? Theme.text : Colours.dim; horizontal-alignment: right; }

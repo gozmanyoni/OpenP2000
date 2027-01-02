@@ -9,6 +9,7 @@ the car's profile (`openp2000-cars`, `look`).
 | `amber` | every screen; the BMW's default | OpenP2000 |
 | `flat` | every screen; the PCM 3.0's default | Thomas Hack |
 | `arc` | 1280x480 | Rob (rlcodi) |
+| `arc-modern` | 1280x480 | OpenP2000, on Rob's `arc`: its parts and order, other pictures and light |
 
 ## How it works
 
@@ -29,7 +30,7 @@ the car's profile (`openp2000-cars`, `look`).
    place (`openp2000-ui/src/display/look.rs`).
 3. Only if values are not enough: parts of its own in the folder, chosen in `../parts.slint`. If a page
    needs to know something new, add a value to `Style` and give every theme one. Do not ask for the name.
-4. Pictures: a script that draws them (`openp2000-ui/art/arc.py` is an example), their SVGs in
+4. Pictures: a script that draws them (`openp2000-ui/art/arc.py` and `arc_modern.py` are examples), their SVGs in
    `ui/assets/NAME`, a line each in `art.rs` and in `openp2000-ui/art/svg-sources.sha256`, then
    `sh platform/p2000/build.sh art`.
 

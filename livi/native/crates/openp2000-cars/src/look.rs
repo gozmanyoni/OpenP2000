@@ -16,10 +16,12 @@ pub enum Look {
     Flat,
     /// Rob's (rlcodi): a list beside an arc, after the menus of the BMW's own CIC. 1280x480.
     Arc,
+    /// Arc in black and graphite, with a band of light for the row under the knob. 1280x480.
+    ArcModern,
 }
 
 impl Look {
-    pub const ALL: [Self; 3] = [Self::Amber, Self::Flat, Self::Arc];
+    pub const ALL: [Self; 4] = [Self::Amber, Self::Flat, Self::Arc, Self::ArcModern];
 
     /// In files and variables.
     pub fn key(self) -> &'static str {
@@ -27,6 +29,7 @@ impl Look {
             Self::Amber => "amber",
             Self::Flat => "flat",
             Self::Arc => "arc",
+            Self::ArcModern => "arc-modern",
         }
     }
 
@@ -36,6 +39,7 @@ impl Look {
             Self::Amber => "Amber",
             Self::Flat => "Flat",
             Self::Arc => "Arc",
+            Self::ArcModern => "Arc Modern",
         }
     }
 
@@ -47,7 +51,7 @@ impl Look {
     pub fn fits(self, width: u32, height: u32) -> bool {
         match self {
             Self::Amber | Self::Flat => true,
-            Self::Arc => (width, height) == (1280, 480),
+            Self::Arc | Self::ArcModern => (width, height) == (1280, 480),
         }
     }
 
@@ -57,6 +61,7 @@ impl Look {
             Self::Amber => None,
             Self::Flat => Some([0x0e, 0x0e, 0x12]),
             Self::Arc => Some([0x0c, 0x0a, 0x0b]),
+            Self::ArcModern => Some([0, 0, 0]),
         }
     }
 
@@ -66,19 +71,25 @@ impl Look {
             Self::Amber => None,
             Self::Flat => Some([0xf0, 0x38, 0x32]),
             Self::Arc => Some([0xe8, 0x5a, 0x38]),
+            Self::ArcModern => Some([0xff, 0x5f, 0x1f]),
         }
+    }
+
+    /// Whether it has Arc's parts (`livi-ui/ui/openp2000/themes/arc`).
+    pub fn has_arc(self) -> bool {
+        matches!(self, Self::Arc | Self::ArcModern)
     }
 
     /// A page starts with the knob on its first row (a list of choices on the one that is set)
     /// and the way back leads to the row it was left on; else a page starts on Back. Small
     /// screens have that order with every theme.
     pub fn starts_on_rows(self) -> bool {
-        self == Self::Arc
+        self.has_arc()
     }
 
     /// How many letters fit in one row of a list, where that is fewer than usual.
     pub fn row_letters(self) -> Option<usize> {
-        (self == Self::Arc).then_some(68)
+        self.has_arc().then_some(68)
     }
 }
 

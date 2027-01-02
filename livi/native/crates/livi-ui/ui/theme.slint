@@ -34,15 +34,14 @@ export global Theme {
     out property <Style> style: Themes.style(name);
     // Buttons and switches are flat tiles (tile.slint); the row under the knob is as one that is off.
     out property <bool> flat: style.tiles;
-    // The row or button under the knob has a frame, on a dark band.
+    // The row or button under the knob has a frame, on a band of the theme's.
     out property <bool> framed: style.frame > 0px;
-    property <brush> band: @linear-gradient(180deg, #353133, #1d1a1c 45%, #141213);
     // The corner of a part that has `own` unless the theme says otherwise.
     public pure function corner(own: length) -> length {
         return style.corner < 0px ? own : style.corner;
     }
     out property <color> selection-edge: flat ? transparent : primary;
-    out property <brush> selection: framed ? band : flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
+    out property <brush> selection: framed ? style.band : flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
     out property <brush> panel: dark ? #151517 : #ffffff;
     out property <brush> backdrop: background;
     out property <color> hairline: !style.rules ? transparent : text.with-alpha(dark ? 0.08 : 0.1);

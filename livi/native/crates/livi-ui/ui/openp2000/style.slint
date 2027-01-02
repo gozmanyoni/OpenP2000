@@ -31,6 +31,11 @@ export struct Style {
     tiles: bool,
     // The frame round the row or button under the knob; 0: that row is a gradient, or a tile.
     frame: length,
+    // That row is a band of light between two lines instead (themes/arc-modern/glow.slint), and Arc's
+    // parts have light and thin lines where they had frames and boxes.
+    glow: bool,
+    // The ground of a framed button under the knob.
+    band: brush,
     // Corners; below 0: each part's own.
     corner: length,
     // Cover pictures have square corners.

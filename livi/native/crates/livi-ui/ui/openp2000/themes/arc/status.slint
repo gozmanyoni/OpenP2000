@@ -30,11 +30,30 @@ export component StatusBox inherits Rectangle {
     property <int> links: (root.phone ? 1 : 0) + (root.bluetooth ? 1 : 0) + (root.usb ? 1 : 0);
     width: root.room < 1000px ? 250px : Arc.status-w;
     height: Arc.status-h;
-    background: Arc.box;
-    border-width: 1px;
+    background: Theme.style.glow ? transparent : Arc.box;
+    border-width: Theme.style.glow ? 0px : 1px;
     border-color: Arc.box-edge;
-    Text {
+    // A line that comes down from the top, turns under the clock and fades out.
+    if Theme.style.glow: Path {
+        x: -12px;
+        y: -8px;
+        width: 34px;
+        height: 48px;
+        viewbox-width: 34;
+        viewbox-height: 48;
+        stroke: Arc.silver;
+        stroke-width: 2px;
+        commands: "M 2 0 L 18 41 Q 20 46 26 46 L 34 46";
+    }
+    if Theme.style.glow: Rectangle {
         x: 22px;
+        y: 37px;
+        width: root.width - self.x;
+        height: 2px;
+        background: @linear-gradient(90deg, #dfe1e5, #75787e 45%, #00000000);
+    }
+    Text {
+        x: Theme.style.glow ? 34px : 22px;
         height: parent.height;
         text: root.clock;
         color: Theme.text;

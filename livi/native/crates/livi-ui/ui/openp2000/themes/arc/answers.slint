@@ -5,6 +5,7 @@
 
 import { Theme } from "../../../theme.slint";
 import { Arc } from "geometry.slint";
+import { GlowRow } from "../arc-modern/glow.slint";
 
 export component Answer inherits Rectangle {
     in property <string> text;
@@ -14,7 +15,8 @@ export component Answer inherits Rectangle {
     callback clicked();
     height: Arc.row-h;
     opacity: root.enabled ? 1 : 0.45;
-    if root.focused || touch.pressed: Rectangle {
+    if (root.focused || touch.pressed) && Theme.style.glow: GlowRow { }
+    if (root.focused || touch.pressed) && !Theme.style.glow: Rectangle {
         border-width: 3px;
         border-color: Theme.primary;
         border-radius: 3px;

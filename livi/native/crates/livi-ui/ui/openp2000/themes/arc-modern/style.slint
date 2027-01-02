@@ -1,0 +1,19 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc Modern, for 1280x480: Arc (../arc, by Rob, rlcodi) in black and graphite, with a band of light
+// for the row under the knob. It has Arc's parts, places and order; the pictures are its own.
+
+import { HeaderForm, HomeForm, LevelForm, Style } from "../../style.slint";
+
+export global ArcModernStyle {
+    out property <Style> style: {
+        home: HomeForm.list, header: HeaderForm.band, level: LevelForm.dial,
+        answer-rows: true, side: 164px, home-more: true, tone: true,
+        tiles: false, frame: 2px, glow: true, band: @linear-gradient(180deg, #7d2207, #431204 55%, #a8380b),
+        corner: 2px, square-covers: true,
+        bold: false, rules: false, arrows: false, ticks: true, pictures: false, icons: 0.8,
+        row: 48px, row-font: 28px, page-gap: 20px, text-min: 20px,
+    };
+}
