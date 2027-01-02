@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
+import { Style } from "openp2000/style.slint";
+import { Themes, ThemeName } from "openp2000/themes/all.slint";
+
 export global Theme {
     // OpenP2000 (fork only): a platform with a font of its own names it here.
     in property <string> font: "Roboto";
@@ -25,26 +28,33 @@ export global Theme {
     out property <color> highlight: highlight-override.alpha > 0 ? highlight-override : (dark ? #ff922f : #ae441d);
     out property <color> divider: dark ? #a7abb24a : #0000001f;
     in property <bool> motion: true;
-    // OpenP2000 (fork only): the look, whatever the screen's size (that is Ui.compact). Set: flat
-    // grey tiles with a line under what is lit (tile.slint), after Porsche's newer PCM; the row
-    // under the knob is as a button that is off, without an edge. Else amber's gradients and
-    // frames. The platform sets it for the car (livi-core-proto's `Car::flat`).
-    in property <bool> flat;
+    // OpenP2000 (fork only): the theme, whatever the screen's size (that is Ui.compact). What it
+    // decides is in openp2000/style.slint; the pages ask for that, not for its name.
+    in property <ThemeName> name;
+    out property <Style> style: Themes.style(name);
+    // Buttons and switches are flat tiles (tile.slint); the row under the knob is as one that is off.
+    out property <bool> flat: style.tiles;
+    // The row or button under the knob has a frame, on a band of the theme's.
+    out property <bool> framed: style.frame > 0px;
+    // The corner of a part that has `own` unless the theme says otherwise.
+    public pure function corner(own: length) -> length {
+        return style.corner < 0px ? own : style.corner;
+    }
     out property <color> selection-edge: flat ? transparent : primary;
-    out property <brush> selection: flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
+    out property <brush> selection: framed ? style.band : flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
     out property <brush> panel: dark ? #151517 : #ffffff;
     out property <brush> backdrop: background;
-    out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
-    out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);
+    out property <color> hairline: !style.rules ? transparent : text.with-alpha(dark ? 0.08 : 0.1);
+    out property <color> icon-dim: text.with-alpha(dark ? style.icons : 0.6);
     // The row under the knob: `selection` with the text's colour at `tint`
     // over it, mixed here so that the row is painted once and not twice.
     pure function tinted(alpha: float, tint: float) -> color {
         return text.mix(primary, tint / (tint + alpha * (1 - tint))).with-alpha(tint + alpha * (1 - tint));
     }
-    out property <brush> row: flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
-    out property <brush> row-pressed: flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
-    out property <color> row-edge: flat ? selection-edge : tinted(1, 0.07);
-    out property <color> row-edge-pressed: flat ? selection-edge : tinted(1, 0.1);
+    out property <brush> row: framed ? transparent : flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
+    out property <brush> row-pressed: framed ? transparent : flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
+    out property <color> row-edge: framed ? transparent : flat ? selection-edge : tinted(1, 0.07);
+    out property <color> row-edge-pressed: framed ? transparent : flat ? selection-edge : tinted(1, 0.1);
     out property <color> lit-pressed: text.with-alpha(0.1);
     out property <color> surface: dark ? #ffffff0f : #0000000f;
     out property <color> button: dark ? #ffffff29 : #0000001a;
@@ -131,12 +141,16 @@ export global Ui {
     // The gauges' panel beside the phone and on Home is a layer of the display, which telemetry.rs
     // draws for this size only; elsewhere they are a page (gauges.slint).
     out property <bool> gauges-beside: width == 1280px && height == 480px;
+    // The car has a touch panel.
+    in property <bool> touch;
     // The content's distance from the left and right edge, the top row's height, its text,
     // and what Home takes of it at the right.
     out property <length> margin: compact ? 12px : 24px;
     out property <length> top-row: compact ? 36px : 56px;
     out property <length> top-font: compact ? 16px : 27px;
     out property <length> top-right: compact ? 40px : 74px;
+    // What the theme has left of every page but Home and the phone's picture.
+    out property <length> rail: !compact && wide ? Theme.style.side : 0px;
     // The bar at the bottom of Home.
     out property <length> bar: compact ? 54px : 92px;
 }

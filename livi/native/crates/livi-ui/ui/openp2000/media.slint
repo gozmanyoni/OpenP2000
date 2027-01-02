@@ -9,7 +9,7 @@
 
 import { Amber } from "amber.slint";
 import { Icons, Theme, Ui } from "../theme.slint";
-import { Focus } from "../focus.slint";
+import { Focus, FocusZone } from "../focus.slint";
 import { Metrics } from "../settings/metrics.slint";
 import { RowFrame, Chevron } from "../settings/row.slint";
 import { RowButton } from "../settings/actions.slint";
@@ -18,6 +18,7 @@ import { RoundButton, Transport } from "../media_parts.slint";
 import { StationBadge } from "../dab.slint";
 import { Progress } from "../media.slint";
 import { PageHeader } from "top_bar.slint";
+import { HeaderForm, KnobRow } from "style.slint";
 import { TileFace } from "tile.slint";
 
 export enum MediaMenuView { off, list, player, video }
@@ -111,20 +112,23 @@ component CompactNotice inherits Rectangle {
 
 // Larger screens: between the clock and Home.
 component RowNotice inherits Text {
-    x: Ui.width / 2 + 60px;
+    // Where the header has a box for the clock and what plays: two lines up to it.
+    property <bool> short: Theme.style.header == HeaderForm.band;
+    x: root.short ? 240px : Ui.width / 2 + 60px;
     y: 0px;
-    width: Ui.width - Ui.top-right - self.x;
+    width: root.short ? 310px : Ui.width - Ui.top-right - self.x;
     height: Ui.top-row;
     text: MediaMenu.notice;
     color: Theme.primary;
-    font-size: Metrics.row-font * 0.85;
+    font-size: root.short ? 20px : Metrics.row-font * 0.85;
+    wrap: root.short ? word-wrap : no-wrap;
     horizontal-alignment: right;
     vertical-alignment: center;
     overflow: elide;
 }
 
 component MenuList inherits Rectangle {
-    property <bool> pictured: MediaMenu.picture != "" && Theme.dark && root.width > 900px;
+    property <bool> pictured: Theme.style.pictures && MediaMenu.picture != "" && Theme.dark && root.width > 900px;
     property <length> list-w: root.pictured ? root.width * Amber.split : root.width;
     background: Theme.backdrop;
 
@@ -160,6 +164,12 @@ component MenuList inherits Rectangle {
             background: Theme.primary;
         }
     }
+
+    // Where the knob's row is, for a theme that points to it.
+    property <int> at: Focus.zone == FocusZone.main && Focus.main-index > MediaMenu.first && Focus.main-index <= MediaMenu.first + MediaMenu.rows.length ? Focus.main-index - 1 - MediaMenu.first : -1;
+    property <length> line-to: root.at < 0 ? -1px : list.y + (root.at + 0.5) * list.row-h;
+    init => { KnobRow.at = root.line-to; }
+    changed line-to => { KnobRow.at = root.line-to; }
 
     list := Rectangle {
         // Compact: the rows have the rest of the margin in themselves.
@@ -221,7 +231,7 @@ component MenuList inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-alignment: right;
             }
-            if r.opens: Chevron { active: row.lit; }
+            if r.opens && Theme.style.arrows: Chevron { active: row.lit; }
         }
         // The small panel marks what plays with the red line of a lit tile.
         if Theme.flat: Rectangle {
@@ -505,13 +515,13 @@ component MenuPlayer inherits Rectangle {
     if MediaMenu.notice != "": RowNotice {}
 
     cover := Rectangle {
-        x: root.width * 0.065;
+        x: Ui.rail > 0px ? Metrics.pad-x + 0.5rem : root.width * 0.065;
         y: Metrics.pad-top + Metrics.header-h + root.height * 0.035;
         // (336: a cover is no larger, artwork.rs)
         height: min(336px, min(root.height - self.y - root.height * 0.045, root.width * 0.30));
         width: self.height;
         clip: true;
-        border-radius: 10px;
+        border-radius: Theme.style.square-covers ? 0px : 10px;
         border-width: root.has-artwork || (root.station && MediaMenu.initials != "") ? 0px : 1px;
         border-color: Theme.divider;
         if root.has-artwork: Image {

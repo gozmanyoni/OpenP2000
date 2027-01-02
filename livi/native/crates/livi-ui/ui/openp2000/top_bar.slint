@@ -11,6 +11,8 @@
 
 import { Icons, Theme, Ui } from "../theme.slint";
 import { Focus } from "../focus.slint";
+import { HeaderForm } from "style.slint";
+import { HeaderBand, HeaderPlace, HeaderStatus } from "pieces.slint";
 
 // What is connected. As on the unit's original system the symbols are always
 // there, and lit while it is so: a phone in CarPlay or Android Auto, a phone's
@@ -46,7 +48,7 @@ export component WayBack inherits Rectangle {
         width: Ui.compact ? 8px : 14px;
         height: Ui.compact ? 12px : 21px;
         source: @image-url("../icons/TitleBack.svg");
-        colorize: root.lit ? Theme.primary : Theme.text;
+        colorize: root.lit && !Theme.framed ? Theme.primary : Theme.text;
     }
     touch := TouchArea {
         clicked => { root.clicked(); }
@@ -60,9 +62,15 @@ export component PageHeader inherits Rectangle {
     // A red dot before the title: the drive recorder records.
     in property <bool> dot;
     // Where the clock's middle is, if the page is not as wide as the screen.
-    in property <length> clock-x: root.width / 2;
+    in property <length> clock-x: Theme.style.header == HeaderForm.band ? root.width - HeaderPlace.status-end - HeaderPlace.status-width + 30px : root.width / 2;
     callback back();
     height: Ui.top-row;
+    if Theme.style.header == HeaderForm.band: HeaderBand {
+        x: -HeaderPlace.before;
+        width: root.width - self.x;
+        back-lit: root.can-back && way-back.lit;
+        back-w: label.x + min(label.width, label.preferred-width);
+    }
     // Not `if`: the title follows its touch.
     way-back := WayBack {
         visible: root.can-back;
@@ -122,6 +130,8 @@ component Link inherits Image {
 
 export component TopBar inherits Rectangle {
     in property <string> clock;
+    // What plays, for a header that has room for it.
+    in property <string> track;
     // On Home the connections, on the other pages the button.
     in property <bool> on-home;
     in property <bool> home-focused;
@@ -129,7 +139,17 @@ export component TopBar inherits Rectangle {
     property <length> step: Ui.compact ? 21px : 34px;
     property <length> links-x: root.width - (Ui.compact ? 5px : 17px) - 3 * self.step;
     height: Ui.top-row;
-    Text {
+    if Theme.style.header == HeaderForm.band: HeaderStatus {
+        x: root.width - self.width - (root.on-home && root.width < 1000px ? 12px : HeaderPlace.status-end);
+        y: 8px;
+        room: root.width;
+        track: root.track;
+        phone: Links.phone;
+        bluetooth: Links.bluetooth;
+        usb: Links.usb;
+        clock: root.clock;
+    }
+    if Theme.style.header == HeaderForm.plain: Text {
         width: Ui.compact ? 52px : 88px;
         x: (parent.width - self.width) / 2;
         height: parent.height;
@@ -140,22 +160,22 @@ export component TopBar inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    if root.on-home: Link {
+    if root.on-home && Theme.style.header == HeaderForm.plain: Link {
         x: root.links-x;
         source: Icons.link-phone;
         on: Links.phone;
     }
-    if root.on-home: Link {
+    if root.on-home && Theme.style.header == HeaderForm.plain: Link {
         x: root.links-x + root.step;
         source: Icons.bluetooth;
         on: Links.bluetooth;
     }
-    if root.on-home: Link {
+    if root.on-home && Theme.style.header == HeaderForm.plain: Link {
         x: root.links-x + 2 * root.step;
         source: Icons.link-usb;
         on: Links.usb;
     }
-    if !root.on-home: Rectangle {
+    if !root.on-home && Theme.style.header == HeaderForm.plain: Rectangle {
         x: parent.width - self.width;
         width: Ui.margin + (Ui.compact ? 24px : 38px);
         Glyph {

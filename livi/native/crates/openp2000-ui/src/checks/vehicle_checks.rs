@@ -175,7 +175,7 @@ pub(crate) fn drives_checks(
         assert_eq!(ui.get_page(), Page::Home);
         c.borrow_mut().turn_gauges(ui, false);
         assert_eq!(stop(), pages as i32, "backwards begins with the last");
-        touch_at(ui, left + 30.0, ui.global::<Ui>().get_height() * 0.5);
+        touch_at(ui, ui.global::<Ui>().get_rail() + left + 30.0, ui.global::<Ui>().get_height() * 0.5);
         assert_eq!(stop(), 1, "a tap goes round");
         tap(ui, "Escape")?;
         assert_eq!(title(), "Vehicle");
@@ -269,14 +269,14 @@ pub(crate) fn drives_checks(
     assert!(!wide || (name() == "Today, 17:58" && state().get_plotted()));
     capture("drives")?;
     turn("Down", 5)?;
-    assert_eq!(state().get_at(), seen - 1);
+    assert_eq!(state().get_at(), 5.min(seen - 1));
     assert!(!wide || (name() == "Fri 25 Dec, 11:40" && !state().get_plotted()));
     turn("Down", 4)?;
     assert_eq!((stop(), state().get_at()), (8, seen - 1), "the list ends, and scrolls by a row");
     assert!(!wide || name() == "Drive 9");
     capture("drives-last")?;
     turn("Up", 4)?;
-    assert_eq!((stop(), state().get_at()), (4, seen - 5));
+    assert_eq!((stop(), state().get_at()), (4, 3 - (8 - seen)));
     turn("Up", 4)?;
     assert_eq!((stop(), state().get_at()), (0, -1), "the way back");
     capture("drives-back")?;
@@ -291,7 +291,9 @@ pub(crate) fn drives_checks(
     turn("Down", 60)?;
     assert!((state().get_cursor_x() - left - across).abs() < 0.1 && state().get_reading_left(), "the end");
     capture("one-drive-end")?;
-    touch_at(ui, 200.0, l.get_plot_y() + 20.0);
+    // (the page is right of what the theme has at the left)
+    let rail = ui.global::<Ui>().get_rail();
+    touch_at(ui, rail + 200.0, l.get_plot_y() + 20.0);
     assert!((state().get_cursor_x() - 200.0).abs() <= 7.0);
     ui.global::<Theme>().set_dark(ui.global::<Theme>().get_flat()); // (which has no day)
     capture("one-drive-day")?;
@@ -300,10 +302,10 @@ pub(crate) fn drives_checks(
     capture("drives-day")?;
     ui.global::<Theme>().set_dark(true);
     // A finger, on one with nothing but its summary.
-    touch_at(ui, 200.0, l.get_list_y() + l.get_row_h() * 3.5);
+    touch_at(ui, rail + 200.0, l.get_list_y() + l.get_row_h() * 3.5);
     assert_eq!((state().get_page(), state().get_plotted(), stop(), c.borrow().target_count(ui)), (DrivesPage::Drive, false, 0, 1));
     capture("one-drive-summary")?;
-    touch_at(ui, 60.0, 18.0);
+    touch_at(ui, rail + 60.0, 18.0);
     assert_eq!((state().get_page(), stop()), (DrivesPage::Drives, 4));
     capture("drives-summary")?;
     tap(ui, "Escape")?;

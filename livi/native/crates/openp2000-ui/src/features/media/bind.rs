@@ -460,6 +460,7 @@ impl Controller {
         if let Some(ask) = &self.media.menu.ask {
             if !self.media.asking && ui.get_page() == Page::Media {
                 self.media.asking = true;
+                ui.global::<crate::Place>().set_question(crate::Part::Media);
                 show_interaction(ui, &ask.view, ask.focus);
                 ui.set_page(Page::Interaction);
             }
@@ -506,6 +507,8 @@ impl Controller {
             && ui.get_page() == Page::Media
             && let Some(stop) = self.media.menu.focus.take()
         {
+            // (the phone's page on play where pages start on their first item)
+            let stop = if stop == 0 && self.media.menu.view == View::Phone && self.small_order(ui) { 2 } else { stop };
             let f = ui.global::<Focus>();
             f.set_editing(false);
             f.set_main_index(stop as i32);

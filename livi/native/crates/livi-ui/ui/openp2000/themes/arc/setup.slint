@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's first-start setup: a step's text with its answers below, or a list with the text
+// right of it. Same state and callbacks as SetupPage (../../setup.slint).
+
+import { Theme, Ui } from "../../../theme.slint";
+import { SetupState, SetupStep } from "../../setup.slint";
+import { PageHeader } from "../../top_bar.slint";
+import { Answer } from "answers.slint";
+import { Arc, ArcArt } from "geometry.slint";
+import { Tether } from "tether.slint";
+
+component Said inherits VerticalLayout {
+    alignment: start;
+    spacing: 9px;
+    Text {
+        text: SetupState.title;
+        color: Theme.text;
+        font-size: 32px;
+        font-weight: Theme.weight-text;
+        wrap: word-wrap;
+    }
+    for line in SetupState.lines: Text {
+        text: line;
+        color: Theme.text-secondary;
+        font-size: 22px;
+        wrap: word-wrap;
+    }
+    if SetupState.note != "": Text {
+        text: SetupState.note;
+        color: Theme.text.with-alpha(0.6);
+        font-size: 20px;
+        wrap: word-wrap;
+    }
+}
+
+export component ArcSetup inherits Rectangle {
+    background: Theme.background;
+    // Nothing under the page takes a touch.
+    TouchArea {}
+    property <length> answers-y: root.height - 16px - SetupState.buttons.length * Arc.row-h;
+    property <length> list-h: 8 * Arc.row-h;
+    property <length> list-w: 520px;
+    property <int> at: SetupState.focus;
+    property <int> count: SetupState.list ? SetupState.rows.length : SetupState.buttons.length;
+    property <length> line-to: (SetupState.list ? Arc.list-y + flick.content-y : root.answers-y) + (root.at + 0.5) * Arc.row-h;
+    function reveal() {
+        if (root.at * Arc.row-h + flick.content-y < 0) {
+            flick.content-y = -root.at * Arc.row-h;
+        } else if ((root.at + 1) * Arc.row-h + flick.content-y > root.list-h) {
+            flick.content-y = root.list-h - (root.at + 1) * Arc.row-h;
+        }
+    }
+    property <SetupStep> of: SetupState.step;
+    changed at => { root.reveal(); }
+    // (one list after another: from its top)
+    changed of => { flick.content-y = 0px; root.reveal(); }
+    init => { root.reveal(); }
+
+    Rectangle {
+        x: Ui.rail;
+        width: root.width - self.x;
+        PageHeader {
+            x: 0px;
+            y: 0px;
+            title: "Setup";
+            can-back: SetupState.can-back;
+            back => { SetupState.back(); }
+        }
+        Text {
+            x: parent.width - self.width - Arc.status-end;
+            y: 0px;
+            width: 300px;
+            height: Ui.top-row;
+            text: SetupState.step-text;
+            color: Theme.text-secondary;
+            font-size: 24px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if !SetupState.list: Said {
+            x: Arc.list-text;
+            y: Arc.list-y - 4px;
+            width: parent.width - self.x - 60px;
+            height: root.answers-y - self.y;
+        }
+        if !SetupState.list: Rectangle {
+            for b[i] in SetupState.buttons: Answer {
+                x: Arc.list-x;
+                y: root.answers-y + i * Arc.row-h;
+                width: root.width - Ui.rail - 2 * self.x;
+                text: b;
+                focused: i == SetupState.focus;
+                clicked => { SetupState.button(i); }
+            }
+        }
+        flick := Flickable {
+            visible: SetupState.list;
+            x: Arc.list-x;
+            y: Arc.list-y;
+            width: root.list-w;
+            height: root.list-h;
+            content-width: self.width;
+            content-height: SetupState.rows.length * Arc.row-h;
+            for r[i] in SetupState.list ? SetupState.rows : []: Answer {
+                x: 0px;
+                y: i * Arc.row-h;
+                width: root.list-w;
+                text: r.name;
+                detail: r.detail;
+                focused: i == SetupState.focus;
+                clicked => { SetupState.choose(i); }
+            }
+        }
+        // The letters: a touch jumps to the first country of that letter.
+        if SetupState.list && SetupState.letters.length > 0: VerticalLayout {
+            x: Arc.list-x + root.list-w + 4px;
+            y: Arc.list-y;
+            width: 40px;
+            height: root.list-h;
+            for l[i] in SetupState.letters: Rectangle {
+                Text {
+                    text: l;
+                    color: Theme.text-secondary;
+                    font-size: 18px;
+                }
+                TouchArea {
+                    clicked => { SetupState.letter(i); }
+                }
+            }
+        }
+        if SetupState.list: Said {
+            x: Arc.list-x + root.list-w + 66px;
+            y: Arc.list-y - 4px;
+            width: parent.width - self.x - 30px;
+            height: root.list-h;
+        }
+    }
+    Image {
+        x: 0px;
+        y: 0px;
+        source: ArcArt.rail-silver;
+    }
+    if root.at >= 0 && root.at < root.count: Tether {
+        knob-x: Arc.knob-x;
+        knob-y: Arc.knob-y;
+        knob-r: Arc.knob-r;
+        frame-x: Ui.rail + Arc.list-x;
+        to: root.line-to;
+    }
+}

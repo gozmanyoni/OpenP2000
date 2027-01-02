@@ -14,7 +14,8 @@ import { Focus, FocusZone } from "../focus.slint";
 import { TileFace } from "tile.slint";
 
 // `phone`: CarPlay or Android Auto, whichever runs. `vehicle`: only with the car's data.
-export enum HomeTile { phone, media, vehicle, settings }
+// `connections`, `audio`: pages of Settings, on Home where the theme has them there (Theme.style.home-more).
+export enum HomeTile { phone, media, vehicle, settings, connections, audio }
 
 component BarItem inherits Rectangle {
     in property <HomeTile> tile;

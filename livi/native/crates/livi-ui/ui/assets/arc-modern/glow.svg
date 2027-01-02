@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="46" viewBox="0 0 240 46">
+<defs>
+<linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="480">
+ <stop offset="0" stop-color="#4b4e54"/><stop offset=".3" stop-color="#c9ccd1"/><stop offset=".62" stop-color="#e9ebee"/>
+ <stop offset="1" stop-color="#3a3d42"/></linearGradient>
+<linearGradient id="bezel" x1=".2" y1="0" x2=".8" y2="1">
+ <stop offset="0" stop-color="#8b8e94"/><stop offset=".25" stop-color="#3a3c41"/><stop offset=".6" stop-color="#17181b"/>
+ <stop offset="1" stop-color="#5b5e64"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#f2f3f5"/><stop offset=".5" stop-color="#6c6f75"/><stop offset="1" stop-color="#d5d7db"/></linearGradient>
+<radialGradient id="glass" cx=".5" cy=".78" r=".8">
+ <stop offset="0" stop-color="#4a2013"/><stop offset=".45" stop-color="#231210"/><stop offset="1" stop-color="#0b0809"/></radialGradient>
+<linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#fff" stop-opacity=".20"/><stop offset="1" stop-color="#fff" stop-opacity=".03"/></linearGradient>
+<radialGradient id="shade"><stop offset=".78" stop-color="#000" stop-opacity=".8"/>
+ <stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8f2708"/><stop offset=".5" stop-color="#4d1404"/><stop offset=".72" stop-color="#6b1d05"/><stop offset="1" stop-color="#e5500f"/></linearGradient><linearGradient id="ends" x1="0" y1="0" x2="1" y2="0" ><stop offset="0" stop-color="#fff" stop-opacity="0.25"/><stop offset="0.3" stop-color="#fff" stop-opacity="1"/><stop offset="0.62" stop-color="#fff" stop-opacity="1"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><linearGradient id="top" x1="0" y1="0" x2="1" y2="0" ><stop offset="0" stop-color="#ffb896" stop-opacity="0"/><stop offset="0.3" stop-color="#ffb896" stop-opacity="0.9"/><stop offset="0.62" stop-color="#ffb896" stop-opacity="0.9"/><stop offset="1" stop-color="#ffb896" stop-opacity="0"/></linearGradient><linearGradient id="low" x1="0" y1="0" x2="1" y2="0" ><stop offset="0" stop-color="#ff7a3c" stop-opacity="1"/><stop offset="0.62" stop-color="#ff7a3c" stop-opacity="1"/><stop offset="1" stop-color="#ff7a3c" stop-opacity="0"/></linearGradient><mask id="m"><rect width="240" height="46" fill="url(#ends)"/></mask></defs>
+<rect y="1" width="240" height="44" fill="url(#body)" mask="url(#m)"/>
+<rect width="240" height="2" fill="url(#top)"/>
+<rect y="43" width="240" height="3" fill="url(#low)"/>
+</svg>

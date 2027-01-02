@@ -5,6 +5,7 @@
 //! Icons, logos, the picture on Home, fonts, and the artwork baked at build time.
 
 use crate::*;
+use livi_ui_model::settings::look::Look;
 
 pub(crate) mod embedded_icons {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -171,13 +172,46 @@ pub(crate) struct ArtJob {
 
 /// Baked SVG renderings, matching `art_jobs` by name. Regenerate them with
 /// `sh platform/p2000/build.sh art` after changing the SVGs or the geometry.
+/// A build for one car has only those of themes its screen can show (`build.rs`).
 pub(crate) static BAKED_SVG: &[(&str, &[u8])] = &[
     ("emblem", omart!("../../art/svg-emblem.omart")),
     ("preview-emblem", omart!("../../art/svg-preview-emblem.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-main", omart!("../../art/svg-arc-main.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-main-blue", omart!("../../art/svg-arc-main-blue.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-main-silver", omart!("../../art/svg-arc-main-silver.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-rail", omart!("../../art/svg-arc-rail.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-rail-blue", omart!("../../art/svg-arc-rail-blue.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-rail-silver", omart!("../../art/svg-arc-rail-silver.omart")),
+    #[cfg(theme_art = "arc")]
+    ("arc-dial", omart!("../../art/svg-arc-dial.omart")),
+    #[cfg(theme_art = "arc-modern")]
+    ("arc-modern-main-media", omart!("../../art/svg-arc-modern-main-media.omart")),
+    #[cfg(theme_art = "arc-modern")]
+    ("arc-modern-main-phone", omart!("../../art/svg-arc-modern-main-phone.omart")),
+    #[cfg(theme_art = "arc-modern")]
+    ("arc-modern-main-car", omart!("../../art/svg-arc-modern-main-car.omart")),
+    #[cfg(theme_art = "arc-modern")]
+    ("arc-modern-rail", omart!("../../art/svg-arc-modern-rail.omart")),
+    #[cfg(theme_art = "arc-modern")]
+    ("arc-modern-dial", omart!("../../art/svg-arc-modern-dial.omart")),
+    #[cfg(theme_art = "arc-modern")]
+    ("arc-modern-glow", omart!("../../art/svg-arc-modern-glow.omart")),
 ];
 
-/// Baked art that is not on the home page, left out of the start-up readahead.
-pub(crate) const LATE_ART: &[&str] = &["preview-emblem"];
+/// Baked art that Home shows: what the start-up reads ahead.
+fn on_home(look: Look) -> &'static [&'static str] {
+    match look {
+        Look::Amber | Look::Flat => &["emblem"],
+        Look::Arc => &["arc-main", "arc-main-blue"],
+        Look::ArcModern => &["arc-modern-main-phone", "arc-modern-main-media", "arc-modern-glow"],
+    }
+}
 
 /// The large emblem is the Settings preview of pages without an illustration,
 /// which the renderer's SVG cache does not keep (too many pixels), so as an
@@ -204,6 +238,21 @@ pub(crate) fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
             width: preview,
             height: preview,
         },
+        // The theme Arc's, drawn for 1280x480 whatever the window (art/arc.py).
+        ArtJob { name: "arc-main", svg: include_bytes!("../../../livi-ui/ui/assets/arc/main.svg"), width: 490, height: 480 },
+        ArtJob { name: "arc-main-blue", svg: include_bytes!("../../../livi-ui/ui/assets/arc/main-blue.svg"), width: 490, height: 480 },
+        ArtJob { name: "arc-main-silver", svg: include_bytes!("../../../livi-ui/ui/assets/arc/main-silver.svg"), width: 490, height: 480 },
+        ArtJob { name: "arc-rail", svg: include_bytes!("../../../livi-ui/ui/assets/arc/rail.svg"), width: 164, height: 480 },
+        ArtJob { name: "arc-rail-blue", svg: include_bytes!("../../../livi-ui/ui/assets/arc/rail-blue.svg"), width: 164, height: 480 },
+        ArtJob { name: "arc-rail-silver", svg: include_bytes!("../../../livi-ui/ui/assets/arc/rail-silver.svg"), width: 164, height: 480 },
+        ArtJob { name: "arc-dial", svg: include_bytes!("../../../livi-ui/ui/assets/arc/dial.svg"), width: 400, height: 360 },
+        // Arc Modern's (art/arc_modern.py).
+        ArtJob { name: "arc-modern-main-media", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/main-media.svg"), width: 560, height: 480 },
+        ArtJob { name: "arc-modern-main-phone", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/main-phone.svg"), width: 560, height: 480 },
+        ArtJob { name: "arc-modern-main-car", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/main-car.svg"), width: 560, height: 480 },
+        ArtJob { name: "arc-modern-rail", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/rail.svg"), width: 164, height: 480 },
+        ArtJob { name: "arc-modern-dial", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/dial.svg"), width: 400, height: 360 },
+        ArtJob { name: "arc-modern-glow", svg: include_bytes!("../../../livi-ui/ui/assets/arc-modern/glow.svg"), width: 240, height: 46 },
     ]
 }
 
@@ -236,6 +285,40 @@ pub(crate) fn prerender_art(ui: &AppWindow) {
     if let Some(image) = image("preview-emblem") {
         art.set_preview_emblem(image);
     }
+}
+
+/// The pictures only this theme has. Arc Modern's go where Arc's do, as the parts are the same.
+pub(crate) fn set_theme_art(ui: &AppWindow, look: Look) {
+    if !look.has_arc() {
+        return;
+    }
+    let art = ui.global::<ArcArt>();
+    let jobs = art_jobs(ui);
+    let image = |name: &str| jobs.iter().find(|j| j.name == name).and_then(art_image).unwrap_or_default();
+    if look == Look::ArcModern {
+        art.set_main(image("arc-modern-main-media"));
+        art.set_main_blue(image("arc-modern-main-phone"));
+        art.set_main_silver(image("arc-modern-main-car"));
+        let rail = image("arc-modern-rail");
+        art.set_rail(rail.clone());
+        art.set_rail_blue(rail.clone());
+        art.set_rail_silver(rail);
+        art.set_dial(image("arc-modern-dial"));
+        // Its ends and lines stay as they are, whatever the row's size.
+        let mut glow = image("arc-modern-glow");
+        glow.set_nine_slice_edges(3, 92, 3, 72);
+        art.set_glow(glow);
+    } else {
+        art.set_main(image("arc-main"));
+        art.set_main_blue(image("arc-main-blue"));
+        art.set_main_silver(image("arc-main-silver"));
+        art.set_rail(image("arc-rail"));
+        art.set_rail_blue(image("arc-rail-blue"));
+        art.set_rail_silver(image("arc-rail-silver"));
+        art.set_dial(image("arc-dial"));
+    }
+    art.set_menu(slint::Image::load_from_svg_data(include_bytes!("../../../livi-ui/ui/assets/arc/menu.svg")).unwrap_or_default());
+    art.set_audio(icon("VolumeUpOutlined"));
 }
 
 /// The phone logos, Home's picture and the font this machine had at build time (`build.rs`).
@@ -371,9 +454,11 @@ pub(crate) fn bake_art(ui: &AppWindow, dir: &Path) -> Result<(), Box<dyn std::er
 /// render takes a page fault per few pages, in a random order, on flash. This
 /// is a hint (asynchronous readahead): it never waits and never fails the
 /// start-up.
-pub(crate) fn prefetch_baked_art() {
+pub(crate) fn prefetch_baked_art(look: Look) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = look;
     #[cfg(target_os = "linux")]
-    for bytes in BAKED_SVG.iter().filter(|(name, _)| !LATE_ART.contains(name)).map(|(_, b)| *b) {
+    for bytes in BAKED_SVG.iter().filter(|(name, _)| on_home(look).contains(name)).map(|(_, b)| *b) {
         // The pixels are page aligned (see `omart!`); round the length up.
         let len = bytes.len().div_ceil(4096) * 4096;
         // SAFETY: a hint on memory this process owns; MADV_WILLNEED changes no contents.

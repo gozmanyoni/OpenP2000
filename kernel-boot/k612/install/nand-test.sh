@@ -310,8 +310,8 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/tyres.conf "*) state_path_ok var/lib/openp2000/tyres.conf ;; *) false ;; esac) &&
 	grep -q '^ROOT=/newroot$' "$K/initramfs/p2000-autostart" &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/tyres.conf: the file the UI writes" || bad "tyres.conf: NAND_STATE_COPY and the UI's default path disagree"
-# the sound chip's level, the camera's format and Home's picture: likewise
-for f in volume revcam car-picture; do
+# the sound chip's level, the camera's format, Home's picture and the theme: likewise
+for f in volume revcam car-picture theme; do
 	(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/$f.conf "*) state_path_ok var/lib/openp2000/$f.conf ;; *) false ;; esac) &&
 		ok "NAND_STATE_COPY keeps var/lib/openp2000/$f.conf: the file the UI writes" || bad "$f.conf: NAND_STATE_COPY and the UI's default path disagree"
 done

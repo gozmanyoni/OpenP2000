@@ -9,6 +9,8 @@
 // widths follow the screen's. What it shows comes finished from drives_ui.rs, which reads
 // the places it needs from `DrivesLayout`.
 import { Theme, Ui } from "../theme.slint";
+import { KnobRow } from "style.slint";
+import { RowGlow } from "pieces.slint";
 import { PageHeader } from "top_bar.slint";
 import { TileFace } from "tile.slint";
 import { GaugesView } from "gauges.slint";
@@ -90,17 +92,21 @@ export global LiveState {
 // The places drives_ui.rs works with.
 export global DrivesLayout {
     // A list, with the chosen one beside it on a wide screen.
-    out property <int> seen: Ui.compact ? 5 : 6;
-    out property <length> row-h: Ui.compact ? 40px : 65px;
-    out property <length> list-y: Ui.compact ? 38px : 66px;
-    out property <length> list-w: Ui.wide ? (Ui.compact ? 296px : 580px) : Ui.width - 2 * Ui.margin;
+    // Right of what the theme has at the left, with the rows of its other lists.
+    property <bool> railed: Ui.rail > 0px;
+    property <length> room: Ui.width - Ui.rail;
+    out property <int> seen: Ui.compact ? 5 : railed ? 8 : 6;
+    out property <length> row-h: Ui.compact ? 40px : railed ? Theme.style.row : 65px;
+    out property <length> list-x: railed ? 27px : Ui.margin;
+    out property <length> list-y: Ui.compact ? 38px : railed ? 76px : 66px;
+    out property <length> list-w: Ui.wide ? (Ui.compact ? 296px : railed ? 490px : 580px) : Ui.width - 2 * Ui.margin;
     out property <length> side-x: Ui.wide ? list-w + (Ui.compact ? 30px : 84px) : Ui.margin;
-    out property <length> side-w: Ui.width - Ui.margin - side-x;
+    out property <length> side-w: room - Ui.margin - side-x;
     // The chosen drive's plot, beside the list.
     out property <length> small-h: Ui.compact ? 62px : 132px;
     // One drive's.
     out property <length> plot-y: Ui.compact ? 42px : 100px;
-    out property <length> plot-w: Ui.width - 2 * Ui.margin;
+    out property <length> plot-w: room - 2 * Ui.margin;
     out property <length> plot-h: Ui.compact ? (Ui.wide ? 96px : 58px) : (Ui.wide ? 196px : 120px);
     // The reading at its cursor.
     out property <length> reading: Ui.compact ? 16px : 26px;
@@ -146,22 +152,24 @@ component Plot inherits Rectangle {
 }
 
 component DriveList inherits Rectangle {
-    property <length> size: Ui.compact ? 16px : 25px;
+    property <length> size: Ui.compact ? 16px : max(25px, Theme.style.row-font);
     property <length> pad: Ui.compact ? 8px : 22px;
     for row[i] in DrivesState.rows: item := Rectangle {
         property <bool> chosen: i == DrivesState.at;
         property <length> base: (self.height + root.size * 0.72) / 2;
-        x: Ui.margin;
+        x: DrivesLayout.list-x;
         y: DrivesLayout.list-y + DrivesLayout.row-h * i;
         width: DrivesLayout.list-w;
         height: DrivesLayout.row-h;
-        background: self.chosen && !Theme.flat ? @linear-gradient(90deg, Colours.fade, Theme.background) : transparent;
+        background: self.chosen && !Theme.flat && !Theme.framed ? @linear-gradient(90deg, Colours.fade, Theme.background) : transparent;
         if item.chosen && Theme.flat: TileFace { lit: true; line: Ui.compact ? 2px : 3px; }
-        if item.chosen && !Theme.flat: Rectangle { x: 0px; y: 2px; width: Ui.compact ? 3px : 5px; height: parent.height - 4px; background: Theme.primary; }
-        Line { x: root.pad; width: parent.width * 0.66 - self.x; base: item.base; size: root.size; text: row.label; font-weight: item.chosen ? 700 : 500; }
-        Line { x: parent.width * 0.66; width: parent.width - self.x - (Ui.compact ? 22px : 44px); base: item.base; size: root.size * 0.92; text: row.value; color: item.chosen ? Theme.text : Colours.dim; horizontal-alignment: right; }
-        Chevron { x: parent.width - self.width - (Ui.compact ? 6px : 12px); y: (parent.height - self.height) / 2; stroke: Theme.text; }
-        if !(item.chosen && Theme.flat): Rule { x: root.pad; y: parent.height - 1px; width: parent.width - self.x; }
+        if item.chosen && Theme.style.glow: RowGlow { }
+        if item.chosen && Theme.framed && !Theme.style.glow: Rectangle { border-width: Theme.style.frame; border-color: Theme.primary; border-radius: Theme.corner(0px); }
+        if item.chosen && !Theme.flat && !Theme.framed: Rectangle { x: 0px; y: 2px; width: Ui.compact ? 3px : 5px; height: parent.height - 4px; background: Theme.primary; }
+        Line { x: root.pad; width: parent.width * 0.66 - self.x; base: item.base; size: root.size; text: row.label; font-weight: item.chosen && Theme.style.bold ? 700 : 500; }
+        Line { x: parent.width * 0.66; width: parent.width - self.x - (Ui.compact ? 22px : Theme.style.arrows ? 44px : 16px); base: item.base; size: root.size * 0.92; text: row.value; color: item.chosen ? Theme.text : Colours.dim; horizontal-alignment: right; }
+        if Theme.style.arrows: Chevron { x: parent.width - self.width - (Ui.compact ? 6px : 12px); y: (parent.height - self.height) / 2; stroke: Theme.text; }
+        if !(item.chosen && Theme.flat) && Theme.style.rules: Rule { x: root.pad; y: parent.height - 1px; width: parent.width - self.x; }
         TouchArea { clicked => { DrivesState.open(i); } }
     }
 }
@@ -178,7 +186,7 @@ component Drives inherits Rectangle {
     if !DrivesState.empty && Ui.wide: Rectangle {
         x: DrivesLayout.side-x;
         width: DrivesLayout.side-w;
-        Line { x: 0px; width: parent.width; base: Ui.compact ? 57px : 95px; size: Ui.compact ? 16px : 26px; text: DrivesState.name; font-weight: 500; color: Theme.primary; }
+        Line { x: 0px; width: parent.width; base: Ui.compact ? 57px : 95px; size: Ui.compact ? 16px : 26px; text: DrivesState.name; font-weight: 500; color: Theme.framed ? Theme.text : Theme.primary; }
         if DrivesState.plotted: Plot {
             x: 0px; y: Ui.compact ? 66px : 112px; width: DrivesLayout.side-w; height: DrivesLayout.small-h;
         }
@@ -265,7 +273,7 @@ component TimerRuns inherits Rectangle {
     property <length> first: Ui.compact ? 128px : 254px;
     x: DrivesLayout.side-x;
     width: DrivesLayout.side-w;
-    if Ui.wide: Line { x: 0px; width: parent.width; base: Ui.compact ? 57px : 95px; size: Ui.compact ? 16px : 26px; text: DrivesState.name; font-weight: 500; color: Theme.primary; }
+    if Ui.wide: Line { x: 0px; width: parent.width; base: Ui.compact ? 57px : 95px; size: Ui.compact ? 16px : 26px; text: DrivesState.name; font-weight: 500; color: Theme.framed ? Theme.text : Theme.primary; }
     if DrivesState.empty: Nothing { x: 0px; base: Ui.compact ? 100px : 196px; text: "Not timed yet"; }
     if !DrivesState.empty: Rectangle {
         best := Line { x: 0px; width: self.preferred-width; base: Ui.compact ? 104px : 195px; size: Ui.compact ? 54px : 110px; text: DrivesState.best; font-weight: 700; overflow: clip; }
@@ -285,11 +293,14 @@ component Button inherits Rectangle {
     in property <bool> chosen;
     in property <bool> dot;
     callback clicked;
-    property <color> ink: root.chosen && !Theme.flat ? (Theme.dark ? #111113 : white) : Theme.text;
+    property <color> ink: root.chosen && !Theme.flat && !Theme.framed ? (Theme.dark ? #111113 : white) : Theme.text;
     y: Ui.compact ? 190px : 386px;
     height: Ui.compact ? 44px : 68px;
-    border-radius: Theme.flat ? 0px : Ui.compact ? 6px : 8px;
-    background: Theme.flat ? transparent : self.chosen || touch.pressed ? Theme.primary : Theme.dark ? #26272a : #cfcfd1;
+    border-radius: Theme.corner(Ui.compact ? 6px : 8px);
+    // The frame of the rows.
+    border-width: !Theme.framed ? 0px : self.chosen || touch.pressed ? Theme.style.frame : 1px;
+    border-color: self.chosen || touch.pressed ? Theme.primary : #555555;
+    background: Theme.flat ? transparent : Theme.framed ? Theme.selection : self.chosen || touch.pressed ? Theme.primary : Theme.dark ? #26272a : #cfcfd1;
     if Theme.flat: TileFace { lit: root.chosen; pressed: touch.pressed; line: Ui.compact ? 2px : 3px; }
     HorizontalLayout {
         alignment: center;
@@ -297,7 +308,7 @@ component Button inherits Rectangle {
         if root.dot: Rectangle {
             property <length> size: Ui.compact ? 11px : 16px;
             width: self.size;
-            Rectangle { width: parent.size; height: parent.size; border-radius: parent.size / 2; background: root.chosen && !Theme.flat ? root.ink : Colours.red; }
+            Rectangle { width: parent.size; height: parent.size; border-radius: parent.size / 2; background: root.chosen && !Theme.flat && !Theme.framed ? root.ink : Colours.red; }
         }
         Text {
             text: root.text;
@@ -367,8 +378,8 @@ component Live inherits Rectangle {
         Figure { x: root.m; y: Ui.wide ? 122px : 106px; width: root.width * 0.26; size: Ui.wide ? 48px : 42px; figure: { label: "Engine", number: LiveState.rpm, unit: "rpm" }; }
         Figure { x: root.m; y: (Ui.wide ? 122px : 106px) + parent.gap; width: root.width * 0.26; size: Ui.wide ? 48px : 42px; figure: { label: "Power est.", number: LiveState.power, unit: "hp" }; }
         if !Ui.wide: Figure { x: root.m; y: 106px + 2 * parent.gap; width: root.width * 0.26; size: 42px; figure: { label: "Oil", number: LiveState.oil, unit: "°C" }; }
-        Force { x: Ui.wide ? 880px : root.width - root.m - 170px; y: Ui.wide ? 134px : 122px; width: Ui.wide ? 196px : 160px; }
-        force := Line { x: Ui.wide ? 1106px : root.width - root.m - 90px - self.width / 2 - 12px; width: self.preferred-width; base: Ui.wide ? 249px : 322px; size: Ui.wide ? 46px : 38px; text: LiveState.force; font-weight: 700; overflow: clip; }
+        Force { x: Ui.rail > 0px ? 740px : Ui.wide ? 880px : root.width - root.m - 170px; y: Ui.wide ? 134px : 122px; width: Ui.wide ? 196px : 160px; }
+        force := Line { x: Ui.rail > 0px ? 962px : Ui.wide ? 1106px : root.width - root.m - 90px - self.width / 2 - 12px; width: self.preferred-width; base: Ui.wide ? 249px : 322px; size: Ui.wide ? 46px : 38px; text: LiveState.force; font-weight: 700; overflow: clip; }
         Line { x: force.x + force.width + 7px; base: force.base; size: 22px; text: "g"; font-weight: 500; color: Colours.unit; }
         Line { x: root.width - root.m - self.width; width: 320px; base: 114px; size: 18px; text: LiveState.places; color: Colours.unit; horizontal-alignment: right; }
         Rule { x: root.m; y: 366px; width: root.w; }
@@ -377,7 +388,7 @@ component Live inherits Rectangle {
         property <length> known-y: 380px;
         if Ui.wide: Figure { x: root.m; y: parent.known-y; width: 130px; size: 32px; figure: { label: "Oil", number: LiveState.oil, unit: "°C" }; }
         if Ui.wide: Figure { x: root.m + 146px; y: parent.known-y; width: 130px; size: 32px; figure: { label: "Coolant", number: LiveState.coolant, unit: "°C" }; }
-        for lap[i] in root.laps: Figure { x: root.m + (Ui.wide ? 310px + 165px * i : i == 0 ? 0px : i == 1 ? 104px : 238px); y: parent.known-y; width: Ui.wide ? 155px : 130px; size: 32px; figure: root.lap(i); }
+        for lap[i] in root.laps: Figure { x: root.m + (Ui.rail > 0px ? 290px + 150px * i : Ui.wide ? 310px + 165px * i : i == 0 ? 0px : i == 1 ? 104px : 238px); y: parent.known-y; width: Ui.wide ? 155px : 130px; size: 32px; figure: root.lap(i); }
     }
 
     // Smaller ones: the values beside the speed, or the laps there and the values on the second half.
@@ -409,7 +420,7 @@ component Live inherits Rectangle {
 
     // What can be done.
     property <length> gap: root.small ? 12px : 16px;
-    property <length> do-x: root.small ? root.m : Ui.wide ? 850px : 410px;
+    property <length> do-x: root.small ? root.m : Ui.rail > 0px ? 800px : Ui.wide ? 850px : 410px;
     property <length> do-w: root.width - root.m - root.do-x;
     if LiveState.offers.length == 0 && !LiveState.recording: Button {
         x: root.do-x; width: root.do-w;
@@ -438,6 +449,11 @@ component Live inherits Rectangle {
 export component DrivesView inherits Rectangle {
     background: Theme.background;
     property <bool> live: DrivesState.page == DrivesPage.live;
+    // Where the knob's row is, for a theme that points to it.
+    property <length> line-to: (DrivesState.page == DrivesPage.timers || (DrivesState.page == DrivesPage.drives && !DrivesState.empty)) && DrivesState.at >= 0
+        ? DrivesLayout.list-y + (DrivesState.at + 0.5) * DrivesLayout.row-h : -1px;
+    init => { KnobRow.at = root.line-to; }
+    changed line-to => { KnobRow.at = root.line-to; }
     // (what lies behind the buttons of the live view, and must not take their touches, comes first)
     if DrivesState.page == DrivesPage.drives: Drives {}
     if DrivesState.page == DrivesPage.drive: OneDrive {}

@@ -174,6 +174,18 @@ impl Controller {
         }
     }
 
+    /// The part of the system the open page belongs to.
+    fn part(&self) -> Part {
+        let keys: Vec<_> = (1..=self.route.len())
+            .filter_map(|n| self.settings().node(&self.route[..n]).and_then(livi_ui_model::settings::node::Node::route_key))
+            .collect();
+        match keys.first() {
+            Some(&"devices" | &"carplay") => Part::Phone,
+            _ if keys.contains(&dsp_eq::ROUTE) => Part::Media,
+            _ => Part::Car,
+        }
+    }
+
     pub(crate) fn settings_screen(&mut self, ui: &AppWindow) {
         // Fault codes: the rows are what was read.
         let build = faults_setting::version();
@@ -184,6 +196,9 @@ impl Controller {
             set_home_picture(ui);
             // (the Tyres row comes and goes with the sports car)
             self.settings = std::cell::OnceCell::new();
+        }
+        if std::mem::take(&mut self.look_new) {
+            look::apply(ui, look_setting::current());
         }
         // SSH access: its status is read in the background while its page
         // is open (first, so that the first draw says "Checking…"); a
@@ -201,6 +216,7 @@ impl Controller {
         if !self.settings().node(&self.route).is_some_and(livi_ui_model::settings::buttons::of_one) {
             telemetry_setting::stop_learning();
         }
+        ui.global::<Place>().set_settings(self.part());
         let on_phones = self.on_phones();
         let on_media = self.settings().node(&self.route).and_then(livi_ui_model::settings::node::Node::route_key)
             == Some(media_ui::SETTINGS_ROUTE);
@@ -371,6 +387,8 @@ impl Controller {
             }
             Screen::Equalizer { title, graph } => {
                 self.rows.clear();
+                // (what some themes call it)
+                s.set_eq_title(title.replacen("Equalizer", "Tone", 1).into());
                 s.set_title(title.into());
                 show_graph(&s, &graph);
                 s.set_kind(ScreenKind::Equalizer);

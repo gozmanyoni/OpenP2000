@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's line from the knob's rim to the frame of the row under the knob; to the lower edge of its
+// band of light where the theme has that (Theme.style.glow).
+
+import { Theme } from "../../../theme.slint";
+import { Arc } from "geometry.slint";
+
+export component Tether inherits Rectangle {
+    // The knob, and the frame: its left edge, and the middle of its row.
+    in property <length> knob-x;
+    in property <length> knob-y;
+    in property <length> knob-r;
+    in property <length> frame-x;
+    in property <length> to;
+    property <length> end: root.to + (Theme.style.glow ? Arc.row-h / 2 - 3px : 0px);
+    // The bend, before the frame.
+    in property <length> reach: 16px;
+    property <float> dx: (root.frame-x - root.reach - root.knob-x) / 1px;
+    property <float> dy: (root.end - root.knob-y) / 1px;
+    property <float> far: max(1, sqrt(root.dx * root.dx + root.dy * root.dy));
+    property <length> rim-x: root.knob-x + root.knob-r * root.dx / root.far;
+    property <length> rim-y: root.knob-y + root.knob-r * root.dy / root.far;
+    // The bend is round: from `bend` before its corner to as far after it.
+    property <float> bend: Theme.style.glow ? 2 : 8;
+    property <float> corner-x: (root.frame-x - root.reach - root.x) / 1px;
+    property <float> row-y: (root.end - root.y) / 1px;
+    // (a tight box: the software renderer goes over all of it)
+    x: round((root.rim-x - 6px) / 1px) * 1px;
+    y: round((min(root.rim-y, root.end) - 6px) / 1px) * 1px;
+    width: root.frame-x + 1px - self.x;
+    height: round(abs((root.rim-y - root.end) / 1px) + 13) * 1px;
+    Path {
+        // (a Path is scaled to fit its box less the stroke, which would end the line beside the band)
+        property <length> more: Theme.style.glow ? self.stroke-width : 0px;
+        x: -self.more / 2;
+        y: -self.more / 2;
+        width: parent.width + self.more;
+        height: parent.height + self.more;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        stroke: Theme.primary;
+        stroke-width: 3px;
+        MoveTo { x: (root.rim-x - root.x) / 1px; y: (root.rim-y - root.y) / 1px; }
+        LineTo { x: root.corner-x - root.bend * root.dx / root.far; y: root.row-y - root.bend * root.dy / root.far; }
+        QuadraticTo { control-x: root.corner-x; control-y: root.row-y; x: root.corner-x + root.bend; y: root.row-y; }
+        LineTo { x: root.width / 1px; y: root.row-y; }
+    }
+    // (its bright core)
+    if Theme.style.glow: Path {
+        x: -0.5px;
+        y: -0.5px;
+        width: parent.width + 1px;
+        height: parent.height + 1px;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        stroke: #ffd2b8;
+        stroke-width: 1px;
+        MoveTo { x: (root.rim-x - root.x) / 1px; y: (root.rim-y - root.y) / 1px; }
+        LineTo { x: root.corner-x - root.bend * root.dx / root.far; y: root.row-y - root.bend * root.dy / root.far; }
+        QuadraticTo { control-x: root.corner-x; control-y: root.row-y; x: root.corner-x + root.bend; y: root.row-y; }
+        LineTo { x: root.width / 1px; y: root.row-y; }
+    }
+    if !Theme.style.glow: Rectangle {
+        x: root.rim-x - root.x - 5px;
+        y: root.rim-y - root.y - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.primary;
+    }
+}

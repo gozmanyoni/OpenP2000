@@ -15,6 +15,7 @@ import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 import { WheelBody, WheelData } from "wheels.slint";
 import { EqualizerBody } from "../openp2000/equalizer.slint";
 import { PageHeader, TopButton } from "../openp2000/top_bar.slint";
+import { KnobRow, LevelForm } from "../openp2000/style.slint";
 import { NoticeCard } from "../openp2000/notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
@@ -80,6 +81,8 @@ export global SettingsState {
     in property <[string]> eq-labels;
     in property <string> eq-curve;
     in property <string> eq-preset;
+    // The same in a theme that calls the page Tone.
+    in property <string> eq-title;
     in property <[string]> preset-curves;
     // OpenP2000 (fork only): how far the page is scrolled (0 or less), to be put back
     // when the knob or a finger comes back to it.
@@ -127,7 +130,10 @@ export component SettingsView inherits Rectangle {
     // once the knob rests: the picture is more than half of what a step there
     // would draw, and the mark should move at once. Elsewhere it is `category`.
     property <string> pictured;
-    init => { root.picture-now(); }
+    init => {
+        root.picture-now();
+        KnobRow.at = root.line-to;
+    }
     function picture-now() {
         SettingsState.picture-due = false;
         root.pictured = root.category;
@@ -148,7 +154,7 @@ export component SettingsView inherits Rectangle {
         triggered => { root.picture-now(); }
     }
     // Full width for long values (About's links and credits), active credentials and any page without artwork.
-    property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
+    property <bool> preview-shown: Theme.dark && (Theme.style.pictures || root.presets) && root.width > 900px && (root.top-menu || root.presets ||
         (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
         (SettingsState.kind == ScreenKind.list && (root.category == "Audio" || root.category == "System" ||
          root.category == "Developer" || root.category == "Devices" ||
@@ -254,6 +260,14 @@ export component SettingsView inherits Rectangle {
             flick.content-y = flick.height - top - h;
         }
     }
+
+    // Where the knob's row is, for a theme that points to it (where all rows are of one height).
+    property <int> row-count: SettingsState.kind == ScreenKind.select ? SettingsState.picks.length : SettingsState.kind == ScreenKind.list && SettingsState.empty-title == "" ? SettingsState.rows.length : 0;
+    property <bool> even: abs((body.preferred-height - root.row-count * Metrics.row-h) / 1px) < 4;
+    property <int> at: !root.even ? -1 : SettingsState.kind == ScreenKind.select ? root.stop-index : root.row-index;
+    property <length> at-y: flick.y + flick.content-y + (root.at + 0.5) * Metrics.row-h;
+    property <length> line-to: root.at >= 0 && root.at < root.row-count && root.at-y > flick.y && root.at-y < flick.y + flick.height ? root.at-y : -1px;
+    changed line-to => { KnobRow.at = root.line-to; }
 
     VerticalLayout {
         padding-left: Metrics.pad-x;
@@ -463,7 +477,7 @@ export component SettingsView inherits Rectangle {
                     }
                     if SettingsState.kind == ScreenKind.slider: SliderBody {
                         focused: Focus.main(SettingsState.focus-base);
-                        min-height: Ui.compact ? 170px : min(300px, Ui.height * 0.61);
+                        min-height: Ui.compact ? 170px : Theme.style.level == LevelForm.dial ? 380px : min(300px, Ui.height * 0.61);
                         title: SettingsState.title;
                         level: SettingsState.level;
                         text: SettingsState.level-text;
@@ -509,9 +523,9 @@ export component SettingsView inherits Rectangle {
         if root.keyboard-shown: KeyboardPanel {}
     }
 
-    // The header. In the flat look a long list also has a page up or down at a tap
+    // The header. With a touch panel a long list also has a page up or down at a tap
     // in it (dragging a list is hard on a resistive panel).
-    property <bool> scrolls: Theme.flat && root.scroll-end < -2px && !root.keyboard-shown;
+    property <bool> scrolls: Ui.touch && root.scroll-end < -2px && !root.keyboard-shown;
     if SettingsState.show-apply: SettingsHeader {
         x: Metrics.pad-x;
         y: Metrics.pad-top;
@@ -528,7 +542,7 @@ export component SettingsView inherits Rectangle {
     if !SettingsState.show-apply: PageHeader {
         x: 0px;
         y: 0px;
-        title: SettingsState.title;
+        title: Theme.style.tone && SettingsState.kind == ScreenKind.equalizer ? SettingsState.eq-title : SettingsState.title;
         can-back: SettingsState.can-back;
         back-focused: SettingsState.can-back && Focus.main(0);
         back => { SettingsState.back(); }

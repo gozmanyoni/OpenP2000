@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's ground of every header, which begins under the arc, and the frame round Back.
+
+import { Theme } from "../../../theme.slint";
+import { Arc } from "geometry.slint";
+
+export component ArcBand inherits Rectangle {
+    // The knob is on Back; how wide that is with the title.
+    in property <bool> back-lit;
+    in property <length> back-w;
+    background: Theme.style.glow ? transparent : Arc.header;
+    if !Theme.style.glow: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: #4a423d;
+    }
+    if root.back-lit: Rectangle {
+        x: Arc.gutter + 8px;
+        y: 6px;
+        width: root.back-w + 6px;
+        height: parent.height - 12px;
+        background: Theme.selection;
+        border-width: Theme.style.frame;
+        border-color: Theme.primary;
+        border-radius: Theme.corner(0px);
+    }
+}

@@ -43,10 +43,10 @@ export component Progress inherits Rectangle {
     HorizontalLayout {
         spacing: 12px;
         Text {
-            min-width: 3.5 * 14px;
+            min-width: max(3.5 * 14px, Theme.style.text-min * 3.2);
             text: root.clock(root.dragging ? root.shown-ms : root.elapsed-ms);
             color: root.text-color;
-            font-size: 14px;
+            font-size: max(14px, Theme.style.text-min);
             vertical-alignment: center;
         }
         track := Rectangle {
@@ -115,10 +115,10 @@ export component Progress inherits Rectangle {
             }
         }
         Text {
-            min-width: 3.5 * 14px;
+            min-width: max(3.5 * 14px, Theme.style.text-min * 3.2);
             text: "-" + root.clock(root.total-ms - (root.dragging ? root.shown-ms : root.elapsed-ms));
             color: root.text-color;
-            font-size: 14px;
+            font-size: max(14px, Theme.style.text-min);
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -171,12 +171,12 @@ component PhonePlayer inherits Rectangle {
     property <bool> wide-phone: !root.art-stop && !root.extras && !root.has-placeholder && !Ui.compact;
     if root.wide-phone: Rectangle {
         cover := Rectangle {
-            x: root.width * 0.065;
+            x: Ui.rail > 0px ? Metrics.pad-x + 0.5rem : root.width * 0.065;
             y: root.height * 0.16;
             height: min(336px, min(root.height * 0.78, root.width * 0.30));
             width: self.height;
             clip: true;
-            border-radius: 10px;
+            border-radius: Theme.style.square-covers ? 0px : 10px;
             border-width: root.has-artwork ? 0px : 1px;
             border-color: Theme.divider;
             if !root.show-spectrum: Image {

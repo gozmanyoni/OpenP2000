@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc: what can be answered, as rows like a list's.
+
+import { Theme } from "../../../theme.slint";
+import { Arc } from "geometry.slint";
+import { GlowRow } from "../arc-modern/glow.slint";
+
+export component Answer inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> focused;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: Arc.row-h;
+    opacity: root.enabled ? 1 : 0.45;
+    if (root.focused || touch.pressed) && Theme.style.glow: GlowRow { }
+    if (root.focused || touch.pressed) && !Theme.style.glow: Rectangle {
+        border-width: 3px;
+        border-color: Theme.primary;
+        border-radius: 3px;
+    }
+    Text {
+        x: Arc.list-text - Arc.list-x;
+        width: root.detail == "" ? parent.width - self.x - 12px : (parent.width - self.x) * 0.58;
+        height: parent.height;
+        text: root.text;
+        color: Theme.text;
+        font-size: 28px;
+        font-weight: Theme.weight-text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.detail != "": Text {
+        x: parent.width * 0.6;
+        width: parent.width * 0.4 - 14px;
+        height: parent.height;
+        text: root.detail;
+        color: Theme.text-secondary;
+        font-size: 21px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}

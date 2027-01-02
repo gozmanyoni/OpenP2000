@@ -138,6 +138,7 @@ pub fn schema() -> Node {
     // The screen's colours: only on the unit, whose tree has them on the page Screen.
     if let Kind::Route { children, .. } = &mut page.kind {
         children.extend(crate::settings::picture::nodes());
+        children.extend(crate::settings::look::node());
     }
     page
 }

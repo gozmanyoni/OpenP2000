@@ -12,7 +12,7 @@ pub(crate) fn tile_page(tile: HomeTile) -> Page {
     match tile {
         HomeTile::Phone => Page::Projection,
         HomeTile::Media => Page::Media,
-        HomeTile::Settings | HomeTile::Vehicle => Page::Settings,
+        HomeTile::Settings | HomeTile::Vehicle | HomeTile::Connections | HomeTile::Audio => Page::Settings,
     }
 }
 
@@ -34,10 +34,11 @@ impl Controller {
         }
     }
 
-    /// The small panel's order: a page starts on its first item, before it are Home and Back,
-    /// and the way back leads to where the page was left.
+    /// The small panel's order, and that of some themes: a page starts on its first
+    /// item, before it is Back (on the small panel Home too), and the way back leads to where the
+    /// page was left.
     pub(crate) fn small_order(&self, ui: &AppWindow) -> bool {
-        ui.global::<Ui>().get_compact() && !self.from_back
+        (ui.global::<Ui>().get_compact() || look_setting::current().starts_on_rows()) && !self.from_back
     }
 
     pub(crate) fn enter_main(&mut self, ui: &AppWindow) {
@@ -52,6 +53,13 @@ impl Controller {
         // Home are before it.
         let first = self.small_order(ui) && ui.get_page() != Page::Home && self.target_count(ui) > 1;
         f.set_main_index(gauge.map_or(i32::from(drives || first), |stop| stop as i32));
+        // In those themes a list of choices starts on the one that is set, so that a push changes nothing.
+        let s = ui.global::<SettingsState>();
+        if first && look_setting::current().starts_on_rows() && ui.get_page() == Page::Settings && s.get_kind() == ScreenKind::Select
+            && let Some(set) = s.get_picks().iter().position(|p| p.selected)
+        {
+            f.set_main_index(i32::from(s.get_can_back()) + set as i32);
+        }
         self.drives_moved(ui);
     }
 
@@ -96,6 +104,28 @@ impl Controller {
             // While it records, the live view at once.
             self.open_vehicle(ui, self.drives.recording().then_some(drives_setting::RECORD));
         }
+        match tile {
+            HomeTile::Connections => self.open_entry(ui, &["devices"]),
+            HomeTile::Audio => self.open_entry(ui, &["audio", dsp_eq::ROUTE]),
+            _ => {}
+        }
+    }
+
+    /// A page of Settings straight from the main menu: Back there leads Home, not to Settings.
+    /// Without such a page the list of Settings stays.
+    fn open_entry(&mut self, ui: &AppWindow, keys: &[&str]) {
+        let mut route = Vec::new();
+        for key in keys {
+            let Some(at) = self.settings().node(&route).and_then(|n| n.children().iter().position(|n| n.route_key() == Some(key))) else {
+                return;
+            };
+            route.push(at);
+        }
+        self.entry = route.len();
+        self.route = route;
+        self.trail.clear();
+        self.settings_screen(ui);
+        self.enter_main(ui);
     }
 
     pub(crate) fn home(&mut self, ui: &AppWindow) {
@@ -232,7 +262,8 @@ impl Controller {
         let f = ui.global::<Focus>();
         let on = f.get_top_home();
         f.set_top_home(false);
-        let there = self.small_order(ui)
+        let there = ui.global::<Ui>().get_compact()
+            && self.small_order(ui)
             && !ui.get_nav_hidden()
             && !matches!(ui.get_page(), Page::Home | Page::Interaction)
             && !self.on_drives(ui)

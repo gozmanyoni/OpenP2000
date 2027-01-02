@@ -160,8 +160,8 @@ pub(crate) fn compact_checks(
     touch_at(ui, 110.0, 18.0);
     assert_eq!((ui.get_page(), s.get_title().as_str()), (Page::Settings, "Settings"));
     // A list longer than the page: down to its end and up again by touch, the
-    // focus left where it was. (Only the flat look has buttons for that.)
-    if !car_profile::current().style.flat {
+    // focus left where it was. (Only a car with a touch panel has buttons for that, in every theme.)
+    if !car::current().touch() {
         tap(ui, "Home")?;
         return Ok(());
     }

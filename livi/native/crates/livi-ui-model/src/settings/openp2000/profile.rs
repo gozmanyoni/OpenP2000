@@ -160,7 +160,8 @@ pub const MOVE: &[(&str, &str)] = &[
     // Where the phone puts its side dock (the driver's side). A change ends
     // the session (core's restart list); the phone connects again.
     ("car:hand", "carplay"),
-    // OpenP2000's own (settings::picture).
+    // OpenP2000's own (settings::look, settings::picture).
+    ("appearance:openp2000Theme.chosen", "screen"),
     ("appearance:openp2000Picture.screenBrightness", "screen"),
     ("appearance:openp2000Picture.screenContrast", "screen"),
     ("appearance:openp2000Picture.screenSaturation", "screen"),
@@ -467,6 +468,7 @@ mod tests {
             && let Kind::Route { children, .. } = &mut look.kind
         {
             children.extend(crate::settings::picture::rows());
+            children.push(crate::settings::look::row(&crate::settings::look::Look::ALL));
         }
         raw
     }

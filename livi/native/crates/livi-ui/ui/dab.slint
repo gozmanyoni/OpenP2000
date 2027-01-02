@@ -91,7 +91,7 @@ export component StationBadge inherits Rectangle {
     in property <color> badge;
     width: size;
     height: size;
-    border-radius: round(size * 0.18 / 1px) * 1px;
+    border-radius: Theme.style.square-covers ? 0px : round(size * 0.18 / 1px) * 1px;
     clip: true;
     background: has-logo ? #ffffff : badge;
     if root.has-logo: Image {

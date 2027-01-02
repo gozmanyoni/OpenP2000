@@ -111,6 +111,8 @@ pub(crate) struct Controller {
     pub(crate) touch_ask: Option<touch_panel::Ask>,
     /// Another car or other tyres were chosen; Home's picture is not changed yet.
     pub(crate) picture_new: bool,
+    /// Another theme was chosen: to be shown.
+    pub(crate) look_new: bool,
     /// Since when a wheel button's row waits for its press.
     pub(crate) learn_since: Option<std::time::Instant>,
     pub(crate) touch_matrix: Option<Option<[f64; 6]>>,
@@ -192,6 +194,7 @@ impl Controller {
             calibration: None,
             touch_ask: None,
             picture_new: false,
+            look_new: false,
             learn_since: None,
             touch_matrix: None,
             held: HashSet::new(),
@@ -267,6 +270,10 @@ impl Controller {
         if (car_picture::current(), tyres::current()) != before {
             self.picture_new = true;
         }
+        // Settings > Screen > Theme: likewise.
+        let before = look_setting::current();
+        let changes = look_setting::take(changes);
+        self.look_new |= look_setting::current() != before;
         // Settings > System > Touchscreen: likewise.
         let (changes, ask) = touch_panel::take(changes);
         self.touch_ask = ask.or(self.touch_ask);
