@@ -483,7 +483,10 @@ reports no video or frames stop, CarPlay's layer hidden during the picture, swit
 `p2000-revcam.conf` (`REVCAM=0` = off). Design, evidence, switches and checks:
 `revcam-build-20261222.md`.
 
-## 12. Front or rear camera on request (2027-01-01, offline; not on a unit)
+## 12. Front or rear camera on request (2027-01-01)
+
+State: on the car on 2027-01-02 (test image `buttons2`, MCU build 08): the cameras switch, by the owner's report. The stick's log
+ends before the interface starts, so nothing of it is measured. As far as known that car has no front camera, so its picture is open.
 
 With build 08 of openp2000-mcu (`16/41` flag bit 2) the UI asks for a camera (`16/C5`, 3 s, repeated every second)
 and hears which one shows (`16/45`, the listener's `camera` line). Rules and frames: PROTOCOL.md there. Here:
