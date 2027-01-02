@@ -13,7 +13,7 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- PCM 3.0: the notice about modified MCU software fits the small screen; before, its last line lay over the buttons. It no longer speaks of fault codes there, which that car does not have. *Offline, not confirmed on the car.*
 
 ## 0.16.0 (2027-01-02)
 

@@ -92,6 +92,8 @@ pub struct Vehicle {
     /// The keys of the supercharger and its boost.
     pub blower: &'static str,
     pub boost: &'static str,
+    /// It can be asked for its fault codes (`Offers::faults`).
+    pub faults: bool,
 }
 
 impl Vehicle {
@@ -590,9 +592,12 @@ impl Flow {
                     "The MCU in this unit, which is connected to the car, runs modified software. It is experimental and not the unit maker's."
                         .into(),
                     "What it shows can be wrong or late: the car's own displays and warnings count.".into(),
-                    "Newer versions can also ask the car for its fault codes and clear them, only when you choose it.".into(),
-                    "You use it at your own risk.".into(),
                 ];
+                // (only where it is true; the small panel has no room for it either)
+                if self.vehicle.faults {
+                    view.lines.push("Newer versions can also ask the car for its fault codes and clear them, only when you choose it.".into());
+                }
+                view.lines.push("You use it at your own risk.".into());
                 view.note = "Not now: its functions stay off, and this shows again at the next start.".into();
                 view.buttons = vec!["I accept".into(), "Not now".into()];
             }
@@ -666,6 +671,7 @@ mod tests {
         engine: None,
         blower: "off",
         boost: "6",
+        faults: true,
     };
     const MODIFIED: Vehicle = Vehicle { mcu: Mcu::Ready, ..STOCK };
 
@@ -964,6 +970,15 @@ mod tests {
         for car in [Car::Cic, Car::Pcm30] {
             assert!(plan(car).first() == Some(&Welcome) && plan(car).last() == Some(&Done));
         }
+    }
+
+    #[test]
+    fn the_notice_names_fault_codes_only_where_there_are_any() {
+        let lines = |faults| on(Kind::Vehicle, Vehicle { faults, ..MODIFIED }).view(None).lines;
+        let (with, without) = (lines(true), lines(false));
+        assert!(with.len() == 4 && with[2].contains("fault codes"));
+        assert!(without.len() == 3 && without.iter().all(|l| !l.contains("fault codes")));
+        assert_eq!((&with[..2], with.last()), (&without[..2], without.last()), "the rest is the same");
     }
 
     #[test]

@@ -322,6 +322,7 @@ impl Controller {
         self.mcu_build = build.to_string();
         if let Some(flow) = &mut self.setup {
             flow.heard(mcu, accepted);
+            flow.vehicle.faults = telemetry_setting::offers().faults;
             self.show_setup(ui);
         }
         self.use_mcu(ui)
