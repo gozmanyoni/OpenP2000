@@ -20,12 +20,9 @@ MAIN_W, EMBLEM = 490, (401, 268)  # the main menu's left side and emblem
 RAIL_W, KNOB = 164, (108, 268)  # the rail of every other page
 
 DEFS = """
-<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+<linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="480">
  <stop offset="0" stop-color="#a07c4c"/><stop offset=".3" stop-color="#e9c68c"/>
  <stop offset=".62" stop-color="#c9a06a"/><stop offset="1" stop-color="#8d6a42"/></linearGradient>
-<linearGradient id="cuff" x1="0" y1="0" x2="0" y2="1">
- <stop offset="0" stop-color="#7a4228"/><stop offset=".45" stop-color="#8f5433"/>
- <stop offset="1" stop-color="#dcb57a"/></linearGradient>
 <linearGradient id="silver" x1=".4" y1="0" x2=".6" y2="1">
  <stop offset="0" stop-color="#f6f5f3"/><stop offset=".22" stop-color="#a9a8a8"/>
  <stop offset=".5" stop-color="#56555a"/><stop offset="1" stop-color="#2a292c"/></linearGradient>
@@ -44,11 +41,31 @@ def svg(w, h, defs, body):
             f"<defs>{DEFS}{defs}</defs>\n{body}\n</svg>\n")
 
 
-def ring(cx, cy, r, cuff):
-    """A dark glass button in a silver ring, `r` to its edge; the arc's gold goes round its right side."""
-    mid = r + cuff / 2 - 1
-    return (f'<circle cx="{cx}" cy="{cy}" r="{r * 1.24:.1f}" fill="url(#shade)"/>'
-            f'<path d="M{cx} {cy - mid} A{mid} {mid} 0 0 1 {cx} {cy + mid}" fill="none" stroke="url(#cuff)" stroke-width="{cuff}"/>'
+def mix(a, b, t):
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t):02x}" for i in (1, 3, 5))
+
+
+def gold(y):
+    """The arc's colour at `y` (the gradient `gold`)."""
+    stops = ((0, "#a07c4c"), (.3, "#e9c68c"), (.62, "#c9a06a"), (1, "#8d6a42"))
+    for (t, a), (u, b) in zip(stops, stops[1:]):
+        if y / H <= u:
+            return mix(a, b, (y / H - t) / (u - t))
+
+
+def arc_and_ring(edge, width, cx, cy, r, cuff):
+    """The gold arc along `edge`, and a dark glass button in a silver ring on it, `r` to its edge. The
+    arc's gold goes round the button's right side: as wide as the arc where they meet, so cut along
+    the arc's left side, and of the arc's colour at the lower end."""
+    mid, low = r + cuff / 2 - 1, cy + r + cuff - 1
+    return (f'<defs><clipPath id="right"><path transform="translate({-width / 2})" d="{edge} L2000 486 L2000 -6 Z"/></clipPath>'
+            f'<linearGradient id="cuff" gradientUnits="userSpaceOnUse" x1="0" y1="{cy - r - cuff}" x2="0" y2="{low}">'
+            f'<stop offset="0" stop-color="#7a4228"/><stop offset=".45" stop-color="#8f5433"/>'
+            f'<stop offset=".93" stop-color="{gold(low)}"/></linearGradient></defs>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r * 1.24:.1f}" fill="url(#shade)"/>'
+            f'<path d="{edge}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="{width + 8}"/>'
+            f'<path d="{edge}" fill="none" stroke="url(#gold)" stroke-width="{width}"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{mid}" fill="none" stroke="url(#cuff)" stroke-width="{cuff}" clip-path="url(#right)"/>'
             f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="url(#silver)"/>'
             f'<circle cx="{cx}" cy="{cy}" r="{r * .81:.1f}" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.5"/>')
 
@@ -93,8 +110,7 @@ def main_menu():
             f'<g clip-path="url(#left)"><path d="{under}" fill="url(#glow)"/>'
             '<g mask="url(#soft)" fill="none" stroke="#dcae84" stroke-width="1.6">',
             *(f'<path d="{d}"/>' for d in curves(FLOW, 38)), '</g></g>',
-            f'<path d="{edge}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="17"/>',
-            f'<path d="{edge}" fill="none" stroke="url(#gold)" stroke-width="9"/>', ring(*EMBLEM, 72, 13)]
+            arc_and_ring(edge, 9, *EMBLEM, 72, 13)]
     return svg(MAIN_W, H, defs, "\n".join(body))
 
 
@@ -113,7 +129,7 @@ def rail():
                         f'<path d="{arc(dx)}" fill="none" stroke="{line}" stroke-width="2.5"/>')
     for dx, r in ((-58, 33), (-32, 40)):
         body.append(f'<circle cx="{x + dx}" cy="{y}" r="{r}" fill="#131011" stroke="#4d3a28" stroke-width="2"/>')
-    body += [f'<path d="{arc(0)}" fill="none" stroke="url(#gold)" stroke-width="7"/>', ring(x, y, 44, 9)]
+    body.append(arc_and_ring(arc(0), 7, x, y, 44, 9))
     for s in (-1, 1):
         body.append(f'<path d="M{x + s * 25} {y} l{-s * 10} -6 v12 Z" fill="#8f8c8a"/>')
     return svg(RAIL_W, H, defs, "\n".join(body))
