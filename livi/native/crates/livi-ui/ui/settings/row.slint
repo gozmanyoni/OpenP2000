@@ -187,9 +187,9 @@ export component RowFrame inherits Rectangle {
     }
 
     if !root.last: Rectangle {
-        x: root.inset;
+        x: Theme.cic ? 0px : root.inset;
         y: parent.height - 1px;
-        width: parent.width - root.inset - Metrics.row-inset-r;
+        width: parent.width - self.x - (Theme.cic ? 0px : Metrics.row-inset-r);
         height: 1px;
         background: Theme.hairline;
     }
@@ -197,14 +197,16 @@ export component RowFrame inherits Rectangle {
     if Theme.cic && root.highlighted: Rectangle {
         border-width: 3px;
         border-color: Theme.primary;
-        border-radius: 2px;
+        border-radius: 3px;
     }
 }
 
 export component Chevron inherits Rectangle {
     in property <bool> active;
     // Compact: what is seen of it (to 15.15 of 24) ends at the margin.
-    width: Ui.compact ? 10px : Metrics.icon-px * 0.7 + 3px;
+    // The CIC look has none, as the original's lists.
+    width: Theme.cic ? 0px : Ui.compact ? 10px : Metrics.icon-px * 0.7 + 3px;
+    visible: !Theme.cic;
     Image {
         x: Ui.compact ? parent.width - 15.15px : root.active ? 3px : 0;
         width: Ui.compact ? 24px : Metrics.icon-px * 0.7;
@@ -277,7 +279,7 @@ export component SettingsRow inherits RowFrame {
         vertical-alignment: center;
         horizontal-alignment: right;
         overflow: elide;
-        max-width: root.data.kind == RowKind.info ? root.value-room : min(Ui.width * (Ui.compact ? 0.5 : 0.3), root.value-room);
+        max-width: root.data.kind == RowKind.info ? root.value-room : min(Ui.width * (Ui.compact || Theme.cic ? 0.5 : 0.3), root.value-room);
     }
     if root.data.has-swatch: Rectangle {
         y: (parent.height - self.height) / 2;

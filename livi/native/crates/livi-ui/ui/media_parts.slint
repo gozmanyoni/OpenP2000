@@ -63,7 +63,7 @@ export component RoundButton inherits Rectangle {
         property <float> s: root.down && !root.focused ? 0.94 : 1;
         width: root.size * s;
         height: root.size * s;
-        border-radius: Theme.flat ? 0px : root.size * 0.13;
+        border-radius: Theme.flat ? 0px : Theme.cic ? 3px : root.size * 0.13;
         background: !Theme.flat && (root.hover || root.down || root.focused) ? Theme.selection : transparent;
         animate width, height { duration: Theme.motion ? 96ms : 0ms; easing: ease; }
         if Theme.flat: TileFace {
@@ -73,8 +73,8 @@ export component RoundButton inherits Rectangle {
             edge: root.edge;
         }
         if !Theme.flat: Rectangle {
-            border-radius: root.size * 0.13;
-            border-width: 2px;
+            border-radius: Theme.cic ? 3px : root.size * 0.13;
+            border-width: Theme.cic ? 3px : 2px;
             border-color: root.focused || root.down || root.hover ? Theme.selection-edge : transparent;
         }
         Image {

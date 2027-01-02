@@ -20,12 +20,12 @@ export component RowButton inherits Rectangle {
     property <bool> lit: touch.has-hover || touch.pressed || root.focused;
     property <bool> filled: root.focused || (!root.outlined && Focus.zone != FocusZone.main);
 
-    width: Ui.compact ? (root.has-icon ? 52px : max(88px, label.preferred-width + 24px)) : max(140px, label.preferred-width + 48px);
-    height: Ui.compact ? 34px : max(44px, Metrics.touch-size - 8px);
+    width: Ui.compact ? (root.has-icon ? 52px : max(88px, label.preferred-width + 24px)) : max(Theme.cic ? 164px : 140px, label.preferred-width + 48px);
+    height: Ui.compact ? 34px : Theme.cic ? 38px : max(44px, Metrics.touch-size - 8px);
     border-radius: 0px;
     opacity: root.enabled ? 1 : 0.45;
     background: Theme.flat ? transparent : root.lit ? Theme.selection : Theme.panel;
-    border-width: Theme.flat ? 0px : 1px;
+    border-width: Theme.flat ? 0px : Theme.cic && root.lit ? 3px : 1px;
     border-color: root.lit ? Theme.selection-edge : #555555;
     drop-shadow-blur: 0;
     drop-shadow-color: Theme.flat ? transparent : Theme.highlight.with-alpha(0.55);

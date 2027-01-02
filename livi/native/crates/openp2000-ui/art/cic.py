@@ -16,26 +16,26 @@ OUT = Path(__file__).resolve().parents[2] / "livi-ui" / "ui" / "assets" / "cic"
 W, H = 1280, 480
 GROUND = "#0c0a0b"
 EMBLEM = (401, 268)          # the main menu's emblem
-RAIL_W, KNOB = 136, (86, 268)  # the rail of every other page
-ROW_Y, ROW_H, ROWS = 76, 48, 8
+RAIL_W, KNOB = 164, (108, 268)  # the rail of every other page
 
 DEFS = """
 <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
- <stop offset="0" stop-color="#8d6a3f"/><stop offset=".3" stop-color="#f0d09a"/>
- <stop offset=".62" stop-color="#c69a62"/><stop offset="1" stop-color="#7d5833"/></linearGradient>
-<linearGradient id="silver" x1=".15" y1="0" x2=".8" y2="1">
- <stop offset="0" stop-color="#f4f2ee"/><stop offset=".35" stop-color="#8f8c89"/>
- <stop offset=".6" stop-color="#4a4746"/><stop offset="1" stop-color="#b9b5b0"/></linearGradient>
-<radialGradient id="glass" cx=".5" cy=".12" r=".95">
- <stop offset="0" stop-color="#4b4848"/><stop offset=".45" stop-color="#1b191a"/>
- <stop offset="1" stop-color="#050405"/></radialGradient>
-<linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="330" y2="330">
- <stop offset="0" stop-color="#000"/><stop offset=".45" stop-color="#8a8a8a"/><stop offset="1" stop-color="#fff"/></linearGradient>
+ <stop offset="0" stop-color="#a07c4c"/><stop offset=".3" stop-color="#e9c68c"/>
+ <stop offset=".62" stop-color="#c9a06a"/><stop offset="1" stop-color="#8d6a42"/></linearGradient>
+<linearGradient id="cuff" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#7a4228"/><stop offset=".45" stop-color="#8f5433"/>
+ <stop offset="1" stop-color="#dcb57a"/></linearGradient>
+<linearGradient id="silver" x1=".4" y1="0" x2=".6" y2="1">
+ <stop offset="0" stop-color="#f6f5f3"/><stop offset=".22" stop-color="#a9a8a8"/>
+ <stop offset=".5" stop-color="#56555a"/><stop offset="1" stop-color="#2a292c"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#3a393c"/><stop offset="1" stop-color="#b9b7b6"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#3b3a3e"/><stop offset=".42" stop-color="#1d1c1f"/>
+ <stop offset=".46" stop-color="#121113"/><stop offset="1" stop-color="#0a090a"/></linearGradient>
+<radialGradient id="shade"><stop offset=".8" stop-color="#000" stop-opacity=".75"/>
+ <stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 """
-
-
-def mix(a, b, t):
-    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
 
 
 def svg(w, h, defs, body):
@@ -43,52 +43,79 @@ def svg(w, h, defs, body):
             f"<defs>{DEFS}{defs}</defs>\n{body}\n</svg>\n")
 
 
-def ring(cx, cy, r):
-    return (f'<circle cx="{cx}" cy="{cy}" r="{r * 1.1:.1f}" fill="#070506"/>'
-            f'<circle cx="{cx + r * .05:.1f}" cy="{cy}" r="{r * 1.05:.1f}" fill="none" stroke="url(#gold)" stroke-width="{r * .07:.1f}"/>'
-            f'<circle cx="{cx}" cy="{cy}" r="{r * .88:.1f}" fill="none" stroke="url(#silver)" stroke-width="{r * .2:.1f}"/>'
-            f'<circle cx="{cx}" cy="{cy}" r="{r * .78:.1f}" fill="url(#glass)" stroke="#000" stroke-width="1.5"/>')
+def ring(cx, cy, r, cuff):
+    """A dark glass button in a silver ring, `r` to its edge; the arc's gold goes round its right side."""
+    mid = r + cuff / 2 - 1
+    return (f'<circle cx="{cx}" cy="{cy}" r="{r * 1.24:.1f}" fill="url(#shade)"/>'
+            f'<path d="M{cx} {cy - mid} A{mid} {mid} 0 0 1 {cx} {cy + mid}" fill="none" stroke="url(#cuff)" stroke-width="{cuff}"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="url(#silver)"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r * .81:.1f}" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.5"/>')
+
+
+def curves(keys, n):
+    """`n` curves between the key curves (four points each), evenly spread and smooth (Catmull-Rom)."""
+    def at(t):
+        t *= len(keys) - 1
+        i = min(int(t), len(keys) - 2)
+        u = t - i
+        k = [keys[max(0, i - 1)], keys[i], keys[i + 1], keys[min(len(keys) - 1, i + 2)]]
+        return [tuple(.5 * (2 * k[1][p][c] + (k[2][p][c] - k[0][p][c]) * u
+                            + (2 * k[0][p][c] - 5 * k[1][p][c] + 4 * k[2][p][c] - k[3][p][c]) * u * u
+                            + (3 * k[1][p][c] - k[0][p][c] - 3 * k[2][p][c] + k[3][p][c]) * u ** 3) for c in (0, 1))
+                for p in range(4)]
+    for i in range(n):
+        a, b, c, d = at(i / (n - 1))
+        yield f"M{a[0]:.1f} {a[1]:.1f} C{b[0]:.1f} {b[1]:.1f} {c[0]:.1f} {c[1]:.1f} {d[0]:.1f} {d[1]:.1f}"
+
+
+# From the upper left through a waist to the emblem, the arc and, fanned out, the lower edge.
+FLOW = [((96, -10), (62, 130), (170, 232), (345, 248)),
+        ((62, -10), (30, 165), (190, 268), (402, 352)),
+        ((28, -10), (4, 205), (232, 300), (384, 486)),
+        ((-6, 40), (20, 235), (196, 320), (212, 486)),
+        ((-16, 130), (50, 270), (72, 390), (28, 486))]
 
 
 def main_menu():
-    lines = []
-    n = 40
-    for i in range(n):
-        t = i / (n - 1) * 1.45
-        p = [(66 - 110 * t, 62 - 30 * t), (74 - 60 * t, 190 + 130 * t),
-             (200 + 30 * t, 236 + 200 * t), (412 + 20 * t, 244 + 275 * t)]
-        colour = mix((176, 142, 104), (138, 62, 46), min(1, t / 1.1))
-        lines.append(f'<path d="M{p[0][0]:.1f} {p[0][1]:.1f} C' + " ".join(f"{x:.1f} {y:.1f}" for x, y in p[1:])
-                     + f'" stroke="{colour}"/>')
     edge = "M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486"
     defs = (f'<clipPath id="left"><path d="{edge} L0 486 L0 -6 Z"/></clipPath>'
-            '<mask id="soft"><rect width="420" height="480" fill="url(#fade)"/></mask>'
-            '<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="330" cy="400" r="330">'
-            '<stop offset="0" stop-color="#2c1410"/><stop offset=".55" stop-color="#150c0a"/><stop offset="1" stop-color="#050405"/></radialGradient>'
-            '<linearGradient id="bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4a3f38"/>'
-            f'<stop offset=".7" stop-color="#2a2527"/><stop offset="1" stop-color="{GROUND}"/></linearGradient>')
+            '<radialGradient id="light" gradientUnits="userSpaceOnUse" cx="345" cy="330" r="360">'
+            '<stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#b4b4b4"/>'
+            '<stop offset=".8" stop-color="#3c3c3c"/><stop offset="1" stop-color="#101010"/></radialGradient>'
+            '<mask id="soft"><rect width="420" height="480" fill="url(#light)"/></mask>'
+            '<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="300" cy="400" r="300">'
+            '<stop offset="0" stop-color="#33231a"/><stop offset=".5" stop-color="#1b1411"/>'
+            f'<stop offset="1" stop-color="{GROUND}"/></radialGradient>')
+    # (the glow is under the curves only: dark above the topmost)
+    under = "M96 -10 C62 130 170 232 345 248 L420 260 L420 490 L-10 490 L-10 -10 Z"
     body = [f'<rect width="{W}" height="{H}" fill="{GROUND}"/>',
-            '<g clip-path="url(#left)"><rect width="420" height="480" fill="url(#glow)"/>'
-            '<g mask="url(#soft)" fill="none" stroke-width="1.7">', *lines, '</g></g>']
-    for i in range(ROWS + 1):
-        body.append(f'<rect x="404" y="{ROW_Y + i * ROW_H - 1}" width="{W - 404 - 24}" height="1" fill="url(#bar)"/>')
-    body += [f'<path d="{edge}" fill="none" stroke="#000" stroke-width="15"/>',
-             f'<path d="{edge}" fill="none" stroke="url(#gold)" stroke-width="7"/>', ring(*EMBLEM, 76)]
+            f'<g clip-path="url(#left)"><path d="{under}" fill="url(#glow)"/>'
+            '<g mask="url(#soft)" fill="none" stroke="#dcae84" stroke-width="1.6">',
+            *(f'<path d="{d}"/>' for d in curves(FLOW, 38)), '</g></g>',
+            f'<path d="{edge}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="17"/>',
+            f'<path d="{edge}" fill="none" stroke="url(#gold)" stroke-width="9"/>', ring(*EMBLEM, 72, 13)]
     return svg(W, H, defs, "\n".join(body))
 
 
 def rail():
     def arc(dx):
-        return f"M{58 + dx} -6 C{80 + dx} 90 {90 + dx} 190 {86 + dx} 290 C{83 + dx} 360 {78 + dx} 424 {70 + dx} 486"
-    body = [f'<rect width="{RAIL_W}" height="{H}" fill="{GROUND}"/>',
-            f'<path d="{arc(0)} L0 486 L0 -6 Z" fill="#100b09"/>']
-    for dx, colour, width in ((-62, "#3a2a1d", 2), (-48, "#1d1512", 12), (-36, "#5b432c", 2), (-20, "#241a15", 16), (-8, "#7c5d3c", 2)):
-        body.append(f'<path d="{arc(dx)}" fill="none" stroke="{colour}" stroke-width="{width}"/>')
-    body += [f'<path d="{arc(0)}" fill="none" stroke="url(#gold)" stroke-width="5"/>', ring(*KNOB, 36)]
+        return f"M{80 + dx} -6 C{100 + dx} 90 {110 + dx} 190 {108 + dx} 290 C{106 + dx} 360 {100 + dx} 424 {92 + dx} 486"
+    defs = ('<linearGradient id="plate" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0b090a"/>'
+            '<stop offset="1" stop-color="#1e1a1a"/></linearGradient>')
     x, y = KNOB
+    body = [f'<rect width="{RAIL_W}" height="{H}" fill="{GROUND}"/>']
+    # Plates behind each other, the furthest with the main menu's bronze.
+    for dx, fill, line in ((0, "url(#plate)", ""), (-32, "url(#plate)", "#4d3a28"), (-62, "#2b1e17", "#4d3a28")):
+        body.append(f'<path d="{arc(dx)} L-90 486 L-90 -6 Z" fill="{fill}"/>')
+        if line:
+            body.append(f'<path d="{arc(dx + 4)}" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="8"/>'
+                        f'<path d="{arc(dx)}" fill="none" stroke="{line}" stroke-width="2.5"/>')
+    for dx, r in ((-58, 33), (-32, 40)):
+        body.append(f'<circle cx="{x + dx}" cy="{y}" r="{r}" fill="#131011" stroke="#4d3a28" stroke-width="2"/>')
+    body += [f'<path d="{arc(0)}" fill="none" stroke="url(#gold)" stroke-width="7"/>', ring(x, y, 44, 9)]
     for s in (-1, 1):
-        body.append(f'<path d="M{x + s * 18} {y} l{-s * 8} -6 v12 Z" fill="#c9c4bd"/>')
-    return svg(RAIL_W, H, "", "\n".join(body))
+        body.append(f'<path d="M{x + s * 25} {y} l{-s * 10} -6 v12 Z" fill="#8f8c8a"/>')
+    return svg(RAIL_W, H, defs, "\n".join(body))
 
 
 if __name__ == "__main__":

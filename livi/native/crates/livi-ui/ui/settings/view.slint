@@ -15,6 +15,8 @@ import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 import { WheelBody, WheelData } from "wheels.slint";
 import { EqualizerBody } from "../openp2000/equalizer.slint";
 import { PageHeader, TopButton } from "../openp2000/top_bar.slint";
+import { Cic } from "../openp2000/cic/geometry.slint";
+import { Tether } from "../openp2000/cic/tether.slint";
 import { NoticeCard } from "../openp2000/notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
@@ -507,6 +509,19 @@ export component SettingsView inherits Rectangle {
             }
         }
         if root.keyboard-shown: KeyboardPanel {}
+    }
+
+    // The CIC look: the line from the knob to the row under it (where all rows are of one height).
+    property <int> row-count: SettingsState.kind == ScreenKind.select ? SettingsState.picks.length : SettingsState.kind == ScreenKind.list ? SettingsState.rows.length : 0;
+    property <int> at: SettingsState.kind == ScreenKind.select ? root.stop-index : root.row-index;
+    property <length> at-y: flick.y + flick.content-y + (root.at + 0.5) * Metrics.row-h;
+    if Theme.cic && root.at >= 0 && root.at < root.row-count && abs((body.preferred-height - root.row-count * Metrics.row-h) / 1px) < 4
+        && root.at-y > flick.y && root.at-y < flick.y + flick.height: Tether {
+        knob-x: Cic.knob-x;
+        knob-y: Cic.knob-y;
+        knob-r: Cic.knob-r;
+        frame-x: Metrics.pad-x + 0.5rem;
+        to: root.at-y;
     }
 
     // The header. In the flat look a long list also has a page up or down at a tap

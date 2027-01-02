@@ -6,6 +6,7 @@ import { Theme, Ui } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
 import { RowButton } from "settings/actions.slint";
 import { Metrics } from "settings/metrics.slint";
+import { PageHeader } from "openp2000/top_bar.slint";
 
 export struct InteractionChoice {
     label: string,
@@ -30,6 +31,13 @@ export global InteractionState {
 export component InteractionPage inherits Rectangle {
     background: Theme.background;
     TouchArea {}
+    // The CIC look: the title is in the header, as on every page.
+    if Theme.cic: PageHeader {
+        x: 0px;
+        y: 0px;
+        title: InteractionState.title;
+        can-back: false;
+    }
     flick := Flickable {
         content-width: self.width;
         content-height: max(self.height, body.preferred-height);
@@ -39,7 +47,7 @@ export component InteractionPage inherits Rectangle {
             alignment: center;
             padding: Ui.compact ? 8px : 24px;
             spacing: Ui.compact ? 5px : 16px;
-            Text {
+            if !Theme.cic: Text {
                 text: InteractionState.title;
                 color: Theme.text-secondary;
                 font-size: Ui.compact ? 14px : 18px;
@@ -49,7 +57,7 @@ export component InteractionPage inherits Rectangle {
             Text {
                 text: InteractionState.message;
                 color: Theme.text;
-                font-size: Ui.compact ? 20px : 26px;
+                font-size: Ui.compact ? 20px : Theme.cic ? 32px : 26px;
                 font-weight: Theme.weight-text;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -81,14 +89,14 @@ export component InteractionPage inherits Rectangle {
             if InteractionState.detail != "": Text {
                 text: InteractionState.detail;
                 color: Theme.text-secondary;
-                font-size: 15px;
+                font-size: Theme.cic ? 22px : 15px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
             if InteractionState.hint != "": Text {
                 text: InteractionState.hint;
                 color: InteractionState.alert ? #f44336 : Theme.text-secondary;
-                font-size: 15px;
+                font-size: Theme.cic ? 22px : 15px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -98,7 +106,7 @@ export component InteractionPage inherits Rectangle {
                 padding-top: Ui.compact ? 8px : 16px;
                 height: 52px;
                 for c[i] in InteractionState.choices: RowButton {
-                    height: Ui.compact ? 44px : max(44px, Metrics.touch-size - 8px);
+                    height: Ui.compact ? 44px : Theme.cic ? 50px : max(44px, Metrics.touch-size - 8px);
                     text: c.label;
                     outlined: c.outlined;
                     enabled: c.enabled;

@@ -506,6 +506,8 @@ impl Controller {
             && ui.get_page() == Page::Media
             && let Some(stop) = self.media.menu.focus.take()
         {
+            // (the phone's page on play where pages start on their first item)
+            let stop = if stop == 0 && self.media.menu.view == View::Phone && self.small_order(ui) { 2 } else { stop };
             let f = ui.global::<Focus>();
             f.set_editing(false);
             f.set_main_index(stop as i32);

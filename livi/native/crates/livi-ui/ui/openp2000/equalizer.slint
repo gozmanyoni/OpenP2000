@@ -70,7 +70,7 @@ export component EqualizerBody inherits Rectangle {
 
     property <length> top-h: Metrics.pill-h-small;
     property <length> label-h: Ui.compact ? 18px : 28px;
-    property <length> gutter: Ui.compact ? 40px : 64px;
+    property <length> gutter: Ui.compact ? 40px : Theme.cic ? 72px : 64px;
     property <length> plot-x: root.gutter;
     property <length> plot-y: root.top-h + (Ui.compact ? 6px : 12px);
     property <length> plot-w: root.width - root.gutter - (Ui.compact ? 2px : 8px);
@@ -145,7 +145,7 @@ export component EqualizerBody inherits Rectangle {
             height: parent.height;
             text: g == 18 ? "0 dB" : (g > 18 ? "+" : "") + (g - 18) * 2 / 3;
             color: g == 18 ? Theme.text : Theme.text-secondary;
-            font-size: 13px;
+            font-size: Theme.cic ? 18px : 13px;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -189,7 +189,7 @@ export component EqualizerBody inherits Rectangle {
             text: root.labels[i];
             visible: !Ui.compact || mod(i, 3) == 0;
             color: parent.on ? (Theme.flat ? Theme.text : Theme.primary) : Theme.text-secondary;
-            font-size: Ui.compact ? 11px : 17px;
+            font-size: Ui.compact ? 11px : Theme.cic ? 19px : 17px;
             font-weight: parent.on ? Theme.weight-bold : Theme.weight-text;
             horizontal-alignment: center;
             vertical-alignment: center;

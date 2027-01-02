@@ -51,5 +51,42 @@ pub(crate) fn cic_checks(
     assert_ne!(capture("cic-status-playing")?["frame_fingerprint"], quiet);
     ui.set_track_title(title);
     ui.set_playing(playing);
+    order_checks(ui, c, capture)
+}
+
+/// The knob's order without the checks' `from_back`: a page starts on its first row, Back is before
+/// it, and the way back leads to the row the page was left on. From and back to Home.
+fn order_checks(
+    ui: &AppWindow,
+    c: &Rc<RefCell<Controller>>,
+    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let at = || ui.global::<Focus>().get_main_index();
+    c.borrow_mut().from_back = false;
+    tap(ui, "Home")?;
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    assert_eq!(at(), 1, "on the first row");
+    let first = capture("cic-order-first")?["frame_fingerprint"].clone();
+    tap(ui, "Left")?;
+    assert_eq!(at(), 0, "then Back");
+    assert_ne!(capture("cic-order-back")?["frame_fingerprint"], first);
+    for _ in 0..3 {
+        tap(ui, "Right")?;
+    }
+    let left = capture("cic-order-third")?["frame_fingerprint"].clone();
+    tap(ui, "Enter")?;
+    assert_eq!((c.borrow().route.len(), at()), (1, 1), "a page below starts on its first row too");
+    capture("cic-order-child")?;
+    tap(ui, "Escape")?;
+    assert_eq!((c.borrow().route.len(), at()), (0, 3), "the row it was left on");
+    assert_eq!(capture("cic-order-returned")?["frame_fingerprint"], left);
+    tap(ui, "Home")?;
+    turn_to(ui, HomeTile::Media)?;
+    tap(ui, "Enter")?;
+    capture("cic-order-media")?;
+    assert_eq!((ui.get_page(), at()), (Page::Media, 2), "on play");
+    tap(ui, "Home")?;
+    c.borrow_mut().from_back = true;
     Ok(())
 }

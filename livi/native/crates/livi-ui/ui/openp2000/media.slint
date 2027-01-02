@@ -9,7 +9,7 @@
 
 import { Amber } from "amber.slint";
 import { Icons, Theme, Ui } from "../theme.slint";
-import { Focus } from "../focus.slint";
+import { Focus, FocusZone } from "../focus.slint";
 import { Metrics } from "../settings/metrics.slint";
 import { RowFrame, Chevron } from "../settings/row.slint";
 import { RowButton } from "../settings/actions.slint";
@@ -18,6 +18,8 @@ import { RoundButton, Transport } from "../media_parts.slint";
 import { StationBadge } from "../dab.slint";
 import { Progress } from "../media.slint";
 import { PageHeader } from "top_bar.slint";
+import { Cic } from "cic/geometry.slint";
+import { Tether } from "cic/tether.slint";
 import { TileFace } from "tile.slint";
 
 export enum MediaMenuView { off, list, player, video }
@@ -113,7 +115,7 @@ component CompactNotice inherits Rectangle {
 component RowNotice inherits Text {
     x: Theme.cic ? 300px : Ui.width / 2 + 60px;
     y: 0px;
-    width: Theme.cic ? 350px : Ui.width - Ui.top-right - self.x;
+    width: Theme.cic ? 320px : Ui.width - Ui.top-right - self.x;
     height: Ui.top-row;
     text: MediaMenu.notice;
     color: Theme.primary;
@@ -258,6 +260,16 @@ component MenuList inherits Rectangle {
                 }
             }
         }
+    }
+
+    // The CIC look: the line from the knob to the row under it.
+    property <int> at: Focus.zone == FocusZone.main ? Focus.main-index - 1 - MediaMenu.first : -1;
+    if Theme.cic && root.at >= 0 && root.at < MediaMenu.rows.length: Tether {
+        knob-x: Cic.knob-x;
+        knob-y: Cic.knob-y;
+        knob-r: Cic.knob-r;
+        frame-x: list.x;
+        to: list.y + (root.at + 0.5) * list.row-h + (root.at > 0 ? list.gap : 0px);
     }
 
     // Where the window is in a long list.
@@ -505,13 +517,13 @@ component MenuPlayer inherits Rectangle {
     if MediaMenu.notice != "": RowNotice {}
 
     cover := Rectangle {
-        x: root.width * 0.065;
+        x: Theme.cic ? Metrics.pad-x + 0.5rem : root.width * 0.065;
         y: Metrics.pad-top + Metrics.header-h + root.height * 0.035;
         // (336: a cover is no larger, artwork.rs)
         height: min(336px, min(root.height - self.y - root.height * 0.045, root.width * 0.30));
         width: self.height;
         clip: true;
-        border-radius: 10px;
+        border-radius: Theme.cic ? 0px : 10px;
         border-width: root.has-artwork || (root.station && MediaMenu.initials != "") ? 0px : 1px;
         border-color: Theme.divider;
         if root.has-artwork: Image {

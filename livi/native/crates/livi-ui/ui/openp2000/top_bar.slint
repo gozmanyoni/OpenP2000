@@ -48,7 +48,7 @@ export component WayBack inherits Rectangle {
         width: Ui.compact ? 8px : 14px;
         height: Ui.compact ? 12px : 21px;
         source: @image-url("../icons/TitleBack.svg");
-        colorize: root.lit ? Theme.primary : Theme.text;
+        colorize: root.lit && !Theme.cic ? Theme.primary : Theme.text;
     }
     touch := TouchArea {
         clicked => { root.clicked(); }
@@ -68,11 +68,22 @@ export component PageHeader inherits Rectangle {
     if Theme.cic: Rectangle {
         x: 0px;
         width: root.width;
-        background: @linear-gradient(90deg, Theme.background, #201d1f 10%, #141213);
+        background: Cic.header;
         Rectangle {
-            y: parent.height - 2px;
-            height: 2px;
+            y: parent.height - 1px;
+            height: 1px;
             background: #4a423d;
+        }
+        // The knob is on Back: the frame, as round a row.
+        if root.can-back && way-back.lit: Rectangle {
+            x: 8px;
+            y: 6px;
+            width: label.x + min(label.width, label.preferred-width) + 14px - self.x;
+            height: parent.height - 12px;
+            background: Theme.selection;
+            border-width: 3px;
+            border-color: Theme.primary;
+            border-radius: 3px;
         }
     }
     // Not `if`: the title follows its touch.
@@ -145,7 +156,7 @@ export component TopBar inherits Rectangle {
     height: Ui.top-row;
     if Theme.cic: StatusBox {
         x: root.width - self.width - (root.on-home && root.width < 1000px ? 12px : Cic.status-end);
-        y: root.on-home ? 15px : 8px;
+        y: 8px;
         room: root.width;
         track: root.track;
         phone: Links.phone;

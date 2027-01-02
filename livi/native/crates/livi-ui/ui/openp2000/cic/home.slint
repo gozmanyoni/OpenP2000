@@ -9,6 +9,7 @@ import { Art, Icons, Theme } from "../../theme.slint";
 import { Focus, FocusZone } from "../../focus.slint";
 import { HomeTile } from "../home.slint";
 import { Cic } from "geometry.slint";
+import { Tether } from "tether.slint";
 
 component MenuRow inherits Rectangle {
     in property <string> label;
@@ -18,11 +19,21 @@ component MenuRow inherits Rectangle {
     callback open();
     property <bool> lit: root.selected || touch.pressed;
     // How far the emblem reaches into this row: the band begins right of it.
-    property <float> off: max(0, abs((root.y + root.height / 2 - Cic.emblem-y) / 1px) - Cic.row-h / 2px);
-    property <float> rim: Cic.emblem-r / 1px + 6;
-    property <length> band-x: self.off >= self.rim ? Cic.band-x : max(Cic.band-x, Cic.emblem-x + sqrt(self.rim * self.rim - self.off * self.off) * 1px);
+    pure function beside(y: length, half: float) -> length {
+        let off = max(0, abs((y - Cic.emblem-y) / 1px) - half);
+        let rim = Cic.emblem-r / 1px + 15;
+        return off >= rim ? Cic.band-x : max(Cic.band-x, Cic.emblem-x + sqrt(rim * rim - off * off) * 1px);
+    }
+    property <length> band-x: root.beside(root.y + root.height / 2, Cic.row-h / 2px);
     height: Cic.row-h;
     opacity: root.available ? 1 : 0.45;
+    Rectangle {
+        x: root.beside(root.y + root.height, 0);
+        y: parent.height - 1px;
+        width: root.width - self.x - 24px;
+        height: 1px;
+        background: Cic.line;
+    }
     if root.lit: Rectangle {
         x: root.band-x;
         y: 1px;
@@ -37,7 +48,7 @@ component MenuRow inherits Rectangle {
         height: parent.height - 2px;
         border-width: 3px;
         border-color: Theme.primary;
-        border-radius: 2px;
+        border-radius: 3px;
     }
     Text {
         x: Cic.text-x;
@@ -45,7 +56,8 @@ component MenuRow inherits Rectangle {
         height: parent.height;
         text: root.label;
         color: Theme.text;
-        font-size: 31px;
+        font-size: 32px;
+        font-weight: Theme.weight-text;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -63,41 +75,6 @@ component MenuRow inherits Rectangle {
         width: parent.width - self.x;
         enabled: root.available;
         clicked => { root.open(); }
-    }
-}
-
-// From the emblem's rim to the frame of the row whose middle is at `to`.
-component Connector inherits Rectangle {
-    in property <length> to;
-    property <length> elbow: Cic.frame-x - 16px;
-    property <length> dx: self.elbow - Cic.emblem-x;
-    property <length> dy: root.to - Cic.emblem-y;
-    property <float> far: sqrt((self.dx / 1px) * (self.dx / 1px) + (self.dy / 1px) * (self.dy / 1px));
-    property <length> rim-x: Cic.emblem-x + Cic.emblem-r * (self.dx / 1px) / self.far;
-    property <length> rim-y: Cic.emblem-y + Cic.emblem-r * (self.dy / 1px) / self.far;
-    // (a tight box: the software renderer goes over all of it)
-    x: self.rim-x - 6px;
-    y: min(self.rim-y, root.to) - 6px;
-    width: Cic.frame-x - self.x;
-    height: abs((self.rim-y - root.to) / 1px) * 1px + 12px;
-    Path {
-        width: parent.width;
-        height: parent.height;
-        viewbox-width: parent.width / 1px;
-        viewbox-height: parent.height / 1px;
-        stroke: Theme.primary;
-        stroke-width: 3px;
-        MoveTo { x: 6; y: (root.rim-y - root.y) / 1px; }
-        LineTo { x: (root.elbow - root.x) / 1px; y: (root.to - root.y) / 1px; }
-        LineTo { x: root.width / 1px; y: (root.to - root.y) / 1px; }
-    }
-    Rectangle {
-        x: 1px;
-        y: root.rim-y - root.y - 5px;
-        width: 10px;
-        height: 10px;
-        border-radius: 5px;
-        background: Theme.primary;
     }
 }
 
@@ -138,32 +115,32 @@ export component CicHome inherits Rectangle {
         }
         Rectangle {
             x: Cic.band-x;
-            y: 8px;
+            y: 0px;
             width: parent.width - self.x;
             height: 56px;
-            // (the emblem's arc leans into it at the top)
-            background: @linear-gradient(90deg, Theme.background, #201d1f 12%, #141213);
+            background: Cic.header;
             Rectangle {
-                y: parent.height - 2px;
-                height: 2px;
+                y: parent.height - 1px;
+                height: 1px;
                 background: #4a423d;
             }
         }
         Image {
-            x: Cic.title-x - 44px;
-            y: 20px;
-            width: 32px;
-            height: 32px;
+            x: Cic.title-x - 46px;
+            y: 11px;
+            width: 34px;
+            height: 34px;
             source: Art.cic-menu;
             colorize: Cic.silver;
         }
         Text {
             x: Cic.title-x;
-            y: 8px;
+            y: 0px;
             height: 56px;
             text: "Main menu";
             color: Theme.text;
-            font-size: 29px;
+            font-size: 30px;
+            font-weight: Theme.weight-strong;
             vertical-alignment: center;
         }
         for tile[i] in root.tiles: MenuRow {
@@ -176,14 +153,18 @@ export component CicHome inherits Rectangle {
             selected: root.at == i;
             open => { root.open(tile); }
         }
-        if root.on: Connector {
+        if root.on: Tether {
+            knob-x: Cic.emblem-x;
+            knob-y: Cic.emblem-y;
+            knob-r: Cic.emblem-r;
+            frame-x: Cic.frame-x;
             to: Cic.row-y + (root.at + 0.5) * Cic.row-h;
         }
         Image {
             x: Cic.emblem-x - self.width / 2;
             y: Cic.emblem-y - self.height / 2;
-            width: 68px;
-            height: 68px;
+            width: 64px;
+            height: 64px;
             source: root.tile == HomeTile.phone ? Icons.phone
                 : root.tile == HomeTile.media ? Icons.music
                 : root.tile == HomeTile.connections ? Icons.bluetooth

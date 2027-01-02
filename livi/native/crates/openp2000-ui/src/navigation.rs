@@ -34,10 +34,11 @@ impl Controller {
         }
     }
 
-    /// The small panel's order: a page starts on its first item, before it are Home and Back,
-    /// and the way back leads to where the page was left.
+    /// The small panel's order, and the CIC look's, as on the original: a page starts on its first
+    /// item, before it is Back (on the small panel Home too), and the way back leads to where the
+    /// page was left.
     pub(crate) fn small_order(&self, ui: &AppWindow) -> bool {
-        ui.global::<Ui>().get_compact() && !self.from_back
+        (ui.global::<Ui>().get_compact() || ui.global::<Theme>().get_cic()) && !self.from_back
     }
 
     pub(crate) fn enter_main(&mut self, ui: &AppWindow) {
@@ -254,7 +255,8 @@ impl Controller {
         let f = ui.global::<Focus>();
         let on = f.get_top_home();
         f.set_top_home(false);
-        let there = self.small_order(ui)
+        let there = ui.global::<Ui>().get_compact()
+            && self.small_order(ui)
             && !ui.get_nav_hidden()
             && !matches!(ui.get_page(), Page::Home | Page::Interaction)
             && !self.on_drives(ui)

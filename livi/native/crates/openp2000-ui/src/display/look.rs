@@ -16,12 +16,12 @@ pub(crate) fn current() -> Style {
     chosen(car_profile::current().style, std::env::var(ENV).ok().as_deref())
 }
 
-/// The CIC look: lighter letters, and the few icons only it has.
+/// The CIC look: the original's even letters, and the few icons only it has.
 pub(crate) fn set_cic(ui: &AppWindow) {
     let theme = ui.global::<Theme>();
     theme.set_cic(true);
-    theme.set_weight_text(400);
-    theme.set_weight_strong(400);
+    theme.set_weight_text(500);
+    theme.set_weight_strong(500);
     theme.set_weight_bold(500);
     let art = ui.global::<Art>();
     art.set_cic_menu(slint::Image::load_from_svg_data(include_bytes!("../../../livi-ui/ui/assets/cic/menu.svg")).unwrap_or_default());

@@ -38,8 +38,8 @@ export global Theme {
     out property <brush> selection: cic ? cic-band : flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
     out property <brush> panel: dark ? #151517 : #ffffff;
     out property <brush> backdrop: background;
-    out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
-    out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);
+    out property <color> hairline: cic ? #2f2b2b : text.with-alpha(dark ? 0.08 : 0.1);
+    out property <color> icon-dim: text.with-alpha(cic ? 0.8 : dark ? 0.55 : 0.6);
     // The row under the knob: `selection` with the text's colour at `tint`
     // over it, mixed here so that the row is painted once and not twice.
     pure function tinted(alpha: float, tint: float) -> color {
@@ -147,7 +147,7 @@ export global Ui {
     out property <length> top-font: compact ? 16px : 27px;
     out property <length> top-right: compact ? 40px : 74px;
     // The CIC look's rail at the left of every page but Home and the phone's picture.
-    out property <length> rail: Theme.cic && !compact && wide ? 136px : 0px;
+    out property <length> rail: Theme.cic && !compact && wide ? 164px : 0px;
     // The bar at the bottom of Home.
     out property <length> bar: compact ? 54px : 92px;
 }

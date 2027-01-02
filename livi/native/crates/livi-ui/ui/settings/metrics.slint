@@ -24,7 +24,7 @@ export global Metrics {
     out property <length> row-icon: round(clampf(20, 5.3 * vh, 33)) * 1px;
     out property <length> row-inset: row-pad + row-icon + row-gap + row-pad;
     out property <length> row-inset-r: row-pad;
-    out property <length> row-font: clampf(16, 5.45 * vh, 32) * 1px;
+    out property <length> row-font: Theme.cic ? 28px : clampf(16, 5.45 * vh, 32) * 1px;
     out property <length> slot-left: Ui.compact ? 44px : touch-size;
     out property <length> slot-right: Ui.compact ? 92px : clampf(112, 12 * vw, 172) * 1px;
     out property <length> icon-px: clampf(22, 4.7 * vh, 32) * 1px;
@@ -34,6 +34,6 @@ export global Metrics {
     out property <length> swatch-h: clampf(20, 4 * vh, 28) * 1px;
     out property <length> pill-h: round(clampf(44, 10 * vh, 64)) * 1px;
     out property <length> pill-h-small: Ui.compact ? 36px : round(clampf(40, 9 * vh, 56)) * 1px;
-    out property <length> pill-font: clampf(15.2, 2.5 * vh, 19.2) * 1px;
-    out property <length> pill-font-small: clampf(12, 2 * vh, 15.2) * 1px;
+    out property <length> pill-font: Theme.cic ? 21px : clampf(15.2, 2.5 * vh, 19.2) * 1px;
+    out property <length> pill-font-small: Theme.cic ? 19px : clampf(12, 2 * vh, 15.2) * 1px;
 }

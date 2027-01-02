@@ -208,7 +208,7 @@ pub(crate) fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
         },
         // The CIC look's, drawn for 1280x480 whatever the window (art/cic.py).
         ArtJob { name: "cic-main", svg: include_bytes!("../../../livi-ui/ui/assets/cic/main.svg"), width: 1280, height: 480 },
-        ArtJob { name: "cic-rail", svg: include_bytes!("../../../livi-ui/ui/assets/cic/rail.svg"), width: 136, height: 480 },
+        ArtJob { name: "cic-rail", svg: include_bytes!("../../../livi-ui/ui/assets/cic/rail.svg"), width: 164, height: 480 },
     ]
 }
 

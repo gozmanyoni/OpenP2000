@@ -8,13 +8,19 @@ export global Cic {
     // The main menu: the emblem on the arc, and eight rows right of it.
     out property <length> emblem-x: 401px;
     out property <length> emblem-y: 268px;
-    out property <length> emblem-r: 80px;
+    out property <length> emblem-r: 72px;
     out property <length> row-y: 76px;
     out property <length> row-h: 48px;
     out property <length> band-x: 412px;
     out property <length> frame-x: 522px;
     out property <length> text-x: 566px;
     out property <length> title-x: 464px;
+    // The other pages: the rail's knob, in the page's coordinates (it begins right of the rail).
+    out property <length> knob-x: 108px - 164px;
+    out property <length> knob-y: 268px;
+    out property <length> knob-r: 44px;
+    // A hairline between rows, as Theme.hairline.
+    out property <color> line: #2f2b2b;
     // The frame ends this far from the right edge, at most this wide.
     out property <length> frame-end: 82px;
     // The header: the status box at its right.
@@ -27,5 +33,6 @@ export global Cic {
     out property <color> box-edge: #2b2729;
     // The band behind the row under the knob.
     out property <brush> band: @linear-gradient(180deg, #353133, #1d1a1c 45%, #141213);
-    out property <brush> header: @linear-gradient(180deg, #2a2729, #141213);
+    // Every header's ground.
+    out property <brush> header: @linear-gradient(180deg, #2b282a, #131112);
 }
