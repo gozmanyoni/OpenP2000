@@ -2,7 +2,8 @@
 """Write the theme Arc Modern's vector artwork (../../livi-ui/ui/assets/arc-modern/*.svg).
 
 Original drawings, calculated here; nothing is read, traced or taken from a car maker's or anyone
-else's pictures. The places are Arc's (arc.py, livi-ui/ui/openp2000/themes/arc/geometry.slint).
+else's pictures. The look follows BMW's iDrive 4 on purpose: screenshots of a skin in that style were
+looked at while drawing, none of them is in here. The places are Arc's (arc.py, livi-ui/ui/openp2000/themes/arc/geometry.slint).
 Deterministic, Python 3 only:
 
     python3 native/crates/openp2000-ui/art/arc_modern.py [--check]
