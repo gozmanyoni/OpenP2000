@@ -29,7 +29,8 @@ export component Switch inherits Rectangle {
         }
     }
     if !Theme.flat: Rectangle {
-        x: (parent.width - self.width) / 2;
+        // (the CIC look: at the edge the values end at)
+        x: Theme.cic ? parent.width - self.width : (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: clamp(Metrics.touch-size * 0.45, 24px, 34px);
         height: self.width;

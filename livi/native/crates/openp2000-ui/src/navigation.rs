@@ -53,6 +53,13 @@ impl Controller {
         // Home are before it.
         let first = self.small_order(ui) && ui.get_page() != Page::Home && self.target_count(ui) > 1;
         f.set_main_index(gauge.map_or(i32::from(drives || first), |stop| stop as i32));
+        // The CIC look: a list of choices starts on the one that is set, so that a push changes nothing.
+        let s = ui.global::<SettingsState>();
+        if first && ui.global::<Theme>().get_cic() && ui.get_page() == Page::Settings && s.get_kind() == ScreenKind::Select
+            && let Some(set) = s.get_picks().iter().position(|p| p.selected)
+        {
+            f.set_main_index(i32::from(s.get_can_back()) + set as i32);
+        }
         self.drives_moved(ui);
     }
 

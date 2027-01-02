@@ -15,6 +15,8 @@ export component RowButton inherits Rectangle {
     // Ui.compact: an icon in place of the text.
     in property <image> icon;
     in property <bool> has-icon;
+    // The CIC look: the row it is in has the frame.
+    in property <bool> in-row;
     callback clicked();
 
     property <bool> lit: touch.has-hover || touch.pressed || root.focused;
@@ -25,8 +27,8 @@ export component RowButton inherits Rectangle {
     border-radius: 0px;
     opacity: root.enabled ? 1 : 0.45;
     background: Theme.flat ? transparent : root.lit ? Theme.selection : Theme.panel;
-    border-width: Theme.flat ? 0px : Theme.cic && root.lit ? 3px : 1px;
-    border-color: root.lit ? Theme.selection-edge : #555555;
+    border-width: Theme.flat ? 0px : Theme.cic && root.lit && !root.in-row ? 3px : 1px;
+    border-color: root.lit ? (Theme.cic && root.in-row ? Theme.text : Theme.selection-edge) : #555555;
     drop-shadow-blur: 0;
     drop-shadow-color: Theme.flat ? transparent : Theme.highlight.with-alpha(0.55);
     Rectangle {

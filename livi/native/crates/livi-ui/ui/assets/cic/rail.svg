@@ -17,7 +17,6 @@
 <radialGradient id="shade"><stop offset=".8" stop-color="#000" stop-opacity=".75"/>
  <stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 <linearGradient id="plate" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0b090a"/><stop offset="1" stop-color="#1e1a1a"/></linearGradient></defs>
-<rect width="164" height="480" fill="#0c0a0b"/>
 <path d="M80 -6 C100 90 110 190 108 290 C106 360 100 424 92 486 L-90 486 L-90 -6 Z" fill="url(#plate)"/>
 <path d="M48 -6 C68 90 78 190 76 290 C74 360 68 424 60 486 L-90 486 L-90 -6 Z" fill="url(#plate)"/>
 <path d="M52 -6 C72 90 82 190 80 290 C78 360 72 424 64 486" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="8"/><path d="M48 -6 C68 90 78 190 76 290 C74 360 68 424 60 486" fill="none" stroke="#4d3a28" stroke-width="2.5"/>

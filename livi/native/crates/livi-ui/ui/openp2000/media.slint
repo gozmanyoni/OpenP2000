@@ -18,8 +18,8 @@ import { RoundButton, Transport } from "../media_parts.slint";
 import { StationBadge } from "../dab.slint";
 import { Progress } from "../media.slint";
 import { PageHeader } from "top_bar.slint";
-import { Cic } from "cic/geometry.slint";
-import { Tether } from "cic/tether.slint";
+import { CicLine } from "cic/geometry.slint";
+import { Gutter } from "cic/gutter.slint";
 import { TileFace } from "tile.slint";
 
 export enum MediaMenuView { off, list, player, video }
@@ -113,7 +113,7 @@ component CompactNotice inherits Rectangle {
 
 // Larger screens: between the clock and Home.
 component RowNotice inherits Text {
-    x: Theme.cic ? 300px : Ui.width / 2 + 60px;
+    x: Theme.cic ? 230px : Ui.width / 2 + 60px;
     y: 0px;
     width: Theme.cic ? 320px : Ui.width - Ui.top-right - self.x;
     height: Ui.top-row;
@@ -161,6 +161,20 @@ component MenuList inherits Rectangle {
             width: parent.width * clamp(MediaMenu.share, 0, 1);
             background: Theme.primary;
         }
+    }
+
+    // The CIC look: the list goes on to the rail, and the knob's line to its row.
+    property <int> at: Focus.zone == FocusZone.main && Focus.main-index > MediaMenu.first && Focus.main-index <= MediaMenu.first + MediaMenu.rows.length ? Focus.main-index - 1 - MediaMenu.first : -1;
+    property <length> line-to: root.at < 0 ? -1px : list.y + (root.at + 0.5) * list.row-h;
+    init => { CicLine.to = root.line-to; }
+    changed line-to => { CicLine.to = root.line-to; }
+    if Theme.cic: Gutter {
+        y: list.y;
+        width: list.x - self.x;
+        height: list.height;
+        lines: MediaMenu.rows.length - (MediaMenu.first + MediaMenu.rows.length >= MediaMenu.total ? 1 : 0);
+        at: root.at;
+        row-h: list.row-h;
     }
 
     list := Rectangle {
@@ -223,7 +237,7 @@ component MenuList inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-alignment: right;
             }
-            if r.opens: Chevron { active: row.lit; }
+            if r.opens && !Theme.cic: Chevron { active: row.lit; }
         }
         // The small panel marks what plays with the red line of a lit tile.
         if Theme.flat: Rectangle {
@@ -260,16 +274,6 @@ component MenuList inherits Rectangle {
                 }
             }
         }
-    }
-
-    // The CIC look: the line from the knob to the row under it.
-    property <int> at: Focus.zone == FocusZone.main ? Focus.main-index - 1 - MediaMenu.first : -1;
-    if Theme.cic && root.at >= 0 && root.at < MediaMenu.rows.length: Tether {
-        knob-x: Cic.knob-x;
-        knob-y: Cic.knob-y;
-        knob-r: Cic.knob-r;
-        frame-x: list.x;
-        to: list.y + (root.at + 0.5) * list.row-h + (root.at > 0 ? list.gap : 0px);
     }
 
     // Where the window is in a long list.

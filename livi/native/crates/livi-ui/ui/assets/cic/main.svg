@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480">
+<svg xmlns="http://www.w3.org/2000/svg" width="490" height="480" viewBox="0 0 490 480">
 <defs>
 <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
  <stop offset="0" stop-color="#a07c4c"/><stop offset=".3" stop-color="#e9c68c"/>
@@ -17,7 +17,7 @@
 <radialGradient id="shade"><stop offset=".8" stop-color="#000" stop-opacity=".75"/>
  <stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 <clipPath id="left"><path d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486 L0 486 L0 -6 Z"/></clipPath><radialGradient id="light" gradientUnits="userSpaceOnUse" cx="345" cy="330" r="360"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#b4b4b4"/><stop offset=".8" stop-color="#3c3c3c"/><stop offset="1" stop-color="#101010"/></radialGradient><mask id="soft"><rect width="420" height="480" fill="url(#light)"/></mask><radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="300" cy="400" r="300"><stop offset="0" stop-color="#33231a"/><stop offset=".5" stop-color="#1b1411"/><stop offset="1" stop-color="#0c0a0b"/></radialGradient></defs>
-<rect width="1280" height="480" fill="#0c0a0b"/>
+<path d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486 L0 486 L0 -6 Z" fill="#0c0a0b"/>
 <g clip-path="url(#left)"><path d="M96 -10 C62 130 170 232 345 248 L420 260 L420 490 L-10 490 L-10 -10 Z" fill="url(#glow)"/><g mask="url(#soft)" fill="none" stroke="#dcae84" stroke-width="1.6">
 <path d="M96.0 -10.0 C62.0 130.0 170.0 232.0 345.0 248.0"/>
 <path d="M93.8 -10.0 C59.9 132.3 171.2 234.4 349.1 254.6"/>

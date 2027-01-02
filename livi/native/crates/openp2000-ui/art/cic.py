@@ -6,16 +6,17 @@ Deterministic, Python 3 only:
 
     python3 native/crates/openp2000-ui/art/cic.py [--check]
 
-The geometry (px, 1280x480) is shared with livi-ui/ui/openp2000/cic/geometry.slint.
+Both lie over the page and are clear right of the arc, so headers, lines and the band under the
+knob run on under it and meet its curve. The geometry (px, 1280x480) is shared with livi-ui/ui/openp2000/cic/geometry.slint.
 After a change bake the bitmaps again: `openp2000-ui --bake-art DIR`, see BUILDING.md.
 """
 import sys
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[2] / "livi-ui" / "ui" / "assets" / "cic"
-W, H = 1280, 480
+H = 480
 GROUND = "#0c0a0b"
-EMBLEM = (401, 268)          # the main menu's emblem
+MAIN_W, EMBLEM = 490, (401, 268)  # the main menu's left side and emblem
 RAIL_W, KNOB = 164, (108, 268)  # the rail of every other page
 
 DEFS = """
@@ -88,13 +89,13 @@ def main_menu():
             f'<stop offset="1" stop-color="{GROUND}"/></radialGradient>')
     # (the glow is under the curves only: dark above the topmost)
     under = "M96 -10 C62 130 170 232 345 248 L420 260 L420 490 L-10 490 L-10 -10 Z"
-    body = [f'<rect width="{W}" height="{H}" fill="{GROUND}"/>',
+    body = [f'<path d="{edge} L0 486 L0 -6 Z" fill="{GROUND}"/>',
             f'<g clip-path="url(#left)"><path d="{under}" fill="url(#glow)"/>'
             '<g mask="url(#soft)" fill="none" stroke="#dcae84" stroke-width="1.6">',
             *(f'<path d="{d}"/>' for d in curves(FLOW, 38)), '</g></g>',
             f'<path d="{edge}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="17"/>',
             f'<path d="{edge}" fill="none" stroke="url(#gold)" stroke-width="9"/>', ring(*EMBLEM, 72, 13)]
-    return svg(W, H, defs, "\n".join(body))
+    return svg(MAIN_W, H, defs, "\n".join(body))
 
 
 def rail():
@@ -103,7 +104,7 @@ def rail():
     defs = ('<linearGradient id="plate" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0b090a"/>'
             '<stop offset="1" stop-color="#1e1a1a"/></linearGradient>')
     x, y = KNOB
-    body = [f'<rect width="{RAIL_W}" height="{H}" fill="{GROUND}"/>']
+    body = []
     # Plates behind each other, the furthest with the main menu's bronze.
     for dx, fill, line in ((0, "url(#plate)", ""), (-32, "url(#plate)", "#4d3a28"), (-62, "#2b1e17", "#4d3a28")):
         body.append(f'<path d="{arc(dx)} L-90 486 L-90 -6 Z" fill="{fill}"/>')

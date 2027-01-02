@@ -15,8 +15,8 @@ import { Keyboard, KeyboardMode, KeyboardPanel } from "../keyboard.slint";
 import { WheelBody, WheelData } from "wheels.slint";
 import { EqualizerBody } from "../openp2000/equalizer.slint";
 import { PageHeader, TopButton } from "../openp2000/top_bar.slint";
-import { Cic } from "../openp2000/cic/geometry.slint";
-import { Tether } from "../openp2000/cic/tether.slint";
+import { CicLine } from "../openp2000/cic/geometry.slint";
+import { Gutter } from "../openp2000/cic/gutter.slint";
 import { NoticeCard } from "../openp2000/notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
@@ -129,7 +129,10 @@ export component SettingsView inherits Rectangle {
     // once the knob rests: the picture is more than half of what a step there
     // would draw, and the mark should move at once. Elsewhere it is `category`.
     property <string> pictured;
-    init => { root.picture-now(); }
+    init => {
+        root.picture-now();
+        CicLine.to = root.line-to;
+    }
     function picture-now() {
         SettingsState.picture-due = false;
         root.pictured = root.category;
@@ -255,6 +258,24 @@ export component SettingsView inherits Rectangle {
         } else if (top + h + flick.content-y > flick.height) {
             flick.content-y = flick.height - top - h;
         }
+    }
+
+    // The CIC look: the list goes on to the rail, and the knob's line to its row (where all rows
+    // are of one height).
+    property <int> row-count: SettingsState.kind == ScreenKind.select ? SettingsState.picks.length : SettingsState.kind == ScreenKind.list && SettingsState.empty-title == "" ? SettingsState.rows.length : 0;
+    property <bool> even: abs((body.preferred-height - root.row-count * Metrics.row-h) / 1px) < 4;
+    property <int> at: !root.even ? -1 : SettingsState.kind == ScreenKind.select ? root.stop-index : root.row-index;
+    property <length> at-y: flick.y + flick.content-y + (root.at + 0.5) * Metrics.row-h;
+    property <length> line-to: root.at >= 0 && root.at < root.row-count && root.at-y > flick.y && root.at-y < flick.y + flick.height ? root.at-y : -1px;
+    changed line-to => { CicLine.to = root.line-to; }
+    if Theme.cic && root.even: Gutter {
+        y: flick.y;
+        width: Metrics.pad-x + 0.5rem - self.x;
+        height: flick.height;
+        lines: root.row-count - 1;
+        at: root.at < root.row-count ? root.at : -1;
+        row-h: Metrics.row-h;
+        scroll: flick.content-y;
     }
 
     VerticalLayout {
@@ -509,19 +530,6 @@ export component SettingsView inherits Rectangle {
             }
         }
         if root.keyboard-shown: KeyboardPanel {}
-    }
-
-    // The CIC look: the line from the knob to the row under it (where all rows are of one height).
-    property <int> row-count: SettingsState.kind == ScreenKind.select ? SettingsState.picks.length : SettingsState.kind == ScreenKind.list ? SettingsState.rows.length : 0;
-    property <int> at: SettingsState.kind == ScreenKind.select ? root.stop-index : root.row-index;
-    property <length> at-y: flick.y + flick.content-y + (root.at + 0.5) * Metrics.row-h;
-    if Theme.cic && root.at >= 0 && root.at < root.row-count && abs((body.preferred-height - root.row-count * Metrics.row-h) / 1px) < 4
-        && root.at-y > flick.y && root.at-y < flick.y + flick.height: Tether {
-        knob-x: Cic.knob-x;
-        knob-y: Cic.knob-y;
-        knob-r: Cic.knob-r;
-        frame-x: Metrics.pad-x + 0.5rem;
-        to: root.at-y;
     }
 
     // The header. In the flat look a long list also has a page up or down at a tap

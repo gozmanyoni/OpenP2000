@@ -259,6 +259,7 @@ export component SettingsRow inherits RowFrame {
         outlined: root.data.outlined;
         enabled: root.data.enabled;
         focused: root.focused;
+        in-row: true;
         clicked => { root.press(); }
     }
     if root.data.kind == RowKind.slider: Slider {
@@ -356,7 +357,7 @@ export component SettingsRow inherits RowFrame {
             }
         }
     }
-    if root.data.kind == RowKind.route || root.data.kind == RowKind.value || root.data.kind == RowKind.custom: Chevron {
+    if !Theme.cic && (root.data.kind == RowKind.route || root.data.kind == RowKind.value || root.data.kind == RowKind.custom): Chevron {
         active: root.lit;
     }
 }

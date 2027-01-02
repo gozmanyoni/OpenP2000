@@ -66,8 +66,8 @@ export component PageHeader inherits Rectangle {
     callback back();
     height: Ui.top-row;
     if Theme.cic: Rectangle {
-        x: 0px;
-        width: root.width;
+        x: -Cic.gutter;
+        width: root.width - self.x;
         background: Cic.header;
         Rectangle {
             y: parent.height - 1px;
@@ -76,9 +76,9 @@ export component PageHeader inherits Rectangle {
         }
         // The knob is on Back: the frame, as round a row.
         if root.can-back && way-back.lit: Rectangle {
-            x: 8px;
+            x: Cic.gutter + 8px;
             y: 6px;
-            width: label.x + min(label.width, label.preferred-width) + 14px - self.x;
+            width: label.x + min(label.width, label.preferred-width) + 6px;
             height: parent.height - 12px;
             background: Theme.selection;
             border-width: 3px;

@@ -81,6 +81,21 @@ fn order_checks(
     tap(ui, "Escape")?;
     assert_eq!((c.borrow().route.len(), at()), (0, 3), "the row it was left on");
     assert_eq!(capture("cic-order-returned")?["frame_fingerprint"], left);
+    // A list of choices starts on the one that is set: two pushes change nothing.
+    let s = ui.global::<SettingsState>();
+    tap(ui, "Home")?;
+    turn_to(ui, HomeTile::Settings)?;
+    tap(ui, "Enter")?;
+    let audio = c.borrow().rows.iter().position(|r| r.label == "Audio").expect("Audio") as i32;
+    ui.global::<Focus>().set_main_index(audio + 1);
+    tap(ui, "Enter")?;
+    let boost = c.borrow().rows.iter().position(|r| r.label == "Call microphone boost").expect("its row") as i32;
+    ui.global::<Focus>().set_main_index(boost + 1);
+    tap(ui, "Enter")?;
+    assert_eq!(s.get_kind(), ScreenKind::Select);
+    let set = s.get_picks().iter().position(|p| p.selected).expect("one is set") as i32;
+    assert_eq!(at(), set + 1, "on the choice that is set");
+    capture("cic-order-choice")?;
     tap(ui, "Home")?;
     turn_to(ui, HomeTile::Media)?;
     tap(ui, "Enter")?;

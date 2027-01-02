@@ -18,24 +18,17 @@ component MenuRow inherits Rectangle {
     in property <bool> available: true;
     callback open();
     property <bool> lit: root.selected || touch.pressed;
-    // How far the emblem reaches into this row: the band begins right of it.
-    pure function beside(y: length, half: float) -> length {
-        let off = max(0, abs((y - Cic.emblem-y) / 1px) - half);
-        let rim = Cic.emblem-r / 1px + 15;
-        return off >= rim ? Cic.band-x : max(Cic.band-x, Cic.emblem-x + sqrt(rim * rim - off * off) * 1px);
-    }
-    property <length> band-x: root.beside(root.y + root.height / 2, Cic.row-h / 2px);
     height: Cic.row-h;
     opacity: root.available ? 1 : 0.45;
     Rectangle {
-        x: root.beside(root.y + root.height, 0);
+        x: Cic.under;
         y: parent.height - 1px;
         width: root.width - self.x - 24px;
         height: 1px;
         background: Cic.line;
     }
     if root.lit: Rectangle {
-        x: root.band-x;
+        x: Cic.under;
         y: 1px;
         width: root.width - self.x;
         height: parent.height - 2px;
@@ -108,13 +101,8 @@ export component CicHome inherits Rectangle {
         width: root.room;
         height: root.height;
         clip: true;
-        Image {
-            x: 0px;
-            y: 0px;
-            source: Art.cic-main;
-        }
         Rectangle {
-            x: Cic.band-x;
+            x: Cic.under;
             y: 0px;
             width: parent.width - self.x;
             height: 56px;
@@ -152,6 +140,12 @@ export component CicHome inherits Rectangle {
             available: tile != HomeTile.media || root.media-enabled;
             selected: root.at == i;
             open => { root.open(tile); }
+        }
+        // (over the header and the rows, which run on under the arc)
+        Image {
+            x: 0px;
+            y: 0px;
+            source: Art.cic-main;
         }
         if root.on: Tether {
             knob-x: Cic.emblem-x;

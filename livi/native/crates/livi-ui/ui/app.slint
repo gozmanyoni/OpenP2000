@@ -22,7 +22,10 @@ import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint
 import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
 import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
 import { HomePage, HomeTile } from "openp2000/home.slint";
+import { Metrics } from "settings/metrics.slint";
 import { CicHome } from "openp2000/cic/home.slint";
+import { Cic, CicLine } from "openp2000/cic/geometry.slint";
+import { Tether } from "openp2000/cic/tether.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "openp2000/reverse.slint";
 import { SetupPage, SetupState, SetupStep, SetupRow } from "openp2000/setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000/media.slint";
@@ -212,10 +215,10 @@ export component AppWindow inherits Window {
     // drive recorder, which is laid out for all of its width.
     property <length> rail: root.nav-hidden || root.reversing || root.page == Page.home || root.page == Page.camera || root.page == Page.dashboard
         || (root.page == Page.settings && SettingsState.kind == ScreenKind.drives) ? 0px : Ui.rail;
-    if root.rail > 0px: Image {
+    if root.rail > 0px: Rectangle {
         x: 0px;
-        y: 0px;
-        source: Art.cic-rail;
+        width: root.rail;
+        background: Theme.background;
     }
     HorizontalLayout {
         x: root.rail;
@@ -384,6 +387,20 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // (over the pages: their headers and lines run on under its arc)
+    if root.rail > 0px: Image {
+        x: 0px;
+        y: 0px;
+        source: Art.cic-rail;
+    }
+    if root.rail > 0px && CicLine.to >= 0px && (root.page == Page.settings || (root.page == Page.media && MediaMenu.view == MediaMenuView.list)): Tether {
+        knob-x: Cic.knob-x;
+        knob-y: Cic.knob-y;
+        knob-r: Cic.knob-r;
+        frame-x: root.rail + Metrics.pad-x + 0.5rem;
+        to: CicLine.to;
     }
 
     // Clock and Home (on Home the connections) over every page, but not over a question.
