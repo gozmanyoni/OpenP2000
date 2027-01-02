@@ -4,6 +4,8 @@
 
 //! The controller: gauges, drive recorder and the MCU with car data.
 
+use livi_core_proto::message::PhoneApp;
+
 use crate::*;
 
 /// A button of the steering wheel or the controller, as the driver chose it.
@@ -22,7 +24,13 @@ pub(crate) fn wheel_press(ui: &AppWindow, controller: &RefCell<Controller>, gaug
                 core.act(Action::AnswerOrEndCall);
             }
         }
+        // (`run.rs` has it: the camera's)
+        Act::FrontCamera => {}
         Act::Lap => controller.borrow_mut().drives.lap(std::time::Instant::now()),
+        Act::PhoneHome => controller.borrow_mut().open_on_phone(ui, PhoneApp::Home),
+        Act::Maps => controller.borrow_mut().open_on_phone(ui, PhoneApp::Maps),
+        Act::Phone => controller.borrow_mut().open_on_phone(ui, PhoneApp::Phone),
+        Act::Music => controller.borrow_mut().open_on_phone(ui, PhoneApp::Music),
         // (as the knob's own Home: what is open there decides)
         Act::Home => {
             if let Err(e) = tap(ui, "Home") {
@@ -42,7 +50,7 @@ pub(crate) fn call_button(controller: &RefCell<Controller>, end: bool) {
 }
 
 /// Asks for the messages the car's decoder needs now, if there is one.
-pub(crate) fn ask_car(asker: &mut mcu::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds, c: &Controller) {
+pub(crate) fn ask_car(asker: &mut mcu::Asker, car: &Option<Box<dyn cardata::Decoder>>, wheel: &wheel::Wheel, gauges: &telemetry::Panel, holds: Holds, switch: &camera_switch::Switch, c: &Controller) {
     // (a made-up panel may stand on an MCU that knows nothing of this)
     if telemetry_setting::demo() {
         return;
@@ -56,8 +64,9 @@ pub(crate) fn ask_car(asker: &mut mcu::Asker, car: &Option<Box<dyn cardata::Deco
         let (chosen, drives) = (telemetry_setting::wheel_buttons(), c.drives.listens());
         let now = std::time::Instant::now();
         asker.follow(mcu::Wish {
-            list: car.list(cardata::For { gauges: up, buttons: wheel.wanted(&chosen, holds), drives }, now),
+            list: car.list(cardata::For { gauges: up, buttons: wheel.wanted(&chosen, holds), drives, camera: switch.listens(telemetry_setting::front_camera()) }, now),
             buttons: if holds == Holds::None { Vec::new() } else { wheel.held(&chosen, car.button_bits(holds), now) },
+            camera: switch.asks(),
             quiet: false,
         });
     }

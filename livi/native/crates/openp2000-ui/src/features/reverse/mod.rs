@@ -8,4 +8,6 @@
 pub mod view;
 /// The listener's touch lines as pointer events.
 pub mod camera_bar;
+/// The front or the rear camera, asked of the MCU.
+pub mod camera_switch;
 pub mod control;

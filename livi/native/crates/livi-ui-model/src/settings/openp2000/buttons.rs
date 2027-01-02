@@ -32,7 +32,7 @@ use crate::settings::view::Change;
 pub const CONFIG_KEY: &str = "openp2000Buttons";
 pub const ROUTE: &str = "wheelButtons";
 /// As many as there are rows; the MCU takes 8.
-pub const SLOTS: usize = 4;
+pub const SLOTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -43,12 +43,19 @@ pub enum Act {
     NextTrack,
     PreviousTrack,
     Home,
+    /// On the phone: CarPlay's home screen or Android Auto's, and its apps.
+    PhoneHome,
+    Maps,
+    Phone,
+    Music,
     Call,
     /// Of the drive recorder, while it records.
     Lap,
+    /// Shows and closes it; only with an MCU that can switch ([`Offers::camera`]).
+    FrontCamera,
 }
 
-const ACTS: [(Act, &str, &str); 9] = [
+const ACTS: [(Act, &str, &str); 14] = [
     (Act::Nothing, "nothing", "Nothing"),
     (Act::NextPage, "next-page", "Next telemetry page"),
     (Act::PreviousPage, "previous-page", "Previous telemetry page"),
@@ -56,8 +63,13 @@ const ACTS: [(Act, &str, &str); 9] = [
     (Act::NextTrack, "next-track", "Next track"),
     (Act::PreviousTrack, "previous-track", "Previous track"),
     (Act::Home, "home", "Home screen"),
+    (Act::PhoneHome, "phone-home", "CarPlay home"),
+    (Act::Maps, "maps", "Maps app"),
+    (Act::Phone, "phone", "Phone app"),
+    (Act::Music, "music", "Music app"),
     (Act::Call, "call", "Answer or end call"),
     (Act::Lap, "lap", "Lap, while recording"),
+    (Act::FrontCamera, "front-camera", "Front camera"),
 ];
 
 impl Act {
@@ -132,7 +144,7 @@ macro_rules! keys {
     };
 }
 
-const KEYS: [Keys; SLOTS] = [keys!("1"), keys!("2"), keys!("3"), keys!("4")];
+const KEYS: [Keys; SLOTS] = [keys!("1"), keys!("2"), keys!("3"), keys!("4"), keys!("5"), keys!("6"), keys!("7"), keys!("8")];
 const CLEAR_ALL: &str = "clearAll";
 const CLEAR_ALL_PATH: &str = "openp2000Buttons.clearAll";
 const NOTHING_SET: Condition = Condition::Matches(&[(CLEAR_ALL_PATH, &["no"])]);
@@ -272,7 +284,7 @@ pub fn node(holds: Holds, has: &Offers) -> Node {
     if !has.named.is_empty() {
         // (without an action the unit does with it what it did before)
         let acts = || {
-            let there = ACTS.iter().filter(|a| a.0 != Act::Lap || has.drives);
+            let there = ACTS.iter().filter(|a| (a.0 != Act::Lap || has.drives) && (a.0 != Act::FrontCamera || has.camera));
             there.map(|a| text_choice(if a.0 == Act::Nothing { "Original function" } else { a.2 }, a.1)).collect()
         };
         let mut rows: Vec<Node> = KEYS.iter().zip(has.named).map(|(keys, (_, name))| row(name, keys.act[1], acts())).collect();
@@ -284,7 +296,7 @@ pub fn node(holds: Holds, has: &Offers) -> Node {
     let page = |keys: &Keys| {
         // (without choices: a push on it waits for the press, see `press`)
         let button = Node::select(Label::plain("Button"), keys.button[1], Vec::new()).icon("steering").display_value();
-        let acts = ACTS.iter().map(|a| text_choice(a.2, a.1)).collect();
+        let acts = ACTS.iter().filter(|a| a.0 != Act::FrontCamera || has.camera).map(|a| text_choice(a.2, a.1)).collect();
         let clear = Node::select(Label::plain("Clear this button"), keys.clear[1], Vec::new()).icon("steering").hidden(keys.nothing);
         let mut rows = vec![button, row("Action", keys.act[1], acts)];
         if holds == Holds::None || hears {
@@ -379,11 +391,14 @@ mod tests {
             assert_eq!(read(&format!("button1=1d6:1:10:next-page{old}")).lines(), "button1=1d6:1:10:next-page\n");
         }
         for bad in [
-            "button1=", "button0=1d6:1:10:home:hold", "button5=1d6:1:10:home:hold", "button1=800:1:10:home:hold", "button1=1d6:8:10:home:hold",
+            "button1=", "button0=1d6:1:10:home:hold", "button9=1d6:1:10:home:hold", "button1=800:1:10:home:hold", "button1=1d6:8:10:home:hold",
             "button1=1d6:1:30:home:hold", "button1=1d6:1:00:home:hold", "button1=1d6:1:10:fly:hold", "button1=1d6:1:10:home:maybe", "button1=1d6:1:10",
         ] {
             assert_eq!(read(bad), Buttons::default(), "{bad}");
         }
+        // The rows an older version did not have come after its own.
+        let old = "button1=1d6:1:10:home\nbutton4=267:5:08:call\n";
+        assert_eq!(read(&format!("{old}button8=267:5:20:maps")).lines(), format!("{old}button8=267:5:20:maps\n"));
         // The file as long as it can be, with the telemetry's own lines, is still read.
         let long = "button1=7ff:7:80:previous-track\n".repeat(SLOTS);
         assert!(long.len() < 1024 - 300);

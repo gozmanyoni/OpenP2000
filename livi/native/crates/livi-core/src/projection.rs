@@ -73,6 +73,7 @@ pub mod cp_radio;
 pub mod hands_free;
 mod input;
 pub mod nav_text;
+mod on_phone;
 pub mod places;
 mod screens;
 mod sessions;
@@ -519,6 +520,7 @@ pub enum UiCommand {
     ForgetAllDevices,
     ReverseVolume(f64),
     AnswerOrEndCall,
+    OpenOnPhone(livi_core_proto::message::PhoneApp),
     CallButton { end: bool },
     CameraFound(bool),
     OpenApp(String),
@@ -851,6 +853,7 @@ impl Projection {
                     UiCommand::ApplySettings => self.apply_settings(),
                     UiCommand::ReverseVolume(level) => self.reverse_volume(level),
                     UiCommand::AnswerOrEndCall => self.answer_or_end_call(),
+                    UiCommand::OpenOnPhone(app) => self.open_on_phone(app),
                     UiCommand::CallButton { end } => self.call_button(end),
                     UiCommand::HoldClock(pick) => self.hold_clock(pick),
                     UiCommand::SelectDevice(id) => self.select_device(&id),

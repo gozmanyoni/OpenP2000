@@ -482,3 +482,21 @@ loaded at boot after the UI, picture on VIDEO1 moved under the UI's layer, hidde
 reports no video or frames stop, CarPlay's layer hidden during the picture, switches in
 `p2000-revcam.conf` (`REVCAM=0` = off). Design, evidence, switches and checks:
 `revcam-build-20261222.md`.
+
+## 12. Front or rear camera on request (2027-01-01)
+
+State: on the car on 2027-01-02 (test image `buttons2`, MCU build 08): the cameras switch, by the owner's report. The stick's log
+ends before the interface starts, so nothing of it is measured. As far as known that car has no front camera, so its picture is open.
+
+With build 08 of openp2000-mcu (`16/41` flag bit 2) the UI asks for a camera (`16/C5`, 3 s, repeated every second)
+and hears which one shows (`16/45`, the listener's `camera` line). Rules and frames: PROTOCOL.md there. Here:
+`openp2000-ui`, `features/reverse/camera_switch.rs` has the rules, `services/mcu.rs` repeats the wish with
+`p2000-mcu-ready --camera`.
+
+- While the front camera stays on after reverse, the MCU does not send `13/13`, so the UI takes the end of reverse from `16/45`.
+- The reverse input to the SoC belongs to the rear view. Once the other camera was asked for, the UI sets the driver's
+  `force` until the view ends. Whether the picture is without a gap on a unit is open.
+- Park is read from `1D2` and the speed from `1A0`. Both layouts are from public lists and a recording.
+- The listener is part of the kernel image, so the kernels in `cars/*/BASE` are pinned anew with this.
+- "Front camera fitted" (Settings > Car) is off at first. An MCU that can switch is no sign of a second camera, and
+  without one a turn of the knob in reverse would show a black picture. While it is off no camera is asked for.

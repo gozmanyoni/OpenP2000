@@ -311,6 +311,8 @@ pub struct For {
     pub buttons: Holds,
     /// The drive recorder records, or one of its live pages is open.
     pub drives: bool,
+    /// The front camera shows or may open: speed and Park close it.
+    pub camera: bool,
 }
 
 /// A value of the gauges' pages.
@@ -371,14 +373,16 @@ pub struct Offers {
     pub radio_hears: bool,
     /// Its values may go to the phone.
     pub phone: bool,
+    /// Its MCU application may be one that shows the front or the rear camera on request.
+    pub camera: bool,
 }
 
 /// All there is.
 pub const ALL: Offers =
-    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, named: &[], calls: None, radio_hears: false, phone: true };
+    Offers { pages: &[], oil: None, tank: f32::INFINITY, engine: true, drives: true, faults: true, warnings: true, buttons: true, named: &[], calls: None, radio_hears: false, phone: true, camera: true };
 
 /// Gauges and no more: a car names what it has besides.
-pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, ..ALL };
+pub const GAUGES: Offers = Offers { engine: false, drives: false, faults: false, warnings: false, buttons: false, phone: false, camera: false, ..ALL };
 
 /// What the messages of one family of cars mean. A car has to say what it offers, what it
 /// needs and what it reads; the rest it leaves out if it does not have it.
@@ -389,6 +393,10 @@ pub trait Decoder {
     fn hear(&mut self, message: &Message, now: Instant) -> News;
     /// What the drive recorder uses of it, after [`Decoder::hear`].
     fn drive(&self, _message: &Message) -> Option<Told> {
+        None
+    }
+    /// Whether the lever is in Park; `None`: another message, or not known.
+    fn parked(&self, _message: &Message) -> Option<bool> {
         None
     }
     /// The messages with the steering wheel's buttons, a bit each that is set while
@@ -463,6 +471,11 @@ pub fn holds(line: &Value) -> Holds {
         Some(1 | 2) => Holds::Wheel,
         Some(_) => Holds::Controller,
     }
+}
+
+/// It can show the front or the rear camera on request: bit 2 of its flags.
+pub fn cameras(line: &Value) -> bool {
+    line["flags"].as_u64().is_some_and(|flags| flags & 4 != 0)
 }
 
 #[cfg(test)]

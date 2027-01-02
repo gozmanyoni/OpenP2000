@@ -60,6 +60,16 @@ pub enum FromCore {
     },
 }
 
+/// OpenP2000: what a button of the car opens on the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PhoneApp {
+    Home,
+    Maps,
+    Phone,
+    Music,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
@@ -104,6 +114,10 @@ pub enum Action {
     },
     // OpenP2000: a call that rings is answered, one that goes on is ended; without a call nothing
     AnswerOrEndCall,
+    // OpenP2000: the phone's picture comes to the front with this open; without a phone nothing
+    OpenOnPhone {
+        app: PhoneApp,
+    },
     // OpenP2000: a wheel with a button for each: one answers a call that rings and starts the
     // assistant without a call, the other (`end`) ends a call, rings or not, or the assistant
     CallButton {

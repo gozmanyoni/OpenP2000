@@ -13,6 +13,10 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.16.0 (2027-01-02)
+
 - If the interface or the phone connection crashes, it starts again by itself, at most three times with growing pauses. After a kernel crash the unit restarts after 10 seconds instead of standing still until the power is cut; in the first minute after a start the crash stays on the screen. *Offline, not confirmed on the car.*
 - The Wi-Fi watcher reads only what is new in the phone connection's log and runs below music and video, and that log no longer grows without a limit. *Offline, not confirmed on the car.*
 - Reversing camera: if the picture processing once gives no answer, it starts again and the picture goes on. Before, the picture stayed away until the next time in reverse. *Offline, never seen on a unit.*
@@ -20,6 +24,13 @@ To release, add bullets under "Unreleased" and run
 - Media: turning the knob on the seek bar jumps once, when the knob rests, instead of at every click. With two USB drives of similar names, only the one that plays says "Playing". *Offline, not confirmed on the car.*
 - PCM 3.0: without a phone the unit's clock takes the car's date and time, once a start and only if nothing has set it. An iPhone that connects sets it again. The date has to be right in the car; the PCM has no setting for it. Needs the PCM 3.0's [MCU application](https://github.com/ygoz88/openp2000-mcu). The time is right *on the car* (2027-01-01); a right date is not confirmed yet.
 - PCM 3.0: the wheel's two phone buttons do what they say. Accept answers a call and starts the phone's assistant when there is none. End ends or rejects a call, or ends the assistant. They cannot be set to anything else any more, so a call can always be ended; Settings > Car > Wheel buttons sets what the programmable button (marked with a diamond) does. Needs build 6 of the PCM 3.0's [MCU application](https://github.com/ygoz88/openp2000-mcu). *On the car* (2027-01-01); the assistant with CarPlay is not confirmed.
+- BMW CIC with a front and a rear camera: OpenP2000 can switch between them. Needs build 08 of [the MCU extension](https://github.com/ygoz88/openp2000-mcu); with any other MCU nothing changes and nothing of this is offered. Switch on Settings > Car > Front camera fitted first: it is off at first, and while it is off nothing else of this is there. *On the car (test image, MCU build 08, 2027-01-02): the cameras switch, by the owner's report. Each rule below was not reported on separately, and the picture of a front camera is not confirmed: as far as known that car has none.*
+  - In the camera view, turn the knob to change between rear and front. Reverse always starts with the rear camera. Setting the picture is as before: push the knob first. While the front camera shows, the top line says so.
+  - Settings > Car > Wheel and controller buttons: a button can have the new action "Front camera". It opens the front camera when you are not in reverse, and closes it again.
+  - Settings > Car > Front camera after reverse (off at first): shows the front camera when you go from reverse to Drive.
+  - Outside reverse the front camera closes above 15 km/h, with Back, when you shift to Park, and after 20 seconds if the car's speed is not known.
+- Settings > Car > Wheel buttons: four new actions. CarPlay home opens CarPlay's own home screen; Maps app, Phone app and Music app open those in CarPlay (Music is Apple Music). They bring the phone's picture to the front first. With Android Auto they open its home screen, navigation, phone and media. Without a phone, while a call rings and in reverse they do nothing. Idea from a user in [issue 42](https://github.com/ygoz88/OpenP2000/issues/42). *On the car (test image, BMW with a CIC): NAV and TEL set to CarPlay actions worked, by the owner's report. CarPlay home, Music app and Android Auto are not confirmed.*
+- Settings > Car > Wheel buttons: up to eight buttons, not four, so that NAV, TEL and RADIO beside the iDrive knob fit too. Those need build 07 of the [MCU extension](https://github.com/ygoz88/openp2000-mcu). The buttons you have set stay. *NAV and TEL work on the car (test image, MCU build 07); more than four buttons at once were not tried.*
 
 ## 0.15.0 (2027-01-01)
 

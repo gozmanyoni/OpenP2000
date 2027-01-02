@@ -166,6 +166,7 @@ pub(crate) fn run_with_core(
     let mut holds = Holds::None;
     let mut wheel = wheel::Wheel::default();
     let mut camera_bar = camera_bar::Bar::default();
+    let mut switch = camera_switch::Switch::default();
     // Whether the camera's driver was last told to show the front or side camera.
     let mut other_shown = None;
     let mut warnings = notice::Notice::default();
@@ -274,7 +275,7 @@ pub(crate) fn run_with_core(
                 match rx.recv_timeout(tick.min(poll)) {
                     Ok(msg) => msg,
                     Err(RecvTimeoutError::Timeout) => {
-                        if tick > poll && !camera.update(true) && !reversing.waited(std::time::Instant::now()) && !camera_bar.is_due(camera.live(), std::time::Instant::now()) {
+                        if tick > poll && !camera.update(true) && !reversing.waited(std::time::Instant::now()) && !camera_bar.is_due(camera.live(), std::time::Instant::now()) && !switch.is_due(std::time::Instant::now()) {
                             continue;
                         }
                         frame_log::reason("camera");
@@ -291,6 +292,7 @@ pub(crate) fn run_with_core(
                     .into_iter()
                     .chain(controller.media_wait())
                     .chain(warnings.wait(waited_from))
+                    .chain(switch.wait(waited_from))
                     .chain(controller.drives_wait(ui))
                     .chain(controller.vehicle.clock.map(|clock| clock.next_minute(waited_from)))
                     .fold(clock::until_next_minute(clock::now_ms()), Duration::min)
@@ -435,7 +437,11 @@ pub(crate) fn run_with_core(
                     holds = cardata::holds(&event);
                     wheel.calls = offers.and_then(|has| has.calls).filter(|_| holds != Holds::None);
                     asker.slots = cardata::slots(&event);
-                    if telemetry_setting::set_holds(holds) && mcu == telemetry_setting::Mcu::Ready {
+                    let cameras = cardata::cameras(&event) && offers.is_some_and(|has| has.camera);
+                    let new = telemetry_setting::set_holds(holds) | telemetry_setting::set_cameras(cameras);
+                    switch.able(telemetry_setting::front_fitted());
+                    reversing.forget_camera();
+                    if new && mcu == telemetry_setting::Mcu::Ready {
                         controller.borrow_mut().telemetry_fitted(ui);
                     }
                     {
@@ -452,7 +458,7 @@ pub(crate) fn run_with_core(
                             c.setup_vehicle(ui);
                         }
                     }
-                    ask_car(&mut asker, &car, &wheel, &gauges, holds, &controller.borrow());
+                    ask_car(&mut asker, &car, &wheel, &gauges, holds, &switch, &controller.borrow());
                     continue;
                 }
                 if let Some(line) = faults::Line::read(&event) {
@@ -483,13 +489,22 @@ pub(crate) fn run_with_core(
                             }
                             // (the camera's picture is up: what the driver cannot see stays,
                             // but a call is heard)
+                            // (the switch knows whether the car is in reverse)
+                            wheel::Heard::Press(Act::FrontCamera) => switch.button(now),
                             wheel::Heard::Press(act) if reversing.on() && act != Act::Call => {}
                             wheel::Heard::Press(act) => wheel_press(ui, controller, &gauges, act),
                             wheel::Heard::Call { end } => call_button(controller, end),
                         }
-                        ask_car(&mut asker, &car, &wheel, &gauges, holds, &controller.borrow());
+                        ask_car(&mut asker, &car, &wheel, &gauges, holds, &switch, &controller.borrow());
                         continue;
                     }
+                    if let Some(parked) = decoder.parked(&message) {
+                        switch.parks(parked);
+                    }
+                    if let Some(cardata::Told::Motion(motion)) = decoder.drive(&message) {
+                        switch.drives(motion.speed, message.sent);
+                    }
+                    switch.tick(now);
                     let news = decoder.hear(&message, now);
                     if let Some(said) = decoder.calendar() {
                         clock::from_car(said);
@@ -504,7 +519,7 @@ pub(crate) fn run_with_core(
                     // A step of the live view with each word on the motion, ten a second.
                     let live = matches!(told, Some(cardata::Told::Motion(_))) && controller.borrow_mut().drives_live(ui, now);
                     // (what it needs next may follow from what it heard)
-                    ask_car(&mut asker, &car, &wheel, &gauges, holds, &controller.borrow());
+                    ask_car(&mut asker, &car, &wheel, &gauges, holds, &switch, &controller.borrow());
                     let Some(car) = &car else {
                         continue;
                     };
@@ -565,6 +580,10 @@ pub(crate) fn run_with_core(
                     // while reverse is off).
                     reversing.set_auto(reverse_auto(&controller.borrow()));
                     let wanted = reversing.wanted();
+                    if let reverse::Signal::Camera(told) = signal {
+                        switch.hear(told, telemetry_setting::front_after_reverse(), std::time::Instant::now());
+                        ask_car(&mut asker, &car, &wheel, &gauges, holds, &switch, &controller.borrow());
+                    }
                     reversing.heard(signal);
                     reversing.wait(camera.enabled(), camera.live(), std::time::Instant::now());
                     tell_reverse_volume(client.as_ref().filter(|_| welcomed), reversing.gear(), &mut reverse_told);
@@ -596,6 +615,17 @@ pub(crate) fn run_with_core(
                     let taken = match camera_bar.key(name, ui_key, pressed, reversing.wanted(), camera.live(), std::time::Instant::now()) {
                         camera_bar::Heard::Pass => false,
                         camera_bar::Heard::Nothing => continue,
+                        camera_bar::Heard::Turn => {
+                            if !switch.turn(std::time::Instant::now()) {
+                                continue;
+                            }
+                            reversing.swap();
+                            true
+                        }
+                        camera_bar::Heard::Back => {
+                            switch.close();
+                            true
+                        }
                         heard => {
                             if let camera_bar::Heard::Picture(picture) = heard {
                                 show_picture(picture);
@@ -666,15 +696,22 @@ pub(crate) fn run_with_core(
             c.art_hold = phone.pending();
             c.art_step(ui);
         }
+        // "Front camera fitted" was changed: its other rows come and go with it.
+        if switch.is_able() != telemetry_setting::front_fitted() {
+            switch.able(!switch.is_able());
+            reversing.forget_camera();
+            controller.borrow_mut().telemetry_fitted(ui);
+        }
+        switch.tick(std::time::Instant::now());
         reversing.set_auto(reverse_auto(&controller.borrow()));
         camera.update(reversing.wanted());
         reversing.wait(camera.enabled(), camera.live(), std::time::Instant::now());
         apply_reverse(ui, &mut reversing);
         // The driver follows the reverse input, which may be off for the front camera. (Also at
         // the start: a UI that ended during its view left the switch on.)
-        if other_shown != Some(reversing.other()) {
-            other_shown = Some(reversing.other());
-            livi_ui_model::settings::camera_view::show_other(reversing.other());
+        if other_shown != Some(reversing.force()) {
+            other_shown = Some(reversing.force());
+            livi_ui_model::settings::camera_view::show_other(reversing.force());
         }
         tell_reverse_volume(client.as_ref().filter(|_| welcomed), reversing.gear(), &mut reverse_told);
         if reversing.on() {
@@ -741,7 +778,7 @@ pub(crate) fn run_with_core(
         gauges.follow(telemetry_wanted(ui, &controller.borrow(), reversing.on()));
         controller.borrow_mut().follow_learning(ui, std::time::Instant::now());
         wheel.open = controller.borrow().on_buttons(ui) && !reversing.on();
-        ask_car(&mut asker, &car, &wheel, &gauges, holds, &controller.borrow());
+        ask_car(&mut asker, &car, &wheel, &gauges, holds, &switch, &controller.borrow());
         {
             // "Press the button now..." only once the MCU keeps it from the radio; not for
             // ever, if it cannot be told.

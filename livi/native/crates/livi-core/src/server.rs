@@ -531,6 +531,10 @@ impl Core {
                 let _ = self.asks.commands.send(UiCommand::AnswerOrEndCall);
                 Ok(())
             }
+            Action::OpenOnPhone { app } => {
+                let _ = self.asks.commands.send(UiCommand::OpenOnPhone(app));
+                Ok(())
+            }
             Action::CallButton { end } => {
                 let _ = self.asks.commands.send(UiCommand::CallButton { end });
                 Ok(())

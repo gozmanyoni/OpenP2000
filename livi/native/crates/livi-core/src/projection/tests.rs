@@ -18,6 +18,8 @@ use super::*;
 use crate::files::config_file::tests::TempDir;
 use crate::gnss::clock::Pick;
 
+mod on_phone;
+
 const GEAR: &str = p::Powertrain::Transmission::SelectedGear;
 
 struct Rig {
