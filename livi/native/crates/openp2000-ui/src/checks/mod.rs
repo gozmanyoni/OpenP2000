@@ -6,7 +6,9 @@
 
 use crate::*;
 
+mod arc_checks;
 mod home_checks;
+mod look_checks;
 mod media_checks;
 mod phone_checks;
 mod reverse_checks;
@@ -15,7 +17,9 @@ mod setup_checks;
 mod sound_checks;
 mod vehicle_checks;
 
+pub(crate) use arc_checks::*;
 pub(crate) use home_checks::*;
+pub(crate) use look_checks::*;
 pub(crate) use media_checks::*;
 pub(crate) use phone_checks::*;
 pub(crate) use reverse_checks::*;
@@ -80,7 +84,14 @@ pub(crate) fn check(
     assert_eq!(ui.get_page(), Page::Home);
     let compact = ui.global::<Ui>().get_compact();
     let tiles: Vec<HomeTile> = ui.get_home_tiles().iter().collect();
-    assert_eq!(tiles, [HomeTile::Phone, HomeTile::Media, HomeTile::Settings], "one bar");
+    if ui.global::<Theme>().get_style().home_more {
+        let mut menu = vec![HomeTile::Phone, HomeTile::Media, HomeTile::Connections];
+        menu.extend(ui.get_home_audio().then_some(HomeTile::Audio));
+        menu.push(HomeTile::Settings);
+        assert_eq!(tiles, menu, "the longer menu");
+    } else {
+        assert_eq!(tiles, [HomeTile::Phone, HomeTile::Media, HomeTile::Settings], "one bar");
+    }
     let last_tile = tiles.len() as i32 - 1;
     assert_eq!(index(), 0, "the first tile has the focus");
     assert_eq!(zone(), FocusZone::Main);
@@ -200,6 +211,9 @@ pub(crate) fn check(
     assert_eq!(capture("home-touch-back")?["frame_fingerprint"], first["frame_fingerprint"]);
     if !car::current().touch() {
         no_touch_checks(ui, c);
+    }
+    if look_setting::current() == look_setting::Look::Arc {
+        arc_checks(ui, c, &mut capture)?;
     }
     phone_name_checks(ui, c, &mut capture)?;
     drives_checks(ui, c, &mut capture)?;

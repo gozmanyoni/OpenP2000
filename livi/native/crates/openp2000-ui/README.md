@@ -152,8 +152,8 @@ it Tyres chooses its wheels) or No car, OpenP2000's ring (`settings::car_picture
 
 ## Sizes
 
-Size and look are apart. `Theme.flat` is the look (grey and red for the PCM 3.0, else amber) and comes with
-the car's profile. `Ui` in `ui/theme.slint` has what follows from the screen:
+Size and look are apart. The look is a theme: Amber, Flat or Arc, chosen on Settings > Screen > Theme and at
+first the car's own ([themes](../livi-ui/ui/openp2000/themes/README.md)). `Ui` in `ui/theme.slint` has what follows from the screen:
 
 | Screen | `compact` (small text, five rows) | `wide` (a list has its details beside it) | Gauges |
 | --- | --- | --- | --- |

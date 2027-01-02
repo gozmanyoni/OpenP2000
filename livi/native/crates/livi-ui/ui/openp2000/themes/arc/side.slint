@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's left side: the arc with the knob, in the colour of the part the page belongs to, and the
+// knob's line to its row.
+
+import { KnobRow, Part } from "../../style.slint";
+import { Arc, ArcArt } from "geometry.slint";
+import { Tether } from "tether.slint";
+
+export component ArcSide inherits Rectangle {
+    in property <Part> part;
+    in property <length> rows-x;
+    Image {
+        x: 0px;
+        y: 0px;
+        source: root.part == Part.phone ? ArcArt.rail-blue : root.part == Part.car ? ArcArt.rail-silver : ArcArt.rail;
+    }
+    if root.rows-x > 0px && KnobRow.at >= 0px: Tether {
+        knob-x: Arc.knob-x;
+        knob-y: Arc.knob-y;
+        knob-r: Arc.knob-r;
+        frame-x: root.rows-x;
+        to: KnobRow.at;
+    }
+}

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's main menu: one column of words, the one under the knob in a thin frame that a
+// line joins to the emblem, which shows what it is. Same destinations, focus and callbacks as
+// HomePage (../../home.slint); only the drawing differs.
+
+import { Icons, Theme } from "../../../theme.slint";
+import { Focus, FocusZone } from "../../../focus.slint";
+import { HomeTile } from "../../home.slint";
+import { Arc, ArcArt } from "geometry.slint";
+import { Tether } from "tether.slint";
+
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> recording;
+    in property <bool> selected;
+    in property <bool> available: true;
+    callback open();
+    property <bool> lit: root.selected || touch.pressed;
+    height: Arc.row-h;
+    opacity: root.available ? 1 : 0.45;
+    Rectangle {
+        x: Arc.under;
+        y: parent.height - 1px;
+        width: root.width - self.x - 24px;
+        height: 1px;
+        background: Arc.line;
+    }
+    if root.lit: Rectangle {
+        x: Arc.under;
+        y: 1px;
+        width: root.width - self.x;
+        height: parent.height - 2px;
+        background: Arc.band;
+    }
+    if root.lit: Rectangle {
+        x: Arc.frame-x;
+        y: 1px;
+        width: root.width - self.x - Arc.frame-end;
+        height: parent.height - 2px;
+        border-width: 3px;
+        border-color: Theme.primary;
+        border-radius: 3px;
+    }
+    Text {
+        x: Arc.text-x;
+        width: root.width - self.x - Arc.frame-end - 12px;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 32px;
+        font-weight: Theme.weight-text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // The drive recorder records.
+    if root.recording: Rectangle {
+        x: Arc.frame-x + 16px;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #ec3a2e;
+    }
+    touch := TouchArea {
+        x: Arc.band-x;
+        width: parent.width - self.x;
+        enabled: root.available;
+        clicked => { root.open(); }
+    }
+}
+
+export component ArcHome inherits Rectangle {
+    in property <[HomeTile]> tiles;
+    in property <string> phone-name;
+    in property <bool> recording;
+    in property <bool> media-enabled: true;
+    // The gauges' panel lies over this much at the right.
+    in property <length> gauges;
+    callback open(HomeTile);
+
+    property <length> room: root.width - root.gauges;
+    property <int> at: Focus.zone == FocusZone.main ? Focus.main-index : -1;
+    property <bool> on: root.at >= 0 && root.at < root.tiles.length;
+    property <HomeTile> tile: root.on ? root.tiles[root.at] : HomeTile.phone;
+
+    pure function label(tile: HomeTile) -> string {
+        return tile == HomeTile.phone ? root.phone-name
+            : tile == HomeTile.media ? "Multimedia"
+            : tile == HomeTile.connections ? "Connections"
+            : tile == HomeTile.vehicle ? (root.recording ? "Recording" : "Vehicle info")
+            : tile == HomeTile.audio ? "Tone"
+            : "Settings";
+    }
+
+    background: Theme.background;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.room;
+        height: root.height;
+        clip: true;
+        Rectangle {
+            x: Arc.under;
+            y: 0px;
+            width: parent.width - self.x;
+            height: 56px;
+            background: Arc.header;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: #4a423d;
+            }
+        }
+        Image {
+            x: Arc.title-x - 46px;
+            y: 11px;
+            width: 34px;
+            height: 34px;
+            source: ArcArt.menu;
+            colorize: Arc.silver;
+        }
+        Text {
+            x: Arc.title-x;
+            y: 0px;
+            height: 56px;
+            text: "Main menu";
+            color: Theme.text;
+            font-size: 30px;
+            font-weight: Theme.weight-strong;
+            vertical-alignment: center;
+        }
+        for tile[i] in root.tiles: MenuRow {
+            x: 0px;
+            y: Arc.row-y + i * Arc.row-h;
+            width: parent.width;
+            label: root.label(tile);
+            recording: root.recording && tile == HomeTile.vehicle;
+            available: tile != HomeTile.media || root.media-enabled;
+            selected: root.at == i;
+            open => { root.open(tile); }
+        }
+        // (over the header and the rows, which run on under the arc)
+        Image {
+            x: 0px;
+            y: 0px;
+            source: root.tile == HomeTile.phone || root.tile == HomeTile.connections ? ArcArt.main-blue
+                : root.tile == HomeTile.vehicle || root.tile == HomeTile.settings ? ArcArt.main-silver : ArcArt.main;
+        }
+        if root.on: Tether {
+            knob-x: Arc.emblem-x;
+            knob-y: Arc.emblem-y;
+            knob-r: Arc.emblem-r;
+            frame-x: Arc.frame-x;
+            to: Arc.row-y + (root.at + 0.5) * Arc.row-h;
+        }
+        Image {
+            x: Arc.emblem-x - self.width / 2;
+            y: Arc.emblem-y - self.height / 2;
+            width: 64px;
+            height: 64px;
+            source: root.tile == HomeTile.phone ? Icons.phone
+                : root.tile == HomeTile.media ? Icons.music
+                : root.tile == HomeTile.connections ? Icons.bluetooth
+                : root.tile == HomeTile.vehicle ? Icons.car
+                : root.tile == HomeTile.audio ? ArcArt.audio
+                : Icons.settings;
+            colorize: Arc.silver;
+        }
+    }
+}

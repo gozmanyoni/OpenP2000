@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-import { Ui } from "../theme.slint";
+import { Theme, Ui } from "../theme.slint";
 
 export global Metrics {
     pure function clampf(lo: float, v: float, hi: float) -> float { return min(max(v, lo), hi); }
@@ -12,19 +12,19 @@ export global Metrics {
 
     out property <length> pad-x: Ui.compact ? 6px : clampf(12, 1.5 * vw, 28) * 1px;
     out property <length> pad-top: Ui.compact ? 4px : clampf(8, 2.2 * vh, 18) * 1px;
-    out property <length> pad-bottom: Ui.compact ? 0px : clampf(10, 2.2 * vh, 18) * 1px;
+    out property <length> pad-bottom: Ui.compact ? 0px : Theme.style.page-gap > 0px ? Theme.style.page-gap : clampf(10, 2.2 * vh, 18) * 1px;
     out property <length> touch-size: Ui.compact ? 38px : round(clampf(44, 12 * vh, 72)) * 1px;
     // The page's header is the top row; what follows begins a little below it.
     out property <length> header-h: Ui.top-row - pad-top;
-    out property <length> header-mb: Ui.compact ? 4px : 10px;
+    out property <length> header-mb: Ui.compact ? 4px : max(10px, Theme.style.page-gap);
     // Compact: the top row (Ui.top-row), 4 pixels and five whole rows fill 240.
-    out property <length> row-h: Ui.compact ? 40px : max(touch-size, round(clampf(34, 10.3 * vh, 62)) * 1px);
+    out property <length> row-h: Ui.compact ? 40px : Theme.style.row > 0px ? Theme.style.row : max(touch-size, round(clampf(34, 10.3 * vh, 62)) * 1px);
     out property <length> row-pad: Ui.compact ? 6px : round(clampf(10, 1.9 * vh, 16)) * 1px;
     out property <length> row-gap: Ui.compact ? 6px : round(clampf(12, 2.6 * vh, 48)) * 1px;
     out property <length> row-icon: round(clampf(20, 5.3 * vh, 33)) * 1px;
     out property <length> row-inset: row-pad + row-icon + row-gap + row-pad;
     out property <length> row-inset-r: row-pad;
-    out property <length> row-font: clampf(16, 5.45 * vh, 32) * 1px;
+    out property <length> row-font: Theme.style.row-font > 0px ? Theme.style.row-font : clampf(16, 5.45 * vh, 32) * 1px;
     out property <length> slot-left: Ui.compact ? 44px : touch-size;
     out property <length> slot-right: Ui.compact ? 92px : clampf(112, 12 * vw, 172) * 1px;
     out property <length> icon-px: clampf(22, 4.7 * vh, 32) * 1px;
@@ -34,6 +34,6 @@ export global Metrics {
     out property <length> swatch-h: clampf(20, 4 * vh, 28) * 1px;
     out property <length> pill-h: round(clampf(44, 10 * vh, 64)) * 1px;
     out property <length> pill-h-small: Ui.compact ? 36px : round(clampf(40, 9 * vh, 56)) * 1px;
-    out property <length> pill-font: clampf(15.2, 2.5 * vh, 19.2) * 1px;
-    out property <length> pill-font-small: clampf(12, 2 * vh, 15.2) * 1px;
+    out property <length> pill-font: max(clampf(15.2, 2.5 * vh, 19.2) * 1px, Theme.style.text-min);
+    out property <length> pill-font-small: max(clampf(12, 2 * vh, 15.2) * 1px, Theme.style.text-min);
 }

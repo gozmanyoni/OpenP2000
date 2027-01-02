@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the parts a theme may have of its own. This is the one place that picks
+// between them, by `Theme.style`; all of them have the same properties, callbacks and focus stops.
+
+import { Theme, Ui } from "../theme.slint";
+import { InteractionPage } from "../interaction.slint";
+import { HomeForm, Part } from "style.slint";
+import { HomePage, HomeTile } from "home.slint";
+import { SetupPage } from "setup.slint";
+import { CompactSetupPage } from "setup_compact.slint";
+import { ArcHome } from "themes/arc/home.slint";
+import { ArcQuestion } from "themes/arc/question.slint";
+import { ArcSetup } from "themes/arc/setup.slint";
+import { ArcSide } from "themes/arc/side.slint";
+
+// What Home offers, in the order of the screen.
+export global HomeTiles {
+    public pure function of(vehicle: bool, equalizer: bool) -> [HomeTile] {
+        return !Theme.style.home-more ? (vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
+                : [HomeTile.phone, HomeTile.media, HomeTile.settings])
+            : equalizer ? (vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.vehicle, HomeTile.audio, HomeTile.settings]
+                : [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.audio, HomeTile.settings])
+            : vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.vehicle, HomeTile.settings]
+            : [HomeTile.phone, HomeTile.media, HomeTile.connections, HomeTile.settings];
+    }
+}
+
+export component HomePart inherits Rectangle {
+    in property <[HomeTile]> tiles;
+    in property <string> phone-name;
+    in property <bool> recording;
+    in property <string> track-title;
+    in property <string> artist;
+    in property <image> artwork;
+    in property <bool> has-artwork;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <bool> media-enabled: true;
+    in property <length> gauges;
+    callback open(HomeTile);
+    callback prev();
+    callback play-pause();
+    callback next();
+    if Theme.style.home == HomeForm.bar: HomePage {
+        width: root.width;
+        height: root.height;
+        tiles: root.tiles;
+        phone-name: root.phone-name;
+        recording: root.recording;
+        track-title: root.track-title;
+        artist: root.artist;
+        artwork: root.artwork;
+        has-artwork: root.has-artwork;
+        playing: root.playing;
+        progress: root.progress;
+        media-enabled: root.media-enabled;
+        gauges: root.gauges;
+        open(tile) => { root.open(tile); }
+        prev => { root.prev(); }
+        play-pause => { root.play-pause(); }
+        next => { root.next(); }
+    }
+    if Theme.style.home == HomeForm.list: ArcHome {
+        width: root.width;
+        height: root.height;
+        tiles: root.tiles;
+        phone-name: root.phone-name;
+        recording: root.recording;
+        media-enabled: root.media-enabled;
+        gauges: root.gauges;
+        open(tile) => { root.open(tile); }
+    }
+}
+
+export component QuestionPart inherits Rectangle {
+    if !Theme.style.answer-rows: InteractionPage {
+        width: root.width;
+        height: root.height;
+    }
+    if Theme.style.answer-rows: ArcQuestion {
+        width: root.width;
+        height: root.height;
+    }
+}
+
+export component SetupPart inherits Rectangle {
+    if !Theme.style.answer-rows && !Ui.compact: SetupPage {
+        width: root.width;
+        height: root.height;
+    }
+    if !Theme.style.answer-rows && Ui.compact: CompactSetupPage {
+        width: root.width;
+        height: root.height;
+    }
+    if Theme.style.answer-rows: ArcSetup {
+        width: root.width;
+        height: root.height;
+    }
+}
+
+// Left of a page and over it (its headers run on under this), where `Ui.rail` is not 0.
+export component SidePart inherits Rectangle {
+    in property <Part> part;
+    // Where the page's rows begin; `KnobRow.at` says which one has the knob. 0: it has none.
+    in property <length> rows-x;
+    ArcSide {
+        width: root.width;
+        height: root.height;
+        part: root.part;
+        rows-x: root.rows-x;
+    }
+}

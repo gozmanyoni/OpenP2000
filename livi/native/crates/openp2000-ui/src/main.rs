@@ -20,7 +20,7 @@ use livi_core_proto::input::{Input, Phase, Point};
 use livi_core_proto::message::{Action, MediaControl};
 use livi_core_proto::state::Screen as CoreScreen;
 use livi_ui_model::settings::{
-    camera_format, camera_view, car_picture, car_picture::Picture, drives as drives_setting, dsp_eq, faults as faults_setting, first_setup, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
+    camera_format, camera_view, car_picture, car_picture::Picture, drives as drives_setting, dsp_eq, faults as faults_setting, first_setup, look as look_setting, mic_boost, overall_volume, picture, raw_schema, reverse_volume, schema, ssh_access, telemetry as telemetry_setting, touch_panel, tyres, web_setting, wifi_country,
 };
 use livi_ui_model::settings::buttons::{self, Act, Holds};
 use livi_ui_model::settings::view::{
@@ -46,7 +46,7 @@ mod run_tests;
 mod services;
 
 use openp2000_cars::{decoder as cardata, profile as car_profile};
-use display::{artwork, home_picture, notice, picture_mark, spinner, touch};
+use display::{artwork, home_picture, look, notice, picture_mark, spinner, touch};
 use services::{clock, core_link, core_state, frame_log, night, night_wire, env, mcu, trace};
 use features::media::{bind as media_ui, checks as media_checks, demo as media_demo, menu as media};
 use features::phone::{connecting, pairing, phones};
@@ -216,7 +216,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     reverse_cfg.sensors |= car::current().parking_sensors();
     trace::mark("args parsed");
-    prefetch_baked_art();
+    // The driver's theme, or the car's.
+    look_setting::set_screen(width, height);
+    prefetch_baked_art(look_setting::current());
     std::fs::create_dir_all(&output)?;
     // Connect to core before the UI is built, so that its state is usually
     // there when the first frame is; until then nothing is written (`Hold`).
@@ -269,14 +271,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let theme = ui.global::<Theme>();
     // Deterministic captures compare final states, independent of input timing.
     theme.set_motion(!checking && std::env::var("OPENP2000_MOTION").as_deref() != Ok("0"));
-    if let Ok(value) = std::env::var("OPENP2000_ACCENT") {
-        if let Some(color) = accent(&value) {
-            theme.set_primary_override(color);
-            theme.set_highlight_override(color);
-        } else {
-            eprintln!("OPENP2000_ACCENT expects amber, ice, red, white or RRGGBB");
-        }
-    }
     window.set_size(PhysicalSize::new(width, height));
     // Known before the window's own handlers run: the small panel has layouts,
     // tiles and colours of its own.
@@ -287,20 +281,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     touch_panel::set_available(car::current().touch());
     // Where the gauges have no place beside the phone they are a page of Vehicle.
     drives_setting::set_gauges_page(!size.get_gauges_beside());
-    // The look is the car's, whatever the size.
-    let style = car_profile::current().style;
-    let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
-    if style.flat {
-        theme.set_flat(true);
-        set_font(&ui);
-    }
-    if let Some(background) = style.background {
-        theme.set_background_override(colour(background));
-    }
-    if let Some(accent) = style.accent.map(colour).filter(|_| theme.get_primary_override().alpha() == 0) {
-        theme.set_primary_override(accent);
-        theme.set_highlight_override(accent);
-    }
+    look::apply(&ui, look_setting::current());
     {
         set_logos(&ui);
         // Those of these icons that Home shows; the others: `set_late_icons`.
@@ -356,6 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         touch.set_matrix(touch_panel::load().matrix());
     }
     let controller = Rc::new(RefCell::new(Controller::new()));
+    ui.set_home_audio(dsp_eq::available());
     trace::mark("Controller::new (settings schema)");
     if !checking && Controller::demo_state().is_some() {
         controller.borrow_mut().follow_core_state(&ui);

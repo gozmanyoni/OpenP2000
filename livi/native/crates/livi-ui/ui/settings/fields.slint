@@ -9,6 +9,8 @@ import { RowFrame } from "row.slint";
 import { Slider, SliderGrab } from "controls.slint";
 import { ToolButton } from "actions.slint";
 import { Focus, FocusZone } from "../focus.slint";
+import { LevelForm } from "../openp2000/style.slint";
+import { Dial } from "../openp2000/themes/arc/dial.slint";
 
 export struct PickData {
     label: string,
@@ -19,7 +21,8 @@ component OptionRow inherits RowFrame {
     in property <bool> selected;
     icon-slot: !Ui.compact;
     clickable: true;
-    Rectangle {
+    tick: Theme.style.ticks && root.selected;
+    if !Theme.style.ticks: Rectangle {
         y: (parent.height - self.height) / 2;
         width: Metrics.row-icon;
         height: self.width;
@@ -460,7 +463,7 @@ export component SliderBody inherits VerticalLayout {
 
     alignment: center;
     spacing: 8px;
-    if Amber.illustrated(root.title) && Theme.dark && !Ui.compact: Rectangle {
+    if Amber.illustrated(root.title) && Theme.dark && Theme.style.pictures && !Ui.compact: Rectangle {
         height: Ui.height * 0.24;
         Image {
             width: parent.height * 1.75;
@@ -469,7 +472,14 @@ export component SliderBody inherits VerticalLayout {
             source: Amber.illustration(root.title);
         }
     }
-    Text {
+    if Theme.style.level == LevelForm.dial: Dial {
+        focused: root.focused;
+        level: root.level;
+        text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
+        moved(v) => { root.moved(v); }
+        released(v) => { root.released(v); }
+    }
+    if Theme.style.level == LevelForm.bar: Text {
         height: Ui.height * 0.19;
         text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
         font-size: Ui.compact ? 46px : 84px * Ui.nbt-scale;
@@ -478,7 +488,7 @@ export component SliderBody inherits VerticalLayout {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    HorizontalLayout {
+    if Theme.style.level == LevelForm.bar: HorizontalLayout {
         padding-left: Ui.width * 0.07;
         padding-right: Ui.width * 0.07;
         spacing: 24px;

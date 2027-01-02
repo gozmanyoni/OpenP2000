@@ -4,10 +4,11 @@
 
 //! PCM 3.0: 400x240, a touch panel and a knob.
 
-use crate::profile::{Picture, Profile, SHARED, Style};
+use crate::look::Look;
+use crate::profile::{Picture, Profile, SHARED};
 
 pub const PROFILE: Profile = Profile {
-    style: Style { flat: true, background: Some([0x0e, 0x0e, 0x12]), accent: Some([0xf0, 0x38, 0x32]) },
+    look: Look::Flat,
     picture: Picture::Sports,
     engines: super::engines::ALL,
     ..SHARED

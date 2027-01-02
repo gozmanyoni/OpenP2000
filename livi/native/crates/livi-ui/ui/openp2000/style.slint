@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): what a theme decides. The pages ask `Theme.style` for one of these, never
+// which theme it is. Each theme fills them in, in themes/NAME/style.slint. Nothing here may import
+// ../theme.slint, which imports this.
+
+// Home: the bar with every destination under a picture, or a list of them.
+export enum HomeForm { bar, list }
+// A page's header: the title and the clock on the page, or a band with a box for what is going on.
+export enum HeaderForm { plain, band }
+// A page for one level: a bar, or a dial.
+export enum LevelForm { bar, dial }
+
+export struct Style {
+    home: HomeForm,
+    header: HeaderForm,
+    level: LevelForm,
+    // Questions and the setup have their answers as rows, not as buttons.
+    answer-rows: bool,
+    // Left of every page but Home, for what the theme draws there; 0: nothing. Only on a wide,
+    // tall screen (Ui.rail).
+    side: length,
+    // Home has Connections and the equalizer too.
+    home-more: bool,
+    // The equalizer is called Tone.
+    tone: bool,
+
+    // Buttons and switches are flat tiles (tile.slint).
+    tiles: bool,
+    // The frame round the row or button under the knob; 0: that row is a gradient, or a tile.
+    frame: length,
+    // Corners; below 0: each part's own.
+    corner: length,
+    // Cover pictures have square corners.
+    square-covers: bool,
+    // The row under the knob is bold.
+    bold: bool,
+    // Lines between rows, and arrows on those that open.
+    rules: bool,
+    arrows: bool,
+    // What is chosen is ticked, and a switch is a box, before the name.
+    ticks: bool,
+    // Pictures beside the lists.
+    pictures: bool,
+    // How much of the text's colour icons have.
+    icons: float,
+
+    // 0: follows the screen.
+    row: length,
+    row-font: length,
+    page-gap: length,
+    // No text is smaller.
+    text-min: length,
+}
+
+// The part of the system a page belongs to, for themes that give each a colour.
+export enum Part { media, phone, car }
+
+// Said by the program: the part the open page of Settings, or the question, belongs to.
+export global Place {
+    in property <Part> settings: Part.car;
+    in property <Part> question: Part.phone;
+}
+
+// Said by the page with a list: the middle of the row under the knob, in the page's coordinates;
+// -1: none. For a theme that points to it.
+export global KnobRow {
+    in-out property <length> at: -1px;
+}

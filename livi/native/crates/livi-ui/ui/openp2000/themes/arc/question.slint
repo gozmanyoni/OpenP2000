@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's questions, as the original's ("Resetting TPM?"): the text from the left, the
+// answers below it as rows. Same state and callbacks as InteractionPage (../../../interaction.slint).
+
+import { Theme } from "../../../theme.slint";
+import { Focus } from "../../../focus.slint";
+import { InteractionState } from "../../../interaction.slint";
+import { PageHeader } from "../../top_bar.slint";
+import { Answer } from "answers.slint";
+import { KnobRow } from "../../style.slint";
+import { Arc } from "geometry.slint";
+
+export component ArcQuestion inherits Rectangle {
+    background: Theme.background;
+    TouchArea {}
+    property <int> count: InteractionState.choices.length;
+    property <length> answers-y: root.height - 20px - root.count * Arc.row-h;
+    pure function lit(i: int) -> bool {
+        return i < root.count && InteractionState.choices[i].focus-at >= 0 && Focus.main(InteractionState.choices[i].focus-at);
+    }
+    property <int> at: root.lit(0) ? 0 : root.lit(1) ? 1 : root.lit(2) ? 2 : root.lit(3) ? 3 : -1;
+    property <length> line-to: root.at < 0 ? -1px : root.answers-y + (root.at + 0.5) * Arc.row-h;
+    init => { KnobRow.at = root.line-to; }
+    changed line-to => { KnobRow.at = root.line-to; }
+    PageHeader {
+        x: 0px;
+        y: 0px;
+        title: InteractionState.title;
+        can-back: false;
+    }
+    VerticalLayout {
+        x: Arc.list-text;
+        y: Arc.list-y + 8px;
+        width: root.width - self.x - 60px;
+        height: root.answers-y - self.y;
+        alignment: start;
+        spacing: 8px;
+        Text {
+            text: InteractionState.message;
+            color: Theme.text;
+            font-size: 30px;
+            font-weight: Theme.weight-text;
+            wrap: word-wrap;
+        }
+        if InteractionState.code != "": Text {
+            text: InteractionState.code;
+            color: Theme.text;
+            font-size: 52px;
+            letter-spacing: 4px;
+        }
+        if InteractionState.has-progress: Rectangle {
+            height: 20px;
+            Rectangle {
+                y: 8px;
+                height: 5px;
+                background: Theme.track;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(InteractionState.progress, 0, 1);
+                    background: Theme.primary;
+                }
+            }
+        }
+        if InteractionState.detail != "": Text {
+            text: InteractionState.detail;
+            color: Theme.text-secondary;
+            font-size: 24px;
+            wrap: word-wrap;
+        }
+        if InteractionState.hint != "": Text {
+            text: InteractionState.hint;
+            color: InteractionState.alert ? #ff6a58 : Theme.text-secondary;
+            font-size: 24px;
+            wrap: word-wrap;
+        }
+    }
+    for c[i] in InteractionState.choices: Answer {
+        x: Arc.list-x;
+        y: root.answers-y + i * Arc.row-h;
+        width: root.width - 2 * self.x;
+        text: c.label;
+        enabled: c.enabled;
+        focused: root.lit(i);
+        clicked => { InteractionState.choose(i); }
+    }
+}

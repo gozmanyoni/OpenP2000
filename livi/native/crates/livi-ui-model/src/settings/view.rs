@@ -11,7 +11,7 @@ use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::car_setting;
 use crate::settings::dsp_eq;
-use crate::settings::{buttons, camera_format, camera_view, car_picture, drives, faults, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
+use crate::settings::{buttons, camera_format, camera_view, car_picture, drives, faults, look, mic_boost, overall_volume, picture, reverse_volume, telemetry, tyres, web_setting};
 use crate::settings::custom::{self, rows as custom_rows};
 use crate::settings::mask;
 use crate::settings::node::{
@@ -594,7 +594,10 @@ impl Settings {
             shown = mic_boost::with_values(&overall_volume::with_values(state));
             &shown
         } else if picture::is_page(node) {
-            shown = picture::with_values(state);
+            shown = look::with_values(&picture::with_values(state));
+            &shown
+        } else if look::is_page(node) {
+            shown = look::with_values(state);
             &shown
         } else if web_setting {
             shown = web_setting::with_values(state);
@@ -818,6 +821,9 @@ impl Settings {
             &shown
         } else if dsp_eq::is_page(node) {
             shown = dsp_eq::with_values(state);
+            &shown
+        } else if look::is_page(node) {
+            shown = look::with_values(state);
             &shown
         } else {
             state

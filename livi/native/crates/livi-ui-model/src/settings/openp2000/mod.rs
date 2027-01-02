@@ -14,6 +14,7 @@ pub mod dsp_eq;
 pub mod faults;
 pub mod first_setup;
 pub mod kept;
+pub mod look;
 pub mod mic_boost;
 pub mod overall_volume;
 pub mod picture;

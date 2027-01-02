@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Flat, Thomas Hack's look for the Porsche PCM 3.0, after Porsche's newer PCM: grey tiles with
+// square corners and a line under what is lit (../../tile.slint).
+
+import { HeaderForm, HomeForm, LevelForm, Style } from "../../style.slint";
+
+export global FlatStyle {
+    out property <Style> style: {
+        home: HomeForm.bar, header: HeaderForm.plain, level: LevelForm.bar,
+        answer-rows: false, side: 0px, home-more: false, tone: false,
+        tiles: true, frame: 0px, corner: 0px, square-covers: false,
+        bold: true, rules: true, arrows: true, ticks: false, pictures: true, icons: 0.55,
+        row: 0px, row-font: 0px, page-gap: 0px, text-min: 0px,
+    };
+}

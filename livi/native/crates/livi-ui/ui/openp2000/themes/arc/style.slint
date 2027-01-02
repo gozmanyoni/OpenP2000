@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc, Rob's (rlcodi) theme for 1280x480: a list beside an arc with a knob on it, a frame round
+// the row under the knob, and a line from one to the other.
+
+import { HeaderForm, HomeForm, LevelForm, Style } from "../../style.slint";
+
+export global ArcStyle {
+    out property <Style> style: {
+        home: HomeForm.list, header: HeaderForm.band, level: LevelForm.dial,
+        answer-rows: true, side: 164px, home-more: true, tone: true,
+        tiles: false, frame: 3px, corner: 3px, square-covers: true,
+        bold: false, rules: false, arrows: false, ticks: true, pictures: false, icons: 0.8,
+        row: 48px, row-font: 28px, page-gap: 20px, text-min: 20px,
+    };
+}

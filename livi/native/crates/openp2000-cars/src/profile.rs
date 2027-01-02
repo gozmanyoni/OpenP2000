@@ -8,6 +8,7 @@
 use livi_core_proto::car::{self, Car};
 
 use crate::engines::Groups;
+use crate::look::Look;
 
 /// The car on Home.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,18 +48,9 @@ impl Picture {
     }
 }
 
-/// How the interface looks. How big things are and where they lie follows the screen's size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Style {
-    /// Flat grey tiles, after Porsche's newer PCM; else amber with glow.
-    pub flat: bool,
-    /// The background, and the accent unless the driver chose one; `None`: the theme's.
-    pub background: Option<[u8; 3]>,
-    pub accent: Option<[u8; 3]>,
-}
-
 pub struct Profile {
-    pub style: Style,
+    /// The theme, until the driver chooses another. How big things are follows the screen's size.
+    pub look: Look,
     /// On Home, until the driver chooses another.
     pub picture: Picture,
     /// To choose from in Settings > Car > Engine.
@@ -69,7 +61,7 @@ pub struct Profile {
 
 /// What a car has that says nothing else.
 pub const SHARED: Profile = Profile {
-    style: Style { flat: false, background: None, accent: None },
+    look: Look::Amber,
     picture: Picture::Sedan,
     engines: &[],
     asks_engine: false,
@@ -94,7 +86,7 @@ mod tests {
     #[test]
     fn what_differs() {
         let (cic, pcm) = (of(Car::Cic), of(Car::Pcm30));
-        assert!(!cic.style.flat && pcm.style.flat);
+        assert_eq!((cic.look, pcm.look), (Look::Amber, Look::Flat));
         assert!(cic.asks_engine && !pcm.asks_engine);
         assert_eq!((cic.picture, pcm.picture), (Picture::Sedan, Picture::Sports));
     }

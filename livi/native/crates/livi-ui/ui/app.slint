@@ -20,17 +20,21 @@ import { LevelOverlay, PhoneOverlay, ConnectOverlay, OverlayState } from "overla
 import { MaskData, ViewArea } from "mask.slint";
 import { TouchCalibration, TouchCalibrationState } from "touch_calibration.slint";
 import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint";
-import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
-import { HomePage, HomeTile } from "openp2000/home.slint";
+import { InteractionState, InteractionChoice } from "interaction.slint";
+import { HomeTile } from "openp2000/home.slint";
+import { Part, Place } from "openp2000/style.slint";
+import { ThemeName } from "openp2000/themes/all.slint";
+import { HomePart, HomeTiles, QuestionPart, SetupPart, SidePart } from "openp2000/parts.slint";
+import { ArcArt } from "openp2000/themes/arc/geometry.slint";
+import { Metrics } from "settings/metrics.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "openp2000/reverse.slint";
-import { SetupPage, SetupState, SetupStep, SetupRow } from "openp2000/setup.slint";
+import { SetupState, SetupStep, SetupRow } from "openp2000/setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000/media.slint";
 import { DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, DrivesView } from "openp2000/drives.slint";
 import { GaugesState } from "openp2000/gauges.slint";
-import { CompactSetupPage } from "openp2000/setup_compact.slint";
 import { Links, TopBar } from "openp2000/top_bar.slint";
 
-export { Art, Icons, Links, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, GaugesState }
+export { Art, Icons, Links, HomeTile, Theme, ThemeName, Part, Place, ArcArt, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SpectrumState, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow, MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuRow, MediaMenuView, DrivesFigure, DrivesPage, DrivesRow, DrivesRun, DrivesState, DrivesLayout, LiveState, GaugesState }
 
 export component AppWindow inherits Window {
     in property <string> product-name: "OpenP2000";
@@ -54,9 +58,10 @@ export component AppWindow inherits Window {
     // The car can be asked something, or is recorded: there is a Vehicle entry; and it records now.
     in property <bool> home-vehicle;
     in property <bool> home-recording;
+    // The unit has an equalizer, which some themes have on Home.
+    in property <bool> home-audio;
     // The home tiles in screen order; the knob's focus index is a position here.
-    in property <[HomeTile]> home-tiles: root.home-vehicle ? [HomeTile.phone, HomeTile.media, HomeTile.vehicle, HomeTile.settings]
-        : [HomeTile.phone, HomeTile.media, HomeTile.settings];
+    in property <[HomeTile]> home-tiles: HomeTiles.of(root.home-vehicle, root.home-audio);
     // The Settings preview (settings/view.slint) fills the page right of
     // Amber.split; a square picture with image-fit contain gets this side.
     out property <length> settings-preview-size: min(page-area.width - page-area.width * Amber.split, page-area.height);
@@ -201,15 +206,22 @@ export component AppWindow inherits Window {
 
     // Pages without a title of their own begin below the top row.
     property <length> chrome-height: !root.nav-hidden && (root.page == Page.dashboard || root.page == Page.camera || (root.page == Page.media && !root.media-can-back)) ? Ui.top-row : 0px;
-    HorizontalLayout {
+    // OpenP2000: what a theme draws at the left of the pages (Theme.style.side), but for Home and what fills the screen.
+    property <length> rail: root.nav-hidden || root.reversing || root.page == Page.home || root.page == Page.camera || root.page == Page.dashboard ? 0px : Ui.rail;
+    if root.rail > 0px: Rectangle {
         x: 0px;
+        width: root.rail;
+        background: Theme.background;
+    }
+    HorizontalLayout {
+        x: root.rail;
         y: root.chrome-height;
-        width: root.width;
+        width: root.width - root.rail;
         height: root.height - root.chrome-height;
         page-area := Rectangle {
             horizontal-stretch: 1;
             visible: !root.reversing;
-            if root.page == Page.home: HomePage {
+            if root.page == Page.home: HomePart {
                 width: parent.width;
                 height: parent.height;
                 tiles: root.home-tiles;
@@ -345,7 +357,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if root.page == Page.interaction: InteractionPage {
+            if root.page == Page.interaction: QuestionPart {
                 width: parent.width;
                 height: parent.height;
             }
@@ -360,13 +372,23 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.rail > 0px: SidePart {
+        x: 0px;
+        y: 0px;
+        width: root.rail + self.rows-x;
+        height: root.height;
+        part: root.page == Page.projection ? Part.phone : root.page == Page.interaction ? Place.question : root.page == Page.settings ? Place.settings : Part.media;
+        rows-x: root.page == Page.settings || root.page == Page.interaction || (root.page == Page.media && MediaMenu.view == MediaMenuView.list) ? root.rail + Metrics.pad-x + 0.5rem : 0px;
+    }
+
     // Clock and Home (on Home the connections) over every page, but not over a question.
-    if !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
+    if !root.nav-hidden && !root.reversing && (root.page != Page.interaction || root.rail > 0px): TopBar {
         on-home: root.page == Page.home;
         x: 0px;
         y: 0px;
         width: root.bar-end;
         clock: root.clock;
+        track: root.playing ? root.track-title : "";
         home-focused: Focus.top-home && Focus.main(0);
         home => {
             root.page = Page.home;
@@ -376,13 +398,7 @@ export component AppWindow inherits Window {
 
     // OpenP2000: the first-start setup, over the pages and under the volume,
     // the connecting overlay and the reverse view.
-    if SetupState.shown && !root.reversing && !Ui.compact: SetupPage {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.height;
-    }
-    if SetupState.shown && !root.reversing && Ui.compact: CompactSetupPage {
+    if SetupState.shown && !root.reversing: SetupPart {
         x: 0px;
         y: 0px;
         width: root.width;

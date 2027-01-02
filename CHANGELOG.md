@@ -13,7 +13,8 @@ To release, add bullets under "Unreleased" and run
 
 ## Unreleased
 
-Nothing yet.
+- The interface has themes. Settings > Screen > Theme chooses one, and it changes at once. Amber and Flat are the looks the BMW and the PCM 3.0 had; each car keeps its own until you choose. *Offline, not confirmed on the car.*
+- New theme Arc, for 1280x480, by [Rob (rlcodi)](https://github.com/rlcodi): menus as a list beside an arc with a knob, and a line from the knob to the row it is on. *Offline, not confirmed on the car.*
 
 ## 0.16.0 (2027-01-02)
 

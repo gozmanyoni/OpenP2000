@@ -264,6 +264,7 @@ pub(crate) fn profile_checks(
         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
         capture(name)?;
         if label == "Screen" {
+            look_checks(ui, c, capture)?;
             picture_page_checks(ui, c, "Screen", "SCREEN", capture)?;
             let node = c.borrow().rows.iter().find(|r| r.label == "Camera").ok_or("no Camera row")?.node;
             c.borrow_mut().open_touch(ui, node);
@@ -285,7 +286,10 @@ pub(crate) fn profile_checks(
                 ui.global::<Focus>().set_main_index((index + 1) as i32);
                 tap(ui, "Enter")?;
                 assert!(matches!(ui.global::<SettingsState>().get_kind(), ScreenKind::Select | ScreenKind::Slider));
-                ui.global::<Focus>().set_main_index(1);
+                // (with some themes a page opens on the choice that is set)
+                if !look_setting::current().starts_on_rows() {
+                    ui.global::<Focus>().set_main_index(1);
+                }
                 capture(&format!("amber-{slug}"))?;
                 c.borrow_mut().back(ui);
                 assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
@@ -588,6 +592,7 @@ pub(crate) fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
         std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
         std::env::set_var(tyres::FILE_ENV, dir.join("state/tyres.conf"));
         std::env::set_var(car_picture::FILE_ENV, dir.join("state/car-picture.conf"));
+        std::env::set_var(look_setting::FILE_ENV, dir.join("state/theme.conf"));
         std::env::set_var(telemetry_setting::FILE_ENV, dir.join("state/telemetry.conf"));
         std::env::set_var(camera_format::FILE_ENV, dir.join("state/revcam.conf"));
         std::env::set_var(camera_view::DRIVER_ENV, dir.join("revcam-view"));
@@ -732,7 +737,9 @@ pub(crate) fn picture_page_checks(
     let slug = keys.to_ascii_lowercase();
     let text = || ui.global::<SettingsState>().get_level_text().to_string();
     let title = || ui.global::<SettingsState>().get_title().to_string();
-    let shown = || -> Vec<(String, String)> { c.borrow().rows.iter().map(|r| (r.label.clone(), r.value.clone())).collect() };
+    // (the page Screen may begin with the theme: `look_checks`)
+    let theme = usize::from(c.borrow().rows.first().is_some_and(|r| r.label == "Theme"));
+    let shown = || -> Vec<(String, String)> { c.borrow().rows.iter().skip(theme).map(|r| (r.label.clone(), r.value.clone())).collect() };
     let row = |label: &str, value: &str| (label.to_string(), value.to_string());
     assert_eq!(title(), page);
     let mut rows = vec![row("Brightness", "0 %"), row("Contrast", "0 %"), row("Saturation", "0 %")];
@@ -743,7 +750,7 @@ pub(crate) fn picture_page_checks(
     }
     assert_eq!(shown(), rows);
     capture(&format!("picture-{slug}"))?;
-    ui.global::<Focus>().set_main_index(2);
+    ui.global::<Focus>().set_main_index(theme as i32 + 2);
     tap(ui, "Enter")?;
     assert_eq!((s.get_kind(), title(), text()), (ScreenKind::Slider, "Contrast".into(), "0 %".into()));
     tap(ui, "Down")?;

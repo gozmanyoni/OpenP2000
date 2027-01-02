@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's status box at the right of every header: the clock, what plays (where the
+// original has its source or station), at the right what is connected.
+
+import { Icons, Theme } from "../../../theme.slint";
+import { Arc } from "geometry.slint";
+
+component Link inherits Image {
+    in property <bool> on;
+    visible: self.on;
+    y: (Arc.status-h - self.height) / 2;
+    width: 28px;
+    height: 28px;
+    colorize: Arc.silver;
+}
+
+export component StatusBox inherits Rectangle {
+    in property <string> clock;
+    // What plays; empty: nothing does.
+    in property <string> track;
+    in property <bool> phone;
+    in property <bool> bluetooth;
+    in property <bool> usb;
+    // Narrow beside the gauges.
+    in property <length> room;
+    property <length> step: 40px;
+    property <length> end: root.width - 46px;
+    property <int> links: (root.phone ? 1 : 0) + (root.bluetooth ? 1 : 0) + (root.usb ? 1 : 0);
+    width: root.room < 1000px ? 250px : Arc.status-w;
+    height: Arc.status-h;
+    background: Arc.box;
+    border-width: 1px;
+    border-color: Arc.box-edge;
+    Text {
+        x: 22px;
+        height: parent.height;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 28px;
+        font-weight: Theme.weight-text;
+        vertical-alignment: center;
+    }
+    // (no room for it beside the gauges)
+    if root.track != "" && root.room >= 1000px: Text {
+        x: 120px;
+        width: parent.width - self.x - 22px - root.links * root.step;
+        height: parent.height;
+        text: root.track;
+        color: Arc.silver;
+        font-size: 24px;
+        font-weight: Theme.weight-text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // As on the original only what is there is shown, without gaps.
+    Link {
+        x: root.end - ((root.bluetooth ? 1 : 0) + (root.usb ? 1 : 0)) * root.step;
+        source: Icons.link-phone;
+        on: root.phone;
+    }
+    Link {
+        x: root.end - (root.usb ? 1 : 0) * root.step;
+        source: Icons.bluetooth;
+        on: root.bluetooth;
+    }
+    Link { x: root.end; source: Icons.link-usb; on: root.usb; }
+}

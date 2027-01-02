@@ -53,6 +53,12 @@ const TEXTS_BYTES: u64 = 2 << 20;
 const TEXT_CHARS: usize = 200;
 /// What one row of a page holds.
 const LINE_CHARS: usize = 84;
+static LINE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(LINE_CHARS);
+
+/// What a theme's rows hold, if not that.
+pub fn set_line(chars: Option<usize>) {
+    LINE.store(chars.unwrap_or(LINE_CHARS), std::sync::atomic::Ordering::Relaxed);
+}
 
 /// The owner's texts: by unit, or for any, and code.
 type Texts = BTreeMap<(Option<u8>, u16), String>;
@@ -117,10 +123,11 @@ fn meaning(unit: u8, code: u16, texts: &Texts, engine: Option<&str>) -> Meaning 
 
 /// Cut between words, for a page whose rows are one line each.
 fn wrapped(text: &str) -> Vec<String> {
+    let most = LINE.load(std::sync::atomic::Ordering::Relaxed);
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match lines.last_mut() {
-            Some(line) if line.chars().count() + 1 + word.chars().count() <= LINE_CHARS => {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= most => {
                 line.push(' ');
                 line.push_str(word);
             }

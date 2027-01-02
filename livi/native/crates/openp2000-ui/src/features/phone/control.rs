@@ -122,6 +122,7 @@ impl Controller {
         }
         self.pairing = Some(prompt);
         ui.global::<SetupState>().set_shown(false);
+        ui.global::<Place>().set_question(Part::Phone);
         ui.set_page(Page::Interaction);
         self.show_pairing(ui);
     }
@@ -227,6 +228,7 @@ impl Controller {
     pub(crate) fn ask(&mut self, ui: &AppWindow, confirm: phones::Confirm) {
         self.forget_focus = ui.global::<Focus>().get_main_index();
         self.forget = Some(confirm);
+        ui.global::<Place>().set_question(Part::Phone);
         ui.set_page(Page::Interaction);
         self.show_forget(ui);
     }

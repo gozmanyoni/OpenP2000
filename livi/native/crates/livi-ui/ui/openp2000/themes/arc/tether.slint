@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// Arc's line from the knob's rim to the frame of the row under the knob.
+
+import { Theme } from "../../../theme.slint";
+
+export component Tether inherits Rectangle {
+    // The knob, and the frame: its left edge, and the middle of its row.
+    in property <length> knob-x;
+    in property <length> knob-y;
+    in property <length> knob-r;
+    in property <length> frame-x;
+    in property <length> to;
+    // The bend, before the frame.
+    in property <length> reach: 16px;
+    property <float> dx: (root.frame-x - root.reach - root.knob-x) / 1px;
+    property <float> dy: (root.to - root.knob-y) / 1px;
+    property <float> far: max(1, sqrt(root.dx * root.dx + root.dy * root.dy));
+    property <length> rim-x: root.knob-x + root.knob-r * root.dx / root.far;
+    property <length> rim-y: root.knob-y + root.knob-r * root.dy / root.far;
+    // The bend is round: from `bend` before its corner to as far after it.
+    property <float> bend: 8;
+    property <float> corner-x: (root.frame-x - root.reach - root.x) / 1px;
+    property <float> row-y: (root.to - root.y) / 1px;
+    // (a tight box: the software renderer goes over all of it)
+    x: round((root.rim-x - 6px) / 1px) * 1px;
+    y: round((min(root.rim-y, root.to) - 6px) / 1px) * 1px;
+    width: root.frame-x + 1px - self.x;
+    height: round(abs((root.rim-y - root.to) / 1px) + 13) * 1px;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        stroke: Theme.primary;
+        stroke-width: 3px;
+        MoveTo { x: (root.rim-x - root.x) / 1px; y: (root.rim-y - root.y) / 1px; }
+        LineTo { x: root.corner-x - root.bend * root.dx / root.far; y: root.row-y - root.bend * root.dy / root.far; }
+        QuadraticTo { control-x: root.corner-x; control-y: root.row-y; x: root.corner-x + root.bend; y: root.row-y; }
+        LineTo { x: root.width / 1px; y: root.row-y; }
+    }
+    Rectangle {
+        x: root.rim-x - root.x - 5px;
+        y: root.rim-y - root.y - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.primary;
+    }
+}

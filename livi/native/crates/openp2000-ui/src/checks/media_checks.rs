@@ -113,8 +113,8 @@ pub(crate) fn artwork_checks(
     };
     assert_eq!((w, h), (artwork::MAX_PX, artwork::MAX_PX), "the 600 px cover is scaled down");
     let home_art = fingerprint(capture("artwork-home")?);
-    // Only a wide screen's Home has room for what plays.
-    let on_home = ui.global::<Ui>().get_wide();
+    // Only a wide screen's Home has room for what plays; a list has no cover.
+    let on_home = ui.global::<Ui>().get_wide() && ui.global::<Theme>().get_style().home == HomeForm::Bar;
     assert_eq!(home_art != home_plain, on_home, "Home shows the cover");
     show(true);
     let media_art = fingerprint(capture("artwork-media")?);
