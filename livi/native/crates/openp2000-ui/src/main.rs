@@ -279,6 +279,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     size.set_height(height as f32);
     // A car's touch panel is read by the MCU and wants a calibration.
     touch_panel::set_available(car::current().touch());
+    size.set_touch(car::current().touch());
     // Where the gauges have no place beside the phone they are a page of Vehicle.
     drives_setting::set_gauges_page(!size.get_gauges_beside());
     look::apply(&ui, look_setting::current());

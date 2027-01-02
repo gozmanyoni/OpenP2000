@@ -172,15 +172,23 @@ pub(crate) struct ArtJob {
 
 /// Baked SVG renderings, matching `art_jobs` by name. Regenerate them with
 /// `sh platform/p2000/build.sh art` after changing the SVGs or the geometry.
+/// A build for one car has only those of themes its screen can show (`build.rs`).
 pub(crate) static BAKED_SVG: &[(&str, &[u8])] = &[
     ("emblem", omart!("../../art/svg-emblem.omart")),
     ("preview-emblem", omart!("../../art/svg-preview-emblem.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-main", omart!("../../art/svg-arc-main.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-main-blue", omart!("../../art/svg-arc-main-blue.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-main-silver", omart!("../../art/svg-arc-main-silver.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-rail", omart!("../../art/svg-arc-rail.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-rail-blue", omart!("../../art/svg-arc-rail-blue.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-rail-silver", omart!("../../art/svg-arc-rail-silver.omart")),
+    #[cfg(theme_art = "arc")]
     ("arc-dial", omart!("../../art/svg-arc-dial.omart")),
 ];
 

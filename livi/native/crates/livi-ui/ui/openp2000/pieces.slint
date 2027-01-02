@@ -1,0 +1,32 @@
+// SPDX-FileCopyrightText: 2026 Yoni Gozman
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// OpenP2000 (fork only): the small parts of a page that a theme may have of its own, under names that
+// say what they are. Beside parts.slint, which has the large ones, the one shared file that knows from
+// which theme they come; the pages import them from here. (Apart from it, as its parts have pages in
+// them that import these.)
+
+import { ArcBand } from "themes/arc/band.slint";
+import { StatusBox } from "themes/arc/status.slint";
+import { Dial } from "themes/arc/dial.slint";
+import { Arc, ArcArt } from "themes/arc/geometry.slint";
+
+// Under Back and the title, for HeaderForm.band.
+export component HeaderBand inherits ArcBand { }
+// The clock and what is going on, for HeaderForm.band.
+export component HeaderStatus inherits StatusBox { }
+// A page for one level, for LevelForm.dial.
+export component LevelDial inherits Dial { }
+
+// Where a header with a band has them.
+export global HeaderPlace {
+    // How far left of the page the band begins.
+    out property <length> before: Arc.gutter;
+    // The box: its width, and how far from the right edge it ends.
+    out property <length> status-width: Arc.status-w;
+    out property <length> status-end: Arc.status-end;
+}
+
+// The pictures, which the program sets.
+export { ArcArt }

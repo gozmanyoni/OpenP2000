@@ -523,9 +523,9 @@ export component SettingsView inherits Rectangle {
         if root.keyboard-shown: KeyboardPanel {}
     }
 
-    // The header. In the flat look a long list also has a page up or down at a tap
+    // The header. With a touch panel a long list also has a page up or down at a tap
     // in it (dragging a list is hard on a resistive panel).
-    property <bool> scrolls: Theme.flat && root.scroll-end < -2px && !root.keyboard-shown;
+    property <bool> scrolls: Ui.touch && root.scroll-end < -2px && !root.keyboard-shown;
     if SettingsState.show-apply: SettingsHeader {
         x: Metrics.pad-x;
         y: Metrics.pad-top;
