@@ -28,7 +28,9 @@ export global OverlayState {
 
 component Card inherits Rectangle {
     background: #121214b8;
-    border-radius: 14px;
+    border-radius: Theme.cic ? 3px : 14px;
+    border-width: Theme.cic ? 1px : 0px;
+    border-color: #4a4547;
     drop-shadow-blur: 22px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: #00000066;
@@ -139,7 +141,7 @@ export component ConnectOverlay inherits Rectangle {
     // The small panel: a lit tile's red line at the bottom, no frame (tile.slint).
     border-width: Theme.flat ? 0px : 2px;
     border-color: Theme.primary;
-    border-radius: Theme.flat ? 0px : 22px * Ui.nbt-scale;
+    border-radius: Theme.flat ? 0px : Theme.cic ? 3px : 22px * Ui.nbt-scale;
     if Theme.flat: Rectangle {
         y: parent.height - 2px;
         height: 2px;

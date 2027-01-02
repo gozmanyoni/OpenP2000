@@ -285,7 +285,10 @@ pub(crate) fn profile_checks(
                 ui.global::<Focus>().set_main_index((index + 1) as i32);
                 tap(ui, "Enter")?;
                 assert!(matches!(ui.global::<SettingsState>().get_kind(), ScreenKind::Select | ScreenKind::Slider));
-                ui.global::<Focus>().set_main_index(1);
+                // (the CIC look keeps the choice the page opened on)
+                if !ui.global::<Theme>().get_cic() {
+                    ui.global::<Focus>().set_main_index(1);
+                }
                 capture(&format!("amber-{slug}"))?;
                 c.borrow_mut().back(ui);
                 assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);

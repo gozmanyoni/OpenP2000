@@ -1,8 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="490" height="480" viewBox="0 0 490 480">
 <defs>
-<linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="480">
- <stop offset="0" stop-color="#a07c4c"/><stop offset=".3" stop-color="#e9c68c"/>
- <stop offset=".62" stop-color="#c9a06a"/><stop offset="1" stop-color="#8d6a42"/></linearGradient>
 <linearGradient id="silver" x1=".4" y1="0" x2=".6" y2="1">
  <stop offset="0" stop-color="#f6f5f3"/><stop offset=".22" stop-color="#a9a8a8"/>
  <stop offset=".5" stop-color="#56555a"/><stop offset="1" stop-color="#2a292c"/></linearGradient>
@@ -55,5 +52,5 @@
 <path d="M-15.5 123.9 C48.0 267.7 80.5 385.2 40.0 486.0"/>
 <path d="M-16.0 130.0 C50.0 270.0 72.0 390.0 28.0 486.0"/>
 </g></g>
-<defs><clipPath id="right"><path transform="translate(-4.5)" d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486 L2000 486 L2000 -6 Z"/></clipPath><linearGradient id="cuff" gradientUnits="userSpaceOnUse" x1="0" y1="183" x2="0" y2="352"><stop offset="0" stop-color="#7a4228"/><stop offset=".45" stop-color="#8f5433"/><stop offset=".93" stop-color="#b7905e"/></linearGradient></defs><circle cx="401" cy="268" r="89.3" fill="url(#shade)"/><path d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="17"/><path d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486" fill="none" stroke="url(#gold)" stroke-width="9"/><circle cx="401" cy="268" r="77.5" fill="none" stroke="url(#cuff)" stroke-width="13" clip-path="url(#right)"/><circle cx="401" cy="268" r="72" fill="url(#silver)"/><circle cx="401" cy="268" r="58.3" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.5"/>
+<defs><clipPath id="right"><path transform="translate(-4.5)" d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486 L2000 486 L2000 -6 Z"/></clipPath><linearGradient id="cuff" gradientUnits="userSpaceOnUse" x1="0" y1="183" x2="0" y2="352"><stop offset="0" stop-color="#7a4228"/><stop offset=".45" stop-color="#8f5433"/><stop offset=".93" stop-color="#b7905e"/></linearGradient><linearGradient id="arc" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="480"><stop offset="0" stop-color="#a07c4c"/><stop offset="0.3" stop-color="#e9c68c"/><stop offset="0.62" stop-color="#c9a06a"/><stop offset="1" stop-color="#8d6a42"/></linearGradient></defs><circle cx="401" cy="268" r="89.3" fill="url(#shade)"/><path d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="17"/><path d="M358 -6 C396 90 412 196 404 290 C400 360 392 424 380 486" fill="none" stroke="url(#arc)" stroke-width="9"/><circle cx="401" cy="268" r="77.5" fill="none" stroke="url(#cuff)" stroke-width="13" clip-path="url(#right)"/><circle cx="401" cy="268" r="72" fill="url(#silver)"/><circle cx="401" cy="268" r="58.3" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.5"/>
 </svg>

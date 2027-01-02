@@ -38,15 +38,15 @@ export global Theme {
     out property <brush> selection: cic ? cic-band : flat ? text.with-alpha(0.12) : @linear-gradient(90deg, primary.with-alpha(0.72), primary.with-alpha(0.38) 6%, primary.with-alpha(0.18) 45%, primary.with-alpha(0.02));
     out property <brush> panel: dark ? #151517 : #ffffff;
     out property <brush> backdrop: background;
-    out property <color> hairline: cic ? #2f2b2b : text.with-alpha(dark ? 0.08 : 0.1);
+    out property <color> hairline: cic ? transparent : text.with-alpha(dark ? 0.08 : 0.1);
     out property <color> icon-dim: text.with-alpha(cic ? 0.8 : dark ? 0.55 : 0.6);
     // The row under the knob: `selection` with the text's colour at `tint`
     // over it, mixed here so that the row is painted once and not twice.
     pure function tinted(alpha: float, tint: float) -> color {
         return text.mix(primary, tint / (tint + alpha * (1 - tint))).with-alpha(tint + alpha * (1 - tint));
     }
-    out property <brush> row: cic ? cic-band : flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
-    out property <brush> row-pressed: cic ? cic-band : flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
+    out property <brush> row: cic ? transparent : flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.07), tinted(0.38, 0.07) 6%, tinted(0.18, 0.07) 45%, tinted(0.02, 0.07));
+    out property <brush> row-pressed: cic ? transparent : flat ? selection : @linear-gradient(90deg, tinted(0.72, 0.1), tinted(0.38, 0.1) 6%, tinted(0.18, 0.1) 45%, tinted(0.02, 0.1));
     out property <color> row-edge: cic ? transparent : flat ? selection-edge : tinted(1, 0.07);
     out property <color> row-edge-pressed: cic ? transparent : flat ? selection-edge : tinted(1, 0.1);
     out property <color> lit-pressed: text.with-alpha(0.1);
@@ -83,9 +83,15 @@ export global Art {
     out property <length> emblem-size: 46px * Ui.nbt-scale;
     // Settings preview for pages without an illustration (settings/view.slint),
     // drawn at AppWindow.settings-preview-size.
-    // The CIC look's: the main menu's ground with the emblem, and the rail of the other pages.
+    // The CIC look's: the main menu's ground with the emblem, and the rail of the other pages, in
+    // the colours of the parts (gold: what plays, blue: the phone, silver: the rest); a level's dial.
     in property <image> cic-main;
+    in property <image> cic-main-blue;
+    in property <image> cic-main-silver;
     in property <image> cic-rail;
+    in property <image> cic-rail-blue;
+    in property <image> cic-rail-silver;
+    in property <image> cic-dial;
     in property <image> cic-menu;
     in property <image> cic-audio;
     in property <image> preview-emblem: @image-url("assets/emblem.svg");

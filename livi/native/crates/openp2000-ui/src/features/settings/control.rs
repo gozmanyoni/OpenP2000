@@ -371,6 +371,8 @@ impl Controller {
             }
             Screen::Equalizer { title, graph } => {
                 self.rows.clear();
+                // (the CIC look's name for it is the original's)
+                s.set_eq_title(title.replacen("Equalizer", "Tone", 1).into());
                 s.set_title(title.into());
                 show_graph(&s, &graph);
                 s.set_kind(ScreenKind::Equalizer);

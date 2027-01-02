@@ -20,6 +20,7 @@ pub(crate) fn current() -> Style {
 pub(crate) fn set_cic(ui: &AppWindow) {
     let theme = ui.global::<Theme>();
     theme.set_cic(true);
+    livi_ui_model::settings::faults::set_line(68);
     theme.set_weight_text(500);
     theme.set_weight_strong(500);
     theme.set_weight_bold(500);

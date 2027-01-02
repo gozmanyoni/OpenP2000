@@ -133,10 +133,10 @@ export component ProjectionPage inherits Rectangle {
         }
         Text {
             x: parent.width * 0.055;
-            width: parent.width * 0.40;
+            width: parent.width * (Theme.cic ? 0.9 : 0.40);
             y: parent.height * 0.55;
             height: parent.height * 0.28;
-            text: root.waiting ? "Phone connected" : "No phone connected\nSettings › Connections";
+            text: root.waiting ? "Phone connected" : Theme.cic ? "No phone connected.\nPair it under Connections in the main menu." : "No phone connected\nSettings › Connections";
             font-size: min(34px * Ui.nbt-scale, root.width * 0.03);
             color: Theme.text-secondary;
         }

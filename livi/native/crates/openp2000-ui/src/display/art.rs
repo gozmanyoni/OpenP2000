@@ -175,11 +175,16 @@ pub(crate) static BAKED_SVG: &[(&str, &[u8])] = &[
     ("emblem", omart!("../../art/svg-emblem.omart")),
     ("preview-emblem", omart!("../../art/svg-preview-emblem.omart")),
     ("cic-main", omart!("../../art/svg-cic-main.omart")),
+    ("cic-main-blue", omart!("../../art/svg-cic-main-blue.omart")),
+    ("cic-main-silver", omart!("../../art/svg-cic-main-silver.omart")),
     ("cic-rail", omart!("../../art/svg-cic-rail.omart")),
+    ("cic-rail-blue", omart!("../../art/svg-cic-rail-blue.omart")),
+    ("cic-rail-silver", omart!("../../art/svg-cic-rail-silver.omart")),
+    ("cic-dial", omart!("../../art/svg-cic-dial.omart")),
 ];
 
 /// Baked art that is not on the home page, left out of the start-up readahead.
-pub(crate) const LATE_ART: &[&str] = &["preview-emblem", "cic-rail"];
+pub(crate) const LATE_ART: &[&str] = &["preview-emblem", "cic-main-silver", "cic-rail", "cic-rail-blue", "cic-rail-silver", "cic-dial"];
 
 /// The large emblem is the Settings preview of pages without an illustration,
 /// which the renderer's SVG cache does not keep (too many pixels), so as an
@@ -208,7 +213,12 @@ pub(crate) fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
         },
         // The CIC look's, drawn for 1280x480 whatever the window (art/cic.py).
         ArtJob { name: "cic-main", svg: include_bytes!("../../../livi-ui/ui/assets/cic/main.svg"), width: 490, height: 480 },
+        ArtJob { name: "cic-main-blue", svg: include_bytes!("../../../livi-ui/ui/assets/cic/main-blue.svg"), width: 490, height: 480 },
+        ArtJob { name: "cic-main-silver", svg: include_bytes!("../../../livi-ui/ui/assets/cic/main-silver.svg"), width: 490, height: 480 },
         ArtJob { name: "cic-rail", svg: include_bytes!("../../../livi-ui/ui/assets/cic/rail.svg"), width: 164, height: 480 },
+        ArtJob { name: "cic-rail-blue", svg: include_bytes!("../../../livi-ui/ui/assets/cic/rail-blue.svg"), width: 164, height: 480 },
+        ArtJob { name: "cic-rail-silver", svg: include_bytes!("../../../livi-ui/ui/assets/cic/rail-silver.svg"), width: 164, height: 480 },
+        ArtJob { name: "cic-dial", svg: include_bytes!("../../../livi-ui/ui/assets/cic/dial.svg"), width: 400, height: 360 },
     ]
 }
 
@@ -243,7 +253,12 @@ pub(crate) fn prerender_art(ui: &AppWindow) {
     }
     if ui.global::<Theme>().get_cic() {
         art.set_cic_main(image("cic-main").unwrap_or_default());
+        art.set_cic_main_blue(image("cic-main-blue").unwrap_or_default());
+        art.set_cic_main_silver(image("cic-main-silver").unwrap_or_default());
         art.set_cic_rail(image("cic-rail").unwrap_or_default());
+        art.set_cic_rail_blue(image("cic-rail-blue").unwrap_or_default());
+        art.set_cic_rail_silver(image("cic-rail-silver").unwrap_or_default());
+        art.set_cic_dial(image("cic-dial").unwrap_or_default());
     }
 }
 

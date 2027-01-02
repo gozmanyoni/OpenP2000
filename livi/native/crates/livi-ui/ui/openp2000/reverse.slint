@@ -14,7 +14,7 @@
 // boxes: the software renderer rasterises a Path over its whole box, so a
 // box is kept as small as its shape.
 
-import { Ui } from "../theme.slint";
+import { Theme, Ui } from "../theme.slint";
 
 // A path in a box of a view: (x, y, w, h) in view units, commands relative
 // to the box's top-left corner. Empty commands: nothing.
@@ -184,7 +184,7 @@ export component ReverseView inherits Rectangle {
             y: 54 * root.u;
             width: min(560 * root.u, parent.width - 48 * root.u);
             height: 64 * root.u;
-            background: #14171d;
+            background: Theme.cic ? #0c0a0b : #14171d;
             border-width: 1px;
             border-color: #3a3f49;
             property <length> text-size: Ui.compact ? 14px : 24 * root.u;
@@ -201,14 +201,14 @@ export component ReverseView inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: parent.width - 280 * root.u;
                 height: 6 * root.u;
-                background: #3a3f49;
+                background: Theme.cic ? #4a4547 : #3a3f49;
                 property <float> at: ReverseState.bar-percent / 100;
                 // From the middle, which is the picture as it comes.
                 Rectangle {
                     x: parent.width * (0.5 + min(0, parent.at));
                     width: parent.width * abs(parent.at);
                     height: parent.height;
-                    background: #ff8a1f;
+                    background: Theme.cic ? Theme.primary : #ff8a1f;
                 }
                 Rectangle {
                     width: 6 * root.u;

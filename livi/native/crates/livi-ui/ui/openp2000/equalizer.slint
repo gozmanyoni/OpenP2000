@@ -26,7 +26,7 @@ component Chip inherits Rectangle {
     border-radius: 0px;
     background: Theme.flat ? transparent
         : root.focused || touch.pressed ? Theme.selection : Theme.surface;
-    border-width: Theme.flat ? 0px : 1px;
+    border-width: Theme.flat ? 0px : Theme.cic && root.focused ? 3px : 1px;
     border-color: root.focused ? Theme.selection-edge : Theme.divider;
     if Theme.flat: TileFace {
         lit: root.focused;

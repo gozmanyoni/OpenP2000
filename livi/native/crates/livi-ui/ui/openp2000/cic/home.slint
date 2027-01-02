@@ -145,7 +145,8 @@ export component CicHome inherits Rectangle {
         Image {
             x: 0px;
             y: 0px;
-            source: Art.cic-main;
+            source: root.tile == HomeTile.phone || root.tile == HomeTile.connections ? Art.cic-main-blue
+                : root.tile == HomeTile.vehicle || root.tile == HomeTile.settings ? Art.cic-main-silver : Art.cic-main;
         }
         if root.on: Tether {
             knob-x: Cic.emblem-x;

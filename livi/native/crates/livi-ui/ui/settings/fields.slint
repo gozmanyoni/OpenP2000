@@ -9,6 +9,7 @@ import { RowFrame } from "row.slint";
 import { Slider, SliderGrab } from "controls.slint";
 import { ToolButton } from "actions.slint";
 import { Focus, FocusZone } from "../focus.slint";
+import { Dial } from "../openp2000/cic/dial.slint";
 
 export struct PickData {
     label: string,
@@ -19,7 +20,8 @@ component OptionRow inherits RowFrame {
     in property <bool> selected;
     icon-slot: !Ui.compact;
     clickable: true;
-    Rectangle {
+    tick: Theme.cic && root.selected;
+    if !Theme.cic: Rectangle {
         y: (parent.height - self.height) / 2;
         width: Metrics.row-icon;
         height: self.width;
@@ -469,7 +471,14 @@ export component SliderBody inherits VerticalLayout {
             source: Amber.illustration(root.title);
         }
     }
-    Text {
+    if Ui.rail > 0px: Dial {
+        focused: root.focused;
+        level: root.level;
+        text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
+        moved(v) => { root.moved(v); }
+        released(v) => { root.released(v); }
+    }
+    if Ui.rail == 0px: Text {
         height: Ui.height * 0.19;
         text: Amber.illustrated(root.title) ? round(root.level * 100) + "%" : root.text;
         font-size: Ui.compact ? 46px : 84px * Ui.nbt-scale;
@@ -478,7 +487,7 @@ export component SliderBody inherits VerticalLayout {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    HorizontalLayout {
+    if Ui.rail == 0px: HorizontalLayout {
         padding-left: Ui.width * 0.07;
         padding-right: Ui.width * 0.07;
         spacing: 24px;

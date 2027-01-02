@@ -19,7 +19,6 @@ import { StationBadge } from "../dab.slint";
 import { Progress } from "../media.slint";
 import { PageHeader } from "top_bar.slint";
 import { CicLine } from "cic/geometry.slint";
-import { Gutter } from "cic/gutter.slint";
 import { TileFace } from "tile.slint";
 
 export enum MediaMenuView { off, list, player, video }
@@ -113,13 +112,15 @@ component CompactNotice inherits Rectangle {
 
 // Larger screens: between the clock and Home.
 component RowNotice inherits Text {
-    x: Theme.cic ? 230px : Ui.width / 2 + 60px;
+    x: Theme.cic ? 240px : Ui.width / 2 + 60px;
     y: 0px;
-    width: Theme.cic ? 320px : Ui.width - Ui.top-right - self.x;
+    width: Theme.cic ? 310px : Ui.width - Ui.top-right - self.x;
     height: Ui.top-row;
     text: MediaMenu.notice;
     color: Theme.primary;
-    font-size: Metrics.row-font * 0.85;
+    // (the CIC look: two lines up to the status box)
+    font-size: Theme.cic ? 20px : Metrics.row-font * 0.85;
+    wrap: Theme.cic ? word-wrap : no-wrap;
     horizontal-alignment: right;
     vertical-alignment: center;
     overflow: elide;
@@ -163,19 +164,11 @@ component MenuList inherits Rectangle {
         }
     }
 
-    // The CIC look: the list goes on to the rail, and the knob's line to its row.
+    // The CIC look: the knob's line goes to its row.
     property <int> at: Focus.zone == FocusZone.main && Focus.main-index > MediaMenu.first && Focus.main-index <= MediaMenu.first + MediaMenu.rows.length ? Focus.main-index - 1 - MediaMenu.first : -1;
     property <length> line-to: root.at < 0 ? -1px : list.y + (root.at + 0.5) * list.row-h;
     init => { CicLine.to = root.line-to; }
     changed line-to => { CicLine.to = root.line-to; }
-    if Theme.cic: Gutter {
-        y: list.y;
-        width: list.x - self.x;
-        height: list.height;
-        lines: MediaMenu.rows.length - (MediaMenu.first + MediaMenu.rows.length >= MediaMenu.total ? 1 : 0);
-        at: root.at;
-        row-h: list.row-h;
-    }
 
     list := Rectangle {
         // Compact: the rows have the rest of the margin in themselves.

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms: see NOTICE
+
+// The CIC look's page for one level, after the original's manual tuning: a pointer on a scale
+// round the knob, the value on it, and an arrow at either side, lit while a turn changes it.
+
+import { Art, Theme } from "../../theme.slint";
+import { SliderGrab } from "../../settings/controls.slint";
+
+component Arrow inherits Path {
+    in property <bool> lit;
+    width: 14px;
+    height: 18px;
+    viewbox-width: 14;
+    viewbox-height: 18;
+    fill: root.lit ? Theme.primary : Theme.text-secondary;
+}
+
+export component Dial inherits Rectangle {
+    in property <bool> focused;
+    in property <float> level;
+    in property <string> text;
+    callback moved(float);
+    callback released(float);
+    // (art/cic.py's `dial`)
+    property <length> cx: root.width / 2;
+    property <length> cy: 184px;
+    property <bool> dragging;
+    property <float> drag;
+    property <angle> turn: (clamp(root.dragging ? root.drag : root.level, 0, 1) * 280 - 140) * 1deg;
+    height: 360px;
+    Image {
+        x: root.cx - 200px;
+        y: 0px;
+        source: Art.cic-dial;
+    }
+    Path {
+        x: root.cx - 176px;
+        y: root.cy - 176px;
+        width: 352px;
+        height: 352px;
+        viewbox-width: 352;
+        viewbox-height: 352;
+        stroke: Theme.primary;
+        stroke-width: 5px;
+        MoveTo { x: 176 + 106 * sin(root.turn); y: 176 - 106 * cos(root.turn); }
+        LineTo { x: 176 + 166 * sin(root.turn); y: 176 - 166 * cos(root.turn); }
+    }
+    Text {
+        x: root.cx - 86px;
+        y: root.cy - 40px;
+        width: 172px;
+        height: 80px;
+        text: root.text;
+        color: Theme.text;
+        font-size: 46px;
+        font-weight: Theme.weight-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Arrow { x: root.cx - 232px; y: root.cy - 9px; lit: root.focused; commands: "M 14 0 L 0 9 L 14 18 Z"; }
+    Arrow { x: root.cx + 218px; y: root.cy - 9px; lit: root.focused; commands: "M 0 0 L 14 9 L 0 18 Z"; }
+    touch := TouchArea {
+        x: root.cx - 200px;
+        width: 400px;
+        function at() -> float {
+            return clamp((atan2((self.mouse-x - 200px) / 1px, (root.cy - self.mouse-y) / 1px) / 1deg + 140) / 280, 0, 1);
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.dragging = true;
+                SliderGrab.held = true;
+                root.drag = self.at();
+                root.moved(root.drag);
+            } else if (e.kind == PointerEventKind.up && root.dragging) {
+                root.dragging = false;
+                SliderGrab.held = false;
+                root.released(self.at());
+            } else if (e.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+                SliderGrab.held = false;
+            }
+        }
+        moved => {
+            if (root.dragging) {
+                root.drag = self.at();
+                root.moved(root.drag);
+            }
+        }
+    }
+}

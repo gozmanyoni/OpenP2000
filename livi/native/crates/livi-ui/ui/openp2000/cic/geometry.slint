@@ -18,12 +18,16 @@ export global Cic {
     out property <length> text-x: 566px;
     out property <length> title-x: 464px;
     // The other pages: the rail's knob, and how far left of the page (which begins right of the
-    // rail) its header, lines and band reach, under the rail's arc.
+    // rail) its header reaches, under the rail's arc.
     out property <length> knob-x: 108px;
     out property <length> gutter: 84px;
     out property <length> knob-y: 268px;
     out property <length> knob-r: 44px;
-    // A hairline between rows, as Theme.hairline.
+    // A page's list, in the page's coordinates, and its text.
+    out property <length> list-x: 27px;
+    out property <length> list-y: 76px;
+    out property <length> list-text: 82px;
+    // A hairline between the main menu's rows; the original's other lists have none.
     out property <color> line: #2f2b2b;
     // The frame ends this far from the right edge, at most this wide.
     out property <length> frame-end: 82px;

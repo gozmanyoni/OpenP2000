@@ -94,6 +94,10 @@ export component RowFrame inherits Rectangle {
     in property <bool> two-lines;
     // The small panel: no room for icons in a list that has none.
     in property <bool> icon-slot: true;
+    // The CIC look, in the icon's place as on the original: what is chosen, and a box to tick.
+    in property <bool> tick;
+    in property <bool> box;
+    in property <bool> box-on;
     // Room before the icon, for a red dot.
     in property <length> lead: 0px;
     in property <bool> dot;
@@ -150,6 +154,22 @@ export component RowFrame inherits Rectangle {
                 height: self.width;
                 source: root.icon;
                 colorize: root.highlighted ? Theme.text : root.icon-tint;
+            }
+            if root.tick || root.box: Rectangle {
+                width: Metrics.row-icon;
+                height: self.width;
+                border-width: root.box ? 2px : 0px;
+                border-color: #b4b0ac;
+                if root.tick || root.box-on: Path {
+                    x: 3px;
+                    width: parent.width - 6px;
+                    height: parent.height - 6px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M 2 13 L 9 20 L 22 4";
+                    stroke: Theme.text;
+                    stroke-width: 3px;
+                }
             }
             if root.has-badge: StationBadge {
                 size: Metrics.row-icon + 4px;
@@ -228,21 +248,25 @@ export component SettingsRow inherits RowFrame {
     in property <int> focus-tool: -1;
 
     icon: root.data.icon;
-    has-icon: root.data.has-icon;
+    has-icon: root.data.has-icon && !root.box;
+    box: Theme.cic && root.data.kind == RowKind.toggle;
+    box-on: root.data.checked;
     icon-tint: root.data.icon-active ? Theme.highlight : Theme.flat ? Theme.text : Theme.icon-dim;
     has-badge: root.data.has-badge;
     badge-initials: root.data.badge-initials;
     badge-color: root.data.badge-color;
     badge-has-logo: root.data.badge-has-logo;
     badge-logo: root.data.badge-logo;
-    label: root.data.label;
+    label: Theme.cic && root.data.label == "Equalizer" ? "Tone" : root.data.label;
     two-lines: Ui.compact && root.data.label.character-count > (root.data.has-button-icon ? 24 : 20) && root.data.value == "" && (root.data.kind == RowKind.button || root.data.kind == RowKind.info);
     dimmed: root.data.dimmed;
     alert: root.data.alert;
     enabled: root.data.kind == RowKind.button || root.data.kind == RowKind.device || root.data.enabled;
-    clickable: root.data.kind == RowKind.route || root.data.kind == RowKind.value || root.data.kind == RowKind.custom || root.data.kind == RowKind.key-binding || root.data.kind == RowKind.pick || (root.data.kind == RowKind.device && root.data.enabled);
+    clickable: root.data.kind == RowKind.route || root.data.kind == RowKind.value || root.data.kind == RowKind.custom || root.data.kind == RowKind.key-binding || root.data.kind == RowKind.pick || root.box || (root.data.kind == RowKind.device && root.data.enabled);
     clicked => {
-        if (root.data.kind == RowKind.key-binding) {
+        if (root.box) {
+            root.toggle();
+        } else if (root.data.kind == RowKind.key-binding) {
             root.capture();
         } else if (root.data.kind == RowKind.device || root.data.kind == RowKind.pick) {
             root.press();
@@ -291,7 +315,7 @@ export component SettingsRow inherits RowFrame {
         border-color: #80808080;
         background: root.data.swatch;
     }
-    if root.data.kind == RowKind.toggle: Switch {
+    if root.data.kind == RowKind.toggle && !Theme.cic: Switch {
         y: (parent.height - self.height) / 2;
         checked: root.data.checked;
         enabled: root.data.enabled;

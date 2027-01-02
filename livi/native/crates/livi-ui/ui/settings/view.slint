@@ -16,7 +16,6 @@ import { WheelBody, WheelData } from "wheels.slint";
 import { EqualizerBody } from "../openp2000/equalizer.slint";
 import { PageHeader, TopButton } from "../openp2000/top_bar.slint";
 import { CicLine } from "../openp2000/cic/geometry.slint";
-import { Gutter } from "../openp2000/cic/gutter.slint";
 import { NoticeCard } from "../openp2000/notice.slint";
 
 export { RowData, RowKind, PickData, KnobData, WheelData }
@@ -82,6 +81,8 @@ export global SettingsState {
     in property <[string]> eq-labels;
     in property <string> eq-curve;
     in property <string> eq-preset;
+    // The title in the CIC look, where the page is Tone.
+    in property <string> eq-title;
     in property <[string]> preset-curves;
     // OpenP2000 (fork only): how far the page is scrolled (0 or less), to be put back
     // when the knob or a finger comes back to it.
@@ -260,23 +261,13 @@ export component SettingsView inherits Rectangle {
         }
     }
 
-    // The CIC look: the list goes on to the rail, and the knob's line to its row (where all rows
-    // are of one height).
+    // The CIC look: the knob's line goes to its row (where all rows are of one height).
     property <int> row-count: SettingsState.kind == ScreenKind.select ? SettingsState.picks.length : SettingsState.kind == ScreenKind.list && SettingsState.empty-title == "" ? SettingsState.rows.length : 0;
     property <bool> even: abs((body.preferred-height - root.row-count * Metrics.row-h) / 1px) < 4;
     property <int> at: !root.even ? -1 : SettingsState.kind == ScreenKind.select ? root.stop-index : root.row-index;
     property <length> at-y: flick.y + flick.content-y + (root.at + 0.5) * Metrics.row-h;
     property <length> line-to: root.at >= 0 && root.at < root.row-count && root.at-y > flick.y && root.at-y < flick.y + flick.height ? root.at-y : -1px;
     changed line-to => { CicLine.to = root.line-to; }
-    if Theme.cic && root.even: Gutter {
-        y: flick.y;
-        width: Metrics.pad-x + 0.5rem - self.x;
-        height: flick.height;
-        lines: root.row-count - 1;
-        at: root.at < root.row-count ? root.at : -1;
-        row-h: Metrics.row-h;
-        scroll: flick.content-y;
-    }
 
     VerticalLayout {
         padding-left: Metrics.pad-x;
@@ -486,7 +477,7 @@ export component SettingsView inherits Rectangle {
                     }
                     if SettingsState.kind == ScreenKind.slider: SliderBody {
                         focused: Focus.main(SettingsState.focus-base);
-                        min-height: Ui.compact ? 170px : min(300px, Ui.height * 0.61);
+                        min-height: Ui.compact ? 170px : Ui.rail > 0px ? 380px : min(300px, Ui.height * 0.61);
                         title: SettingsState.title;
                         level: SettingsState.level;
                         text: SettingsState.level-text;
@@ -551,7 +542,7 @@ export component SettingsView inherits Rectangle {
     if !SettingsState.show-apply: PageHeader {
         x: 0px;
         y: 0px;
-        title: SettingsState.title;
+        title: Theme.cic && SettingsState.kind == ScreenKind.equalizer ? SettingsState.eq-title : SettingsState.title;
         can-back: SettingsState.can-back;
         back-focused: SettingsState.can-back && Focus.main(0);
         back => { SettingsState.back(); }

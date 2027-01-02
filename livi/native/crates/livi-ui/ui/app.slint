@@ -26,6 +26,8 @@ import { Metrics } from "settings/metrics.slint";
 import { CicHome } from "openp2000/cic/home.slint";
 import { Cic, CicLine } from "openp2000/cic/geometry.slint";
 import { Tether } from "openp2000/cic/tether.slint";
+import { CicQuestion } from "openp2000/cic/question.slint";
+import { CicSetupPage } from "openp2000/cic/setup.slint";
 import { ReverseView, ReverseState, ReversePath, ReverseShape } from "openp2000/reverse.slint";
 import { SetupPage, SetupState, SetupStep, SetupRow } from "openp2000/setup.slint";
 import { MediaMenu, MediaMenuExtras, MediaMenuIcon, MediaMenuPage, MediaMenuRow, MediaMenuView } from "openp2000/media.slint";
@@ -211,10 +213,8 @@ export component AppWindow inherits Window {
 
     // Pages without a title of their own begin below the top row.
     property <length> chrome-height: !root.nav-hidden && (root.page == Page.dashboard || root.page == Page.camera || (root.page == Page.media && !root.media-can-back)) ? Ui.top-row : 0px;
-    // The CIC look: the pages stand right of a rail, but for Home, what fills the screen and the
-    // drive recorder, which is laid out for all of its width.
-    property <length> rail: root.nav-hidden || root.reversing || root.page == Page.home || root.page == Page.camera || root.page == Page.dashboard
-        || (root.page == Page.settings && SettingsState.kind == ScreenKind.drives) ? 0px : Ui.rail;
+    // The CIC look: the pages stand right of a rail, but for Home and what fills the screen.
+    property <length> rail: root.nav-hidden || root.reversing || root.page == Page.home || root.page == Page.camera || root.page == Page.dashboard ? 0px : Ui.rail;
     if root.rail > 0px: Rectangle {
         x: 0px;
         width: root.rail;
@@ -374,7 +374,11 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
             }
-            if root.page == Page.interaction: InteractionPage {
+            if root.page == Page.interaction && root.rail > 0px: CicQuestion {
+                width: parent.width;
+                height: parent.height;
+            }
+            if root.page == Page.interaction && root.rail == 0px: InteractionPage {
                 width: parent.width;
                 height: parent.height;
             }
@@ -393,9 +397,12 @@ export component AppWindow inherits Window {
     if root.rail > 0px: Image {
         x: 0px;
         y: 0px;
-        source: Art.cic-rail;
+        // (the colour of the part of the menu the page belongs to)
+        source: root.page == Page.projection || (root.page == Page.interaction && InteractionState.title != "Video")
+                || (root.page == Page.settings && (SettingsState.title == "Connections" || SettingsState.title == "Android Auto & Apple CarPlay")) ? Art.cic-rail-blue
+            : root.page == Page.settings && SettingsState.kind != ScreenKind.equalizer && SettingsState.title != "Preset" && SettingsState.title != "Reset to flat" ? Art.cic-rail-silver : Art.cic-rail;
     }
-    if root.rail > 0px && CicLine.to >= 0px && (root.page == Page.settings || (root.page == Page.media && MediaMenu.view == MediaMenuView.list)): Tether {
+    if root.rail > 0px && CicLine.to >= 0px && (root.page == Page.settings || root.page == Page.interaction || (root.page == Page.media && MediaMenu.view == MediaMenuView.list)): Tether {
         knob-x: Cic.knob-x;
         knob-y: Cic.knob-y;
         knob-r: Cic.knob-r;
@@ -404,7 +411,7 @@ export component AppWindow inherits Window {
     }
 
     // Clock and Home (on Home the connections) over every page, but not over a question.
-    if !root.nav-hidden && !root.reversing && root.page != Page.interaction: TopBar {
+    if !root.nav-hidden && !root.reversing && (root.page != Page.interaction || root.rail > 0px): TopBar {
         on-home: root.page == Page.home;
         x: 0px;
         y: 0px;
@@ -420,7 +427,13 @@ export component AppWindow inherits Window {
 
     // OpenP2000: the first-start setup, over the pages and under the volume,
     // the connecting overlay and the reverse view.
-    if SetupState.shown && !root.reversing && !Ui.compact: SetupPage {
+    if SetupState.shown && !root.reversing && Ui.rail > 0px: CicSetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
+    if SetupState.shown && !root.reversing && !Ui.compact && Ui.rail == 0px: SetupPage {
         x: 0px;
         y: 0px;
         width: root.width;
